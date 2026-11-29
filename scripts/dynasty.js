@@ -52,7 +52,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 19;
+  var SCHEMA_VERSION = 20;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -83,6 +83,7 @@
       transactions: dep('HDTransactions', './transactions.js'),
       coaches: dep('HDCoaches', './coaches.js'),
       staff: dep('HDStaff', './coaching-staff.js'),
+      schedule: dep('HDSchedule', './schedule.js'),
       tendencies: dep('HDTendencies', './player-tendencies.js'),
       rosterMod: dep('HDRoster', './roster.js')
     };
@@ -715,6 +716,8 @@
     deps().transactions.ensure(save);
     deps().transactions.addDraftHistory(save);
     deps().contracts.ensure(save);
+    // The season's schedule (scripts/schedule.js), from the league rules
+    deps().schedule.ensure(save);
     return save;
   }
 
@@ -1000,6 +1003,15 @@
       if (s.coaches && Array.isArray(s.teams)) deps().staff.ensure(s);
       s.schemaVersion = 19;
       return s;
+    },
+    // v19: no schedule. The current season's schedule is generated once
+    // (no results: games already recorded elsewhere are never invented here).
+    19: function (s) {
+      if (Array.isArray(s.teams) && s.league && s.league.rules && !s.schedule) {
+        try { deps().schedule.ensure(s); } catch (e) { s.schedule = { version: 1, seasons: {}, error: e.message }; }
+      }
+      s.schemaVersion = 20;
+      return s;
     }
   };
 
@@ -1061,6 +1073,7 @@
     req(deps().contracts.isValid(d), 'Invalid contract data.');
     req(deps().transactions.isValid(d), 'Invalid transaction history.');
     req(deps().coaches.isValid(d) && deps().staff.isValid(d), 'Invalid coaching staff.');
+    req(deps().schedule.isValid(d), 'Invalid schedule.');
     req(d.retiredPlayers === undefined || (Array.isArray(d.retiredPlayers) && d.retiredPlayers.every(function (p) { return p && typeof p.id === 'string'; })), 'Invalid retired players.');
     req(!Array.isArray(d.players) || deps().morale.isValid(d), 'Invalid morale data.');
     if (league.pendingRules !== undefined) {

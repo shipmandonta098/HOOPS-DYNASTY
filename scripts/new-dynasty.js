@@ -383,7 +383,11 @@
       return f ? f.teamsPerConference : 0;
     }
     function leagueProblems() {
-      return T.validateLeague(league, { minPerConference: playoffNeed() }).errors;
+      var errs = T.validateLeague(league, { minPerConference: playoffNeed() }).errors;
+      // The schedule must be possible with these teams and this season length
+      var rv = D.validateRules(rulesValues());
+      if (!errs.length && rv.valid && window.HDSchedule) errs = errs.concat(window.HDSchedule.validateConfig(league, rv.values));
+      return errs;
     }
 
     function swatches(team, className) {
@@ -476,7 +480,7 @@
     function renderLeagueStatus() {
       var problems = leagueProblems();
       $('[data-nd-league-error]').textContent = problems.length
-        ? problems[0] + ' Change the playoff format in League Rules (step 1) or restore teams in Customize.'
+        ? problems[0] + (/playoff|needs at least/.test(problems[0]) ? ' Change the playoff format in League Rules (step 1) or restore teams in Customize.' : '')
         : '';
       $('[data-nd-custom-badge]').hidden = !T.isCustomized(league);
       return problems.length === 0;

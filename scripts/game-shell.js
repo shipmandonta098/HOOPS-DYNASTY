@@ -432,7 +432,10 @@
   var SECTIONS = [
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', render: function (c, save, ctx) { window.HDDashboard.render(c, save, ctx); } },
     { id: 'roster', label: 'Roster', icon: 'roster', render: renderRoster },
-    { id: 'schedule', label: 'Schedule', icon: 'schedule', render: placeholder('Schedule', 'schedule', 'The full season schedule, results and upcoming games will appear here once the season calendar is introduced.') },
+    { id: 'schedule', label: 'Schedule', icon: 'schedule', render: function (c, save) {
+      c.appendChild(sectionHeader(save, 'Schedule', 'Every game of the season: your team’s schedule and the whole league, day by day.'));
+      window.HDScheduleUI.render(c, save);
+    } },
     { id: 'standings', label: 'Standings', icon: 'standings', render: placeholder('Standings', 'standings', 'Conference and league standings will appear here once regular-season games are played.') },
     { id: 'league', label: 'League', icon: 'league', render: placeholder('League', 'league', 'League-wide leaders, team comparisons and transactions will appear here.') },
     { id: 'front-office', label: 'Front Office', icon: 'office', render: placeholder('Front Office', 'office', 'Trades, free agency, the draft and staff management will live here.') },
