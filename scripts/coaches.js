@@ -254,7 +254,8 @@
       career: [],
       asPlayer: { playerId: player.id, seasons: (player.experience || 0) + 1, retiredDate: date, lastTeamName: teamName(save, player.teamId), draft: player.draft || null },
       asExecutive: [],
-      source: 'former-player'
+      source: 'former-player',
+      role: 'head', interim: false, contract: null, history: []
     };
     s.items[id] = c;
     return c;
@@ -267,11 +268,17 @@
     if (!c || c.status !== 'available' || !teamName(save, teamId)) return false;
     var old = forTeam(save, teamId);
     if (old) {
-      old.status = 'available'; old.teamId = null;
+      old.status = 'available'; old.teamId = null; old.interim = false;
+      if (old.contract !== undefined) old.contract = null;
       var stint = old.career[old.career.length - 1];
       if (stint && stint.to == null) stint.to = date;
     }
-    c.status = 'employed'; c.teamId = teamId;
+    c.status = 'employed'; c.teamId = teamId; c.role = 'head'; c.interim = false;
+    // 3-year deal (staff contracts: scripts/coaching-staff.js)
+    if (save.coaches.assistantsByTeam) {
+      c.contract = { salary: Math.round(Math.max(2500000, overall(c) * 90000) / 50000) * 50000, startSeason: save.calendar.seasonYear,
+        endSeason: save.calendar.seasonYear + 2, signedDate: date };
+    }
     c.career.push({ teamId: teamId, teamName: teamName(save, teamId), role: 'Head Coach', from: date, to: null });
     s.byTeam[teamId] = coachId;
     return true;
@@ -356,6 +363,8 @@
     var young = player.age <= 23 && player.potential - player.overall >= 8;
     if (young && a.veteranBias >= 70) { impact -= 2; notes.push('Coach favors veterans over young players.'); }
     if (player.age >= 30 && a.veteranBias >= 70) { impact += 1.5; notes.push('The coach trusts veterans.'); }
+    // Groomed Successor: the players' loyalty to the previous coach carries over
+    if (c.inheritedLoyalty) { impact += c.inheritedLoyalty; notes.push(c.inheritedLoyalty > 0 ? 'Loyalty to the old staff carries over to Coach ' + c.lastName + '.' : 'Resentment from the old regime lingers.'); }
     if (!notes.length) return null;
     return { impact: Math.round(impact * 10) / 10, detail: notes.join(' ') };
   }
@@ -424,7 +433,7 @@
 
   return {
     VERSION: VERSION, ATTRIBUTES: ATTRIBUTES, KEYS: KEYS, GROUPS: GROUPS, SPECIALTIES: SPECIALTIES,
-    ensure: ensure, get: get, forTeam: forTeam, available: available, overall: overall, fullName: fullName,
+    ensure: ensure, newCoachRecord: newCoach, get: get, forTeam: forTeam, available: available, overall: overall, fullName: fullName,
     coachingInterest: coachingInterest, considerCoaching: considerCoaching, hire: hire,
     gameModifiers: gameModifiers, rotationSize: rotationSize, progressionMultiplier: progressionMultiplier,
     scoutingError: scoutingError, minutesScore: minutesScore, moraleFactor: moraleFactor, streakBuffer: streakBuffer,

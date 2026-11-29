@@ -52,7 +52,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 18;
+  var SCHEMA_VERSION = 19;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -82,6 +82,7 @@
       contracts: dep('HDContracts', './contracts.js'),
       transactions: dep('HDTransactions', './transactions.js'),
       coaches: dep('HDCoaches', './coaches.js'),
+      staff: dep('HDStaff', './coaching-staff.js'),
       tendencies: dep('HDTendencies', './player-tendencies.js'),
       rosterMod: dep('HDRoster', './roster.js')
     };
@@ -701,6 +702,8 @@
     deps().tendencies.addMissing(save.players, save.id);
     // Head coaches (scripts/coaches.js): their style shapes rotations and morale
     deps().coaches.ensure(save);
+    // Assistant coaches, coach contracts and the hiring pool
+    deps().staff.ensure(save);
     save.retiredPlayers = [];
     deps().morale.ensure(save);
     // Career statistics: empty until games are played (scripts/career-stats.js)
@@ -990,6 +993,13 @@
       (s.rosterHistory || []).forEach(function (h) { T.addMissing(h.players, s.id); });
       s.schemaVersion = 18;
       return s;
+    },
+    // v18: head coaches only. Adds assistants, coach contracts and a hiring
+    // pool; existing head coaches and their attributes are kept.
+    18: function (s) {
+      if (s.coaches && Array.isArray(s.teams)) deps().staff.ensure(s);
+      s.schemaVersion = 19;
+      return s;
     }
   };
 
@@ -1050,7 +1060,7 @@
     req(deps().careerStats.isValid(d), 'Invalid career statistics.');
     req(deps().contracts.isValid(d), 'Invalid contract data.');
     req(deps().transactions.isValid(d), 'Invalid transaction history.');
-    req(deps().coaches.isValid(d), 'Invalid coaching staff.');
+    req(deps().coaches.isValid(d) && deps().staff.isValid(d), 'Invalid coaching staff.');
     req(d.retiredPlayers === undefined || (Array.isArray(d.retiredPlayers) && d.retiredPlayers.every(function (p) { return p && typeof p.id === 'string'; })), 'Invalid retired players.');
     req(!Array.isArray(d.players) || deps().morale.isValid(d), 'Invalid morale data.');
     if (league.pendingRules !== undefined) {

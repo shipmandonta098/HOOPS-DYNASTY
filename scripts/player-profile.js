@@ -288,7 +288,13 @@
 
     function render() {
       var save = state.save;
-      if (state.coachId) { window.HDCoachProfile.render(body, dialog, save, state.coachId); return; }
+      if (state.coachId) {
+        window.HDCoachProfile.render(body, dialog, save, state.coachId, {
+          // GM actions (extend / terminate / hire) persist through the host
+          onChange: options.onSaveChange ? function (next) { return options.onSaveChange(next).then(function () { state.save = next; }); } : null
+        });
+        return;
+      }
       var seasonYear = state.seasonYear == null ? save.calendar.seasonYear : state.seasonYear;
       var current = seasonYear === save.calendar.seasonYear;
       var pool = current ? save.players.concat(save.retiredPlayers || [])
