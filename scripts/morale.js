@@ -29,10 +29,11 @@
   'use strict';
   var node = typeof module === 'object' && module.exports;
   var api = factory(node ? require('./random.js') : root.HDRandom, node ? require('./season.js') : root.HDSeason,
-    function () { return node ? require('./coaches.js') : root.HDCoaches; });
+    function () { return node ? require('./coaches.js') : root.HDCoaches; },
+    function () { return node ? require('./coaching-staff.js') : root.HDStaff; });
   if (node) module.exports = api;
   else root.HDMorale = api;
-})(typeof self !== 'undefined' ? self : this, function (R, Season, Coaches) {
+})(typeof self !== 'undefined' ? self : this, function (R, Season, Coaches, Staff) {
   'use strict';
 
   var CONFIG = Object.freeze({
@@ -134,6 +135,11 @@
   // Role he actually has: lineup, then depth order by overall
   // The team's head coach (scripts/coaches.js), if the save has coaches
   function coachOf(save, teamId) { var C = Coaches(); return C && save.coaches ? C.forTeam(save, teamId) : null; }
+  // Assistant staff effects (scripts/coaching-staff.js)
+  function staffEffects(save, teamId) {
+    var S = Staff();
+    return S && save.coaches && save.coaches.assistantsByTeam ? S.moraleEffects(save, teamId) : { benchBuffer: 0, streakImmune: false, tradeDemand: 1, incidents: 1 };
+  }
   function rotationSlots(save, teamId) { var C = Coaches(), c = coachOf(save, teamId); return c ? C.rotationSize(c) : CONFIG.ROTATION_SLOTS; }
 
   function actualRoles(save, teamId) {
@@ -199,6 +205,9 @@
     var roleImpact = diff < 0 ? diff * 8 * P.role : diff > 0 ? Math.min(8, diff * 4) : 4;
     // Stars take a demotion much harder than fringe starters do
     if (diff < 0 && exp === 'starter') roleImpact -= Math.max(0, player.overall - 78) * 0.7 * P.role;
+    // Player relations on the staff soften limited-minutes frustration
+    var fx = staffEffects(save, player.teamId);
+    if (roleImpact < 0 && fx.benchBuffer > 0) roleImpact *= 1 - fx.benchBuffer;
     add('role', 'Playing time & role', roleImpact,
       diff < 0 ? 'Expects a ' + ROLE_LABELS[exp].toLowerCase() + ' role; currently ' + ROLE_LABELS[act].toLowerCase() + '.'
         : diff > 0 ? 'Getting more than expected: ' + ROLE_LABELS[act].toLowerCase() + '.'
@@ -247,7 +256,9 @@
 
     // Losing streaks hit volatile players hardest (once games are played)
     var stk = save.standings && save.standings[player.teamId] && save.standings[player.teamId].streak;
-    if (stk && stk.type === 'L' && stk.count >= 3) {
+    if (stk && stk.type === 'L' && stk.count >= 3 && fx.streakImmune) {
+      add('streak', 'Losing streak', 0, stk.count + '-game losing streak — the staff’s locker room glue keeps spirits up.');
+    } else if (stk && stk.type === 'L' && stk.count >= 3) {
       var v = player.traits ? player.traits.volatility : 50;
       var buf = coachOf(save, player.teamId) ? Coaches().streakBuffer(coachOf(save, player.teamId), player) : 1;
       add('streak', 'Losing streak', -Math.min(12, (stk.count - 2) * (v / 50)) * buf, stk.count + '-game losing streak.');
@@ -326,7 +337,8 @@
     });
     var unhappyBench = list.filter(function (x) { return x.m.mood.id === 'low' && x.m.role !== 'starter'; });
     if (unhappyBench.length >= 3) issues.push({ level: 'warn', text: unhappyBench.length + ' bench players are unhappy with their role.' });
-    list.filter(function (x) { return contractOutlook(x.m.value, x.p.personality, x.p.traits).tradeRequestRisk >= 0.35; }).forEach(function (x) {
+    var demandMult = staffEffects(save, teamId).tradeDemand;   // staff discipline / authority
+    list.filter(function (x) { return contractOutlook(x.m.value, x.p.personality, x.p.traits).tradeRequestRisk * demandMult >= 0.35; }).forEach(function (x) {
       issues.push({ level: 'risk', text: x.p.firstName + ' ' + x.p.lastName + ' is unhappy enough to ask out.' });
     });
     if (!issues.length) issues.push({ level: 'ok', text: 'Minutes line up with expectations — no rotation crunch.' });

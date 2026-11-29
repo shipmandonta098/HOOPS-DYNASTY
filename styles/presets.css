@@ -1,0 +1,62 @@
+/* ==========================================================================
+   HOOPS DYNASTY — League & Franchise presets (scripts/preset-ui.js)
+   A compact bar on New Dynasty steps 1 and 2, plus its dialogs.
+   ========================================================================== */
+
+.nd-presets { margin: 0 0 16px; }
+.pr-bar {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.pr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.pr-label { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
+.pr-select-wrap { flex: 1 1 14rem; min-width: 0; max-width: 22rem; }
+.pr-select { min-height: 40px; font-size: 0.875rem; }
+.pr-buttons { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.pr-btn[hidden] { display: none; }
+.pr-btn { min-height: 40px; padding-left: 0.7rem; padding-right: 0.7rem; font-size: 0.75rem; }
+.pr-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 6px 0 0; font-size: 0.75rem; color: var(--text-muted); }
+.pr-dirty {
+  padding: 0 0.45rem;
+  border: 1px solid var(--rating-below);
+  border-radius: 999px;
+  color: var(--rating-below);
+  font-weight: 700;
+}
+.pr-dirty[hidden] { display: none; }
+.pr-toast { margin: 4px 0 0; min-height: 0; font-size: 0.8125rem; color: var(--rating-elite); }
+.pr-toast:empty { display: none; }
+.pr-toast.is-error { color: var(--accent-text); }
+
+/* Dialogs */
+.pr-dialog .hd-field { margin-top: 14px; }
+.pr-textarea { min-height: 3.2rem; resize: vertical; font: inherit; }
+.pr-fieldset { margin: 14px 0 0; padding: 0; border: 0; }
+.pr-checks { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.pr-check { display: inline-flex; align-items: center; gap: 8px; font-size: 0.875rem; color: var(--text-soft); cursor: pointer; }
+.pr-check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.pr-summary { margin-top: 14px; padding: 8px 10px; border-left: 3px solid var(--border-strong); background: var(--surface-raised); }
+.pr-summary-label { margin: 0; font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.pr-summary-text { margin: 2px 0 0; font-size: 0.8125rem; color: var(--text-soft); line-height: 1.45; }
+.pr-subject { margin: 0.6rem 0 0; font-weight: 700; }
+.pr-actions-stack { flex-direction: column-reverse; align-items: stretch; }
+
+.pr-manage { width: min(720px, calc(100vw - 2 * var(--gutter))); }
+.pr-manage-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pr-manage-tools { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px; margin-top: 14px; }
+.pr-sort { display: flex; flex-direction: column; gap: 4px; min-width: 12rem; }
+.pr-count { margin: 12px 0 0; font-size: 0.75rem; color: var(--text-muted); }
+.pr-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.pr-empty { margin: 0; padding: 1rem; border: 1px dashed var(--border-strong); border-radius: var(--radius); text-align: center; font-size: 0.875rem; color: var(--text-muted); }
+.pr-item { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+.pr-item-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.pr-item-name { margin: 0; font-size: 0.9375rem; font-weight: 800; overflow-wrap: anywhere; }
+.pr-item-cat, .pr-item-loaded { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
+.pr-item-loaded { color: var(--rating-elite); }
+.pr-item-desc { margin: 4px 0 0; font-size: 0.8125rem; color: var(--text-soft); overflow-wrap: anywhere; }
+.pr-item-summary { margin: 4px 0 0; font-size: 0.8125rem; color: var(--text-soft); }
+.pr-item-dates { margin: 4px 0 0; font-size: 0.6875rem; color: var(--text-muted); }
+.pr-item-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.pr-act { min-height: 36px; padding: 0 0.6rem; font-size: 0.75rem; }

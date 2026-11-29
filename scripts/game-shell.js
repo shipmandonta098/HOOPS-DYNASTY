@@ -179,18 +179,38 @@
     if (coachId && typeof coachId === 'object') coachId = coachId[team.id];
     var coach = coachId ? Co.get(save, coachId) : null;
     if (coach) {
-      var lob = data.current && team.id === save.userTeamId ? Co.lobbying(save, team.id) : null;
-      body.appendChild(el('section', { class: 'hd-panel gs-panel gs-coach', 'aria-label': 'Head coach' }, [
-        dom.portrait(coach.portrait, { className: 'gs-coach-portrait' }),
-        el('div', { class: 'gs-coach-text' }, [
-          el('p', { class: 'hd-eyebrow gs-coach-role', text: 'Head Coach' }),
-          el('button', { class: 'gs-player-name gs-coach-name', type: 'button', 'data-coach-id': coach.id, 'aria-haspopup': 'dialog',
-            'aria-label': 'View coach profile: ' + Co.fullName(coach), text: Co.fullName(coach) }),
-          el('p', { class: 'gs-coach-sub', text: Co.summary(coach) }),
-          lob ? el('p', { class: 'gs-coach-lobby', text: lob.text }) : null
+      var St = window.HDStaff;
+      var mineTeam = data.current && team.id === save.userTeamId;
+      var lob = mineTeam ? Co.lobbying(save, team.id) : null;
+      var asst = data.current && St && save.coaches.assistantsByTeam ? St.assistants(save, team.id) : [];
+      var interim = !!coach.interim;
+      body.appendChild(el('section', { class: 'hd-panel gs-panel gs-coach', 'aria-label': 'Coaching staff' }, [
+        el('div', { class: 'gs-coach-main' }, [
+          dom.portrait(coach.portrait, { className: 'gs-coach-portrait' }),
+          el('div', { class: 'gs-coach-text' }, [
+            el('p', { class: 'hd-eyebrow gs-coach-role' }, [document.createTextNode(interim ? 'Interim Head Coach' : 'Head Coach'),
+              interim ? el('span', { class: 'gs-coach-interim', text: 'Searching for a replacement' }) : null]),
+            el('button', { class: 'gs-player-name pp-trigger gs-coach-name', type: 'button', 'data-coach-id': coach.id, 'aria-haspopup': 'dialog',
+              'aria-label': 'View coach profile: ' + Co.fullName(coach), text: Co.fullName(coach) }),
+            el('p', { class: 'gs-coach-sub', text: Co.summary(coach) }),
+            lob ? el('p', { class: 'gs-coach-lobby', text: lob.text }) : null,
+            interim && mineTeam && ctx && ctx.replaceSave ? el('button', { class: 'hd-btn is-primary gs-coach-hire', type: 'button', 'data-hire-head': '', 'aria-haspopup': 'dialog', text: 'Hire a Head Coach' }) : null
+          ]),
+          el('span', { class: 'gs-coach-ovr' }, [window.HDRatings.el(Co.overall(coach), { tag: 'strong', label: 'Coaching overall' }), el('span', { text: 'OVR', 'aria-hidden': 'true' })])
         ]),
-        el('span', { class: 'gs-coach-ovr' }, [window.HDRatings.el(Co.overall(coach), { tag: 'strong', label: 'Coaching overall' }), el('span', { text: 'OVR', 'aria-hidden': 'true' })])
+        asst.length ? el('div', { class: 'gs-staff' }, [
+          el('p', { class: 'hd-eyebrow gs-staff-title', text: 'Assistant Coaches' }),
+          el('ul', { class: 'gs-staff-list' }, asst.map(function (a) {
+            return el('li', { class: 'gs-staff-item' }, [
+              el('button', { class: 'gs-player-name pp-trigger gs-staff-name', type: 'button', 'data-coach-id': a.id, 'aria-haspopup': 'dialog', text: Co.fullName(a) }),
+              el('span', { class: 'gs-staff-traits', text: a.assistant.traits.map(function (t) { return St.TRAITS[t].label; }).join(' · ') }),
+              window.HDRatings.el(St.assistantOverall(a), { className: 'gs-staff-ovr', label: 'Assistant overall' })
+            ]);
+          }))
+        ]) : null
       ]));
+      var hireBtn = body.querySelector('[data-hire-head]');
+      if (hireBtn) hireBtn.addEventListener('click', function () { openHiring(save, team, ctx, body); });
     }
 
     var head = [
@@ -252,6 +272,53 @@
     body.appendChild(el('section', { class: 'hd-panel gs-panel gs-roster-panel', 'aria-label': team.fullName + ' roster' }, [
       el('div', { class: 'gs-table-wrap', tabindex: '0', role: 'region', 'aria-label': 'Roster table (scrolls sideways)' }, [table])
     ]));
+  }
+
+  // Head coach search: available coaches plus the team's own staff
+  function openHiring(save, team, ctx, rosterBody) {
+    var Co = window.HDCoaches, St = window.HDStaff;
+    var current = Co.forTeam(save, team.id);
+    var internal = [current].concat(St.assistants(save, team.id)).filter(Boolean);
+    var pool = St.available(save).slice().sort(function (a, b) { return Co.overall(b) - Co.overall(a); });
+    function rowFor(c, tag) {
+      return el('li', { class: 'gs-hire-row' }, [
+        el('span', { class: 'gs-hire-text' }, [
+          el('strong', { text: Co.fullName(c) }),
+          el('span', { class: 'gs-hire-sub', text: tag + ' · Age ' + window.HDSeason.ageOn(c.birthDate, save.calendar.currentDate) + ' · ' + Co.summary(c) +
+            (c.asPlayer ? ' · former player' : '') })
+        ]),
+        window.HDRatings.el(Co.overall(c), { className: 'gs-hire-ovr', label: 'Head coach overall' }),
+        el('button', { class: 'hd-btn', type: 'button', 'data-hire': c.id, text: 'Hire' })
+      ]);
+    }
+    var status = el('p', { class: 'hd-error', role: 'alert' });
+    var d = el('dialog', { class: 'hd-dialog gs-hire-dialog', 'aria-labelledby': 'gs-hire-title' }, [
+      el('h2', { class: 'hd-dialog-title', id: 'gs-hire-title', text: 'Hire a Head Coach' }),
+      el('p', { class: 'hd-dialog-text', text: 'Sign a new head coach to a 3-year contract. Ratings shown are head-coach overall.' }),
+      el('p', { class: 'hd-eyebrow gs-hire-group', text: 'From your staff' }),
+      el('ul', { class: 'gs-hire-list' }, internal.map(function (c) { return rowFor(c, c.interim ? 'Interim head coach' : 'Assistant'); })),
+      el('p', { class: 'hd-eyebrow gs-hire-group', text: 'Available coaches (' + pool.length + ')' }),
+      pool.length ? el('ul', { class: 'gs-hire-list' }, pool.map(function (c) { return rowFor(c, c.role === 'assistant' ? 'Assistant' : 'Head coach'); }))
+        : el('p', { class: 'hd-dialog-text', text: 'No coaches are available right now.' }),
+      status,
+      el('div', { class: 'hd-dialog-actions' }, [el('button', { class: 'hd-btn', type: 'button', 'data-hire-close': '', text: 'Cancel' })])
+    ]);
+    document.body.appendChild(d);
+    d.addEventListener('close', function () { setTimeout(function () { d.remove(); }, 0); });
+    d.addEventListener('click', function (e) {
+      if (e.target.closest('[data-hire-close]')) { d.close(); return; }
+      var b = e.target.closest('[data-hire]');
+      if (!b) return;
+      var copy = JSON.parse(JSON.stringify(save));
+      var r = St.hireHead(copy, team.id, b.getAttribute('data-hire'), null, 3);
+      if (!r.done) { status.textContent = 'That coach can’t be hired.'; return; }
+      window.HDSaves.update(copy).then(function () {
+        ctx.replaceSave(copy);
+        d.close();
+        renderRosterBody(rosterBody, copy, ctx);
+      }).catch(function () { status.textContent = 'The hire couldn’t be saved.'; });
+    });
+    d.showModal();
   }
 
   // Every contract on the team's books this season (the payroll's parts)
@@ -393,7 +460,13 @@
     var exitBtn = $('[data-gs-exit]');
     var save = null;
     var active = 'dashboard';
-    var profile = window.HDPlayerProfile.init({ dialog: document.getElementById('player-profile') });
+    var profile = window.HDPlayerProfile.init({
+      dialog: document.getElementById('player-profile'),
+      // Coach contract moves from the profile: persist, adopt, refresh the section behind
+      onSaveChange: function (next) {
+        return window.HDSaves.update(next).then(function () { save = next; renderChrome(); renderNews(); show(active, false); });
+      }
+    });
 
     // League News ticker along the bottom of every section: this dynasty's
     // news only (scripts/news.js). A young dynasty has few real headlines,
