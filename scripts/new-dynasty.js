@@ -193,6 +193,22 @@
     segmented('seriesLength', 'nd-series', O.seriesLength.map(function (n) { return { value: String(n), label: 'Best of ' + n }; }));
     segmented('difficulty', 'nd-difficulty', Object.keys(O.difficulty).map(function (k) { return { value: k, label: O.difficulty[k].label }; }));
     segmented('playerGender', 'nd-gender', Object.keys(O.playerGender).map(function (k) { return { value: k, label: O.playerGender[k].label }; }));
+    // Schedule rules (preseason games, opponent format, back-to-backs, calendar, events, travel, density)
+    var SCHED = [['preseasonGames', 'Preseason Games'], ['scheduleFormat', 'Opponent Format'], ['backToBacks', 'Back-to-Backs'],
+      ['seasonCalendar', 'Season Calendar'], ['allStarBreak', 'All-Star Break'], ['holidayGames', 'Christmas Day Games'],
+      ['travelOptimization', 'Travel Optimization'], ['densityRules', 'Schedule Density']];
+    var schedBox = $('[data-schedule-rules]');
+    SCHED.forEach(function (x) {
+      var k = x[0], id = 'nd-sched-' + k;
+      var opts = Array.isArray(O[k]) ? O[k].map(function (n) { return el('option', { value: String(n), text: n + (n === 1 ? ' game' : ' games') + (n === D.DEFAULT_RULES[k] ? ' (standard)' : '') }); })
+        : Object.keys(O[k]).map(function (v) { return el('option', { value: v, text: O[k][v].label + (v === D.DEFAULT_RULES[k] ? ' (standard)' : '') }); });
+      schedBox.appendChild(el('div', { class: 'hd-field' }, [
+        el('label', { class: 'hd-label', for: id, text: x[1] }),
+        el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: id, 'data-rule': k, 'aria-describedby': id + '-detail' }, opts)]),
+        el('p', { class: 'hd-hint', id: id + '-detail', 'data-rule-detail': k })
+      ]));
+      ruleEls[k] = $('[data-rule="' + k + '"]');
+    });
     $('[data-roster-hint]').textContent = 'Players per team, ' + O.rosterSize.min + '–' + O.rosterSize.max + '. Rosters are generated at this size.';
 
     function checked(name) {
@@ -208,7 +224,11 @@
         playerGender: checked('nd-gender'),
         rosterSize: ruleEls.rosterSize.value,
         salaryCapM: ruleEls.salaryCapM.value,
-        luxuryTaxM: ruleEls.luxuryTaxM.value
+        luxuryTaxM: ruleEls.luxuryTaxM.value,
+        preseasonGames: ruleEls.preseasonGames.value,
+        scheduleFormat: ruleEls.scheduleFormat.value, backToBacks: ruleEls.backToBacks.value, seasonCalendar: ruleEls.seasonCalendar.value,
+        allStarBreak: ruleEls.allStarBreak.value, holidayGames: ruleEls.holidayGames.value,
+        travelOptimization: ruleEls.travelOptimization.value, densityRules: ruleEls.densityRules.value
       };
     }
     function setRules(r) {
@@ -220,6 +240,7 @@
       ruleEls.rosterSize.value = String(r.rosterSize);
       ruleEls.salaryCapM.value = (r.salaryCap / 1e6).toFixed(1);
       ruleEls.luxuryTaxM.value = (r.luxuryTax / 1e6).toFixed(1);
+      SCHED.forEach(function (x) { ruleEls[x[0]].value = String(r[x[0]] != null ? r[x[0]] : D.DEFAULT_RULES[x[0]]); });
       showRuleErrors({});
       updateRuleDetails();
     }
@@ -235,6 +256,10 @@
       var v = rulesValues();
       $('[data-rule-detail="playoffFormat"]').textContent = (O.playoffFormat[v.playoffFormat] || {}).detail || '';
       $('[data-rule-detail="difficulty"]').textContent = (O.difficulty[v.difficulty] || {}).detail || '';
+      SCHED.forEach(function (x) {
+        if (Array.isArray(O[x[0]])) { $('[data-rule-detail="' + x[0] + '"]').textContent = 'Exhibition games before opening night; they never count toward records or regular-season stats.'; return; }
+        $('[data-rule-detail="' + x[0] + '"]').textContent = (O[x[0]][v[x[0]]] || {}).detail || '';
+      });
       $('[data-rule-detail="playerGender"]').textContent = ((O.playerGender[v.playerGender] || {}).detail || '') + ' Can’t be changed once the league is created.';
       // "Custom" badge on the tab when anything differs from the defaults
       var check = D.validateRules(v);
