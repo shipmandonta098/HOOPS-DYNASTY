@@ -548,7 +548,27 @@
       $('[data-gs-date]').textContent = dom.gameDate(save.calendar.currentDate);
       $('[data-gs-date]').setAttribute('datetime', save.calendar.currentDate);
       $('[data-gs-phase]').textContent = save.calendar.seasonLabel + ' · ' + D_.phaseLabel(save.calendar.phase);
+      // Today's slate for the Advance Day button
+      var left = window.HDSchedule && save.schedule ? window.HDSchedule.gamesOn(save, save.calendar.currentDate).filter(function (g) { return g.status === 'scheduled' || g.status === 'in-progress'; }).length : 0;
+      $('[data-gs-sim-note]').textContent = left ? left + (left === 1 ? ' game left today' : ' games left today') : 'No games left today';
     }
+
+    // Advance Day: simulate the rest of today's games, then move to tomorrow
+    var advanceBtn = $('[data-gs-advance]');
+    advanceBtn.addEventListener('click', function () {
+      if (!window.HDGameSim) return;
+      advanceBtn.disabled = true;
+      var copy = JSON.parse(JSON.stringify(save));
+      var res;
+      try { res = window.HDGameSim.advanceDay(copy); } catch (err) { advanceBtn.disabled = false; window.alert(err.message); return; }
+      window.HDSaves.update(copy).then(function () {
+        save = copy;
+        renderChrome(); renderNews();
+        show(active);
+        var note = $('[data-gs-sim-note]');
+        if (res.played) note.textContent = 'Simulated ' + res.played + ' · ' + note.textContent;
+      }).catch(function () { window.alert('The day couldn’t be saved.'); }).then(function () { advanceBtn.disabled = false; });
+    });
 
     function show(id, focus) {
       var section = sectionById(id);

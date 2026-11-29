@@ -1,0 +1,765 @@
+/* ==========================================================================
+   HOOPS DYNASTY — game simulation engine (the one and only)
+   A possession-based basketball engine that turns players' attributes
+   (how well), tendencies (how often), mental ratings and the head coach
+   into a stream of structured events. Instant simulation, Watch Live and
+   resuming a saved game all step the SAME serializable state with the SAME
+   seeded random stream, so presentation never changes outcomes.
+
+     var st = HDEngine.create(save, gameId)   // pregame state (rosters frozen)
+     HDEngine.step(st)                         // one possession (or period edge); appends events
+     HDEngine.run(st, until)                   // 'end' | 'period' | 'half'
+     HDEngine.box(st)                          // box score from the events' stats
+   State is plain JSON (save it, reload it, keep stepping).
+
+   Events (structured; text comes from HDPlayByPlay):
+     { s seq, t type, p period, c clock(tenths), sc shotClock, pos possession,
+       tm team (0 away / 1 home / -1), p1, p2 (player keys "t:i"), st shotType,
+       z zone, d distance ft, x, y (ft from basket), r 1 make / 0 miss,
+       pts, a away score, h home score, v / v2 cumulative stats, k kind }
+   ========================================================================== */
+(function (root, factory) {
+  'use strict';
+  var node = typeof module === 'object' && module.exports;
+  var api = factory(
+    function () { return node ? require('./player-tendencies.js') : root.HDTendencies; },
+    function () { return node ? require('./coaches.js') : root.HDCoaches; },
+    function () { return node ? require('./roster.js') : root.HDRoster; }
+  );
+  if (node) module.exports = api;
+  else root.HDEngine = api;
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster) {
+  'use strict';
+
+  var VERSION = 1;
+
+  /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
+  var P = {
+    turnover: 0.125, stealShare: 0.64, nonShootingFoul: 0.075, shotClockViolation: 0.004,
+    make: { rim: 0.555, close: 0.41, mid: 0.405, long: 0.385, corner3: 0.38, three: 0.355, deep3: 0.31, heave: 0.03 },
+    foulOnShot: { rim: 0.24, close: 0.13, mid: 0.06, long: 0.05, corner3: 0.02, three: 0.02, deep3: 0.015, heave: 0.01 },
+    block: { rim: 0.075, close: 0.06, mid: 0.025, long: 0.015, corner3: 0.012, three: 0.012, deep3: 0.008, heave: 0 },
+    assisted: { rim: 0.62, close: 0.46, mid: 0.52, long: 0.62, corner3: 0.92, three: 0.84, deep3: 0.6, heave: 0 },
+    orb: 0.26, teamRebound: 0.04, putback: 0.42, transition: 0.13,
+    ft: { base: 0.405, scale: 0.0058 },                  // FT% = base + attr * scale (60 → .81, 90 → .97 capped)
+    homeEdge: 0.016, talent: 0.5, leadEase: 0.003, fatigueDrain: 0.022, benchRecover: 0.05, foulRate: 1
+  };
+
+  /* --- seeded RNG (state is a plain number: saved and restored exactly) -------- */
+  function hashSeed(str) { var h = 2166136261 >>> 0; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
+  function rand(st) {                                  // mulberry32
+    st.rng = (st.rng + 0x6D2B79F5) >>> 0;
+    var t = st.rng;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  function chance(st, p) { return rand(st) < p; }
+  function between(st, a, b) { return a + rand(st) * (b - a); }
+  function pickWeighted(st, items, wfn) {
+    var tot = 0, ws = items.map(function (x) { var w = Math.max(0, wfn(x)); tot += w; return w; });
+    if (tot <= 0) return items[0];
+    var r = rand(st) * tot;
+    for (var i = 0; i < items.length; i++) { r -= ws[i]; if (r <= 0) return items[i]; }
+    return items[items.length - 1];
+  }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  /* --- setup ---------------------------------------------------------------------- */
+
+  function shortName(p) { return (p.firstName ? p.firstName.charAt(0) + '. ' : '') + p.lastName; }
+
+  function teamSide(save, teamId, home) {
+    var t = save.teams.filter(function (x) { return x.id === teamId; })[0];
+    var players = save.players.filter(function (p) { return p.teamId === teamId; });
+    var lu = (save.lineups || {})[teamId] || {};
+    var starterIds = ['PG', 'SG', 'SF', 'PF', 'C'].map(function (k) { return lu[k]; }).filter(Boolean);
+    var coach = Coaches() && save.coaches ? Coaches().forTeam(save, teamId) : null;
+    var mods = coach ? Coaches().gameModifiers(coach) : null;
+    // rotation order: starters, then the bench as the coach ranks it
+    var bench = players.filter(function (p) { return starterIds.indexOf(p.id) === -1; })
+      .sort(function (a, b) { return (coach ? Coaches().minutesScore(coach, b) - Coaches().minutesScore(coach, a) : b.overall - a.overall) || a.id.localeCompare(b.id); });
+    var order = starterIds.map(function (id) { return players.filter(function (p) { return p.id === id; })[0]; }).filter(Boolean).concat(bench);
+    var rotation = coach ? Coaches().rotationSize(coach) : 9;
+    var raw = [36, 34, 33, 32, 31, 26, 22, 18, 13, 9, 6].map(function (m, i) { return i < rotation ? m : i < rotation + 1 ? 4 : 0; });
+    var rawSum = raw.reduce(function (x, y) { return x + y; }, 0);
+    var targets = raw.map(function (m) { return m * 240 / rawSum; });
+    return {
+      id: teamId, abbr: t.abbreviation, name: t.fullName, logo: t.logo, color: t.colors.primary, home: home,
+      coach: mods ? { pace: mods.possessionsPer48, off: mods.offensiveEfficiency, def: mods.defensiveEfficiency, tov: mods.turnoverRate } : { pace: 98, off: 1, def: 1, tov: 1 },
+      players: order.map(function (p, i) {
+        return {
+          id: p.id, name: (p.firstName + ' ' + p.lastName), short: shortName(p), pos: p.position, ovr: p.overall,
+          a: p.attributes, ten: p.tendencies || (Tend() ? Tend().generate(p, 'engine') : {}), m: p.mental || {}, tr: p.traits || {},
+          starter: i < 5, target: (targets[i] || 0) * 60
+        };
+      })
+    };
+  }
+
+  function emptyStats() { return { sec: 0, pts: 0, fg: 0, fga: 0, tp: 0, tpa: 0, ft: 0, fta: 0, orb: 0, drb: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0, pm: 0 }; }
+
+  /**
+   * Pregame state for a scheduled game. Rosters, lineups and ratings are
+   * copied, so the game is self-contained and resumable.
+   */
+  /* Pregame snapshot: everything the engine reads, packed small. A game is
+     fully determined by its snapshot, so a finished game's play-by-play can
+     be rebuilt exactly by replaying it (see HDGameLog). */
+  var ATTR_KEYS = ['agility', 'ballHandling', 'blocks', 'defensiveRebounding', 'dunk', 'durability', 'freeThrow', 'interiorDefense', 'layups', 'lowPost',
+    'midRange', 'offensiveRebounding', 'pass', 'perimeterDefense', 'speed', 'stamina', 'steal', 'strength', 'threePoint', 'vertical'];
+  var TEN_KEYS = ['threePoint', 'catchShoot', 'deepRange', 'drive', 'rimAttack', 'floater', 'midRange', 'postUp', 'flashyDunk', 'passFirst', 'driveKick',
+    'pnrHandler', 'transition', 'riskyPass', 'iso', 'onBallPressure', 'gamble', 'helpBlock', 'chargeDraw', 'crashGlass', 'boxOut', 'clutch', 'foulCaution', 'hotHand'];
+  var MENT_KEYS = ['iq', 'clutch', 'defConsistency', 'discipline'];
+  function vals(o, keys) { return keys.map(function (k) { return o && typeof o[k] === 'number' ? o[k] : null; }); }
+  function obj(arr, keys) { var o = {}; keys.forEach(function (k, i) { if (arr[i] != null) o[k] = arr[i]; }); return o; }
+
+  function snapshot(save, game, opts) {
+    opts = opts || {};
+    var rules = save.league.rules || {};
+    var qMin = Number(rules.quarterMinutes) || 12;
+    return {
+      v: VERSION, gameId: game.id, seasonYear: game.seasonYear, phase: game.phase, date: game.date,
+      rng: hashSeed('game:' + save.id + ':' + game.id + ':' + (opts.seedSalt || '')),
+      rules: { periods: 4, periodSec: qMin * 60, otSec: 300, shotClock: Number(rules.shotClock) || 24, orbReset: 14, foulLimit: Number(rules.foulLimit) || 6, bonus: 5 },
+      teams: [teamSide(save, game.awayId, false), teamSide(save, game.homeId, true)].map(function (t) {
+        return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach,
+          players: t.players.map(function (p) {
+            return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS)];
+          }) };
+      })
+    };
+  }
+
+  /** Fresh pregame state from a snapshot (identical every time). */
+  function restore(snap) {
+    var teams = snap.teams.map(function (t) {
+      return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach,
+        players: t.players.map(function (r) {
+          return { id: r[0], name: r[1], short: r[2], pos: r[3], ovr: r[4], starter: !!r[5], target: r[6], a: obj(r[7], ATTR_KEYS), ten: obj(r[8], TEN_KEYS), m: obj(r[9], MENT_KEYS) };
+        }) };
+    });
+    var R = snap.rules;
+    return {
+      v: snap.v, gameId: snap.gameId, seasonYear: snap.seasonYear, phase: snap.phase, date: snap.date, rng: snap.rng,
+      rules: { periods: R.periods, periodSec: R.periodSec, otSec: R.otSec, shotClock: R.shotClock, orbReset: R.orbReset, foulLimit: R.foulLimit, bonus: R.bonus },
+      teams: teams,
+      period: 0, clock: 0, shotClock: R.shotClock, poss: 0, arrow: 0, possId: 0, status: 'pregame', done: false,
+      score: [0, 0], periodScores: [[], []], teamFouls: [0, 0], timeouts: [7, 7], lastTimeoutRun: [0, 0],
+      on: [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]],
+      energy: teams.map(function (t) { return t.players.map(function () { return 100; }); }),
+      stats: teams.map(function (t) { return t.players.map(emptyStats); }),
+      played: teams.map(function (t) { return t.players.map(function (p, i) { return i < 5; }); }),
+      out: teams.map(function (t) { return t.players.map(function () { return false; }); }),
+      stint: teams.map(function (t) { return t.players.map(function () { return 0; }); }),
+      extra: { paint: [0, 0], fastBreak: [0, 0], second: [0, 0], bench: [0, 0], offTO: [0, 0], largest: [0, 0], leadChanges: 0, ties: 0, teamReb: [0, 0], lastLeader: null },
+      ctx: { transition: false, second: false, offTO: false, run: [0, 0] },
+      events: [], seq: 0,
+      snapshot: snap
+    };
+  }
+
+  /** Pregame state for a scheduled game (rosters, lineups, ratings frozen). */
+  function create(save, game, opts) { return restore(snapshot(save, game, opts)); }
+
+  /* --- event helpers ----------------------------------------------------------------- */
+
+  function key(t, i) { return t + ':' + i; }
+  function plr(st, t, i) { return st.teams[t].players[i]; }
+  function emit(st, e) {
+    e.s = ++st.seq; e.p = st.period; e.c = Math.max(0, Math.round(st.clock * 10)); e.sc = Math.max(0, Math.round(st.shotClock));
+    e.pos = st.possId; e.a = st.score[0]; e.h = st.score[1];
+    st.events.push(e);
+    return e;
+  }
+
+  function addPoints(st, t, pts, shooterIdx, flags) {
+    st.score[t] += pts;
+    var ps = st.periodScores[t];
+    ps[st.period - 1] = (ps[st.period - 1] || 0) + pts;
+    st.on[t].forEach(function (i) { st.stats[t][i].pm += pts; });
+    st.on[1 - t].forEach(function (i) { st.stats[1 - t][i].pm -= pts; });
+    var x = st.extra;
+    if (flags.paint) x.paint[t] += pts;
+    if (st.ctx.transition) x.fastBreak[t] += pts;
+    if (st.ctx.second) x.second[t] += pts;
+    if (st.ctx.offTO) x.offTO[t] += pts;
+    if (!plr(st, t, shooterIdx).starter) x.bench[t] += pts;
+    var diff = st.score[0] - st.score[1];
+    if (diff > 0) x.largest[0] = Math.max(x.largest[0], diff); else if (diff < 0) x.largest[1] = Math.max(x.largest[1], -diff);
+    var leader = diff > 0 ? 0 : diff < 0 ? 1 : null;
+    if (leader === null) x.ties++;
+    else if (x.lastLeader !== null && leader !== x.lastLeader) x.leadChanges++;
+    if (leader !== null) x.lastLeader = leader;
+    st.ctx.run[t] += pts; st.ctx.run[1 - t] = 0;
+  }
+
+  /* --- ratings in context ---------------------------------------------------------------- */
+
+  // Ratings are compressed toward the league middle by P.talent so huge rating gaps
+  // produce NBA-like (not absurd) gaps in results
+  function attr(p, k) { var v = p.a && typeof p.a[k] === 'number' ? p.a[k] : 50; return 60 + (v - 60) * P.talent; }
+  function ten(p, k) { return p.ten && typeof p.ten[k] === 'number' ? p.ten[k] : 50; }
+  function ment(p, k) { return p.m && typeof p.m[k] === 'number' ? p.m[k] : 50; }
+  function fatigue(st, t, i) { return 0.93 + 0.07 * st.energy[t][i] / 100; }
+  function clutchTime(st) { return st.period >= 4 && st.clock <= 300 && Math.abs(st.score[0] - st.score[1]) <= 6; }
+
+  /* --- substitutions ------------------------------------------------------------------ */
+
+  var GROUP = { PG: 'G', SG: 'G', SF: 'W', PF: 'B', C: 'B' };
+  function elapsedFrac(st) {
+    var total = st.rules.periods * st.rules.periodSec;
+    var done = Math.min(st.period - 1, st.rules.periods) * st.rules.periodSec + (st.period <= st.rules.periods ? st.rules.periodSec - st.clock : 0);
+    return clamp(done / total, 0, 1);
+  }
+  function foulTrouble(st, t, i) {
+    var f = st.stats[t][i].pf, lim = st.rules.foulLimit;
+    if (st.period >= 4 && st.clock < 360) return f >= lim - 1 && st.clock > 120;
+    var allowed = { 1: lim - 4, 2: lim - 3, 3: lim - 2 }[st.period];
+    return allowed != null && f >= allowed;
+  }
+  // Minutes-owed rotation: at a dead ball the coach brings in whoever is
+  // most owed minutes (role target, energy, fouls, game situation), with
+  // hysteresis so players get real stints instead of constant churn.
+  function subScore(st, t, i, frac, sit) {
+    var p = st.teams[t].players[i], s = st.stats[t][i];
+    var owed = (p.target * Math.min(1, frac + 0.04) - s.sec) / 60;
+    var sc = owed + (st.energy[t][i] - 80) / 6;
+    if (foulTrouble(st, t, i)) sc -= 12;
+    if (sit.crunch) sc += (p.ovr - 70) / 2 + (p.starter ? 8 : 0);
+    if (sit.garbage) sc += p.starter ? -30 : 6;
+    return sc;
+  }
+  function substitutions(st, t, reason) {
+    var team = st.teams[t];
+    var frac = elapsedFrac(st);
+    var margin = Math.abs(st.score[0] - st.score[1]);
+    var sit = { garbage: st.period >= st.rules.periods && st.clock < 360 && margin >= 18, crunch: st.period >= st.rules.periods && st.clock < 300 && margin <= 10 };
+    var changed = false;
+    for (var n = 0; n < 5; n++) {
+      var bench = team.players.map(function (p, i) { return i; }).filter(function (i) {
+        return st.on[t].indexOf(i) === -1 && !st.out[t][i] && (team.players[i].target > 0 || sit.garbage);
+      });
+      if (!bench.length) break;
+      var worst = null, worstSc = Infinity;
+      st.on[t].forEach(function (i, slot) {
+        var stint = st.stats[t][i].sec - (st.stint[t][i] || 0);
+        var must = st.out[t][i];
+        var leavable = must || stint >= 180 || st.energy[t][i] < 45 || foulTrouble(st, t, i) || sit.garbage || sit.crunch;
+        if (!leavable) return;
+        var sc = must ? -1e9 : subScore(st, t, i, frac, sit);
+        if (sc < worstSc) { worstSc = sc; worst = slot; }
+      });
+      if (worst === null) break;
+      var cur = st.on[t][worst], grp = GROUP[team.players[cur].pos];
+      var scored = bench.map(function (i) { return { i: i, sc: subScore(st, t, i, frac, sit) + (GROUP[team.players[i].pos] === grp ? 2.5 : 0) }; })
+        .sort(function (x, y) { return y.sc - x.sc || x.i - y.i; });
+      var best = scored[0];
+      if (!st.out[t][cur] && best.sc - 2.5 < worstSc + 3) break;     // not worth a change
+      st.on[t][worst] = best.i;
+      st.played[t][best.i] = true;
+      st.stint[t][best.i] = st.stats[t][best.i].sec;
+      emit(st, { t: 'sub', tm: t, p1: key(t, best.i), p2: key(t, cur), k: reason || '' });
+      changed = true;
+    }
+    return changed;
+  }
+
+  /* --- shots ------------------------------------------------------------------------- */
+
+  // Zone, distance and court coordinates are generated BEFORE the shot is resolved
+  function shotLocation(st, zone) {
+    var ang, d, x, y;
+    if (zone === 'corner3') { d = between(st, 22, 23.4); var side = chance(st, 0.5) ? 1 : -1; x = side * Math.min(d, 22 + rand(st) * 0.9); y = Math.sqrt(Math.max(0, d * d - x * x)); }
+    else {
+      d = zone === 'rim' ? between(st, 0.5, 3.2) : zone === 'close' ? between(st, 3.2, 10) : zone === 'mid' ? between(st, 10, 16) :
+        zone === 'long' ? between(st, 16, 23.6) : zone === 'three' ? between(st, 23.8, 27.5) : zone === 'deep3' ? between(st, 28, 34) : between(st, 40, 82);
+      // long twos stay inside the arc; above-the-break threes stay off the corners
+      ang = (zone === 'long' ? between(st, -1.15, 1.15) : between(st, -1.25, 1.25));
+      x = d * Math.sin(ang); y = d * Math.cos(ang);
+    }
+    var value = (Math.abs(x) >= 22 && y <= 9) || Math.sqrt(x * x + y * y) >= 23.75 ? 3 : 2;
+    return { zone: zone, d: Math.max(1, Math.round(Math.sqrt(x * x + y * y))), x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, value: value };
+  }
+
+  function chooseZone(st, t, sh, opts) {
+    if (opts.heave) return 'heave';
+    var prof = Tend() ? Tend().simProfile({ tendencies: sh.ten }) : { shots: { rim: 0.3, floater: 0.1, post: 0.1, mid: 0.2, three: 0.3 }, shotType: { deepThree: 0.05 } };
+    var w = { rim: prof.shots.rim * (opts.transition ? 2.6 : 1) * (opts.putback ? 20 : 1), close: prof.shots.floater + prof.shots.post * 0.9,
+      mid: prof.shots.mid * 0.55, long: prof.shots.mid * 0.45, three: prof.shots.three * 1.35 };
+    if (opts.lateClock) { w.long *= 1.4; w.three *= 1.3; w.rim *= 0.7; }
+    var z = pickWeighted(st, Object.keys(w), function (k) { return w[k]; });
+    if (z === 'three') {
+      var corner = ten(sh, 'catchShoot') / 100 * 0.45;
+      z = chance(st, prof.shotType.deepThree) ? 'deep3' : chance(st, corner) ? 'corner3' : 'three';
+    }
+    return z;
+  }
+
+  function shotType(st, sh, loc, ctx) {
+    var z = loc.zone;
+    if (z === 'heave') return loc.d >= 60 ? 'full-court heave' : 'half-court heave';
+    if (z === 'rim') {
+      var canDunk = attr(sh, 'dunk') >= 60 && attr(sh, 'vertical') >= 50;
+      var dunk = canDunk && chance(st, clamp((attr(sh, 'dunk') - 50) / 60 + ten(sh, 'flashyDunk') / 250, 0.05, 0.85));
+      if (ctx.putback) return dunk ? 'putback dunk' : chance(st, 0.3) ? 'tip shot' : 'putback layup';
+      if (ctx.transition) return dunk ? 'fast-break dunk' : 'fast-break layup';
+      if (ctx.alley && canDunk) return chance(st, 0.75) ? 'alley-oop dunk' : 'alley-oop layup';
+      if (dunk) return chance(st, ten(sh, 'drive') / 120) ? 'driving dunk' : 'standing dunk';
+      var r = rand(st);
+      return r < 0.45 ? 'driving layup' : r < 0.7 ? 'layup' : r < 0.85 ? 'reverse layup' : 'finger roll layup';
+    }
+    if (z === 'close') {
+      if (ten(sh, 'postUp') > 40 && chance(st, ten(sh, 'postUp') / 120)) return chance(st, 0.5) ? 'post hook' : 'hook shot';
+      if (chance(st, ten(sh, 'floater') / 100)) return 'driving floater';
+      return loc.d >= 7 ? 'turnaround jump shot' : 'hook shot';
+    }
+    if (z === 'mid' || z === 'long') {
+      var pull = 1 - ten(sh, 'catchShoot') / 100;
+      var r2 = rand(st);
+      if (ctx.lateClock && chance(st, 0.4)) return chance(st, 0.5) ? 'fadeaway jumper' : 'contested jump shot';
+      if (r2 < pull * 0.55) return 'pull-up jump shot';
+      if (r2 < pull * 0.55 + 0.12 && ten(sh, 'iso') > 45) return z === 'long' ? 'stepback jumper' : 'fadeaway jumper';
+      if (r2 < 0.7) return z === 'mid' && sh.pos === 'C' ? 'turnaround jump shot' : chance(st, 0.5) ? 'catch-and-shoot jumper' : 'jump shot';
+      if (r2 < 0.82) return 'off-screen jumper';
+      return z === 'mid' ? 'running jumper' : 'jump shot';
+    }
+    if (z === 'corner3') return 'corner three-pointer';
+    if (z === 'deep3') return 'deep three-pointer';
+    var r3 = rand(st);
+    if (ctx.lateClock && chance(st, 0.3)) return 'contested three-pointer';
+    if (r3 < ten(sh, 'catchShoot') / 140) return 'catch-and-shoot three-pointer';
+    if (r3 < 0.68) return 'three-point jump shot';
+    if (ten(sh, 'iso') > 50 && r3 < 0.85) return 'stepback three-pointer';
+    return 'pull-up three-pointer';
+  }
+
+  function makeChance(st, t, sh, shIdx, loc, type, ctx) {
+    var z = loc.zone, base = P.make[z];
+    var skill;
+    if (z === 'rim') skill = /dunk/.test(type) ? (attr(sh, 'dunk') * 0.6 + attr(sh, 'strength') * 0.2 + attr(sh, 'vertical') * 0.2) : (attr(sh, 'layups') * 0.75 + attr(sh, 'agility') * 0.25);
+    else if (z === 'close') skill = /hook|post/.test(type) ? attr(sh, 'lowPost') : /floater/.test(type) ? (attr(sh, 'layups') + attr(sh, 'midRange')) / 2 : attr(sh, 'midRange');
+    else if (z === 'mid' || z === 'long') skill = attr(sh, 'midRange');
+    else if (z === 'heave') skill = 50;
+    else skill = attr(sh, 'threePoint');
+    var p = base + (skill - 62) * (z === 'rim' ? 0.0022 : z === 'heave' ? 0 : 0.0026);
+    // defense: the matching defender and the whole unit
+    var d = 1 - t, defIdx = st.on[d][st.on[t].indexOf(shIdx)];
+    var dp = plr(st, d, defIdx);
+    var perim = z === 'rim' || z === 'close' ? attr(dp, 'interiorDefense') : attr(dp, 'perimeterDefense');
+    p -= (perim - 60) * 0.0011 + (ment(dp, 'defConsistency') - 50) * 0.0004;
+    p *= st.teams[t].coach.off / st.teams[d].coach.def;
+    p *= fatigue(st, t, shIdx) / fatigue(st, d, defIdx);
+    if (ctx.transition) p += 0.04;
+    if (ctx.lateClock) p -= 0.04;
+    if (/stepback|fadeaway|contested|running/.test(type)) p -= 0.03;
+    if (/catch-and-shoot|off-screen/.test(type)) p += 0.02;
+    if (/dunk/.test(type)) p += 0.14;
+    if (/alley/.test(type)) p -= 0.04;
+    if (st.teams[t].home) p += P.homeEdge;
+    // game state: a comfortable lead eases off, a deficit sharpens focus
+    p -= clamp(st.score[t] - st.score[d], -18, 18) * P.leadEase;
+    if (clutchTime(st)) p += (ment(sh, 'clutch') - 55) * 0.0012;
+    p += (ment(sh, 'iq') - 55) * 0.0005;
+    return clamp(p, 0.01, 0.97);
+  }
+
+  function ftChance(sh) { return clamp(P.ft.base + attr(sh, 'freeThrow') * P.ft.scale, 0.35, 0.95); }
+
+  /* --- free throws, rebounds, fouls ------------------------------------------------------- */
+
+  function freeThrows(st, t, shIdx, n, label) {
+    var sh = plr(st, t, shIdx), s = st.stats[t][shIdx];
+    var lastMissed = false;
+    for (var k = 1; k <= n; k++) {
+      var made = chance(st, ftChance(sh) * (clutchTime(st) ? 1 + (ment(sh, 'clutch') - 55) / 600 : 1));
+      s.fta++;
+      if (made) { s.ft++; s.pts++; addPoints(st, t, 1, shIdx, {}); }
+      emit(st, { t: 'ft', tm: t, p1: key(t, shIdx), r: made ? 1 : 0, pts: made ? 1 : 0, k: k + '/' + n + (label ? ' ' + label : ''), v: s.pts });
+      lastMissed = !made;
+    }
+    return lastMissed;
+  }
+
+  function rebound(st, t) {
+    // t = shooting team. -> { team, idx | null (team rebound) }
+    if (chance(st, P.teamRebound)) {
+      var tt = chance(st, 0.7) ? 1 - t : t;
+      st.extra.teamReb[tt]++;
+      emit(st, { t: 'teamReb', tm: tt, k: tt === t ? 'offensive' : 'defensive' });
+      return { team: tt, idx: null };
+    }
+    function strength(side, offense) {
+      return st.on[side].reduce(function (s, i) { var p = plr(st, side, i); return s + (offense ? attr(p, 'offensiveRebounding') * (0.6 + ten(p, 'crashGlass') / 120) : attr(p, 'defensiveRebounding') * (0.6 + ten(p, 'boxOut') / 120)); }, 0);
+    }
+    var o = strength(t, true), dd = strength(1 - t, false);
+    var orbP = clamp(P.orb * Math.pow(o / dd, 1.4), 0.12, 0.4);
+    var side = chance(st, orbP) ? t : 1 - t;
+    var off = side === t;
+    var POSW = { C: 1.7, PF: 1.45, SF: 1, SG: 0.75, PG: 0.62 };
+    var idx = pickWeighted(st, st.on[side], function (i) {
+      var p = plr(st, side, i);
+      return POSW[p.pos] * Math.pow(attr(p, off ? 'offensiveRebounding' : 'defensiveRebounding') / 50, 2) * (0.5 + ten(p, off ? 'crashGlass' : 'boxOut') / 100);
+    });
+    var s = st.stats[side][idx];
+    if (off) s.orb++; else s.drb++;
+    emit(st, { t: 'reb', tm: side, p1: key(side, idx), k: off ? 'offensive' : 'defensive', v: s.orb + s.drb });
+    return { team: side, idx: idx };
+  }
+
+  function personalFoul(st, d, defIdx, kind, fouledKey) {
+    var s = st.stats[d][defIdx];
+    s.pf++;
+    if (kind !== 'offensive' && kind !== 'technical') st.teamFouls[d]++;
+    emit(st, { t: 'foul', tm: d, p1: key(d, defIdx), p2: fouledKey || null, k: kind, v: s.pf, v2: st.teamFouls[d] });
+    if (s.pf >= st.rules.foulLimit) {
+      st.out[d][defIdx] = true;
+      emit(st, { t: 'foulOut', tm: d, p1: key(d, defIdx), v: s.pf });
+    }
+  }
+  function inBonus(st, d) { return st.teamFouls[d] >= st.rules.bonus || (st.clock <= 120 && st.teamFouls[d] >= 2 && st.lastTwoFouls && st.lastTwoFouls[d] >= 2); }
+
+  /* --- clock ----------------------------------------------------------------------------- */
+
+  function run(st, sec) {
+    sec = Math.max(0, Math.min(sec, st.clock));
+    st.clock -= sec;
+    st.shotClock -= sec;
+    for (var t = 0; t < 2; t++) {
+      st.teams[t].players.forEach(function (p, i) {
+        if (st.on[t].indexOf(i) !== -1) {
+          st.stats[t][i].sec += sec;
+          st.energy[t][i] = clamp(st.energy[t][i] - sec * P.fatigueDrain * (1.3 - attr(p, 'stamina') / 160), 0, 100);
+        } else st.energy[t][i] = clamp(st.energy[t][i] + sec * P.benchRecover, 0, 100);
+      });
+    }
+    return sec;
+  }
+
+  /* --- one possession ------------------------------------------------------------------- */
+
+  function startPeriod(st) {
+    st.period++;
+    var ot = st.period > st.rules.periods;
+    st.clock = ot ? st.rules.otSec : st.rules.periodSec;
+    st.shotClock = st.rules.shotClock;
+    st.teamFouls = [0, 0]; st.lastTwoFouls = [0, 0];
+    st.status = 'live';
+    if (st.period === 1) emit(st, { t: 'gameStart', tm: -1 });
+    emit(st, { t: ot ? 'otStart' : 'periodStart', tm: -1 });
+    // breaks restore energy; starters open the 1st and 3rd quarters and OT
+    for (var t = 0; t < 2; t++) {
+      var boost = st.period === 3 ? 30 : 14;
+      st.energy[t] = st.energy[t].map(function (e) { return clamp(e + boost, 0, 100); });
+      if (st.period === 1 || st.period === 3 || ot) {
+        var avail = st.teams[t].players.map(function (p, i) { return i; }).filter(function (i) { return !st.out[t][i]; });
+        var starters = avail.filter(function (i) { return st.teams[t].players[i].starter; });
+        var fill = avail.filter(function (i) { return starters.indexOf(i) === -1; }).sort(function (a, b) { return st.teams[t].players[b].ovr - st.teams[t].players[a].ovr; });
+        var five = starters.concat(fill).slice(0, 5);
+        if (st.period !== 1) {
+          st.on[t].forEach(function (i, slot) { if (five.indexOf(i) === -1) { var inc = five.filter(function (x) { return st.on[t].indexOf(x) === -1; })[0]; if (inc != null) { st.on[t][slot] = inc; st.played[t][inc] = true; st.stint[t][inc] = st.stats[t][inc].sec; emit(st, { t: 'sub', tm: t, p1: key(t, inc), p2: key(t, i), k: 'period' }); } } });
+        }
+      }
+    }
+    if (st.period === 1) {
+      // jump ball between the two tallest-playing bigs (centers)
+      var c0 = st.on[0][4], c1 = st.on[1][4];
+      var p0 = plr(st, 0, c0), p1 = plr(st, 1, c1);
+      var win = chance(st, clamp(0.5 + (attr(p0, 'vertical') - attr(p1, 'vertical')) / 200, 0.25, 0.75)) ? 0 : 1;
+      var tipTo = st.on[win][pickWeighted(st, [0, 1, 2], function () { return 1; })];
+      emit(st, { t: 'jumpBall', tm: win, p1: key(0, c0), p2: key(1, c1), k: key(win, tipTo) });
+      st.poss = win; st.arrow = 1 - win; st.tipWinner = win;
+    } else if (!ot) st.poss = st.period === 4 ? st.tipWinner : 1 - st.tipWinner;
+    else {
+      var w2 = chance(st, 0.5) ? 0 : 1;
+      emit(st, { t: 'jumpBall', tm: w2, p1: key(0, st.on[0][4]), p2: key(1, st.on[1][4]), k: key(w2, st.on[w2][1]) });
+      st.poss = w2;
+    }
+    st.ctx = { transition: false, second: false, offTO: false, run: [0, 0] };
+  }
+
+  function endPeriod(st) {
+    emit(st, { t: 'periodEnd', tm: -1 });
+    var regEnd = st.period >= st.rules.periods;
+    if (regEnd && st.score[0] !== st.score[1]) {
+      st.done = true; st.status = 'final';
+      emit(st, { t: 'gameEnd', tm: -1, k: st.period > st.rules.periods ? (st.period - st.rules.periods) + 'OT' : '' });
+      return;
+    }
+    st.status = st.period === 2 ? 'halftime' : regEnd ? 'end-regulation' : 'end-period';
+    st.between = true;
+  }
+
+  // Ball handler / shooter selection: usage from overall + tendencies
+  function usage(st, t, i) {
+    var p = plr(st, t, i);
+    return Math.pow((60 + (p.ovr - 60) * P.talent) / 60, 3) * (0.45 + (100 - ten(p, 'passFirst')) / 160 + ten(p, 'iso') / 260) * fatigue(st, t, i);
+  }
+
+  function possession(st) {
+    var t = st.poss, d = 1 - t, offTeam = st.teams[t];
+    st.possId++;
+    st.shotClock = st.ctx.keepShotClock ? st.shotClock : st.rules.shotClock;
+    st.ctx.keepShotClock = false;
+    var pace = offTeam.coach.pace || 98;
+    // late game: trailing defense fouls on purpose
+    var lateFoul = st.period >= st.rules.periods && st.clock <= 50 && st.clock > 2 && (st.score[d] - st.score[t]) <= -3 && (st.score[t] - st.score[d]) <= 9;
+    var handler = st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, t, st.on[t][s]); return (ten(p, 'pnrHandler') + 20) * (p.pos === 'PG' ? 1.6 : 1); })];
+    if (lateFoul) {
+      run(st, between(st, 1.5, 4));
+      var fouler = st.on[d][Math.floor(rand(st) * 5)];
+      personalFoul(st, d, fouler, 'intentional', key(t, handler));
+      substitutions(st, d, 'foul');
+      var miss = freeThrows(st, t, handler, 2);
+      return afterFreeThrows(st, t, miss);
+    }
+    // possession length (transition is quicker), never past the shot clock or period
+    var dur = st.ctx.transition ? between(st, 3, 8) : between(st, 7, 23) * (98 / pace);
+    var lateClock = false, heave = false;
+    if (dur >= st.shotClock - 1) { dur = st.shotClock - between(st, 0.3, 1.8); lateClock = true; }
+    if (st.clock <= 3) {
+      // almost nothing left: a quick heave / catch-and-shoot at the buzzer
+      dur = st.clock;
+      // a new possession needs the length of the floor: from the backcourt it's a heave
+      heave = st.clock < 2.5 && !st.ctx.second;
+      lateClock = true;
+    } else if (st.clock <= 24 && st.clock - dur < 1.5) {
+      // last shot of the period: hold for it
+      dur = Math.max(st.clock * 0.6, st.clock - between(st, 0.3, 2.5));
+      lateClock = true;
+    }
+    // turnovers (before a shot): ball security vs. pressure
+    var hp = plr(st, t, handler);
+    var tovP = P.turnover * offTeam.coach.tov * (1 + (60 - (attr(hp, 'ballHandling') + attr(hp, 'pass')) / 2) / 160) * (1 + (55 - ment(hp, 'iq')) / 300) *
+      (1 + (avgTen(st, d, 'gamble') - 40) / 300 + (avgTen(st, d, 'onBallPressure') - 50) / 400);
+    if (!heave && chance(st, tovP)) {
+      run(st, Math.min(dur * between(st, 0.3, 0.9), st.clock));
+      return turnover(st, t, handler);
+    }
+    // shot clock violation (rare)
+    if (!heave && st.clock > st.shotClock && chance(st, P.shotClockViolation)) {
+      run(st, st.shotClock);
+      st.stats[t][handler].tov++;
+      emit(st, { t: 'tov', tm: t, p1: null, k: 'shot clock violation', v: null });
+      return changePossession(st, t, { deadBall: true });
+    }
+    // non-shooting foul on the floor
+    if (!heave && chance(st, P.nonShootingFoul * P.foulRate)) {
+      run(st, dur * between(st, 0.2, 0.7));
+      var df = st.on[d][Math.floor(rand(st) * 5)];
+      var defP = plr(st, d, df);
+      if (chance(st, 0.18 + (50 - ment(defP, 'discipline')) / 400)) {
+        // offensive foul (charge) instead
+        var offIdx = st.on[t][Math.floor(rand(st) * 5)];
+        personalFoul(st, t, offIdx, 'offensive', key(d, df));
+        st.stats[t][offIdx].tov++;
+        emit(st, { t: 'tov', tm: t, p1: key(t, offIdx), k: 'offensive foul', v: st.stats[t][offIdx].tov });
+        substitutions(st, t, 'foul');
+        return changePossession(st, t, { deadBall: true, offTO: true });
+      }
+      personalFoul(st, d, df, chance(st, 0.12) ? 'loose ball' : 'personal', key(t, handler));
+      substitutions(st, d, 'foul'); substitutions(st, t, 'dead ball');
+      if (inBonus(st, d)) { var m2 = freeThrows(st, t, handler, 2); return afterFreeThrows(st, t, m2); }
+      st.ctx.keepShotClock = true; st.shotClock = Math.max(st.shotClock, 14);
+      st.ctx.transition = false; st.ctx.second = false;
+      return null;                                          // same team inbounds: possession continues
+    }
+    run(st, dur);
+    return shoot(st, t, { lateClock: lateClock, heave: heave });
+  }
+
+  function avgTen(st, t, k) { return st.on[t].reduce(function (s, i) { return s + ten(plr(st, t, i), k); }, 0) / 5; }
+
+  function turnover(st, t, handler) {
+    var d = 1 - t;
+    var r = rand(st);
+    var stealable = r < 0.78;
+    var kind = r < 0.45 ? 'bad pass' : r < 0.78 ? 'lost ball' : r < 0.86 ? 'traveling' : r < 0.9 ? 'out of bounds' : r < 0.93 ? 'double dribble' : r < 0.95 ? 'backcourt violation' : 'out of bounds';
+    var who = kind === 'bad pass' ? handler : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return usage(st, t, st.on[t][s]); })];
+    st.stats[t][who].tov++;
+    emit(st, { t: 'tov', tm: t, p1: key(t, who), k: kind, v: st.stats[t][who].tov });
+    if (stealable && chance(st, P.stealShare)) {
+      var thief = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, d, st.on[d][s]); return Math.pow(attr(p, 'steal') / 50, 2) * (0.5 + ten(p, 'gamble') / 80); })];
+      st.stats[d][thief].stl++;
+      emit(st, { t: 'steal', tm: d, p1: key(d, thief), v: st.stats[d][thief].stl });
+      return changePossession(st, t, { live: true, offTO: true, transition: chance(st, 0.55) });
+    }
+    substitutions(st, t, 'dead ball'); substitutions(st, d, 'dead ball');
+    return changePossession(st, t, { deadBall: true, offTO: true });
+  }
+
+  function shoot(st, t, opts, putbackIdx) {
+    var d = 1 - t;
+    var shIdx = putbackIdx != null ? putbackIdx : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return usage(st, t, st.on[t][s]); })];
+    var sh = plr(st, t, shIdx);
+    var ctx = { transition: st.ctx.transition, lateClock: opts.lateClock, putback: putbackIdx != null, heave: opts.heave };
+    var zone = chooseZone(st, t, sh, ctx);
+    var loc = shotLocation(st, zone);
+    // potential assist decided before the shot (passer exists)
+    var passer = null;
+    if (!ctx.putback && !ctx.heave && chance(st, P.assisted[zone] * (0.75 + avgTen(st, t, 'passFirst') / 200))) {
+      var mates = st.on[t].filter(function (i) { return i !== shIdx; });
+      passer = mates[pickWeighted(st, [0, 1, 2, 3], function (s) { var p = plr(st, t, mates[s]); return Math.pow(attr(p, 'pass') / 55, 2.2) * (0.4 + ten(p, 'passFirst') / 70); })];
+      ctx.alley = zone === 'rim' && chance(st, 0.08);
+    }
+    var type = shotType(st, sh, loc, ctx);
+    var s = st.stats[t][shIdx];
+    var value = loc.value;
+    // block?
+    var blockP = P.block[zone] * avgBlock(st, d) * (/dunk/.test(type) ? 0.45 : 1);
+    var blocked = chance(st, blockP);
+    var make = !blocked && chance(st, makeChance(st, t, sh, shIdx, loc, type, ctx));
+    // shooting foul (draw: strength, attacking style; fouler: discipline)
+    var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1);
+    var fouled = !blocked && chance(st, foulP);
+    var defIdx = st.on[d][st.on[t].indexOf(shIdx)];
+    if (fouled && !make) {
+      // missed while fouled: not a field goal attempt
+      personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
+      substitutions(st, d, 'foul');
+      emit(st, { t: 'shotFouled', tm: t, p1: key(t, shIdx), st: type, z: zone, d: loc.d, x: loc.x, y: loc.y });
+      var lastMiss = freeThrows(st, t, shIdx, value);
+      return afterFreeThrows(st, t, lastMiss);
+    }
+    s.fga++; if (value === 3) s.tpa++;
+    if (make) {
+      s.fg++; if (value === 3) s.tp++; s.pts += value;
+      var assistKey = null, astVal = null;
+      if (passer != null) { st.stats[t][passer].ast++; assistKey = key(t, passer); astVal = st.stats[t][passer].ast; }
+      addPoints(st, t, value, shIdx, { paint: loc.d <= 8 });
+      emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), p2: assistKey, st: type, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 1, pts: value, v: s.pts, v2: astVal, k: fouled ? 'and-one' : '' });
+      if (fouled) {
+        personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
+        substitutions(st, d, 'foul');
+        var lm = freeThrows(st, t, shIdx, 1, 'and-one');
+        return afterFreeThrows(st, t, lm);
+      }
+      return changePossession(st, t, { made: true });
+    }
+    emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), st: type, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 0, pts: 0, v: s.pts, k: blocked ? 'blocked' : '' });
+    if (blocked) {
+      var blk = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { var p = plr(st, d, st.on[d][sl]); return Math.pow(attr(p, 'blocks') / 50, 2.4) * (0.4 + ten(p, 'helpBlock') / 70); })];
+      st.stats[d][blk].blk++;
+      emit(st, { t: 'block', tm: d, p1: key(d, blk), v: st.stats[d][blk].blk });
+    }
+    return afterMiss(st, t);
+  }
+
+  function avgBlock(st, d) { return st.on[d].reduce(function (s, i) { var p = plr(st, d, i); return s + Math.pow(attr(p, 'blocks') / 55, 1.5) * (0.5 + ten(p, 'helpBlock') / 100); }, 0) / 5; }
+
+  function afterMiss(st, t) {
+    if (st.clock <= 0.05) return changePossession(st, t, { deadBall: true });
+    run(st, Math.min(st.clock, between(st, 0.6, 1.6)));                 // the ball in the air
+    if (st.clock <= 0.05) return changePossession(st, t, { deadBall: true });
+    var rb = rebound(st, t);
+    if (rb.team === t) {
+      // offensive rebound: shot clock resets to 14; maybe a putback
+      st.ctx.second = true; st.ctx.transition = false;
+      if (rb.idx != null && st.clock > 1 && chance(st, P.putback * (plr(st, t, rb.idx).pos === 'C' || plr(st, t, rb.idx).pos === 'PF' ? 1 : 0.55))) {
+        run(st, between(st, 0.5, 2.5));
+        st.shotClock = st.rules.orbReset;
+        return shoot(st, t, {}, rb.idx);
+      }
+      st.ctx.keepShotClock = true; st.shotClock = st.rules.orbReset;
+      if (rb.idx == null) substitutions(st, t, 'dead ball');
+      return null;                                              // same team keeps it
+    }
+    var push = st.teams[1 - t].players[rb.idx != null ? rb.idx : 0];
+    var trans = rb.idx != null && chance(st, P.transition + ten(push, 'transition') / 500);
+    return changePossession(st, t, { live: true, transition: trans });
+  }
+
+  function afterFreeThrows(st, t, lastMissed) {
+    if (lastMissed && st.clock > 0.05) return afterMiss(st, t);
+    substitutions(st, 0, 'free throws'); substitutions(st, 1, 'free throws');
+    return changePossession(st, t, { made: true });
+  }
+
+  function changePossession(st, t, o) {
+    st.poss = 1 - t;
+    st.ctx = { transition: !!o.transition, second: false, offTO: !!o.offTO, run: st.ctx.run, keepShotClock: false, inFrontcourt: false };
+    return 'change';
+  }
+
+  function maybeTimeout(st) {
+    for (var t = 0; t < 2; t++) {
+      var other = 1 - t;
+      var late = st.period >= st.rules.periods && st.clock < 120 && Math.abs(st.score[0] - st.score[1]) <= 6 && st.timeouts[t] > 0 && st.poss === t && rand(st) < 0.12;
+      if ((st.ctx.run[other] >= 9 && st.timeouts[t] > 0 && st.poss === t) || late) {
+        st.timeouts[t]--;
+        emit(st, { t: 'timeout', tm: t, v: st.timeouts[t] });
+        st.ctx.run = [0, 0];
+        st.energy[t] = st.energy[t].map(function (e) { return clamp(e + 4, 0, 100); });
+        st.energy[other] = st.energy[other].map(function (e) { return clamp(e + 4, 0, 100); });
+        substitutions(st, t, 'timeout'); substitutions(st, other, 'timeout');
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /* --- public stepping ------------------------------------------------------------------ */
+
+  /** Advance the game by one possession (or a period boundary). -> events added */
+  function step(st) {
+    if (st.done) return 0;
+    var before = st.events.length;
+    if (st.period === 0 || st.between) {
+      st.between = false;
+      startPeriod(st);
+      return st.events.length - before;
+    }
+    if (st.clock <= 0.05) { endPeriod(st); return st.events.length - before; }
+    maybeTimeout(st);
+    var guard = 0, r;
+    do { r = possession(st); guard++; } while (r === null && st.clock > 0.05 && guard < 6);
+    if (st.clock <= 0.05) { st.clock = 0; endPeriod(st); }
+    return st.events.length - before;
+  }
+
+  /** Run to a point: 'end' (final), 'period' (end of the current period), 'half' (halftime). */
+  function runUntil(st, until) {
+    var startPeriodNo = st.period, guard = 0;
+    while (!st.done && guard++ < 5000) {
+      if (until === 'period' && st.between && st.period >= Math.max(1, startPeriodNo)) break;     // already at a period break
+      if (until === 'half' && st.between && st.period >= 2) break;
+      step(st);
+      if (until === 'period' && st.between && st.period >= Math.max(1, startPeriodNo)) break;
+      if (until === 'half' && st.between && st.period >= 2) break;
+    }
+    return st;
+  }
+
+  function statusLabel(st) {
+    if (st.done) { var ot = st.period - st.rules.periods; return ot > 0 ? 'Final/' + (ot > 1 ? ot : '') + 'OT' : 'Final'; }
+    if (st.period === 0) return 'Pregame';
+    if (st.between) {
+      if (st.status === 'halftime') return 'Halftime';
+      if (st.status === 'end-regulation') return 'End of Regulation';
+      return 'End of ' + ordinal(st.period) + (st.period > st.rules.periods ? ' OT' : ' Quarter');
+    }
+    return st.period > st.rules.periods ? (st.period - st.rules.periods > 1 ? (st.period - st.rules.periods) + 'OT' : 'Overtime') : 'Live';
+  }
+  function ordinal(n) { return n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th'); }
+
+  /** Box score from the state's stats (minutes from elapsed game-clock time). */
+  function box(st) {
+    return st.teams.map(function (team, t) {
+      var lines = team.players.map(function (p, i) {
+        var s = st.stats[t][i];
+        return { playerId: p.id, name: p.name, short: p.short, pos: p.pos, starter: p.starter, played: st.played[t][i], dnp: !st.played[t][i],
+          sec: Math.round(s.sec), min: s.sec / 60, pts: s.pts, fg: s.fg, fga: s.fga, tp: s.tp, tpa: s.tpa, ft: s.ft, fta: s.fta,
+          orb: s.orb, drb: s.drb, reb: s.orb + s.drb, ast: s.ast, stl: s.stl, blk: s.blk, tov: s.tov, pf: s.pf, pm: s.pm, out: st.out[t][i] };
+      });
+      var tot = { pts: 0, fg: 0, fga: 0, tp: 0, tpa: 0, ft: 0, fta: 0, orb: 0, drb: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0, sec: 0 };
+      lines.forEach(function (l) { Object.keys(tot).forEach(function (k) { tot[k] += l[k]; }); });
+      var x = st.extra;
+      tot.reb = tot.orb + tot.drb; tot.teamReb = x.teamReb[t];
+      tot.paint = x.paint[t]; tot.fastBreak = x.fastBreak[t]; tot.second = x.second[t]; tot.bench = x.bench[t]; tot.offTO = x.offTO[t];
+      tot.largestLead = x.largest[t];
+      return { teamId: team.id, abbr: team.abbr, name: team.name, lines: lines, totals: tot, periods: st.periodScores[t].map(function (v) { return v || 0; }) };
+    });
+  }
+
+  return { VERSION: VERSION, PARAMS: P, create: create, snapshot: snapshot, restore: restore, step: step, run: runUntil, box: box, statusLabel: statusLabel, hashSeed: hashSeed };
+});

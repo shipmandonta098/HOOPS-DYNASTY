@@ -129,6 +129,7 @@
 
 /* 3. FORM FIELDS ----------------------------------------------------------- */
 .hd-field { display: block; min-width: 0; }
+.hd-field[hidden] { display: none; }
 .hd-field + .hd-field { margin-top: 1.25rem; }
 
 .hd-label {

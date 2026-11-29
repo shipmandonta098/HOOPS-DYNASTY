@@ -33,6 +33,7 @@
   <link rel="stylesheet" href="styles/coaches.css">
   <link rel="stylesheet" href="styles/presets.css">
   <link rel="stylesheet" href="styles/schedule.css">
+  <link rel="stylesheet" href="styles/watch-live.css">
 
   <style>
   /* ==========================================================================
@@ -812,7 +813,7 @@
             </section>
             <!-- Schedule rules: fields built from HDDynasty.RULE_OPTIONS (scripts/new-dynasty.js) -->
             <section class="hd-panel nd-panel nd-schedule-rules" aria-labelledby="nd-rules-schedule">
-              <h2 class="hd-eyebrow" id="nd-rules-schedule">Schedule</h2>
+              <h2 class="hd-eyebrow" id="nd-rules-schedule">Schedule &amp; Games</h2>
               <div data-schedule-rules></div>
             </section>
           </div>
@@ -1027,18 +1028,18 @@
         </button>
         <div class="gs-topbar-title" data-gs-section-label>Dashboard</div>
 
-        <!-- Simulation controls: structure in place; progression arrives with the season calendar -->
+        <!-- Simulation controls: Advance Day finishes today's games (scripts/game-sim.js) and moves the calendar -->
         <div class="gs-sim" role="group" aria-label="Season calendar and simulation">
           <div class="gs-sim-when">
             <time class="gs-sim-date" data-gs-date></time>
             <span class="gs-sim-phase" data-gs-phase></span>
           </div>
           <div class="gs-advance-wrap">
-            <button class="hd-btn is-primary gs-advance" type="button" disabled aria-describedby="gs-sim-note">
+            <button class="hd-btn is-primary gs-advance" type="button" data-gs-advance aria-describedby="gs-sim-note">
               <span class="hd-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M6 4.5v11l9-5.5Z"/></svg></span>
               Advance Day
             </button>
-            <span class="gs-advance-note" id="gs-sim-note">Simulation coming soon</span>
+            <span class="gs-advance-note" id="gs-sim-note" data-gs-sim-note></span>
           </div>
         </div>
       </header>
@@ -1112,6 +1113,10 @@
   <script src="scripts/finance.js"></script>
   <script src="scripts/dynasty.js"></script>
   <script src="scripts/save-manager.js"></script>
+  <script src="scripts/game-engine.js"></script>
+  <script src="scripts/game-log.js"></script>
+  <script src="scripts/play-by-play.js"></script>
+  <script src="scripts/game-sim.js"></script>
   <!-- Screens -->
   <script src="scripts/dom.js"></script>
   <script src="scripts/flags.js"></script>
@@ -1123,6 +1128,7 @@
   <script src="scripts/finances-ui.js"></script>
   <script src="scripts/transactions-ui.js"></script>
   <script src="scripts/schedule-ui.js"></script>
+  <script src="scripts/watch-live.js"></script>
   <script src="scripts/coach-profile.js"></script>
   <script src="scripts/league-editor.js"></script>
   <script src="scripts/game-settings.js"></script>

@@ -1,0 +1,516 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Watch Live / Game Center
+   One screen for a game: live playback of the engine (spectator mode) and,
+   read-only, the box score and play-by-play of finished games.
+
+   Live playback steps the same engine state Simulate uses; playback speed
+   only changes how fast already-decided events are revealed, so it can
+   never change the outcome. Only revealed events reach the scoreboard,
+   feed, box score and team stats. The in-progress game (state, RNG,
+   playback position) is saved at period breaks and on "Resume Later".
+
+     HDWatchLive.open(save, gameId, {
+       mode: 'live' | 'history', tab: 'pregame' | 'pbp' | 'box' | 'team', summary: bool,
+       persist(save) -> Promise   // store the updated dynasty
+     })
+   Styles: styles/watch-live.css
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  var dom = window.HDDom, el = dom.el;
+  function E() { return window.HDEngine; }
+  function Log() { return window.HDGameLog; }
+  function Sim() { return window.HDGameSim; }
+  function T() { return window.HDPlayByPlay; }
+  function S() { return window.HDSchedule; }
+  function Sn() { return window.HDSeason; }
+
+  var SPEEDS = [1, 2, 4, 8];
+  var TABS = [['pregame', 'Pregame'], ['pbp', 'Play-by-Play'], ['box', 'Box Score'], ['team', 'Team Stats']];
+  var prefs = { speed: 1 };
+  try { prefs.speed = Number(localStorage.getItem('hoopsDynasty.liveSpeed')) || 1; } catch (e) { /* storage blocked */ }
+
+  function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  function pct(m, a) { return a ? (m / a * 100).toFixed(1) : '—'; }
+  function minutes(sec) { var s = Math.round(sec); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+  function signed(n) { return n > 0 ? '+' + n : String(n); }
+
+  function open(save, gameId, opts) {
+    opts = opts || {};
+    var work = clone(save);
+    var game = S().get(work, gameId);
+    if (!game) return;
+    var rec = Log().get(work, gameId);
+    var mode = rec ? 'history' : (opts.mode || 'live');
+    var st = null, events, boxSnap, revealed;
+    var ident = [game.awayId, game.homeId].map(function (id) { return S().identity(work, game.seasonYear, id); });
+
+    if (mode === 'live') {
+      try { st = Sim().start(work, gameId); } catch (err) { window.alert(err.message); return; }
+      events = st.events;
+      revealed = Math.min(st.view || 0, events.length);
+      boxSnap = snapshot();
+    } else {
+      events = Log().events(rec) || null;
+      revealed = events ? events.length : 0;
+      boxSnap = { box: Log().box(rec), leadChanges: rec.extra.leadChanges, ties: rec.extra.ties };
+    }
+    var ui = { tab: opts.tab || (mode === 'live' ? (revealed ? 'pbp' : 'pregame') : 'box'), playing: false, speed: prefs.speed, follow: true,
+      filter: { cat: 'all', period: 'all', team: 'all', player: 'all' }, timer: null, finished: mode === 'history', busy: false };
+
+    function snapshot() {
+      var b = E().box(st);
+      return { box: b, leadChanges: st.extra.leadChanges, ties: st.extra.ties };
+    }
+    function regPeriods() { return st ? st.rules.periods : rec.rules.periods; }
+    function teamsMeta(t) { return { abbr: ident[t].abbreviation, name: ident[t].fullName, logo: ident[t].logo }; }
+    function shortName(key) {
+      var p = key.split(':'), t = Number(p[0]), i = Number(p[1]);
+      if (st) return st.teams[t].players[i].short;
+      var r = rec.teams[t].players[i];
+      return r ? r[1] : '';
+    }
+    function fullName(line) {
+      if (line.name && line.name !== line.short) return line.name;
+      var p = (work.players || []).concat(work.retiredPlayers || []).filter(function (x) { return x.id === line.playerId; })[0];
+      return p ? p.firstName + ' ' + p.lastName : line.short;
+    }
+    var ctx = { name: shortName, team: teamsMeta, regPeriods: 4 };
+    ctx.regPeriods = regPeriods();
+
+    /* --- dialog skeleton --- */
+    var d = el('dialog', { class: 'wl', 'aria-label': ident[0].fullName + ' at ' + ident[1].fullName });
+    var board = el('header', { class: 'wl-board' });
+    var tabs = el('div', { class: 'wl-tabs', role: 'tablist', 'aria-label': 'Game sections' });
+    var controls = el('div', { class: 'wl-controls', role: 'toolbar', 'aria-label': 'Playback' });
+    var body = el('div', { class: 'wl-body' });
+    var exitPanel = el('div', { class: 'wl-exit', hidden: true, role: 'alertdialog', 'aria-label': 'Leave the game' });
+    d.appendChild(el('div', { class: 'wl-shell' }, [
+      el('div', { class: 'wl-top' }, [
+        el('span', { class: 'wl-kicker', text: opts.summary ? 'Game Summary' : mode === 'live' ? 'Watch Live' : 'Game Center' }),
+        el('button', { class: 'hd-btn is-quiet is-icon wl-close', type: 'button', 'data-wl': 'close', 'aria-label': 'Close' }, [dom.icon('close')])
+      ]),
+      board, tabs, mode === 'live' ? controls : null, body, exitPanel
+    ]));
+    document.body.appendChild(d);
+
+    /* --- derived view of the revealed events --- */
+    function view() {
+      var v = { a: 0, h: 0, p: 0, c: 0, sc: null, status: 'Pregame', poss: null, fouls: [0, 0], tos: [7, 7], final: false };
+      var cur = null;
+      for (var i = 0; i < revealed; i++) {
+        var e = events[i];
+        v.a = e.a; v.h = e.h; v.p = e.p; v.c = e.c; v.sc = e.sc;
+        if (e.t === 'periodStart' || e.t === 'otStart') { v.fouls = [0, 0]; cur = 'live'; }
+        if (e.t === 'foul' && e.k !== 'offensive' && e.k !== 'technical') v.fouls[e.tm] = e.v2;
+        if (e.t === 'timeout') v.tos[e.tm] = e.v;
+        if (e.t === 'periodEnd') cur = 'end';
+        if (e.t === 'gameEnd') { cur = 'final'; v.final = true; v.otLabel = e.k; }
+        v.poss = possAfter(e, v.poss);
+      }
+      var reg = regPeriods();
+      if (cur === 'final') v.status = 'Final' + (v.otLabel ? '/' + v.otLabel : '');
+      else if (cur === 'end') v.status = v.p === 2 ? 'Halftime' : v.p === reg && v.a === v.h ? 'End of Regulation' : 'End of ' + (v.p > reg ? T().periodName(v.p, reg) : T().ordinal(v.p) + ' Quarter');
+      else if (cur === 'live') v.status = v.p > reg ? (v.p - reg > 1 ? (v.p - reg) + 'OT' : 'Overtime') : 'Live';
+      if (mode === 'history' && !events) { v.a = rec.score[0]; v.h = rec.score[1]; v.final = true; v.status = 'Final' + (rec.ot ? '/' + (rec.ot > 1 ? rec.ot : '') + 'OT' : ''); }
+      if (cur !== 'live') v.poss = null;
+      return v;
+    }
+    function possAfter(e, prev) {
+      switch (e.t) {
+        case 'jumpBall': return e.tm;
+        case 'shot': return e.r ? 1 - e.tm : prev;
+        case 'reb': case 'teamReb': return e.tm;
+        case 'tov': return 1 - e.tm;
+        case 'steal': return e.tm;
+        case 'ft': var k = String(e.k || '').split(' ')[0].split('/'); return k[0] === k[1] && e.r ? 1 - e.tm : prev;
+        case 'foul': return e.k === 'offensive' ? 1 - e.tm : 1 - e.tm;
+        default: return prev;
+      }
+    }
+
+    /* --- scoreboard --- */
+    function drawBoard() {
+      var v = view();
+      var recs = [game.awayId, game.homeId].map(function (id) { var r = S().record(work, game.seasonYear, id, game.phase === 'preseason' ? 'preseason' : 'regular'); return r.w + '–' + r.l; });
+      function side(t) {
+        var score = t === 0 ? v.a : v.h, other = t === 0 ? v.h : v.a;
+        return el('div', { class: 'wl-side' + (v.final && score > other ? ' is-winner' : '') + (v.poss === t ? ' has-ball' : '') }, [
+          el('img', { class: 'wl-logo', src: ident[t].logo, alt: '', width: 56, height: 56 }),
+          el('div', { class: 'wl-team' }, [
+            el('span', { class: 'wl-abbr', text: ident[t].abbreviation }),
+            el('span', { class: 'wl-name', text: ident[t].fullName }),
+            el('span', { class: 'wl-rec', text: recs[t] + (v.p ? ' · Fouls ' + v.fouls[t] + ' · TO ' + v.tos[t] : '') })
+          ]),
+          el('span', { class: 'wl-score', text: String(score) }),
+          el('span', { class: 'wl-ball', 'aria-label': v.poss === t ? 'Possession' : null, text: v.poss === t ? '●' : '' })
+        ]);
+      }
+      var live = v.p && !v.final && v.status.indexOf('End') !== 0 && v.status !== 'Halftime';
+      board.textContent = '';
+      board.appendChild(side(0));
+      board.appendChild(el('div', { class: 'wl-mid' }, [
+        el('span', { class: 'wl-status' + (live ? ' is-live' : ''), text: v.status }),
+        live ? el('span', { class: 'wl-clock', text: T().periodShort(v.p, regPeriods()) + ' ' + T().clock(v.c) }) : null,
+        live && v.sc != null ? el('span', { class: 'wl-shot', text: 'Shot clock ' + Math.min(v.sc, st ? st.rules.shotClock : 24) }) : null,
+        el('span', { class: 'wl-date', text: dom.gameDate(game.date) })
+      ]));
+      board.appendChild(side(1));
+    }
+
+    /* --- tabs --- */
+    function drawTabs() {
+      tabs.textContent = '';
+      TABS.forEach(function (x) {
+        tabs.appendChild(el('button', { class: 'wl-tab', type: 'button', role: 'tab', 'aria-selected': String(ui.tab === x[0]), 'data-wl-tab': x[0], text: x[1] }));
+      });
+    }
+
+    /* --- controls --- */
+    function drawControls() {
+      if (mode !== 'live') return;
+      controls.textContent = '';
+      if (ui.finished) {
+        controls.appendChild(el('p', { class: 'wl-done', text: 'Final — the result has been recorded.' }));
+        controls.appendChild(el('button', { class: 'hd-btn is-primary', type: 'button', 'data-wl': 'close', text: 'Close' }));
+        return;
+      }
+      var between = st.period === 0 || st.between;
+      controls.appendChild(el('button', { class: 'hd-btn is-primary wl-play', type: 'button', 'data-wl': ui.playing ? 'pause' : 'play', 'aria-pressed': String(ui.playing),
+        text: ui.playing ? 'Pause' : (revealed ? 'Play' : 'Tip Off') }));
+      controls.appendChild(el('div', { class: 'hd-segmented wl-speed', role: 'radiogroup', 'aria-label': 'Playback speed' }, SPEEDS.map(function (s) {
+        return el('label', null, [el('input', { type: 'radio', name: 'wl-speed-' + gameId, value: String(s), checked: ui.speed === s, 'data-wl-speed': '' }), el('span', { text: s + '×' })]);
+      })));
+      controls.appendChild(el('button', { class: 'hd-btn', type: 'button', 'data-wl': 'quarter', text: between && st.period ? 'Play Next Period' : 'Skip to End of Period' }));
+      if (st.period < 2 || (st.period === 2 && !st.between)) controls.appendChild(el('button', { class: 'hd-btn', type: 'button', 'data-wl': 'half', text: 'Simulate to Halftime' }));
+      controls.appendChild(el('button', { class: 'hd-btn', type: 'button', 'data-wl': 'end', text: 'Simulate to End' }));
+    }
+
+    /* --- sections --- */
+    function drawBody() {
+      body.textContent = '';
+      body.setAttribute('role', 'tabpanel');
+      if (ui.tab === 'pregame') body.appendChild(pregame());
+      else if (ui.tab === 'pbp') body.appendChild(feedSection());
+      else if (ui.tab === 'box') body.appendChild(boxSection());
+      else body.appendChild(teamStats());
+    }
+
+    function pregame() {
+      var wrap = el('div', { class: 'wl-pre' });
+      var fav = S().favoriteLine(work, game);
+      var arena = (work.teams.filter(function (t) { return t.id === game.homeId; })[0] || {}).arena;
+      wrap.appendChild(el('dl', { class: 'wl-facts' }, [
+        ['Tip-off', dom.gameDate(game.date) + ' · ' + time12(game.time) + (game.tz ? ' ' + game.tz : '')],
+        ['Arena', arena ? (arena.name || arena) : '—'],
+        ['Occasion', S().roundName(game, S().season(work, game.seasonYear))],
+        ['Pregame line', fav.text]
+      ].map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: String(r[1]) })]); })));
+      var teams = st ? st.teams.map(function (t) { return t.players.map(function (p) { return { short: p.short, name: p.name, pos: p.pos, ovr: p.ovr, starter: p.starter }; }); })
+        : rec.teams.map(function (t) { return t.players.map(function (p) { return { short: p[1], pos: p[2], starter: !!p[3], name: fullName({ playerId: p[0], short: p[1] }) }; }); });
+      wrap.appendChild(el('div', { class: 'wl-pre-grid' }, teams.map(function (list, t) {
+        return el('section', { class: 'wl-card' }, [
+          el('h3', { class: 'wl-card-title' }, [el('img', { src: ident[t].logo, alt: '', width: 24, height: 24 }), document.createTextNode(ident[t].fullName + ' starters')]),
+          el('ol', { class: 'wl-starters' }, list.filter(function (p) { return p.starter; }).map(function (p) {
+            return el('li', null, [el('span', { class: 'wl-pos', text: p.pos }), el('span', { class: 'wl-pname', text: p.name || p.short }), p.ovr ? el('span', { class: 'wl-ovr', text: String(p.ovr) }) : null]);
+          })),
+          el('p', { class: 'wl-note', text: 'Bench: ' + list.filter(function (p) { return !p.starter; }).slice(0, 5).map(function (p) { return p.short; }).join(', ') + (list.length > 10 ? '…' : '') })
+        ]);
+      })));
+      if (mode === 'live' && !revealed) wrap.appendChild(el('p', { class: 'wl-note', text: 'You’re watching as a spectator. The result is decided by the same engine as Simulate — playback speed never changes it.' }));
+      return wrap;
+    }
+
+    // Feed
+    var feedList = null, feedBox = null, jumpBtn = null, shownTo = 0, lastPeriod = 0;
+    function players() {
+      var out = [];
+      var src = st ? st.teams.map(function (t) { return t.players.map(function (p) { return p.short; }); }) : rec.teams.map(function (t) { return t.players.map(function (p) { return p[1]; }); });
+      src.forEach(function (list, t) { list.forEach(function (n, i) { out.push([t + ':' + i, ident[t].abbreviation + ' · ' + n]); }); });
+      return out;
+    }
+    function matches(e) {
+      var f = ui.filter;
+      if (f.cat !== 'all' && T().categories(e).indexOf(f.cat) === -1) return false;
+      if (f.period !== 'all' && String(e.p) !== f.period) return false;
+      if (f.team !== 'all' && String(e.tm) !== f.team) return false;
+      if (f.player !== 'all' && e.p1 !== f.player && e.p2 !== f.player && e.k !== f.player) return false;
+      return true;
+    }
+    function feedSection() {
+      var wrap = el('div', { class: 'wl-feed-wrap' });
+      if (!events) {
+        wrap.appendChild(el('p', { class: 'wl-empty', text: 'Play-by-play isn’t available for this game. It was played before play-by-play was kept (older league games keep their box score only).' }));
+        return wrap;
+      }
+      var maxP = 0; events.forEach(function (e) { if (e.p > maxP) maxP = e.p; });
+      function sel(key, label, options) {
+        return el('label', { class: 'wl-field' }, [el('span', { class: 'wl-field-label', text: label }),
+          el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', 'data-wl-filter': key }, options.map(function (o) { return el('option', { value: o[0], text: o[1], selected: ui.filter[key] === o[0] }); }))])]);
+      }
+      var periods = [['all', 'All Periods']];
+      for (var p = 1; p <= maxP; p++) periods.push([String(p), T().periodName(p, regPeriods())]);
+      var narrow = window.matchMedia && window.matchMedia('(max-width: 640px)').matches;
+      var active = Object.keys(ui.filter).filter(function (k) { return ui.filter[k] !== 'all'; }).length;
+      wrap.appendChild(el('details', { class: 'wl-filter-box', open: !narrow || active > 0 || ui.filtersOpen }, [
+        el('summary', { class: 'wl-filter-sum', text: 'Filters' + (active ? ' (' + active + ')' : '') }),
+        el('div', { class: 'wl-filters' }, [
+        sel('cat', 'Show', T().FILTERS),
+        sel('period', 'Period', periods),
+        sel('team', 'Team', [['all', 'Both Teams'], ['0', ident[0].fullName], ['1', ident[1].fullName]]),
+        sel('player', 'Player', [['all', 'All Players']].concat(players()))
+      ])]));
+      feedBox = el('div', { class: 'wl-feed', tabindex: '0', 'aria-label': 'Play-by-play' });
+      feedList = el('ol', { class: 'wl-feed-list' });
+      feedBox.appendChild(feedList);
+      jumpBtn = el('button', { class: 'hd-btn is-primary wl-jump', type: 'button', 'data-wl': 'jump', hidden: true, text: 'Jump to Live ↓' });
+      wrap.appendChild(feedBox);
+      if (mode === 'live') wrap.appendChild(jumpBtn);
+      shownTo = 0; lastPeriod = 0;
+      appendFeed();
+      feedBox.addEventListener('scroll', function () {
+        var atEnd = feedBox.scrollHeight - feedBox.scrollTop - feedBox.clientHeight < 40;
+        ui.follow = atEnd;
+        if (jumpBtn) jumpBtn.hidden = atEnd || mode !== 'live' || ui.finished;
+      });
+      requestAnimationFrame(function () { if (ui.follow && mode === 'live') scrollEnd(); else if (mode === 'history') feedBox.scrollTop = 0; });
+      return wrap;
+    }
+    function scrollEnd() { if (!feedBox) return; feedBox.scrollTop = feedBox.scrollHeight; }
+    function appendFeed() {
+      if (!feedList || !events) return;
+      var frag = document.createDocumentFragment(), added = 0;
+      for (; shownTo < revealed; shownTo++) {
+        var e = events[shownTo];
+        if (e.p !== lastPeriod && e.p > 0 && (ui.filter.period === 'all' || String(e.p) === ui.filter.period)) {
+          lastPeriod = e.p;
+          frag.appendChild(el('li', { class: 'wl-period' }, [el('h3', { text: T().periodName(e.p, regPeriods()) })]));
+        }
+        if (!matches(e)) continue;
+        var dsc = T().describe(e, ctx);
+        var row = el('li', { class: 'wl-ev' + (dsc.scoring ? ' is-scoring' : '') + (e.tm < 0 ? ' is-admin' : '') }, [
+          el('span', { class: 'wl-seq', text: String(e.s) }),
+          el('span', { class: 'wl-time', text: T().clock(e.c) }),
+          e.tm >= 0 ? el('span', { class: 'wl-ev-team' }, [el('img', { src: ident[e.tm].logo, alt: '', width: 20, height: 20 }), el('span', { text: ident[e.tm].abbreviation })]) : el('span', { class: 'wl-ev-team' }),
+          el('span', { class: 'wl-text', text: dsc.text }),
+          el('span', { class: 'wl-run' }, [el('span', { class: dsc.scoring && e.tm === 0 ? 'is-up' : null, text: String(e.a) }), document.createTextNode('–'), el('span', { class: dsc.scoring && e.tm === 1 ? 'is-up' : null, text: String(e.h) })])
+        ]);
+        frag.appendChild(row); added++;
+      }
+      if (!feedList.childNodes.length && !frag.childNodes.length) feedList.appendChild(el('li', { class: 'wl-empty-li', text: revealed ? 'No plays match these filters.' : 'The game hasn’t started yet.' }));
+      else if (frag.childNodes.length) { var empty = feedList.querySelector('.wl-empty-li'); if (empty) empty.remove(); }
+      feedList.appendChild(frag);
+      if (added && ui.follow && mode === 'live') scrollEnd();
+    }
+
+    // Box score
+    function boxSection() {
+      var wrap = el('div', { class: 'wl-boxes' });
+      var b = boxSnap.box;
+      var reg = regPeriods();
+      // line score
+      var nP = Math.max(b[0].periods.length, b[1].periods.length, 4);
+      var head = [el('th', { scope: 'col', text: '' })];
+      for (var p = 1; p <= nP; p++) head.push(el('th', { scope: 'col', text: T().periodShort(p, reg) }));
+      head.push(el('th', { scope: 'col', text: 'T' }));
+      wrap.appendChild(el('div', { class: 'wl-scroll' }, [el('table', { class: 'wl-table wl-line' }, [
+        el('thead', null, [el('tr', null, head)]),
+        el('tbody', null, b.map(function (side, t) {
+          var cells = [el('th', { scope: 'row', text: ident[t].abbreviation })];
+          for (var q = 0; q < nP; q++) cells.push(el('td', { text: side.periods[q] != null ? String(side.periods[q]) : '' }));
+          cells.push(el('td', { class: 'wl-total', text: String(side.totals.pts) }));
+          return el('tr', null, cells);
+        }))
+      ])]));
+      var COLS = ['MIN', 'PTS', 'FG', 'FG%', '3P', '3P%', 'FT', 'FT%', 'ORB', 'DRB', 'REB', 'AST', 'STL', 'BLK', 'TOV', 'PF', '+/-'];
+      function cells(l) {
+        return [minutes(l.sec), l.pts, l.fg + '-' + l.fga, pct(l.fg, l.fga), l.tp + '-' + l.tpa, pct(l.tp, l.tpa), l.ft + '-' + l.fta, pct(l.ft, l.fta),
+          l.orb, l.drb, l.orb + l.drb, l.ast, l.stl, l.blk, l.tov, l.pf, l.pm == null ? '' : signed(l.pm)];
+      }
+      b.forEach(function (side, t) {
+        var rows = [];
+        function group(label, list) {
+          rows.push(el('tr', { class: 'wl-group' }, [el('th', { scope: 'colgroup', colspan: String(COLS.length + 1), text: label })]));
+          list.forEach(function (l) {
+            var nameCell = el('th', { scope: 'row', class: 'wl-pcell' }, [el('span', { class: 'wl-pname', text: fullName(l) }), el('span', { class: 'wl-pos', text: l.pos }), l.out ? el('span', { class: 'wl-fo', text: 'Fouled out' }) : null]);
+            if (l.dnp) rows.push(el('tr', { class: 'is-dnp' }, [nameCell, el('td', { colspan: String(COLS.length), class: 'wl-dnp', text: 'DNP — Coach’s Decision' })]));
+            else rows.push(el('tr', null, [nameCell].concat(cells(l).map(function (c) { return el('td', { text: String(c) }); }))));
+          });
+        }
+        group('Starters', side.lines.filter(function (l) { return l.starter; }));
+        group('Bench', side.lines.filter(function (l) { return !l.starter; }));
+        var tt = side.totals;
+        rows.push(el('tr', { class: 'wl-totals' }, [el('th', { scope: 'row', text: 'Totals' })].concat(
+          cells({ sec: tt.sec, pts: tt.pts, fg: tt.fg, fga: tt.fga, tp: tt.tp, tpa: tt.tpa, ft: tt.ft, fta: tt.fta, orb: tt.orb, drb: tt.drb, ast: tt.ast, stl: tt.stl, blk: tt.blk, tov: tt.tov, pf: tt.pf, pm: null })
+            .map(function (c) { return el('td', { text: String(c) }); }))));
+        wrap.appendChild(el('section', { class: 'wl-card' }, [
+          el('h3', { class: 'wl-card-title' }, [el('img', { src: ident[t].logo, alt: '', width: 24, height: 24 }), document.createTextNode(ident[t].fullName)]),
+          el('div', { class: 'wl-scroll' }, [el('table', { class: 'wl-table wl-box' }, [
+            el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: 'Player' })].concat(COLS.map(function (c) { return el('th', { scope: 'col', text: c }); })))]),
+            el('tbody', null, rows)
+          ])])
+        ]));
+      });
+      if (mode === 'live' && !ui.finished) wrap.appendChild(el('p', { class: 'wl-note', text: 'Updates after each possession is shown.' }));
+      return wrap;
+    }
+
+    function teamStats() {
+      var b = boxSnap.box, a = b[0].totals, h = b[1].totals;
+      var rows = [
+        ['Points', a.pts, h.pts], ['Field goals', a.fg + '-' + a.fga, h.fg + '-' + h.fga], ['Field goal %', pct(a.fg, a.fga), pct(h.fg, h.fga)],
+        ['Three-pointers', a.tp + '-' + a.tpa, h.tp + '-' + h.tpa], ['Three-point %', pct(a.tp, a.tpa), pct(h.tp, h.tpa)],
+        ['Free throws', a.ft + '-' + a.fta, h.ft + '-' + h.fta], ['Free throw %', pct(a.ft, a.fta), pct(h.ft, h.fta)],
+        ['Offensive rebounds', a.orb, h.orb], ['Defensive rebounds', a.drb, h.drb], ['Total rebounds', a.reb, h.reb],
+        ['Assists', a.ast, h.ast], ['Steals', a.stl, h.stl], ['Blocks', a.blk, h.blk], ['Turnovers', a.tov, h.tov], ['Fouls', a.pf, h.pf],
+        ['Points in the paint', a.paint, h.paint], ['Fast-break points', a.fastBreak, h.fastBreak], ['Second-chance points', a.second, h.second],
+        ['Bench points', a.bench, h.bench], ['Points off turnovers', a.offTO, h.offTO], ['Largest lead', a.largestLead, h.largestLead]
+      ];
+      return el('div', { class: 'wl-card' }, [
+        el('table', { class: 'wl-table wl-team-stats' }, [
+          el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: ident[0].abbreviation }), el('th', { scope: 'col', text: '' }), el('th', { scope: 'col', text: ident[1].abbreviation })])]),
+          el('tbody', null, rows.map(function (r) { return el('tr', null, [el('td', { text: String(r[1] == null ? 0 : r[1]) }), el('th', { scope: 'row', text: r[0] }), el('td', { text: String(r[2] == null ? 0 : r[2]) })]); }))
+        ]),
+        el('p', { class: 'wl-note', text: 'Lead changes: ' + boxSnap.leadChanges + ' · Times tied: ' + boxSnap.ties })
+      ]);
+    }
+
+    function time12(t) { var h = Number(t.slice(0, 2)), m = t.slice(3); return (h % 12 || 12) + ':' + m + (h >= 12 ? ' PM' : ' AM'); }
+
+    /* --- playback --- */
+    function delayFor(e, prev) {
+      var s = 0.45;
+      if (e.t === 'periodEnd' || e.t === 'periodStart' || e.t === 'otStart') s = 1.6;
+      else if (e.t === 'sub' || e.t === 'foul' || e.t === 'teamReb' || e.t === 'steal' || e.t === 'block') s = 0.35;
+      else if (prev && prev.p === e.p) s = Math.max(0.45, Math.min(2.2, (prev.c - e.c) / 10 * 0.12));
+      return s * 1000 / ui.speed;
+    }
+    function tick() {
+      ui.timer = null;
+      if (!ui.playing || ui.finished) return;
+      if (revealed < events.length) {
+        revealed++;
+        var e = events[revealed - 1];
+        if (revealed === events.length) boxSnap = snapshot();
+        refreshLive();
+        if (e.t === 'periodEnd') persistLive();
+        ui.timer = setTimeout(tick, revealed < events.length ? delayFor(events[revealed], e) : (e.t === 'periodEnd' ? 2400 / ui.speed : 60));
+        return;
+      }
+      if (st.done) { complete(); return; }
+      E().step(st);
+      ui.timer = setTimeout(tick, 0);
+    }
+    function refreshLive() {
+      drawBoard();
+      if (ui.tab === 'pbp') appendFeed();
+      else if (ui.tab === 'box' || ui.tab === 'team') { var y = body.scrollTop; drawBody(); body.scrollTop = y; }
+    }
+    function play() { if (ui.finished) return; ui.playing = true; if (ui.tab === 'pregame') { ui.tab = 'pbp'; drawTabs(); drawBody(); } drawControls(); if (!ui.timer) tick(); }
+    function pause() { ui.playing = false; if (ui.timer) { clearTimeout(ui.timer); ui.timer = null; } drawControls(); persistLive(); }
+    function jumpTo(until) {
+      var wasPlaying = ui.playing;
+      if (ui.timer) { clearTimeout(ui.timer); ui.timer = null; }
+      if (until === 'period' && st.between) E().step(st);       // the next period starts
+      E().run(st, until);
+      revealed = events.length;
+      boxSnap = snapshot();
+      if (st.done) { complete(); return; }
+      ui.playing = false;
+      drawAll();
+      persistLive();
+      if (wasPlaying) drawControls();
+    }
+
+    var saving = Promise.resolve();
+    function persist() {
+      var copy = clone(work);
+      saving = saving.then(function () { return opts.persist ? opts.persist(copy) : null; }).catch(function () { window.alert('The game couldn’t be saved.'); });
+      return saving;
+    }
+    function persistLive() {
+      if (mode !== 'live' || ui.finished || !st) return saving;
+      var snap = clone(st); snap.view = revealed;
+      Sim().suspend(work, snap);
+      return persist();
+    }
+    function complete() {
+      if (ui.finished) return saving;
+      ui.playing = false;
+      revealed = events.length;
+      var res = Sim().finish(work, st, { manual: true });
+      ui.finished = true;
+      boxSnap = snapshot();
+      drawAll();
+      if (!res.recorded && res.reason !== 'already-final') window.alert('The result couldn’t be recorded: ' + res.reason);
+      return persist();
+    }
+
+    /* --- exit --- */
+    function askExit() {
+      if (mode !== 'live' || ui.finished) { close(); return; }
+      var wasPlaying = ui.playing;
+      pause();
+      exitPanel.textContent = '';
+      exitPanel.hidden = false;
+      exitPanel.appendChild(el('div', { class: 'wl-exit-card' }, [
+        el('h2', { class: 'hd-dialog-title', text: 'Leave the game?' }),
+        el('p', { class: 'hd-dialog-text', text: 'Resume later from exactly this moment, or simulate the rest now.' }),
+        el('div', { class: 'wl-exit-actions' }, [
+          el('button', { class: 'hd-btn is-primary', type: 'button', 'data-wl-exit': 'later', text: 'Resume Later' }),
+          el('button', { class: 'hd-btn', type: 'button', 'data-wl-exit': 'sim', text: 'Simulate to End' }),
+          el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-wl-exit': 'cancel', text: 'Cancel' })
+        ])
+      ]));
+      exitPanel._resume = wasPlaying;
+      exitPanel.querySelector('[data-wl-exit="later"]').focus();
+    }
+    function close() {
+      if (ui.timer) clearTimeout(ui.timer);
+      ui.playing = false;
+      saving.then(function () { d.close(); });
+    }
+
+    function drawAll() { drawBoard(); drawTabs(); drawControls(); drawBody(); }
+
+    d.addEventListener('cancel', function (e) { e.preventDefault(); if (!exitPanel.hidden) { exitPanel.hidden = true; return; } askExit(); });
+    d.addEventListener('close', function () { if (ui.timer) clearTimeout(ui.timer); setTimeout(function () { d.remove(); if (opts.onClose) opts.onClose(); }, 0); });
+    d.addEventListener('click', function (e) {
+      var t;
+      if ((t = e.target.closest('[data-wl-tab]'))) { ui.tab = t.getAttribute('data-wl-tab'); drawTabs(); drawBody(); var f = tabs.querySelector('[data-wl-tab="' + ui.tab + '"]'); if (f) f.focus(); return; }
+      if ((t = e.target.closest('[data-wl-exit]'))) {
+        var a = t.getAttribute('data-wl-exit');
+        exitPanel.hidden = true;
+        if (a === 'later') { persistLive().then(close); }
+        else if (a === 'sim') { E().run(st, 'end'); complete().then(close); }
+        else if (exitPanel._resume) play();
+        return;
+      }
+      if (!(t = e.target.closest('[data-wl]'))) return;
+      var act = t.getAttribute('data-wl');
+      if (act === 'close') askExit();
+      else if (act === 'play') play();
+      else if (act === 'pause') pause();
+      else if (act === 'quarter') jumpTo('period');
+      else if (act === 'half') jumpTo('half');
+      else if (act === 'end') { if (ui.timer) clearTimeout(ui.timer); ui.timer = null; E().run(st, 'end'); complete(); }
+      else if (act === 'jump') { ui.follow = true; jumpBtn.hidden = true; scrollEnd(); }
+    });
+    d.addEventListener('toggle', function (e) { if (e.target.classList && e.target.classList.contains('wl-filter-box')) ui.filtersOpen = e.target.open; }, true);
+    d.addEventListener('change', function (e) {
+      var t = e.target;
+      if (t.hasAttribute('data-wl-speed')) { ui.speed = Number(t.value); prefs.speed = ui.speed; try { localStorage.setItem('hoopsDynasty.liveSpeed', String(ui.speed)); } catch (err) { /* ignore */ } if (ui.timer && ui.playing) { clearTimeout(ui.timer); ui.timer = setTimeout(tick, 100); } return; }
+      var k = t.getAttribute('data-wl-filter');
+      if (k) { ui.filter[k] = t.value; ui.follow = true; drawBody(); var f = body.querySelector('[data-wl-filter="' + k + '"]'); if (f) f.focus(); }
+    });
+
+    drawAll();
+    d.showModal();
+    var first = d.querySelector(mode === 'live' && !ui.finished ? '[data-wl="play"]' : '[data-wl-tab="' + ui.tab + '"]');
+    if (first) first.focus();
+    return { dialog: d };
+  }
+
+  window.HDWatchLive = { open: open };
+})();

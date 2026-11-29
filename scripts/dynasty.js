@@ -52,7 +52,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 21;
+  var SCHEMA_VERSION = 22;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -129,7 +129,12 @@
     salaryCap: { min: 50000000, max: 500000000 },
     luxuryTax: { min: 50000000, max: 600000000 },
     // Schedule (scripts/schedule.js) — used when a season's schedule is generated
+    enablePreseason: { 'off': { label: 'Off', detail: 'No exhibition games: the season opens on opening night.' }, 'on': { label: 'On', detail: 'Exhibition games before opening night; they never count toward records or regular-season stats.' } },
     preseasonGames: [0, 2, 3, 4, 5, 6],
+    // Game rules (scripts/game-engine.js)
+    quarterMinutes: [8, 10, 12],
+    shotClock: [20, 24, 30],
+    foulLimit: [5, 6],
     scheduleFormat: {
       'nba':      { label: 'NBA-style', detail: 'Division rivals 4 times, conference opponents 3–4 times (rotating each year), the other conference twice.' },
       'balanced': { label: 'Balanced', detail: 'Every opponent about equally often, regardless of division or conference.' }
@@ -153,7 +158,7 @@
     }
   });
   // Schedule rules that are a choice from a list (validated generically)
-  var SCHEDULE_CHOICES = ['scheduleFormat', 'backToBacks', 'seasonCalendar', 'allStarBreak', 'holidayGames', 'travelOptimization', 'densityRules'];
+  var SCHEDULE_CHOICES = ['enablePreseason', 'scheduleFormat', 'backToBacks', 'seasonCalendar', 'allStarBreak', 'holidayGames', 'travelOptimization', 'densityRules'];
 
   var DEFAULT_RULES = Object.freeze({
     seasonGames: 82,
@@ -164,7 +169,11 @@
     playerGender: 'male',
     salaryCap: 141000000,
     luxuryTax: 171300000,
+    enablePreseason: 'off',
     preseasonGames: 4,
+    quarterMinutes: 12,
+    shotClock: 24,
+    foulLimit: 6,
     scheduleFormat: 'nba',
     backToBacks: 'standard',
     seasonCalendar: 'standard',
@@ -196,6 +205,10 @@
       luxuryTax: money('luxuryTax'),
       preseasonGames: input.preseasonGames != null ? num(input.preseasonGames) : DEFAULT_RULES.preseasonGames
     };
+    ['quarterMinutes', 'shotClock', 'foulLimit'].forEach(function (k) {
+      v[k] = input[k] != null && input[k] !== '' ? num(input[k]) : DEFAULT_RULES[k];
+      if (o[k].indexOf(v[k]) === -1) errors[k] = 'Choose an option for ' + k + '.';
+    });
     SCHEDULE_CHOICES.forEach(function (k) {
       v[k] = input[k] || DEFAULT_RULES[k];
       if (!Object.prototype.hasOwnProperty.call(o[k], v[k])) errors[k] = 'Choose an option for ' + k + '.';
@@ -757,6 +770,8 @@
     deps().contracts.ensure(save);
     // The season's schedule (scripts/schedule.js), from the league rules
     deps().schedule.ensure(save);
+    // Played games: packed box scores and play-by-play (scripts/game-log.js)
+    save.gameLog = { version: 1, games: {}, live: {} };
     return save;
   }
 
@@ -1058,6 +1073,19 @@
       if (s.league && s.league.rules) Object.keys(DEFAULT_RULES).forEach(function (k) { if (s.league.rules[k] === undefined) s.league.rules[k] = DEFAULT_RULES[k]; });
       s.schemaVersion = 21;
       return s;
+    },
+    // 21 -> 22: game simulation (play-by-play log) and the preseason switch.
+    // Existing dynasties keep the preseason they were created with.
+    21: function (s) {
+      if (s.league && s.league.rules) {
+        var r = s.league.rules;
+        if (r.enablePreseason === undefined) r.enablePreseason = Number(r.preseasonGames) > 0 ? 'on' : 'off';
+        if (!(Number(r.preseasonGames) > 0)) r.preseasonGames = DEFAULT_RULES.preseasonGames;
+        Object.keys(DEFAULT_RULES).forEach(function (k) { if (r[k] === undefined) r[k] = DEFAULT_RULES[k]; });
+      }
+      if (!s.gameLog) s.gameLog = { version: 1, games: {}, live: {} };
+      s.schemaVersion = 22;
+      return s;
     }
   };
 
@@ -1120,6 +1148,7 @@
     req(deps().transactions.isValid(d), 'Invalid transaction history.');
     req(deps().coaches.isValid(d) && deps().staff.isValid(d), 'Invalid coaching staff.');
     req(deps().schedule.isValid(d), 'Invalid schedule.');
+    req(d.gameLog === undefined || (d.gameLog && typeof d.gameLog.games === 'object' && typeof d.gameLog.live === 'object'), 'Invalid game log.');
     req(d.retiredPlayers === undefined || (Array.isArray(d.retiredPlayers) && d.retiredPlayers.every(function (p) { return p && typeof p.id === 'string'; })), 'Invalid retired players.');
     req(!Array.isArray(d.players) || deps().morale.isValid(d), 'Invalid morale data.');
     if (league.pendingRules !== undefined) {

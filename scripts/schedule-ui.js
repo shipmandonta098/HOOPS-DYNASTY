@@ -75,9 +75,29 @@
   function select(attrs, options) { return el('div', { class: 'hd-select-wrap' }, [el('select', Object.assign({ class: 'hd-select sc-select' }, attrs), options)]); }
   function opt(value, label, sel) { return el('option', { value: value, text: label, selected: sel }); }
 
+  /* --- game actions (Simulate / Watch Live / results) ----------------------------- */
+
+  function actBtn(act, g, text, primary) {
+    return el('button', { class: 'hd-btn' + (primary ? ' is-primary' : ''), type: 'button', 'data-sc-act': act, 'data-act-game': g.id, text: text });
+  }
+  // Only the current game date is playable, in order; finished games are read-only
+  function gameActions(save, g, opts) {
+    var Gs = window.HDGameSim, Lg = window.HDGameLog;
+    if (!Gs || !Lg) return null;
+    opts = opts || {};
+    var btns = [];
+    if (g.status === 'final') {
+      if (Lg.get(save, g.id)) { btns.push(actBtn('box', g, 'View Box Score')); btns.push(actBtn('pbp', g, 'View Play-by-Play')); }
+    } else if (Gs.canPlay(save, g).ok) {
+      btns.push(actBtn('sim', g, 'Simulate', true));
+      btns.push(actBtn('live', g, g.status === 'in-progress' ? 'Resume Live' : 'Watch Live'));
+    } else if (opts.until && Gs.canSimulateUntil(save, g)) btns.push(actBtn('until', g, 'Simulate Until Game'));
+    return btns.length ? el('div', { class: 'sc-actions' }, btns) : null;
+  }
+
   /* --- game details ------------------------------------------------------------------ */
 
-  function openGame(save, gameId) {
+  function openGame(save, gameId, onAction) {
     var g = S().get(save, gameId);
     if (!g) return;
     var s = S().season(save, g.seasonYear);
@@ -157,6 +177,7 @@
         el('p', { class: 'sc-gd-note', text: 'Statistical leaders appear once games are played. Injury reports aren’t tracked yet.' })
       ]) : null,
       final && !g.boxScoreRef ? el('p', { class: 'sc-gd-note', text: 'A full box score wasn’t recorded for this game.' }) : null,
+      onAction ? gameActions(save, g, { until: true }) : null,
       el('div', { class: 'sc-gd-block' }, [
         el('h3', { class: 'sc-gd-sub', text: 'Previous meetings' }),
         h2h.length ? el('ul', { class: 'sc-gd-h2h' }, h2h.slice(0, 5).map(function (x) {
@@ -167,7 +188,11 @@
     ]);
     document.body.appendChild(d);
     d.addEventListener('close', function () { setTimeout(function () { d.remove(); }, 0); });
-    d.addEventListener('click', function (e) { if (e.target.closest('[data-sc-close]') || e.target === d) d.close(); });
+    d.addEventListener('click', function (e) {
+      var a = e.target.closest('[data-sc-act]');
+      if (a && onAction) { d.close(); onAction(a.getAttribute('data-sc-act'), a.getAttribute('data-act-game')); return; }
+      if (e.target.closest('[data-sc-close]') || e.target === d) d.close();
+    });
     d.showModal();
   }
 
@@ -298,7 +323,7 @@
         section = el('ol', { class: 'sc-cards' });
         box.appendChild(el('section', { class: 'sc-phase', 'aria-label': PHASE_LABEL[g.phase] }, [el('h3', { class: 'sc-phase-title', text: PHASE_LABEL[g.phase] }), section]));
       }
-      section.appendChild(el('li', null, [teamCard(save, g, st.teamId, next && next.id === g.id)]));
+      section.appendChild(el('li', null, [teamCard(save, g, st.teamId, next && next.id === g.id), st.season === save.calendar.seasonYear ? gameActions(save, g, { until: next && next.id === g.id }) : null]));
     });
     return box;
   }
@@ -424,7 +449,7 @@
     box.appendChild(el('h3', { class: 'sc-day-title' }, [document.createTextNode(dayLong(st.date) + ', ' + parts(st.date).year)].concat(
       dayEvents.map(function (x) { return el('span', { class: 'sc-event', text: x.type === 'all-star' ? 'All-Star Sunday' : x.label }); }))));
     if (offDay) box.appendChild(el('p', { class: 'sc-note sc-offday', text: offDay + ': a league-wide day off — no regular-season games.' }));
-    box.appendChild(list.length ? el('div', { class: 'sc-lg-grid' }, list.map(function (g) { return leagueCard(save, g); }))
+    box.appendChild(list.length ? el('div', { class: 'sc-lg-grid' }, list.map(function (g) { return el('div', { class: 'sc-lg-item' }, [leagueCard(save, g), gameActions(save, g)]); }))
       : el('p', { class: 'sc-empty', text: 'No games scheduled for this date.' }));
     return box;
   }
@@ -460,7 +485,8 @@
     root.addEventListener('click', function (e) {
       var t;
       if ((t = e.target.closest('[data-sc-tab]'))) { state.tab = t.getAttribute('data-sc-tab'); draw(); root.querySelector('[data-sc-tab="' + state.tab + '"]').focus(); return; }
-      if ((t = e.target.closest('[data-game-id]'))) { openGame(save, t.getAttribute('data-game-id')); return; }
+      if ((t = e.target.closest('[data-sc-act]'))) { act(t.getAttribute('data-sc-act'), t.getAttribute('data-act-game')); return; }
+      if ((t = e.target.closest('[data-game-id]'))) { openGame(save, t.getAttribute('data-game-id'), ctx && ctx.replaceSave ? act : null); return; }
       if ((t = e.target.closest('[data-sc-cal]'))) {
         var st = state.team, months = seasonMonths(save, st.season), i = months.indexOf(st.calMonth), a = t.getAttribute('data-sc-cal');
         if (a === 'prev' && i > 0) st.calMonth = months[i - 1];
@@ -479,6 +505,34 @@
       }
       if ((t = e.target.closest('[data-sc-l="today"]'))) { state.league.season = save.calendar.seasonYear; state.league.date = save.calendar.currentDate; draw(); return; }
     });
+    // Store an updated dynasty (one write), adopt it everywhere, redraw
+    function persist(copy) {
+      return window.HDSaves.update(copy).then(function () { save = copy; if (ctx && ctx.replaceSave) ctx.replaceSave(copy); draw(); });
+    }
+    function act(kind, gameId) {
+      var g = S().get(save, gameId);
+      if (!g || !ctx || !ctx.replaceSave) return;
+      var Gs = window.HDGameSim, WL = window.HDWatchLive;
+      if (kind === 'box' || kind === 'pbp') { WL.open(save, gameId, { mode: 'history', tab: kind }); return; }
+      if (kind === 'live') { WL.open(save, gameId, { mode: 'live', persist: persist }); return; }
+      if (kind === 'sim') {
+        var copy = JSON.parse(JSON.stringify(save));
+        var res;
+        try { res = Gs.simulate(copy, gameId, { manual: true }); } catch (err) { window.alert(err.message); return; }
+        if (!res.recorded) { window.alert('The game wasn’t simulated: ' + res.reason); return; }
+        persist(copy).then(function () { WL.open(save, gameId, { mode: 'history', tab: 'box', summary: true }); })
+          .catch(function () { window.alert('The result couldn’t be saved.'); });
+        return;
+      }
+      if (kind === 'until') {
+        var days = Sn().daysBetween(save.calendar.currentDate, g.date);
+        var a = S().identity(save, g.seasonYear, g.awayId), h = S().identity(save, g.seasonYear, g.homeId);
+        if (!window.confirm('Simulate every game until ' + dayLong(g.date) + ' (' + days + (days === 1 ? ' day' : ' days') + ')? ' + a.abbreviation + ' at ' + h.abbreviation + ' will then be ready to play. Results can’t be undone.')) return;
+        var c2 = JSON.parse(JSON.stringify(save));
+        Gs.simulateUntil(c2, gameId);
+        persist(c2).catch(function () { window.alert('The results couldn’t be saved.'); });
+      }
+    }
     root.addEventListener('change', function (e) {
       var t = e.target, k, st = state.team, lg = state.league;
       if (t.hasAttribute('data-sc-mode')) { st.mode = t.value; draw(); root.querySelector('[data-sc-mode][value="' + st.mode + '"]').focus(); return; }

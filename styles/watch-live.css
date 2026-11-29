@@ -1,0 +1,174 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Watch Live / Game Center (scripts/watch-live.js)
+   Full-screen game view: persistent scoreboard, section tabs, playback
+   controls, play-by-play feed, box score and team stats. Uses the theme
+   tokens only (every theme and text size); tables scroll inside their own
+   box so the page never scrolls sideways.
+   ========================================================================== */
+
+.wl {
+  width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh;
+  margin: 0; padding: 0; border: 0; background: var(--bg); color: var(--text);
+  font-family: var(--font-ui); overflow: hidden;
+}
+.wl::backdrop { background: rgba(0, 0, 0, 0.7); }
+.wl-shell {
+  position: relative; display: flex; flex-direction: column; gap: 10px;
+  height: 100%; max-width: 1200px; margin: 0 auto; padding: 10px var(--gutter) 12px; min-width: 0;
+}
+.wl-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.wl-kicker { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent-text); }
+
+/* Scoreboard */
+.wl-board {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px;
+  padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface);
+}
+.wl-side { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto; align-items: center; gap: 0 10px; min-width: 0; }
+.wl-side:last-child { grid-template-columns: auto minmax(0, 1fr) auto; direction: rtl; }
+.wl-side:last-child > * { direction: ltr; }
+.wl-logo { grid-row: span 2; width: 56px; height: 56px; object-fit: contain; }
+.wl-team { display: flex; flex-direction: column; min-width: 0; }
+.wl-side:last-child .wl-team { text-align: right; }
+.wl-abbr { font-size: 0.75rem; font-weight: 800; letter-spacing: 0.08em; color: var(--text-muted); }
+.wl-name { font-size: 0.9375rem; font-weight: 700; overflow-wrap: anywhere; }
+.wl-rec { font-size: 0.6875rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.wl-score { grid-row: span 2; font-size: clamp(1.75rem, 5vw, 2.75rem); font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text-soft); }
+.wl-side.is-winner .wl-score { color: var(--text); }
+.wl-ball { grid-column: 3; font-size: 0.625rem; color: var(--accent-text); text-align: center; min-height: 0.8em; }
+.wl-side .wl-ball { display: none; }
+.wl-side.has-ball .wl-score { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 3px; text-underline-offset: 6px; }
+.wl-mid { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; min-width: 6.5rem; }
+.wl-status { font-size: 0.75rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
+.wl-status.is-live { color: var(--accent-text); }
+.wl-clock { font-size: 1.125rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.wl-shot, .wl-date { font-size: 0.6875rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+/* Tabs */
+.wl-tabs { display: flex; gap: 4px 18px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.wl-tab {
+  flex: 0 0 auto; min-height: var(--tap); padding: 0 2px; border: 0; border-bottom: 2px solid transparent; background: none;
+  font: inherit; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); cursor: pointer;
+}
+.wl-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.wl-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Controls */
+.wl-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wl-controls .hd-btn { min-height: 40px; }
+.wl-play { min-width: 6.5rem; }
+.wl-speed span { padding-left: 0.75rem; padding-right: 0.75rem; }
+.wl-done { margin: 0 auto 0 0; font-size: 0.8125rem; color: var(--text-soft); }
+
+/* Body */
+.wl-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 12px; }
+.wl-card { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); min-width: 0; }
+.wl-card-title { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 0.875rem; font-weight: 800; }
+.wl-note { margin: 0; font-size: 0.75rem; color: var(--text-muted); }
+.wl-empty, .wl-empty-li { margin: 0; padding: 1.2rem; border: 1px dashed var(--border-strong); border-radius: var(--radius); text-align: center; color: var(--text-muted); list-style: none; }
+
+/* Pregame */
+.wl-pre { display: flex; flex-direction: column; gap: 12px; }
+.wl-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 0 16px; margin: 0; }
+.wl-facts div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 0.8125rem; }
+.wl-facts dt { color: var(--text-muted); }
+.wl-facts dd { margin: 0; text-align: right; font-weight: 600; }
+.wl-pre-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 12px; }
+.wl-starters { margin: 0 0 8px; padding: 0; list-style: none; }
+.wl-starters li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 0.8125rem; }
+.wl-pos { flex: 0 0 auto; min-width: 1.9rem; font-size: 0.6875rem; font-weight: 800; color: var(--text-muted); }
+.wl-pname { min-width: 0; overflow-wrap: anywhere; }
+.wl-ovr { margin-left: auto; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+/* Feed */
+.wl-feed-wrap { position: relative; display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 0; }
+.wl-filter-box { min-width: 0; }
+.wl-filter-sum { cursor: pointer; width: max-content; min-height: 32px; display: flex; align-items: center; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
+.wl-filter-sum:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wl-filters { display: flex; flex-wrap: wrap; gap: 8px 10px; padding-top: 4px; }
+.wl-field { display: flex; flex-direction: column; gap: 3px; flex: 1 1 9rem; min-width: 0; max-width: 16rem; }
+.wl-field-label { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.wl-field .hd-select { min-height: 38px; font-size: 0.8125rem; }
+.wl-feed { flex: 1 1 auto; min-height: 12rem; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.wl-feed:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wl-feed-list { margin: 0; padding: 0; list-style: none; }
+.wl-period { position: sticky; top: 0; z-index: 1; background: var(--surface-raised); border-bottom: 1px solid var(--border); }
+.wl-period h3 { margin: 0; padding: 6px 12px; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-soft); }
+.wl-ev {
+  display: grid; grid-template-columns: 2.4rem 3rem 4rem minmax(0, 1fr) auto; align-items: baseline; gap: 8px;
+  padding: 6px 12px; border-bottom: 1px solid var(--border); font-size: 0.8125rem;
+}
+.wl-ev.is-scoring { background: color-mix(in srgb, var(--rating-elite) 9%, transparent); }
+.wl-ev.is-admin { color: var(--text-muted); font-style: italic; }
+.wl-seq { font-size: 0.6875rem; color: var(--text-muted); font-variant-numeric: tabular-nums; text-align: right; }
+.wl-time { font-variant-numeric: tabular-nums; color: var(--text-soft); }
+.wl-ev-team { display: inline-flex; align-items: center; gap: 4px; font-size: 0.6875rem; font-weight: 800; color: var(--text-muted); align-self: center; }
+.wl-ev-team img { width: 20px; height: 20px; object-fit: contain; }
+.wl-text { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.wl-run { font-variant-numeric: tabular-nums; color: var(--text-muted); white-space: nowrap; }
+.wl-run .is-up { font-weight: 800; color: var(--text); }
+.wl-jump[hidden] { display: none; }
+.wl-jump { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); box-shadow: var(--shadow); }
+
+/* Tables */
+.wl-boxes { display: flex; flex-direction: column; gap: 12px; }
+.wl-scroll { max-width: 100%; overflow-x: auto; }
+.wl-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.wl-table th, .wl-table td { padding: 5px 7px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.wl-table thead th { font-size: 0.625rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.wl-table th[scope="row"], .wl-table thead th:first-child { text-align: left; }
+.wl-box th[scope="row"] { position: sticky; left: 0; background: var(--surface); z-index: 1; max-width: 12rem; }
+.wl-box thead th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.wl-pcell { display: table-cell; }
+.wl-pcell .wl-pname { display: inline-block; max-width: 9.5rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-weight: 600; }
+.wl-pcell .wl-pos { margin-left: 6px; }
+.wl-fo { margin-left: 6px; font-size: 0.625rem; font-weight: 800; color: var(--rating-poor); text-transform: uppercase; }
+.wl-group th { padding-top: 8px; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); text-align: left; background: none; }
+.wl-dnp { text-align: left !important; color: var(--text-muted); font-style: italic; }
+.wl-totals th, .wl-totals td { font-weight: 800; border-top: 1px solid var(--border-strong); }
+.wl-line { max-width: 34rem; }
+.wl-line .wl-total { font-weight: 800; }
+.wl-team-stats { max-width: 40rem; margin: 0 auto 8px; font-size: 0.8125rem; }
+.wl-team-stats td { text-align: center; font-weight: 700; width: 25%; }
+.wl-team-stats th[scope="row"] { text-align: center; font-weight: 500; color: var(--text-soft); }
+.wl-team-stats thead th { text-align: center; }
+
+/* Exit panel */
+.wl-exit { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: var(--gutter); background: rgba(0, 0, 0, 0.6); }
+.wl-exit[hidden] { display: none; }
+.wl-exit-card { width: min(440px, 100%); padding: 22px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); }
+.wl-exit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 1.25rem; }
+
+/* Schedule game actions (scripts/schedule-ui.js) */
+.sc-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 2px; }
+.sc-actions .hd-btn { min-height: 34px; padding: 0.25rem 0.75rem; font-size: 0.75rem; }
+.sc-lg-item { display: flex; flex-direction: column; min-width: 0; }
+
+@media (max-width: 640px) {
+  .wl-shell { gap: 8px; padding-top: 6px; }
+  .wl-board { padding: 10px; gap: 6px; }
+  .wl-side, .wl-side:last-child { display: flex; flex-direction: column; align-items: center; gap: 2px; direction: ltr; }
+  .wl-side .wl-team, .wl-side:last-child .wl-team { align-items: center; text-align: center; }
+  .wl-rec { white-space: nowrap; }
+  .wl-score { order: 3; }
+  .wl-controls { gap: 6px; }
+  .wl-controls .hd-btn { min-height: 36px; padding: 0.3rem 0.6rem; font-size: 0.6875rem; letter-spacing: 0.04em; }
+  .wl-feed { min-height: 16rem; }
+  .wl-tabs { flex-wrap: wrap; gap: 0 12px; overflow: visible; }
+  .wl-tab { min-height: 38px; font-size: 0.6875rem; letter-spacing: 0.03em; }
+  .wl-logo { width: 36px; height: 36px; }
+  .wl-name { display: none; }
+  .wl-abbr { font-size: 0.875rem; color: var(--text); }
+  .wl-rec { font-size: 0.625rem; }
+  .wl-mid { min-width: 4.5rem; }
+  .wl-clock { font-size: 0.9375rem; }
+  .wl-ev { grid-template-columns: 2.6rem minmax(0, 1fr) auto; grid-template-areas: "time text run" "team text run"; gap: 2px 8px; }
+  .wl-seq { display: none; }
+  .wl-time { grid-area: time; }
+  .wl-ev-team { grid-area: team; }
+  .wl-text { grid-area: text; }
+  .wl-run { grid-area: run; }
+  .wl-controls .hd-btn { flex: 1 1 auto; }
+  .wl-speed { flex: 1 1 10rem; }
+  .wl-speed span { padding-left: 0.4rem; padding-right: 0.4rem; min-height: 32px; }
+}
