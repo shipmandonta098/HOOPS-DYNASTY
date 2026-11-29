@@ -152,6 +152,36 @@
     };
   }
 
+  /* --- day arithmetic (no JS Date: exact for every supported year) ------- */
+
+  // Days since 1970-01-01 in the proleptic Gregorian calendar (H. Hinnant's algorithm)
+  function dayNumber(iso) {
+    var p = parseDate(iso);
+    if (!p) return NaN;
+    var y = p.year - (p.month <= 2 ? 1 : 0);
+    var era = Math.floor(y / 400);
+    var yoe = y - era * 400;
+    var mp = (p.month + 9) % 12;
+    var doy = Math.floor((153 * mp + 2) / 5) + p.day - 1;
+    var doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+    return era * 146097 + doe - 719468;
+  }
+  function fromDayNumber(n) {
+    var z = n + 719468;
+    var era = Math.floor(z / 146097);
+    var doe = z - era * 146097;
+    var yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+    var doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+    var mp = Math.floor((5 * doy + 2) / 153);
+    var d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+    var m = mp < 10 ? mp + 3 : mp - 9;
+    return isoDate(yoe + era * 400 + (m <= 2 ? 1 : 0), m, d);
+  }
+  function addDays(iso, n) { return fromDayNumber(dayNumber(iso) + n); }
+  function daysBetween(a, b) { return dayNumber(b) - dayNumber(a); }
+  // 0 = Sunday … 6 = Saturday
+  function weekday(iso) { var n = dayNumber(iso); return ((n % 7) + 7 + 4) % 7; }   // 1970-01-01 was a Thursday
+
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   // "October 2025"
   function openingMonthLabel(startYear) { return MONTHS[OPENING.month - 1] + ' ' + Number(startYear); }
@@ -173,6 +203,15 @@
     phaseStartDate: phaseStartDate,
     openingDay: openingDay,
     nextCalendar: nextCalendar,
-    openingMonthLabel: openingMonthLabel
+    openingMonthLabel: openingMonthLabel,
+    isLeap: isLeap,
+    daysInMonth: daysInMonth,
+    dayNumber: dayNumber,
+    fromDayNumber: fromDayNumber,
+    addDays: addDays,
+    daysBetween: daysBetween,
+    weekday: weekday,
+    MONTHS: MONTHS,
+    WEEKDAYS: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
   };
 });
