@@ -261,7 +261,40 @@
         updateRuleDetails();
       });
     });
-    $('[data-rules-reset]').addEventListener('click', function () { setRules(D.DEFAULT_RULES); });
+    $('[data-rules-reset]').addEventListener('click', function () { setRules(D.DEFAULT_RULES); if (leaguePresets) leaguePresets.refresh(); });
+
+    /* --- League Presets (scripts/presets.js, preset-ui.js) ----------------- */
+    var PR = window.HDPresets;
+    var leaguePresets = window.HDPresetUI && PR ? window.HDPresetUI.bar({
+      category: 'league',
+      mount: $('[data-nd-league-presets]'),
+      getConfig: function (o) { return PR.leagueConfig(setupValues(), rulesValues(), { exclude: (o && o.exclude) || [] }); },
+      apply: function (config, o) {
+        if (o && o.restore) inputs.inauguralYear.value = String(defaultYear());
+        else {
+          // Excluded fields aren't in the preset and stay as they are
+          PR.SETUP_FIELDS.forEach(function (f) { if (config.setup[f] !== undefined) inputs[f].value = String(config.setup[f]); });
+        }
+        var r = {};
+        Object.keys(D.DEFAULT_RULES).forEach(function (k) { r[k] = config.rules && config.rules[k] !== undefined ? config.rules[k] : D.DEFAULT_RULES[k]; });
+        setRules(r);
+        updateSeasonLabel();
+        if (submitted) showErrors(D.validateSetup(setupValues()).errors);
+      },
+      canSave: function (o) {
+        var rules = D.validateRules(rulesValues());
+        if (!rules.valid) return 'Fix the League Rules before saving: ' + rules.errors[Object.keys(rules.errors)[0]];
+        if (o) {
+          var errs = D.validateSetup(setupValues()).errors;
+          var bad = PR.SETUP_FIELDS.filter(function (f) { return errs[f] && (o.exclude || []).indexOf(f) === -1; })[0];
+          if (bad) return PR.SETUP_LABELS[bad] + ': ' + errs[bad] + ' (or leave it out of the preset).';
+        }
+        return null;
+      }
+    }) : null;
+    form.addEventListener('input', function () { if (leaguePresets) leaguePresets.refresh(); });
+    form.addEventListener('change', function () { if (leaguePresets) leaguePresets.refresh(); });
+    form.addEventListener('click', function (e) { if (leaguePresets && e.target.closest('[data-year-step], [data-roster-step], [data-name]')) setTimeout(leaguePresets.refresh, 0); });
 
     /* --- "Last used" names ---------------------------------------------- */
     var recent = window.HDRecentNames;
@@ -513,16 +546,30 @@
     });
 
     // Customize: edit / relocate / delete teams in the league being set up.
+    function setLeague(teams) {
+      league = teams;
+      if (selectedId && !teamById(selectedId)) selectedId = null;   // that franchise is gone: pick again
+      renderTeams();
+      applyView();
+      renderSelection();
+      if (franchisePresets) franchisePresets.refresh();
+    }
     var editor = window.HDLeagueEditor.init({
       dialog: document.getElementById('league-editor'),
-      onChange: function (teams) {
-        league = teams;
-        if (selectedId && !teamById(selectedId)) selectedId = null;
-        renderTeams();
-        applyView();
-        renderSelection();
-      }
+      onChange: setLeague
     });
+
+    /* --- Franchise Presets ---------------------------------------------- */
+    var franchisePresets = window.HDPresetUI && PR ? window.HDPresetUI.bar({
+      category: 'franchises',
+      mount: $('[data-nd-franchise-presets]'),
+      getConfig: function (o) { return PR.franchiseConfig(league, { strength: o && o.strength }); },
+      apply: function (config) { setLeague(config.teams.map(T.copy)); },
+      canSave: function () {
+        var v = T.validateLeague(league);
+        return v.valid ? null : 'Fix the league before saving: ' + v.errors[0];
+      }
+    }) : null;
     $('[data-nd-customize]').addEventListener('click', function () {
       editor.open(league, { minPerConference: playoffNeed(), selectedId: selectedId });
     });
@@ -665,6 +712,8 @@
       selectedId = null;
       league = T.defaultLeague();
       renderTeams();
+      if (leaguePresets) leaguePresets.reset();
+      if (franchisePresets) franchisePresets.reset();
       view = { conference: 'all', query: '', sort: 'city' };
       $('input[name="nd-conference"][value="all"]').checked = true;
       searchInput.value = '';

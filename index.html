@@ -31,6 +31,7 @@
   <link rel="stylesheet" href="styles/finances.css">
   <link rel="stylesheet" href="styles/transactions.css">
   <link rel="stylesheet" href="styles/coaches.css">
+  <link rel="stylesheet" href="styles/presets.css">
 
   <style>
   /* ==========================================================================
@@ -683,6 +684,9 @@
         <h1 class="hd-screen-title" tabindex="-1" data-step-title>League Setup</h1>
         <p class="hd-screen-intro">Name your league, sign on as general manager and choose the year it all begins.</p>
 
+        <!-- League Presets (scripts/preset-ui.js) -->
+        <div class="nd-presets" data-nd-league-presets></div>
+
         <div class="nd-tabs" role="tablist" aria-label="League setup">
           <button class="nd-tab" type="button" role="tab" id="nd-tab-details" aria-controls="nd-panel-details" aria-selected="true" data-tab="details">League Details</button>
           <button class="nd-tab" type="button" role="tab" id="nd-tab-rules" aria-controls="nd-panel-rules" aria-selected="false" tabindex="-1" data-tab="rules">
@@ -822,6 +826,9 @@
         <p class="hd-eyebrow">Step 2 of 3</p>
         <h1 class="hd-screen-title" tabindex="-1" data-step-title>Select Franchise</h1>
         <p class="hd-screen-intro">Choose the team you’ll build into a dynasty.</p>
+
+        <!-- Franchise Presets (scripts/preset-ui.js) -->
+        <div class="nd-presets" data-nd-franchise-presets></div>
 
         <div class="nd-toolbar">
           <fieldset class="hd-segmented nd-filter">
@@ -1109,6 +1116,9 @@
   <script src="scripts/coach-profile.js"></script>
   <script src="scripts/league-editor.js"></script>
   <script src="scripts/game-settings.js"></script>
+  <script src="scripts/presets.js"></script>
+  <script src="scripts/preset-store.js"></script>
+  <script src="scripts/preset-ui.js"></script>
   <script src="scripts/new-dynasty.js"></script>
   <script src="scripts/load-dynasty.js"></script>
   <script src="scripts/owner-welcome.js"></script>
