@@ -158,3 +158,25 @@
 .sc-periods th, .sc-periods td { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: center; }
 .sc-periods th[scope="row"] { text-align: left; }
 .sc-periods .sc-total { font-weight: 800; }
+
+/* Back-to-back badge, special dates, overview */
+.sc-card-tags { display: inline-flex; align-items: center; gap: 6px; }
+.sc-b2b {
+  display: inline-block; padding: 0 0.3rem; border: 1px solid var(--rating-below); border-radius: 3px;
+  font-size: 0.5625rem; font-weight: 800; letter-spacing: 0.06em; color: var(--rating-below); line-height: 1.5;
+}
+.sc-cal-game .sc-b2b { margin-top: 2px; }
+.sc-event {
+  margin-left: 10px; padding: 0.1rem 0.45rem; border-radius: 999px; background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent-text); font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: middle;
+}
+.sc-offday { padding: 0.5rem 0.75rem; border-left: 3px solid var(--border-strong); background: var(--surface); }
+.sc-overview { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 0 12px; }
+.sc-overview summary { min-height: var(--tap); display: flex; align-items: center; cursor: pointer; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-soft); }
+.sc-overview summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sc-ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: 0 18px; margin: 0 0 8px; }
+.sc-ov-grid div { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 0.8125rem; }
+.sc-ov-grid dt { color: var(--text-muted); }
+.sc-ov-grid dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sc-overview .sc-note { margin: 4px 0 10px; }
+.sc-regen { margin: 0 0 12px; }

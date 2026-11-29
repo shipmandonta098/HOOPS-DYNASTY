@@ -432,9 +432,9 @@
   var SECTIONS = [
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', render: function (c, save, ctx) { window.HDDashboard.render(c, save, ctx); } },
     { id: 'roster', label: 'Roster', icon: 'roster', render: renderRoster },
-    { id: 'schedule', label: 'Schedule', icon: 'schedule', render: function (c, save) {
+    { id: 'schedule', label: 'Schedule', icon: 'schedule', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'Schedule', 'Every game of the season: your team’s schedule and the whole league, day by day.'));
-      window.HDScheduleUI.render(c, save);
+      window.HDScheduleUI.render(c, save, ctx);
     } },
     { id: 'standings', label: 'Standings', icon: 'standings', render: placeholder('Standings', 'standings', 'Conference and league standings will appear here once regular-season games are played.') },
     { id: 'league', label: 'League', icon: 'league', render: placeholder('League', 'league', 'League-wide leaders, team comparisons and transactions will appear here.') },

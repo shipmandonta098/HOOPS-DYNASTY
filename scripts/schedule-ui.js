@@ -39,6 +39,12 @@
     var h = Number(t.slice(0, 2)), m = t.slice(3);
     return ((h + 11) % 12 + 1) + ':' + m + ' ' + (h < 12 ? 'AM' : 'PM');
   }
+  function tipoff(g) { return time12(g.time) + (g.tz ? ' ' + g.tz : ''); }
+  function b2bChip(save, g, teamId) {
+    var c = S().context ? S().context(save, g, teamId) : null;
+    if (!c || !c.backToBack) return null;
+    return el('span', { class: 'sc-b2b', title: (c.backToBack === 'second' ? 'Second' : 'First') + ' night of a back-to-back', text: 'B2B' });
+  }
   function monthKey(iso) { return iso.slice(0, -3); }          // "2025-11"
   function monthLabel(key) { var y = Number(key.slice(0, -3)), m = Number(key.slice(-2)); return Sn().MONTHS[m - 1] + ' ' + y; }
   function recText(r) { return r.w + '–' + r.l; }
@@ -89,7 +95,21 @@
       ]);
     }
     var rows = [];
-    rows.push(['Date', dayLong(g.date) + ', ' + parts(g.date).year + (final ? '' : ' · ' + time12(g.time))]);
+    rows.push(['Date', dayLong(g.date) + ', ' + parts(g.date).year + (final ? '' : ' · ' + tipoff(g))]);
+    var ev = s && s.events ? s.events.filter(function (x) { return x.date === g.date; })[0] : null;
+    if (ev) rows.push(['Occasion', ev.label]);
+    // Rest & travel (scripts/schedule.js context)
+    if (S().context) [[g.awayId, away], [g.homeId, home]].forEach(function (x) {
+      var c = S().context(save, g, x[0]);
+      if (!c) return;
+      var restTxt = c.restDays == null ? 'First game of the ' + (g.phase === 'preseason' ? 'preseason' : 'season') : c.restDays + (c.restDays === 1 ? ' day' : ' days') + ' of rest';
+      var notes = [];
+      if (c.backToBack === 'second') notes.push('second night of a back-to-back');
+      else if (c.backToBack === 'first') notes.push('first night of a back-to-back');
+      if (c.consecutiveRoad > 1) notes.push('game ' + c.consecutiveRoad + ' of a road trip');
+      if (c.travelMiles > 0 && c.restDays != null) notes.push(c.travelMiles.toLocaleString('en-US') + ' mi travel' + (c.timeZoneChange ? ', ' + c.timeZoneChange + ' time zone' + (c.timeZoneChange > 1 ? 's' : '') : ''));
+      rows.push([x[1].abbreviation + ' rest', restTxt + (notes.length ? ' · ' + notes.join(' · ') : '')]);
+    });
     rows.push(['Competition', S().roundName(g, s)]);
     if (g.seriesId) { var ss = S().seriesSummary(save, g.seriesId, g.seasonYear); if (ss) rows.push(['Series', ss]); }
     rows.push([final ? 'Pregame spread' : 'Projected spread', fav.text + (g.spread && g.spread.lockedAt ? ' (locked ' + Sn().formatDate(g.spread.lockedAt, 'medium') + ')' : '')]);
@@ -192,13 +212,14 @@
       logo(opp.logo, 36),
       el('span', { class: 'sc-card-main' }, [
         el('span', { class: 'sc-card-opp' }, [el('strong', { text: opp.fullName }), el('span', { class: 'sc-card-abbr', text: ' ' + opp.abbreviation })]),
-        el('span', { class: 'sc-card-meta', text: recText(oppRec) + ' · ' + dayLong(g.date) + (res ? '' : ' · ' + time12(g.time)) +
+        el('span', { class: 'sc-card-meta', text: recText(oppRec) + ' · ' + dayLong(g.date) + (res ? '' : ' · ' + tipoff(g)) +
           (g.gameNumber ? ' · Game ' + g.gameNumber : '') + (series ? ' · ' + series : '') })
       ]),
       el('span', { class: 'sc-card-right' }, [
         res ? el('span', { class: 'sc-result ' + (res.win ? 'is-win' : 'is-loss'), text: res.text })
           : el('span', { class: 'sc-status', text: next ? 'Next game' : today ? 'Today' : S().statusLabel(g) }),
-        g.status !== 'canceled' ? el('span', { class: 'sc-spread', text: me.abbreviation + ' ' + S().formatSpread(spread) }) : null
+        el('span', { class: 'sc-card-tags' }, [b2bChip(save, g, teamId),
+          g.status !== 'canceled' ? el('span', { class: 'sc-spread', text: me.abbreviation + ' ' + S().formatSpread(spread) }) : null])
       ])
     ]);
   }
@@ -230,6 +251,27 @@
       el('div', { class: 'hd-segmented sc-mode', role: 'radiogroup', 'aria-label': 'View' }, [['list', 'List'], ['calendar', 'Calendar']].map(function (m) {
         return el('label', null, [el('input', { type: 'radio', name: 'sc-mode', value: m[0], checked: st.mode === m[0], 'data-sc-mode': '' }), el('span', { text: m[1] })]);
       }))
+    ]);
+  }
+
+  // Schedule Overview (expandable): totals from the generated games
+  function overviewPanel(save, st, ctx) {
+    if (!S().overview) return null;
+    var s = S().season(save, st.season);
+    if (!s || !s.games.some(function (g) { return g.phase === 'regular' && (g.homeId === st.teamId || g.awayId === st.teamId); })) return null;
+    var o = S().overview(save, st.season, st.teamId);
+    var rows = [['Regular-season games', o.games], ['Home', o.home], ['Away', o.away], ['Division games', o.division], ['Conference games', o.conference],
+      ['Interconference games', o.interconference], ['Back-to-back sets', o.backToBacks], ['Rest advantage games', o.restAdvantage],
+      ['Rest disadvantage games', o.restDisadvantage], ['Longest home stand', o.longestHomeStand], ['Longest road trip', o.longestRoadTrip],
+      ['Estimated travel', o.travelMiles.toLocaleString('en-US') + ' mi']];
+    var canRegen = ctx && ctx.replaceSave && st.season === save.calendar.seasonYear && S().regenerateSeason &&
+      !s.games.some(function (g) { return g.status === 'final'; }) && !s.series.length;
+    return el('details', { class: 'sc-overview' }, [
+      el('summary', { text: 'Schedule Overview' }),
+      el('dl', { class: 'sc-ov-grid' }, rows.map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: String(r[1]) })]); })),
+      el('p', { class: 'sc-note', text: s.calendar ? 'Season: ' + Sn().formatDate(s.calendar.opening, 'medium') + ' – ' + Sn().formatDate(s.calendar.finale, 'medium') +
+        (s.calendar.allStar ? ' · All-Star break ' + Sn().formatDate(s.calendar.allStar.start, 'medium') + ' – ' + Sn().formatDate(s.calendar.allStar.end, 'medium') : '') : '' }),
+      canRegen ? el('button', { class: 'hd-btn is-quiet sc-regen', type: 'button', 'data-sc-regen': '', text: 'Regenerate this season’s schedule' }) : null
     ]);
   }
 
@@ -289,7 +331,8 @@
           res ? el('span', { class: 'sc-cal-res', text: (res.win ? 'W' : 'L') + (g.ot ? '/OT' : '') }) : null,
           res ? el('span', { class: 'sc-cal-line', text: res.score })
             : el('span', { class: 'sc-cal-line' }, [el('span', { class: 'sc-cal-abbr', text: me.abbreviation + ' ' }), document.createTextNode(S().formatSpread(S().spreadFor(save, g, st.teamId)))]),
-          !res ? el('span', { class: 'sc-cal-time', text: time12(g.time) }) : null
+          !res ? el('span', { class: 'sc-cal-time', text: tipoff(g) }) : null,
+          b2bChip(save, g, st.teamId)
         ]));
       });
       grid.appendChild(cell);
@@ -333,7 +376,7 @@
     return el('button', { class: 'sc-lg-card' + (mine ? ' is-mine' : '') + (g.status === 'canceled' ? ' is-canceled' : ''), type: 'button', 'data-game-id': g.id,
       'aria-label': away.fullName + ' at ' + home.fullName + (final ? ', final ' + g.awayScore + ' to ' + g.homeScore : ', ' + time12(g.time)) }, [
       el('div', { class: 'sc-lg-top' }, [
-        el('span', { class: 'sc-lg-time', text: final ? S().statusLabel(g) : g.status === 'scheduled' ? time12(g.time) : S().statusLabel(g) }),
+        el('span', { class: 'sc-lg-time', text: final ? S().statusLabel(g) : g.status === 'scheduled' ? tipoff(g) : S().statusLabel(g) }),
         el('span', { class: 'sc-lg-phase', text: S().roundName(g, S().season(save, g.seasonYear)) })
       ]),
       row(away, g.awayId, g.awayScore, final && g.awayScore > g.homeScore),
@@ -375,7 +418,12 @@
       el('button', { class: 'hd-btn is-quiet sc-nav-btn', type: 'button', 'data-sc-date': Sn().addDays(st.date, 1), 'aria-label': 'Next day', text: '›' })
     ]));
     var list = S().gamesOn(save, st.date).filter(function (g) { return st.phase === 'all' || g.phase === st.phase; });
-    box.appendChild(el('h3', { class: 'sc-day-title', text: dayLong(st.date) + ', ' + parts(st.date).year }));
+    var seasonRec = S().season(save, st.season);
+    var dayEvents = seasonRec && seasonRec.events ? seasonRec.events.filter(function (x) { return x.date === st.date; }) : [];
+    var offDay = seasonRec && seasonRec.calendar && seasonRec.calendar.off ? seasonRec.calendar.off[st.date] : null;
+    box.appendChild(el('h3', { class: 'sc-day-title' }, [document.createTextNode(dayLong(st.date) + ', ' + parts(st.date).year)].concat(
+      dayEvents.map(function (x) { return el('span', { class: 'sc-event', text: x.type === 'all-star' ? 'All-Star Sunday' : x.label }); }))));
+    if (offDay) box.appendChild(el('p', { class: 'sc-note sc-offday', text: offDay + ': a league-wide day off — no regular-season games.' }));
     box.appendChild(list.length ? el('div', { class: 'sc-lg-grid' }, list.map(function (g) { return leagueCard(save, g); }))
       : el('p', { class: 'sc-empty', text: 'No games scheduled for this date.' }));
     return box;
@@ -383,7 +431,7 @@
 
   /* --- section ------------------------------------------------------------------------------- */
 
-  function render(container, save, opts) {
+  function render(container, save, ctx) {
     if (!state || state.saveId !== save.id) state = fresh(save);
     var root = el('div', { class: 'sc-root' });
     container.appendChild(root);
@@ -404,6 +452,8 @@
         root.appendChild(teamHeader(save, st));
         root.appendChild(teamControls(save, st));
         if (st.season !== save.calendar.seasonYear) root.appendChild(el('p', { class: 'sc-note', text: 'Viewing a past season (read-only).' }));
+        var ov = overviewPanel(save, st, ctx);
+        if (ov) root.appendChild(ov);
         root.appendChild(st.mode === 'calendar' ? calendarView(save, st) : listView(save, st));
       } else root.appendChild(leagueView(save, state.league));
     }
@@ -419,6 +469,14 @@
         draw(); var f = root.querySelector('[data-sc-cal="' + a + '"]'); if (f && !f.disabled) f.focus(); return;
       }
       if ((t = e.target.closest('[data-sc-date]'))) { state.league.date = t.getAttribute('data-sc-date'); state.league.season = S().seasonOfDate(state.league.date); draw(); var s2 = root.querySelector('.sc-strip-day.is-selected'); if (s2) { s2.focus(); s2.scrollIntoView({ block: 'nearest', inline: 'center' }); } return; }
+      if ((t = e.target.closest('[data-sc-regen]'))) {
+        if (!window.confirm('Regenerate this season’s schedule from the current league rules? No games have been played, so nothing is lost.')) return;
+        var copy = JSON.parse(JSON.stringify(save));
+        var res = S().regenerateSeason(copy, copy.calendar.seasonYear);
+        if (!res.regenerated) { window.alert('The schedule wasn’t changed: ' + res.reason); return; }
+        window.HDSaves.update(copy).then(function () { save = copy; ctx.replaceSave(copy); draw(); }).catch(function () { window.alert('The new schedule couldn’t be saved.'); });
+        return;
+      }
       if ((t = e.target.closest('[data-sc-l="today"]'))) { state.league.season = save.calendar.seasonYear; state.league.date = save.calendar.currentDate; draw(); return; }
     });
     root.addEventListener('change', function (e) {

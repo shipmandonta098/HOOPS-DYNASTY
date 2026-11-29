@@ -52,7 +52,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 20;
+  var SCHEMA_VERSION = 21;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -127,8 +127,33 @@
       'mixed':  { label: 'Mixed', detail: 'About half the players are women and half are men.' }
     },
     salaryCap: { min: 50000000, max: 500000000 },
-    luxuryTax: { min: 50000000, max: 600000000 }
+    luxuryTax: { min: 50000000, max: 600000000 },
+    // Schedule (scripts/schedule.js) — used when a season's schedule is generated
+    preseasonGames: [0, 2, 3, 4, 5, 6],
+    scheduleFormat: {
+      'nba':      { label: 'NBA-style', detail: 'Division rivals 4 times, conference opponents 3–4 times (rotating each year), the other conference twice.' },
+      'balanced': { label: 'Balanced', detail: 'Every opponent about equally often, regardless of division or conference.' }
+    },
+    backToBacks: {
+      'fewer':    { label: 'Fewer', detail: 'About 9 back-to-backs per team in an 82-game season.' },
+      'standard': { label: 'Standard', detail: 'About 13–16 back-to-backs per team, like the modern pro game.' },
+      'more':     { label: 'More', detail: 'About 18–20 back-to-backs per team: a grueling schedule.' }
+    },
+    seasonCalendar: {
+      'compressed': { label: 'Compressed', detail: 'About 150 days, opening night to the finale: more games in less time.' },
+      'standard':   { label: 'Standard', detail: 'About 174 days, late October to mid-April.' },
+      'extended':   { label: 'Extended', detail: 'About 190 days: more rest between games.' }
+    },
+    allStarBreak: { 'on': { label: 'On', detail: 'A week-long break in mid-February with no games.' }, 'off': { label: 'Off', detail: 'No mid-season break.' } },
+    holidayGames: { 'on': { label: 'On', detail: 'Five marquee matchups on Christmas Day.' }, 'off': { label: 'Off', detail: 'Christmas is an ordinary game day.' } },
+    travelOptimization: { 'on': { label: 'On', detail: 'Road trips group nearby cities; long flights between back-to-backs are avoided.' }, 'off': { label: 'Off', detail: 'Opponents are scheduled without regard to travel.' } },
+    densityRules: {
+      'modern':  { label: 'Modern', detail: 'No 3 straight days, no 4 games in 5 nights, no 8 in 12, no 18 in 30.' },
+      'relaxed': { label: 'Relaxed', detail: 'Allows tighter stretches (still never 3 straight days) for compressed seasons.' }
+    }
   });
+  // Schedule rules that are a choice from a list (validated generically)
+  var SCHEDULE_CHOICES = ['scheduleFormat', 'backToBacks', 'seasonCalendar', 'allStarBreak', 'holidayGames', 'travelOptimization', 'densityRules'];
 
   var DEFAULT_RULES = Object.freeze({
     seasonGames: 82,
@@ -138,7 +163,15 @@
     rosterSize: 15,
     playerGender: 'male',
     salaryCap: 141000000,
-    luxuryTax: 171300000
+    luxuryTax: 171300000,
+    preseasonGames: 4,
+    scheduleFormat: 'nba',
+    backToBacks: 'standard',
+    seasonCalendar: 'standard',
+    allStarBreak: 'on',
+    holidayGames: 'on',
+    travelOptimization: 'on',
+    densityRules: 'modern'
   });
 
   // Accepts form values (strings OK; money may be given in $M via
@@ -160,8 +193,14 @@
       playerGender: input.playerGender || DEFAULT_RULES.playerGender,
       rosterSize: input.rosterSize != null ? num(input.rosterSize) : DEFAULT_RULES.rosterSize,
       salaryCap: money('salaryCap'),
-      luxuryTax: money('luxuryTax')
+      luxuryTax: money('luxuryTax'),
+      preseasonGames: input.preseasonGames != null ? num(input.preseasonGames) : DEFAULT_RULES.preseasonGames
     };
+    SCHEDULE_CHOICES.forEach(function (k) {
+      v[k] = input[k] || DEFAULT_RULES[k];
+      if (!Object.prototype.hasOwnProperty.call(o[k], v[k])) errors[k] = 'Choose an option for ' + k + '.';
+    });
+    if (o.preseasonGames.indexOf(v.preseasonGames) === -1) errors.preseasonGames = 'Choose a number of preseason games.';
     if (o.seasonGames.indexOf(v.seasonGames) === -1) errors.seasonGames = 'Choose a season length.';
     if (!Object.prototype.hasOwnProperty.call(o.playoffFormat, v.playoffFormat)) errors.playoffFormat = 'Choose a playoff format.';
     if (o.seriesLength.indexOf(v.seriesLength) === -1) errors.seriesLength = 'Choose a series length.';
@@ -1011,6 +1050,13 @@
         try { deps().schedule.ensure(s); } catch (e) { s.schedule = { version: 1, seasons: {}, error: e.message }; }
       }
       s.schemaVersion = 20;
+      return s;
+    },
+    // v20: schedule rules added (defaults). Existing schedules are kept as
+    // generated — never regenerated behind the player's back.
+    20: function (s) {
+      if (s.league && s.league.rules) Object.keys(DEFAULT_RULES).forEach(function (k) { if (s.league.rules[k] === undefined) s.league.rules[k] = DEFAULT_RULES[k]; });
+      s.schemaVersion = 21;
       return s;
     }
   };
