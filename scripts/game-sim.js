@@ -21,8 +21,10 @@
   var api = factory(function () {
     return node ? {
       engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'),
-      season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js')
-    } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews };
+      season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
+      contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js')
+    } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -153,7 +155,109 @@
       d.schedule.generatePostseason(save, Y);
       cal.phase = 'playoffs';
     }
-    if (cal.phase === 'playoffs' && s.postseason && s.postseason.champion) cal.phase = 'offseason';
+    if (cal.phase === 'playoffs' && s.postseason && s.postseason.champion) {
+      cal.phase = 'offseason';
+      if (d.news) d.news.record(save, { type: 'championship', key: String(Y), data: { teamId: s.postseason.champion, seasonYear: Y } });
+    }
+  }
+
+  /* --- milestones ("Advance to …") ---------------------------------------------------- */
+
+  // nth weekday (0 = Sunday) of a month; n = -1 for the last one
+  function nthWeekday(y, m, wd, n) {
+    var Sn = deps().season;
+    if (n > 0) { var first = Sn.isoDate(y, m, 1); return Sn.addDays(first, ((wd - Sn.weekday(first)) + 7) % 7 + (n - 1) * 7); }
+    var last = Sn.isoDate(y, m, Sn.daysInMonth(y, m));
+    return Sn.addDays(last, -(((Sn.weekday(last) - wd) + 7) % 7));
+  }
+
+  /**
+   * Dates of the season's milestones (NBA-inspired):
+   *   regular      opening night
+   *   deadline     trade deadline: the Thursday 10 days before the All-Star Game (2nd Thursday of February without a break)
+   *   allStar      All-Star Weekend (Friday)
+   *   playoffs     first postseason day (play-in if enabled)
+   *   lottery      draft lottery: 2nd Monday of May
+   *   draft        last Thursday of June
+   *   freeAgency   June 30 (free agency opens)
+   * -> [{ key, label, date }] in calendar order
+   */
+  function milestones(save, seasonYear) {
+    var d = deps(), Y = seasonYear == null ? save.calendar.seasonYear : seasonYear;
+    var s = d.schedule.season(save, Y), c = s && s.calendar;
+    if (!c) return [];
+    var asg = c.allStar ? c.allStar.game : null;
+    var list = [
+      { key: 'regular', label: 'Regular Season', date: c.opening },
+      { key: 'deadline', label: 'Trade Deadline', date: asg ? d.season.addDays(asg, -10) : nthWeekday(Y + 1, 2, 4, 2) },
+      asg ? { key: 'allStar', label: 'All-Star Weekend', date: d.season.addDays(asg, -2) } : null,
+      { key: 'playoffs', label: 'Playoffs', date: s.config.playoffFormat === 'play-in' ? c.playInStart : c.playoffStart },
+      { key: 'lottery', label: 'Draft Lottery', date: nthWeekday(Y + 1, 5, 1, 2) },
+      { key: 'draft', label: 'Draft', date: nthWeekday(Y + 1, 6, 4, -1) },
+      { key: 'freeAgency', label: 'Free Agency', date: d.season.isoDate(Y + 1, 6, 30) }
+    ].filter(Boolean);
+    return list;
+  }
+
+  /** Same day next month (clamped to the month's length). */
+  function addMonth(iso) {
+    var Sn = deps().season, p = Sn.parseDate(iso);
+    var y = p.month === 12 ? p.year + 1 : p.year, m = p.month === 12 ? 1 : p.month + 1;
+    return Sn.isoDate(y, m, Math.min(p.day, Sn.daysInMonth(y, m)));
+  }
+
+  /** Every game of the season played (Finals included)? */
+  function seasonComplete(save) {
+    var s = deps().schedule.season(save, save.calendar.seasonYear);
+    return !!(s && s.postseason && s.postseason.champion && s.games.every(function (g) { return PLAYABLE.indexOf(g.status) === -1; }));
+  }
+
+  /** Advance day by day until a date (that day's games are left to play). */
+  function advanceTo(save, date, opts) {
+    opts = opts || {};
+    var Sn = deps().season, days = 0, played = 0;
+    while (Sn.compareDates(today(save), date) < 0 && days < (opts.maxDays || 400)) { played += advanceDay(save).played; days++; }
+    return { days: days, played: played, date: today(save) };
+  }
+
+  /**
+   * Season rollover (a stand-in until the draft and free agency exist):
+   * archive rosters, move to the next season's preseason, age players,
+   * expire contracts and re-sign those players with their teams at market
+   * value, reset standings and season totals, apply scheduled rule changes
+   * and generate the new schedule. Only once the season is complete.
+   */
+  function startNextSeason(save) {
+    var d = deps(), Sn = d.season;
+    if (!seasonComplete(save)) return { started: false, reason: 'season-in-progress' };
+    var oldYear = save.calendar.seasonYear, faDate = Sn.isoDate(oldYear + 1, 6, 30);
+    d.dynasty.archiveRosters(save);
+    var nc = Sn.nextCalendar(save.calendar), Y = nc.seasonYear;
+    save.calendar = nc;
+    save.players.forEach(function (p) {
+      p.age = p.birthDate && Sn.ageOn ? Sn.ageOn(p.birthDate, nc.currentDate) : p.age + 1;
+      if (Number.isInteger(p.experience) && p.teamId) p.experience += 1;
+    });
+    var resigned = 0;
+    if (save.contracts && d.contracts) {
+      d.contracts.onNewSeason(save, Y, faDate);
+      var cap = save.league.rules.salaryCap;
+      save.players.forEach(function (p) {
+        if (!p.teamId || d.contracts.activeContract(save, p.id)) return;
+        var years = p.age <= 27 ? 3 : p.age <= 31 ? 2 : 1;
+        var base = Math.max(1200000, Math.round(d.contracts.marketShare ? d.contracts.marketShare(p.overall) * cap : 1200000));
+        var salaries = []; for (var i = 0; i < years; i++) salaries.push(Math.round(base * Math.pow(1.05, i)));
+        if (d.contracts.sign(save, p.id, salaries, { teamId: p.teamId, date: faDate, startSeason: Y, type: 'veteran', eventKey: 're-sign:' + Y + ':' + p.id })) resigned++;
+      });
+    }
+    Object.keys(save.standings || {}).forEach(function (id) { save.standings[id] = { wins: 0, losses: 0, streak: { type: null, count: 0 }, conferenceRank: null }; });
+    if (d.stats) save.stats.season = d.stats.initSeason(Y, save.teams, save.players);
+    if (save.finances) save.finances.seasonYear = Y;
+    d.dynasty.applyPendingRules(save);
+    if (d.morale && d.morale.ensure) d.morale.ensure(save);
+    d.schedule.ensure(save);
+    if (save.contracts && d.contracts.accrueTo) d.contracts.accrueTo(save, nc.currentDate);
+    return { started: true, seasonYear: Y, resigned: resigned };
   }
 
   /* --- news ------------------------------------------------------------------------ */
@@ -181,6 +285,7 @@
     });
   }
 
-  return { COMPETITION: COMPETITION, canPlay: canPlay, canSimulateUntil: canSimulateUntil, start: start, suspend: suspend, finish: finish,
+  return { COMPETITION: COMPETITION, milestones: milestones, addMonth: addMonth, seasonComplete: seasonComplete, advanceTo: advanceTo, startNextSeason: startNextSeason,
+    canPlay: canPlay, canSimulateUntil: canSimulateUntil, start: start, suspend: suspend, finish: finish,
     simulate: simulate, simulateDay: simulateDay, advanceDay: advanceDay, simulateUntil: simulateUntil, earlierUnplayed: earlierUnplayed, updatePhase: updatePhase };
 });
