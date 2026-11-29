@@ -551,24 +551,129 @@
       // Today's slate for the Advance Day button
       var left = window.HDSchedule && save.schedule ? window.HDSchedule.gamesOn(save, save.calendar.currentDate).filter(function (g) { return g.status === 'scheduled' || g.status === 'in-progress'; }).length : 0;
       $('[data-gs-sim-note]').textContent = left ? left + (left === 1 ? ' game left today' : ' games left today') : 'No games left today';
+      if (typeof renderAdvance === 'function' && advLabel) renderAdvance();
     }
 
-    // Advance Day: simulate the rest of today's games, then move to tomorrow
-    var advanceBtn = $('[data-gs-advance]');
-    advanceBtn.addEventListener('click', function () {
-      if (!window.HDGameSim) return;
-      advanceBtn.disabled = true;
-      var copy = JSON.parse(JSON.stringify(save));
-      var res;
-      try { res = window.HDGameSim.advanceDay(copy); } catch (err) { advanceBtn.disabled = false; window.alert(err.message); return; }
-      window.HDSaves.update(copy).then(function () {
-        save = copy;
-        renderChrome(); renderNews();
-        show(active);
-        var note = $('[data-gs-sim-note]');
-        if (res.played) note.textContent = 'Simulated ' + res.played + ' · ' + note.textContent;
-      }).catch(function () { window.alert('The day couldn’t be saved.'); }).then(function () { advanceBtn.disabled = false; });
+    /* Advance: the main button advances one day (or, in the preseason, to
+       opening night); the menu jumps to a week, a month or a milestone of
+       the season. Long jumps run in small slices so the page stays
+       responsive, can be stopped, and are saved once at the end. */
+    var advanceBtn = $('[data-gs-advance]'), moreBtn = $('[data-gs-advance-more]'), advMenu = $('[data-gs-advance-menu]');
+    var advLabel = $('[data-gs-advance-label]');
+    var running = null;
+    function Sim() { return window.HDGameSim; }
+    function shortDate(iso) { var p = window.HDSeason.parseDate(iso); return window.HDSeason.MONTHS[p.month - 1].slice(0, 3) + ' ' + p.day; }
+    function preseasonTarget() {
+      if (!Sim() || save.calendar.phase !== 'preseason') return null;
+      var reg = Sim().milestones(save).filter(function (m) { return m.key === 'regular'; })[0];
+      return reg && window.HDSeason.compareDates(reg.date, save.calendar.currentDate) > 0 ? { kind: 'date', date: reg.date, label: 'Regular Season' } : null;
+    }
+    function advanceOptions() {
+      var today = save.calendar.currentDate, opts = [];
+      var pre = preseasonTarget();
+      opts.push({ group: 'Quick' });
+      if (pre) opts.push({ kind: 'day', label: 'Advance Day', when: shortDate(window.HDSeason.addDays(today, 1)) });
+      opts.push({ kind: 'date', date: window.HDSeason.addDays(today, 7), label: 'Advance Week' });
+      opts.push({ kind: 'date', date: Sim().addMonth(today), label: 'Advance Month' });
+      opts.push({ group: 'Season' });
+      Sim().milestones(save).forEach(function (m) {
+        if (window.HDSeason.compareDates(m.date, today) <= 0) return;
+        if (m.key === 'regular' && save.calendar.phase !== 'preseason') return;
+        opts.push({ kind: 'date', date: m.date, label: 'Advance to ' + m.label, featured: m.key === 'regular' });
+      });
+      opts.push({ kind: 'season', label: 'Advance to Next Season', when: window.HDSeason.label(save.calendar.seasonYear + 1) });
+      return opts;
+    }
+    function renderAdvance() {
+      var pre = preseasonTarget();
+      advLabel.textContent = running ? 'Stop' : pre ? 'Advance to Regular Season' : 'Advance Day';
+      advanceBtn.classList.toggle('is-running', !!running);
+      moreBtn.disabled = !!running;
+    }
+    function closeMenu() { advMenu.hidden = true; moreBtn.setAttribute('aria-expanded', 'false'); }
+    function openMenu() {
+      advMenu.textContent = '';
+      advanceOptions().forEach(function (o) {
+        if (o.group) { advMenu.appendChild(el('p', { class: 'gs-adv-group', role: 'presentation', text: o.group })); return; }
+        var b = el('button', { class: 'gs-adv-item' + (o.featured ? ' is-featured' : ''), type: 'button', role: 'menuitem', tabindex: '-1' }, [
+          el('span', { text: o.label }), el('span', { class: 'gs-adv-when', text: o.when || shortDate(o.date) })
+        ]);
+        b._target = o;
+        advMenu.appendChild(b);
+      });
+      advMenu.hidden = false;
+      moreBtn.setAttribute('aria-expanded', 'true');
+      var first = advMenu.querySelector('.gs-adv-item'); if (first) first.focus();
+    }
+    moreBtn.addEventListener('click', function (e) { e.stopPropagation(); if (advMenu.hidden) openMenu(); else closeMenu(); });
+    advMenu.addEventListener('click', function (e) {
+      var b = e.target.closest('.gs-adv-item'); if (!b) return;
+      closeMenu(); moreBtn.focus(); runAdvance(b._target);
     });
+    advMenu.addEventListener('keydown', function (e) {
+      var items = [].slice.call(advMenu.querySelectorAll('.gs-adv-item')), i = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+      else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
+      else if (e.key === 'Escape' || e.key === 'Tab') { closeMenu(); if (e.key === 'Escape') moreBtn.focus(); }
+    });
+    document.addEventListener('click', function (e) { if (!advMenu.hidden && !e.target.closest('.gs-advance-split')) closeMenu(); });
+
+    advanceBtn.addEventListener('click', function () {
+      if (!Sim()) return;
+      if (running) { running.stop = true; return; }
+      runAdvance(preseasonTarget() || { kind: 'day' });
+    });
+
+    function runAdvance(target) {
+      if (running || !Sim()) return;
+      if (target.kind === 'season') {
+        var nextLabel = window.HDSeason.label(save.calendar.seasonYear + 1);
+        if (!window.confirm('Simulate the rest of the ' + save.calendar.seasonLabel + ' season (playoffs included) and start ' + nextLabel + '?\n\nThe draft and free agency aren’t in the game yet: players whose contracts expire re-sign with their teams at market value. This can’t be undone.')) return;
+      }
+      var copy = JSON.parse(JSON.stringify(save));
+      var played = 0, days = 0, rolled = null;
+      var note = $('[data-gs-sim-note]');
+      function done(err) {
+        running = null;
+        if (err) { renderAdvance(); window.alert(err.message || String(err)); return; }
+        return window.HDSaves.update(copy).then(function () {
+          save = copy;
+          renderChrome(); renderNews();
+          show(active);
+          var bits = [];
+          if (rolled && rolled.started) bits.push('Welcome to ' + window.HDSeason.label(rolled.seasonYear));
+          else if (played) bits.push('Simulated ' + played + (days > 1 ? ' over ' + days + ' days' : ''));
+          if (bits.length) note.textContent = bits.join(' · ') + ' · ' + note.textContent;
+        }).catch(function () { renderAdvance(); window.alert('The progress couldn’t be saved.'); });
+      }
+      if (target.kind === 'day') {
+        advanceBtn.disabled = true;
+        try { played = Sim().advanceDay(copy).played; days = 1; } catch (err) { advanceBtn.disabled = false; done(err); return; }
+        done().then(function () { advanceBtn.disabled = false; });
+        return;
+      }
+      running = { stop: false };
+      renderAdvance();
+      closeMenu();
+      function finished() {
+        if (target.kind === 'season') return Sim().seasonComplete(copy);
+        return window.HDSeason.compareDates(copy.calendar.currentDate, target.date) >= 0;
+      }
+      (function slice() {
+        try {
+          var t0 = Date.now();
+          while (!running.stop && !finished() && Date.now() - t0 < 60 && days < 800) {
+            played += Sim().advanceDay(copy).played; days++;
+          }
+          note.textContent = 'Simulating… ' + shortDate(copy.calendar.currentDate) + (played ? ' · ' + played + ' games' : '');
+          if (!running.stop && !finished() && days < 800) { setTimeout(slice, 0); return; }
+          if (target.kind === 'season' && !running.stop && Sim().seasonComplete(copy)) rolled = Sim().startNextSeason(copy);
+          done();
+        } catch (err) { done(err); }
+      })();
+    }
 
     function show(id, focus) {
       var section = sectionById(id);

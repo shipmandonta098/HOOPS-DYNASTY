@@ -1035,10 +1035,16 @@
             <span class="gs-sim-phase" data-gs-phase></span>
           </div>
           <div class="gs-advance-wrap">
-            <button class="hd-btn is-primary gs-advance" type="button" data-gs-advance aria-describedby="gs-sim-note">
-              <span class="hd-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M6 4.5v11l9-5.5Z"/></svg></span>
-              Advance Day
-            </button>
+            <div class="gs-advance-split">
+              <button class="hd-btn is-primary gs-advance" type="button" data-gs-advance aria-describedby="gs-sim-note">
+                <span class="hd-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M6 4.5v11l9-5.5Z"/></svg></span>
+                <span data-gs-advance-label>Advance Day</span>
+              </button>
+              <button class="hd-btn is-primary gs-advance-more" type="button" data-gs-advance-more aria-haspopup="menu" aria-expanded="false" aria-controls="gs-advance-menu" aria-label="More ways to advance">
+                <span class="hd-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5.5 8 4.5 4.5L14.5 8"/></svg></span>
+              </button>
+              <div class="gs-advance-menu" id="gs-advance-menu" role="menu" aria-label="Advance" data-gs-advance-menu hidden></div>
+            </div>
             <span class="gs-advance-note" id="gs-sim-note" data-gs-sim-note></span>
           </div>
         </div>
