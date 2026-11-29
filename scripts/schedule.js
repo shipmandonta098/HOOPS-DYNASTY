@@ -263,13 +263,16 @@
 
   var CAL_DAYS = { compressed: 150, standard: 176, extended: 190 };
 
+  // Preseason games per team: only when the league enables a preseason
+  function preseasonCount(rules) { return rules.enablePreseason === 'on' ? Number(rules.preseasonGames == null ? 4 : rules.preseasonGames) : 0; }
+
   /** Dates for a season from the league rules (any year: no hardcoded weekdays). */
   function buildCalendar(Y, rules) {
     var oct20 = Season.isoDate(Y, 10, 20);
     var opening = Season.addDays(oct20, mod(2 - Season.weekday(oct20), 7));          // a Tuesday, Oct 20–26
     if (rules.seasonCalendar === 'extended') opening = Season.addDays(opening, -7);
     var finale = nearestSunday(Season.addDays(opening, (CAL_DAYS[rules.seasonCalendar] || 174) - 1));
-    var pre = Number(rules.preseasonGames == null ? 4 : rules.preseasonGames);
+    var pre = preseasonCount(rules);
     var off = {};
     off[nthWeekday(Y, 11, 4, 4)] = 'Thanksgiving';
     off[Season.isoDate(Y, 12, 24)] = 'Christmas Eve';
@@ -669,7 +672,7 @@
       throw fail;
     }
     var r2 = R.rng('schedule-times:' + save.id + ':' + Y);
-    var pre = placePreseason(teams, cal, Number(rules.preseasonGames == null ? 4 : rules.preseasonGames), r2);
+    var pre = placePreseason(teams, cal, preseasonCount(rules), r2);
     var games = [];
     function add(list, phase, prefix) {
       list.sort(function (a, b) { return Season.compareDates(a.date, b.date) || a.home - b.home; });
@@ -695,7 +698,7 @@
     st.seasons[Y] = {
       seasonYear: Y, dynastyId: save.id, generatedAt: save.calendar.currentDate,
       config: { seasonGames: G, playoffFormat: rules.playoffFormat, seriesLength: rules.seriesLength, teams: n,
-        preseasonGames: Number(rules.preseasonGames == null ? 4 : rules.preseasonGames), scheduleFormat: rules.scheduleFormat || 'nba',
+        preseasonGames: preseasonCount(rules), scheduleFormat: rules.scheduleFormat || 'nba',
         backToBacks: rules.backToBacks || 'standard', seasonCalendar: rules.seasonCalendar || 'standard', densityRules: rules.densityRules || 'modern',
         travelOptimization: rules.travelOptimization || 'on', structure: struct ? 'standard' : 'custom',
         attempts: attempts - 1, generationMs: Date.now() - t0 },
@@ -792,7 +795,8 @@
   function teamGames(save, seasonYear, teamId) { return games(save, seasonYear).filter(function (g) { return g.awayId === teamId || g.homeId === teamId; }); }
   function gamesOn(save, date) {
     var y = date ? seasonOfDate(date) : save.calendar.seasonYear;
-    return games(save, y).filter(function (g) { return g.date === date; })
+    // a long postseason can run past July 1 (the next season's start)
+    return games(save, y).concat(date ? games(save, y - 1) : []).filter(function (g) { return g.date === date; })
       .sort(function (a, b) { return absoluteTime(a) - absoluteTime(b) || a.id.localeCompare(b.id); });
   }
   // Tip-off in Eastern-time minutes (local times differ by time zone)
@@ -1102,7 +1106,7 @@
           var A = confsDone[cids[0]], B = confsDone[cids[1]];
           var ra = record(save, s.seasonYear, A, 'regular'), rb = record(save, s.seasonYear, B, 'regular');
           var aTop = ra.w - ra.l > rb.w - rb.l || (ra.w - ra.l === rb.w - rb.l && (ra.pf - ra.pa) >= (rb.pf - rb.pa));
-          var last = latestDate(s);
+          var last = lastPlayed(s, s.series.filter(function (x) { return x.round === round; }));
           createSeries(save, s, { key: 'FINALS', round: 'finals', name: 'Finals', topId: aTop ? A : B, bottomId: aTop ? B : A,
             length: s.config.seriesLength, start: Season.addDays(last, 3) });
         }
@@ -1112,7 +1116,7 @@
         var pairs = [];
         var m = ordered.length;
         for (var i = 0; i < m / 2; i++) pairs.push([ordered[i], ordered[m - 1 - i]]);
-        var start = Season.addDays(latestDate(s), 3);             // extra rest between rounds
+        var start = Season.addDays(lastPlayed(s, list), 2);       // two days' rest after the round's last game
         pairs.forEach(function (p, idx) {
           var w1 = p[0].winnerId, w2 = p[1].winnerId;
           var seed = function (id) { return s.postseason.seeds[conf].indexOf(id); };
@@ -1126,6 +1130,14 @@
       s.postseason.champion = done.winnerId;
     }
     s.games.sort(function (a, b) { return Season.compareDates(a.date, b.date) || a.time.localeCompare(b.time); });
+  }
+  // Date of the last game played in these series (a new round follows them,
+  // not unrelated series still scheduled elsewhere in the bracket)
+  function lastPlayed(s, list) {
+    var ids = {};
+    list.forEach(function (sr) { sr.games.forEach(function (id) { ids[id] = true; }); });
+    return s.games.filter(function (g) { return ids[g.id] && g.status === 'final'; })
+      .reduce(function (m, g) { return !m || Season.compareDates(g.date, m) > 0 ? g.date : m; }, null) || latestDate(s);
   }
   function latestDate(s) {
     return s.games.filter(function (g) { return g.status !== 'canceled'; }).reduce(function (m, g) { return Season.compareDates(g.date, m) > 0 ? g.date : m; }, s.games[0].date);

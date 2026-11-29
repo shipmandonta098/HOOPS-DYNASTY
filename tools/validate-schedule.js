@@ -22,7 +22,7 @@ var args = process.argv.slice(2);
 var COUNT = Number(args.filter(function (a) { return /^\d+$/.test(a); })[0] || 100);
 function opt(name, def) { var a = args.filter(function (x) { return x.indexOf('--' + name + '=') === 0; })[0]; return a ? a.split('=')[1] : def; }
 var rules = {
-  seasonGames: Number(opt('games', 82)), playoffFormat: 'play-in', seriesLength: 7, preseasonGames: 4, scheduleFormat: opt('format', 'nba'),
+  seasonGames: Number(opt('games', 82)), playoffFormat: 'play-in', seriesLength: 7, enablePreseason: 'on', preseasonGames: 4, scheduleFormat: opt('format', 'nba'),
   backToBacks: opt('b2b', 'standard'), seasonCalendar: opt('calendar', 'standard'), allStarBreak: opt('asb', 'on'), holidayGames: 'on',
   travelOptimization: opt('travel', 'on'), densityRules: opt('density', 'modern')
 };
