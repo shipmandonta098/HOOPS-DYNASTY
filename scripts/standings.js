@@ -270,10 +270,11 @@
       c.order.forEach(function (id) {
         var r = rows[id];
         if (clinchedTop(r, c.order, 1)) r.clinch = 'z';
+        // a division title doesn't guarantee a playoff place: elimination shows first
+        else if (eliminatedTop(r, c.order, format.perConf)) r.clinch = 'e';
         else if (r.division && divisionClinched(r, divisions)) r.clinch = 'y';
         else if (clinchedTop(r, c.order, format.auto)) r.clinch = 'x';
         else if (format.playIn && clinchedTop(r, c.order, format.perConf)) r.clinch = 'p';
-        else if (eliminatedTop(r, c.order, format.perConf)) r.clinch = 'e';
       });
     });
     function divisionClinched(r, divs) {

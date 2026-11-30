@@ -185,6 +185,11 @@
   .gs-sim-when { align-items: flex-start; flex: 1 1 8.5rem; }
   .gs-sim-date, .gs-sim-phase { white-space: normal; }
   .gs-advance, .gs-advance-more { white-space: nowrap; min-height: var(--tap); }
+  /* long labels ("Advance to Regular Season", large text) wrap instead of pushing past the screen */
+  .gs-advance-wrap { flex: 1 1 12rem; min-width: 0; align-items: stretch; }
+  .gs-advance-split { width: 100%; min-width: 0; }
+  .gs-advance { flex: 1 1 auto; min-width: 0; white-space: normal; line-height: 1.2; text-align: left; justify-content: center; }
+  .gs-advance-more { flex: 0 0 auto; }
   /* The note stays available to screen readers via aria-describedby */
   .gs-advance-note {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
