@@ -20,29 +20,84 @@
   var T = window.HDTeams;
   var F = window.HDFranchises;
 
-  var LOGO_MAX_PX = 256;     // uploads are scaled to fit this square
+  var LOGO_MAX_PX = 512;     // raster uploads are scaled to fit this square (sharp on 2–3× screens)
 
   function fmt(n) { return Number(n).toLocaleString('en-US'); }
   function marketLabel(pop) { var m = F.marketSize(F.marketSizeFor(pop)); return m ? m.label : '—'; }
 
-  // Image file (photo library, camera roll, files…) -> small data URL
-  function fileToLogo(file) {
+  function readDataUrl(file) {
     return new Promise(function (resolve, reject) {
-      if (!file || !/^image\//.test(file.type)) { reject(new Error('Choose an image file (PNG, JPG, SVG, WebP or GIF).')); return; }
-      if (file.size > 20 * 1024 * 1024) { reject(new Error('That image is too large (20 MB max).')); return; }
+      var r = new FileReader();
+      r.onload = function () { resolve(String(r.result)); };
+      r.onerror = function () { reject(new Error('That file couldn’t be read.')); };
+      r.readAsDataURL(file);
+    });
+  }
+  // Bounding box of the visible (non-transparent) pixels, so empty padding around a
+  // logo doesn't make it look small. -> { x, y, w, h } (the whole image if fully opaque)
+  function visibleBox(img) {
+    var w = img.naturalWidth, h = img.naturalHeight, scan = document.createElement('canvas');
+    var k = Math.min(1, 400 / Math.max(w, h));                        // scan a small copy (fast)
+    scan.width = Math.max(1, Math.round(w * k)); scan.height = Math.max(1, Math.round(h * k));
+    var cx = scan.getContext('2d');
+    cx.drawImage(img, 0, 0, scan.width, scan.height);
+    var px; try { px = cx.getImageData(0, 0, scan.width, scan.height).data; } catch (e) { return { x: 0, y: 0, w: w, h: h }; }
+    var x0 = scan.width, y0 = scan.height, x1 = -1, y1 = -1;
+    for (var y = 0; y < scan.height; y++) for (var x = 0; x < scan.width; x++) {
+      if (px[(y * scan.width + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0) return { x: 0, y: 0, w: w, h: h };
+    var pad = 1;                                                       // keep a hairline so edges aren't clipped
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(scan.width - 1, x1 + pad); y1 = Math.min(scan.height - 1, y1 + pad);
+    return { x: x0 / k, y: y0 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k };
+  }
+  // High-quality downscale: halve step by step (a single big jump looks soft / jagged)
+  function resample(img, box, outW, outH) {
+    var src = img, sx = box.x, sy = box.y, sw = box.w, sh = box.h;
+    while (sw / 2 > outW && sh / 2 > outH) {
+      var half = document.createElement('canvas');
+      half.width = Math.round(sw / 2); half.height = Math.round(sh / 2);
+      var hc = half.getContext('2d'); hc.imageSmoothingEnabled = true; hc.imageSmoothingQuality = 'high';
+      hc.drawImage(src, sx, sy, sw, sh, 0, 0, half.width, half.height);
+      src = half; sx = 0; sy = 0; sw = half.width; sh = half.height;
+    }
+    var out = document.createElement('canvas');
+    out.width = outW; out.height = outH;
+    var oc = out.getContext('2d'); oc.imageSmoothingEnabled = true; oc.imageSmoothingQuality = 'high';
+    oc.drawImage(src, sx, sy, sw, sh, 0, 0, outW, outH);
+    return out;
+  }
+
+  // Image file (photo library, camera roll, files…) -> logo data URL.
+  // SVGs stay vector (crisp at every size); other images keep their shape
+  // (never stretched), lose empty transparent padding and are resampled to
+  // at most 512 px with high-quality smoothing.
+  function fileToLogo(file) {
+    if (!file || !/^image\//.test(file.type)) return Promise.reject(new Error('Choose an image file (PNG, JPG, SVG, WebP or GIF).'));
+    if (file.size > 20 * 1024 * 1024) return Promise.reject(new Error('That image is too large (20 MB max).'));
+    if (file.type === 'image/svg+xml' && file.size * 1.37 < T.LIMITS.logoDataMax) {
+      return readDataUrl(file).then(function (data) {
+        if (!/;base64,/.test(data)) throw new Error('That SVG couldn’t be read.');
+        return new Promise(function (resolve, reject) {
+          var test = new Image();
+          test.onload = function () { if (T.isLogoRef(data)) resolve(data); else reject(new Error('That image couldn’t be used. Try a smaller one.')); };
+          test.onerror = function () { reject(new Error('That SVG couldn’t be displayed.')); };
+          test.src = data;
+        });
+      });
+    }
+    return new Promise(function (resolve, reject) {
       var url = URL.createObjectURL(file);
       var img = new Image();
       img.onload = function () {
-        var w = img.naturalWidth || LOGO_MAX_PX, h = img.naturalHeight || LOGO_MAX_PX;
-        var scale = Math.min(1, LOGO_MAX_PX / Math.max(w, h));
-        var canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(w * scale));
-        canvas.height = Math.max(1, Math.round(h * scale));
-        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        if (!img.naturalWidth) { img.width = LOGO_MAX_PX; img.height = LOGO_MAX_PX; }
+        var box = visibleBox(img);
+        var scale = Math.min(1, LOGO_MAX_PX / Math.max(box.w, box.h));
+        var canvas = resample(img, box, Math.max(1, Math.round(box.w * scale)), Math.max(1, Math.round(box.h * scale)));
         URL.revokeObjectURL(url);
         var data = canvas.toDataURL('image/png');
-        if (data.length > T.LIMITS.logoDataMax) data = canvas.toDataURL('image/webp', 0.9);
-        if (data.length > T.LIMITS.logoDataMax) data = canvas.toDataURL('image/jpeg', 0.85);
+        if (data.length > T.LIMITS.logoDataMax) data = canvas.toDataURL('image/webp', 0.92);
+        if (data.length > T.LIMITS.logoDataMax) data = canvas.toDataURL('image/jpeg', 0.88);
         if (!T.isLogoRef(data)) { reject(new Error('That image couldn’t be used. Try a smaller one.')); return; }
         resolve(data);
       };
