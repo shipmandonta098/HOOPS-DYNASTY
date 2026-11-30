@@ -29,6 +29,12 @@
     { key: 'home', label: 'HOME', title: 'Record in home games', sort: function (r) { return [frac(r.home), r.home.w]; } },
     { key: 'away', label: 'AWAY', title: 'Record in road games', sort: function (r) { return [frac(r.away), r.away.w]; } }
   ];
+  // Secondary logo when the team has one (same rule as the Schedule: that
+  // season's branding), primary otherwise
+  function badge(save, Y, id, r) {
+    var idn = window.HDSchedule && window.HDSchedule.identity ? window.HDSchedule.identity(save, Y, id) : null;
+    return (idn && idn.secondaryLogo) || r.logo;
+  }
   function frac(x) { return x.w + x.l ? x.w / (x.w + x.l) : -1; }
   function rec(x) { return x.w + '–' + x.l; }
 
@@ -74,7 +80,7 @@
         el('td', { class: 'sd-col-rk' }, [rank == null ? '—' : String(rank)]),
         el('th', { scope: 'row', class: 'sd-col-team' }, [
           el('button', { class: 'sd-team', type: 'button', 'data-sd-team': id, title: 'Open the ' + r.name }, [
-            el('img', { src: r.logo, alt: '', width: 24, height: 24, decoding: 'async' }),
+            el('img', { src: badge(save, st.seasonYear, id, r), alt: '', width: 24, height: 24, decoding: 'async' }),
             r.clinch && !st.provisional ? el('span', { class: 'sd-clinch sd-clinch-' + r.clinch, title: ST().LEGEND[r.clinch], text: r.clinch }) : null,
             el('span', { class: 'sd-name', text: r.name }),
             el('span', { class: 'sd-abbr', text: r.abbr })
