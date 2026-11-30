@@ -36,18 +36,41 @@
   function minutes(sec) { var s = Math.round(sec); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
   function signed(n) { return n > 0 ? '+' + n : String(n); }
 
+  // A scheduled league game
+  function scheduleSource(work, gameId) {
+    var game = S().get(work, gameId);
+    if (!game) return null;
+    return {
+      game: game,
+      ident: [game.awayId, game.homeId].map(function (id) { return S().identity(work, game.seasonYear, id); }),
+      records: function () { return [game.awayId, game.homeId].map(function (id) { var r = S().record(work, game.seasonYear, id, game.phase === 'preseason' ? 'preseason' : 'regular'); return r.w + '–' + r.l; }); },
+      facts: function (time12) {
+        var fav = S().favoriteLine(work, game);
+        var arena = (work.teams.filter(function (t) { return t.id === game.homeId; })[0] || {}).arena;
+        return [['Tip-off', dom.gameDate(game.date) + ' · ' + time12(game.time) + (game.tz ? ' ' + game.tz : '')],
+          ['Arena', arena ? (arena.name || arena) : '—'], ['Occasion', S().roundName(game, S().season(work, game.seasonYear))], ['Pregame line', fav.text]];
+      },
+      start: function () { return Sim().start(work, gameId); },
+      suspend: function (snap) { Sim().suspend(work, snap); },
+      finish: function (st) { return Sim().finish(work, st, { manual: true }); }
+    };
+  }
+
   function open(save, gameId, opts) {
     opts = opts || {};
     var work = clone(save);
-    var game = S().get(work, gameId);
-    if (!game) return;
+    // Where the game comes from: a scheduled league game (default) or a
+    // custom source such as All-Star Weekend (opts.source(work) -> adapter)
+    var src = opts.source ? opts.source(work) : scheduleSource(work, gameId);
+    if (!src) return;
+    var game = src.game;
     var rec = Log().get(work, gameId);
     var mode = rec ? 'history' : (opts.mode || 'live');
     var st = null, events, boxSnap, revealed;
-    var ident = [game.awayId, game.homeId].map(function (id) { return S().identity(work, game.seasonYear, id); });
+    var ident = src.ident;
 
     if (mode === 'live') {
-      try { st = Sim().start(work, gameId); } catch (err) { window.alert(err.message); return; }
+      try { st = src.start(); } catch (err) { window.alert(err.message); return; }
       events = st.events;
       revealed = Math.min(st.view || 0, events.length);
       boxSnap = snapshot();
@@ -88,7 +111,7 @@
     var exitPanel = el('div', { class: 'wl-exit', hidden: true, role: 'alertdialog', 'aria-label': 'Leave the game' });
     d.appendChild(el('div', { class: 'wl-shell' }, [
       el('div', { class: 'wl-top' }, [
-        el('span', { class: 'wl-kicker', text: opts.summary ? 'Game Summary' : mode === 'live' ? 'Watch Live' : 'Game Center' }),
+        el('span', { class: 'wl-kicker', text: (src.kicker ? src.kicker + ' · ' : '') + (opts.summary ? 'Game Summary' : mode === 'live' ? 'Watch Live' : 'Game Center') }),
         el('button', { class: 'hd-btn is-quiet is-icon wl-close', type: 'button', 'data-wl': 'close', 'aria-label': 'Close' }, [dom.icon('close')])
       ]),
       board, tabs, mode === 'live' ? controls : null, body, exitPanel
@@ -133,7 +156,7 @@
     /* --- scoreboard --- */
     function drawBoard() {
       var v = view();
-      var recs = [game.awayId, game.homeId].map(function (id) { var r = S().record(work, game.seasonYear, id, game.phase === 'preseason' ? 'preseason' : 'regular'); return r.w + '–' + r.l; });
+      var recs = src.records();
       function side(t) {
         var score = t === 0 ? v.a : v.h, other = t === 0 ? v.h : v.a;
         return el('div', { class: 'wl-side' + (v.final && score > other ? ' is-winner' : '') + (v.poss === t ? ' has-ball' : '') }, [
@@ -199,14 +222,7 @@
 
     function pregame() {
       var wrap = el('div', { class: 'wl-pre' });
-      var fav = S().favoriteLine(work, game);
-      var arena = (work.teams.filter(function (t) { return t.id === game.homeId; })[0] || {}).arena;
-      wrap.appendChild(el('dl', { class: 'wl-facts' }, [
-        ['Tip-off', dom.gameDate(game.date) + ' · ' + time12(game.time) + (game.tz ? ' ' + game.tz : '')],
-        ['Arena', arena ? (arena.name || arena) : '—'],
-        ['Occasion', S().roundName(game, S().season(work, game.seasonYear))],
-        ['Pregame line', fav.text]
-      ].map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: String(r[1]) })]); })));
+      wrap.appendChild(el('dl', { class: 'wl-facts' }, src.facts(time12).map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: String(r[1]) })]); })));
       var teams = st ? st.teams.map(function (t) { return t.players.map(function (p) { return { short: p.short, name: p.name, pos: p.pos, ovr: p.ovr, starter: p.starter }; }); })
         : rec.teams.map(function (t) { return t.players.map(function (p) { return { short: p[1], pos: p[2], starter: !!p[3], name: fullName({ playerId: p[0], short: p[1] }) }; }); });
       wrap.appendChild(el('div', { class: 'wl-pre-grid' }, teams.map(function (list, t) {
@@ -432,14 +448,14 @@
     function persistLive() {
       if (mode !== 'live' || ui.finished || !st) return saving;
       var snap = clone(st); snap.view = revealed;
-      Sim().suspend(work, snap);
+      src.suspend(snap);
       return persist();
     }
     function complete() {
       if (ui.finished) return saving;
       ui.playing = false;
       revealed = events.length;
-      var res = Sim().finish(work, st, { manual: true });
+      var res = src.finish(st);
       ui.finished = true;
       boxSnap = snapshot();
       drawAll();
@@ -512,5 +528,5 @@
     return { dialog: d };
   }
 
-  window.HDWatchLive = { open: open };
+  window.HDWatchLive = { open: open, scheduleSource: scheduleSource };
 })();

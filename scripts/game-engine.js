@@ -135,6 +135,33 @@
     };
   }
 
+  function packPlayer(p) {
+    return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS)];
+  }
+
+  /**
+   * Snapshot for a game between custom rosters (All-Star Weekend):
+   *   spec = { id, seasonYear, phase, date, seed, rules: { quarterMinutes, foulLimit, … },
+   *            teams: [{ id, abbr, name, logo, color, coach: { pace, off, def, tov },
+   *                      players: [player…] (starters first), minutes: [per player] }] (away, home) }
+   * Neutral floor; the same engine, replay and box score as league games.
+   */
+  function snapshotCustom(spec) {
+    var R = spec.rules || {}, qMin = Number(R.quarterMinutes) || 12;
+    return {
+      v: VERSION, gameId: spec.id, seasonYear: spec.seasonYear, phase: spec.phase || 'exhibition', date: spec.date,
+      rng: hashSeed('custom:' + spec.seed + ':' + spec.id),
+      rules: { periods: 4, periodSec: qMin * 60, otSec: Number(R.otSeconds) || 300, shotClock: Number(R.shotClock) || 24, orbReset: 14, foulLimit: Number(R.foulLimit) || 6, bonus: 5, foulRate: Number(R.foulRate) || 1 },
+      teams: spec.teams.map(function (t) {
+        return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: false, coach: t.coach || { pace: 98, off: 1, def: 1, tov: 1 }, tired: 0,
+          players: t.players.map(function (p, i) {
+            return packPlayer({ id: p.id, name: p.firstName + ' ' + p.lastName, short: shortName(p), pos: p.position, ovr: p.overall,
+              a: p.attributes, ten: p.tendencies || (Tend() ? Tend().generate(p, 'engine') : {}), m: p.mental || {}, starter: i < 5, target: (t.minutes[i] || 0) * 60 });
+          }) };
+      })
+    };
+  }
+
   /** Fresh pregame state from a snapshot (identical every time). */
   function restore(snap) {
     var teams = snap.teams.map(function (t) {
@@ -146,7 +173,7 @@
     var R = snap.rules;
     return {
       v: snap.v, gameId: snap.gameId, seasonYear: snap.seasonYear, phase: snap.phase, date: snap.date, rng: snap.rng,
-      rules: { periods: R.periods, periodSec: R.periodSec, otSec: R.otSec, shotClock: R.shotClock, orbReset: R.orbReset, foulLimit: R.foulLimit, bonus: R.bonus },
+      rules: { periods: R.periods, periodSec: R.periodSec, otSec: R.otSec, shotClock: R.shotClock, orbReset: R.orbReset, foulLimit: R.foulLimit, bonus: R.bonus, foulRate: R.foulRate || 1 },
       teams: teams,
       period: 0, clock: 0, shotClock: R.shotClock, poss: 0, arrow: 0, possId: 0, status: 'pregame', done: false,
       score: [0, 0], periodScores: [[], []], teamFouls: [0, 0], timeouts: [7, 7], lastTimeoutRun: [0, 0],
@@ -549,7 +576,7 @@
       return changePossession(st, t, { deadBall: true });
     }
     // non-shooting foul on the floor
-    if (!heave && chance(st, P.nonShootingFoul * P.foulRate)) {
+    if (!heave && chance(st, P.nonShootingFoul * P.foulRate * (st.rules.foulRate || 1))) {
       run(st, dur * between(st, 0.2, 0.7));
       var df = st.on[d][Math.floor(rand(st) * 5)];
       var defP = plr(st, d, df);
@@ -615,7 +642,7 @@
     var blocked = chance(st, blockP);
     var make = !blocked && chance(st, makeChance(st, t, sh, shIdx, loc, type, ctx));
     // shooting foul (draw: strength, attacking style; fouler: discipline)
-    var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1);
+    var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1);
     var fouled = !blocked && chance(st, foulP);
     var defIdx = st.on[d][st.on[t].indexOf(shIdx)];
     if (fouled && !make) {
@@ -766,5 +793,5 @@
     });
   }
 
-  return { VERSION: VERSION, PARAMS: P, create: create, snapshot: snapshot, restore: restore, step: step, run: runUntil, box: box, statusLabel: statusLabel, hashSeed: hashSeed };
+  return { VERSION: VERSION, PARAMS: P, create: create, snapshot: snapshot, snapshotCustom: snapshotCustom, restore: restore, step: step, run: runUntil, box: box, statusLabel: statusLabel, hashSeed: hashSeed };
 });

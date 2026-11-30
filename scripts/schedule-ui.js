@@ -322,7 +322,21 @@
     var showEvents = (st.phase === 'all' || st.phase === 'regular') && (st.filter === 'all' || st.filter === 'upcoming' || st.filter === 'completed');
     var evs = showEvents && S().eventsFor ? S().eventsFor(save, st.season).filter(function (e) { return e.type !== 'opening-night' && e.type !== 'finale'; }) : [];
     var asc = st.sort !== 'desc', evShown = {};
-    function eventRow(e) { return el('li', { class: 'sc-event-row' }, [el('span', { class: 'sc-event', text: e.short }), el('span', { class: 'sc-event-text', text: e.label + ' · ' + dayLong(e.date) })]); }
+    var AS_KEYS = { 'all-star-friday': ['rising'], 'all-star-saturday': ['skills', 'three', 'dunk'], 'all-star-game': ['game'] };
+    function eventRow(e) {
+      var acts = [];
+      if (AS_KEYS[e.type] && window.HDAllStar && st.season === save.calendar.seasonYear) {
+        window.HDAllStar.events(save).filter(function (x) { return AS_KEYS[e.type].indexOf(x.key) !== -1; }).forEach(function (x) {
+          if (x.done) acts.push(el('button', { class: 'hd-btn', type: 'button', 'data-sc-act': 'as-view', 'data-act-game': x.key, text: x.name + ': ' + (x.kind === 'game' ? 'Box Score' : 'Results') }));
+          else if (x.playable) {
+            acts.push(el('button', { class: 'hd-btn is-primary', type: 'button', 'data-sc-act': 'as-sim', 'data-act-game': x.key, text: 'Simulate ' + x.name }));
+            acts.push(el('button', { class: 'hd-btn', type: 'button', 'data-sc-act': 'as-live', 'data-act-game': x.key, text: 'Watch Live' }));
+          }
+        });
+      }
+      return el('li', { class: 'sc-event-row' }, [el('span', { class: 'sc-event', text: e.short }), el('span', { class: 'sc-event-text', text: e.label + ' · ' + dayLong(e.date) }),
+        acts.length ? el('div', { class: 'sc-actions sc-event-acts' }, acts) : null]);
+    }
     function eventsBefore(g) {
       evs.forEach(function (e) {
         if (evShown[e.date + e.type]) return;
@@ -466,11 +480,11 @@
     var offDay = seasonRec && seasonRec.calendar && seasonRec.calendar.off ? seasonRec.calendar.off[st.date] : null;
     box.appendChild(el('h3', { class: 'sc-day-title' }, [document.createTextNode(dayLong(st.date) + ', ' + parts(st.date).year)].concat(
       dayEvents.map(function (x) { return el('span', { class: 'sc-event', text: x.label }); }))));
-    if (!list.length && dayEvents.some(function (x) { return x.type === 'all-star-friday' || x.type === 'all-star-saturday' || x.type === 'all-star-game'; }))
-      box.appendChild(el('p', { class: 'sc-note', text: 'All-Star Weekend: the All-Star Game and its events aren’t simulated yet — no regular-season games are played during the break.' }));
+    var asCards = window.HDAllStarUI && st.season === save.calendar.seasonYear ? window.HDAllStarUI.cards(save, st.date) : null;
+    if (asCards) box.appendChild(asCards);
     if (offDay) box.appendChild(el('p', { class: 'sc-note sc-offday', text: offDay + ': a league-wide day off — no regular-season games.' }));
-    box.appendChild(list.length ? el('div', { class: 'sc-lg-grid' }, list.map(function (g) { return el('div', { class: 'sc-lg-item' }, [leagueCard(save, g), gameActions(save, g)]); }))
-      : el('p', { class: 'sc-empty', text: 'No games scheduled for this date.' }));
+    if (list.length) box.appendChild(el('div', { class: 'sc-lg-grid' }, list.map(function (g) { return el('div', { class: 'sc-lg-item' }, [leagueCard(save, g), gameActions(save, g)]); })));
+    else if (!asCards) box.appendChild(el('p', { class: 'sc-empty', text: 'No games scheduled for this date.' }));
     return box;
   }
 
@@ -539,6 +553,7 @@
       return window.HDSaves.update(copy).then(function () { save = copy; if (ctx && ctx.replaceSave) ctx.replaceSave(copy); draw(); });
     }
     function act(kind, gameId) {
+      if (kind.indexOf('as-') === 0) { if (ctx && ctx.replaceSave) window.HDAllStarUI.act(save, kind, gameId, persist); return; }
       var g = S().get(save, gameId);
       if (!g || !ctx || !ctx.replaceSave) return;
       var Gs = window.HDGameSim, WL = window.HDWatchLive;

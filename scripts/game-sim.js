@@ -22,9 +22,9 @@
     return node ? {
       engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'),
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
-      contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js')
+      contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -106,6 +106,7 @@
   /** Simulate the rest of today's games (in-progress ones are finished). */
   function simulateDay(save) {
     var d = deps(), out = [];
+    if (d.allStar) { d.allStar.announceIfDue(save); d.allStar.simulateDay(save); }   // All-Star Weekend: rosters, then events left today
     d.schedule.gamesOn(save, today(save)).forEach(function (g) {
       if (PLAYABLE.indexOf(g.status) === -1) return;
       var r = simulate(save, g.id);
