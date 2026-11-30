@@ -1,0 +1,85 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Standings (scripts/standings-ui.js)
+   Compact professional tables: logos, tabular numerals, right-aligned
+   numbers, alternating rows, sticky RK/TEAM columns, postseason cut lines.
+   Win/loss colors reuse the theme's rating tokens (accessible per theme).
+   ========================================================================== */
+
+.sd-root { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.sd-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; border-bottom: 1px solid var(--border); }
+.sd-tabs { border-bottom: 0; }
+.sd-season { flex: 0 1 13rem; padding-bottom: 8px; }
+.sd-note { margin: 0; }
+.sd-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 44rem), 1fr)); gap: 18px; min-width: 0; }
+.sd-groups.is-division { grid-template-columns: repeat(auto-fit, minmax(min(100%, 40rem), 1fr)); }
+.sd-group { min-width: 0; }
+.sd-group-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.sd-group-title { margin: 0; font-size: 0.8125rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+.sd-reset { min-height: 32px; padding: 0.2rem 0.7rem; font-size: 0.6875rem; }
+.sd-scroll { max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.sd-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.sd-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.sd-table th, .sd-table td { padding: 0 10px; height: 38px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.sd-table tbody tr:last-child > * { border-bottom: 0; }
+.sd-table thead th { height: 34px; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.06em; color: var(--text-muted); background: var(--surface-raised); }
+.sd-table abbr { text-decoration: none; cursor: help; }
+.sd-sort { display: inline-flex; align-items: center; justify-content: flex-end; gap: 3px; width: 100%; min-height: 34px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
+.sd-sort:hover, .sd-sort:focus-visible { color: var(--text); }
+.sd-sort:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.sd-arrow { min-width: 0.6em; font-size: 0.5625rem; color: var(--accent-text); }
+.sd-table tbody tr.is-alt > * { background: color-mix(in srgb, var(--text) 3%, var(--surface)); }
+.sd-table tbody tr > * { background: var(--surface); }
+
+/* sticky RK + TEAM */
+.sd-col-rk { position: sticky; left: 0; z-index: 1; width: 2.6rem; min-width: 2.6rem; text-align: center !important; color: var(--text-muted); font-weight: 700; }
+.sd-col-team { position: sticky; left: 2.6rem; z-index: 1; text-align: left !important; font-weight: 600; box-shadow: 1px 0 0 var(--border); }
+thead .sd-col-rk, thead .sd-col-team { z-index: 2; }
+.sd-team { display: inline-flex; align-items: center; gap: 8px; max-width: 15rem; min-height: 36px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.sd-team:hover .sd-name { text-decoration: underline; }
+.sd-team:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sd-team img { flex: 0 0 auto; width: 24px; height: 24px; object-fit: contain; }
+.sd-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sd-abbr { display: none; }
+
+/* the user's franchise: a subtle team-colored accent */
+.sd-table tbody tr.is-user > * { background: color-mix(in srgb, var(--tc, var(--accent)) 12%, var(--surface)); }
+.sd-table tbody tr.is-user .sd-col-rk { box-shadow: inset 3px 0 0 var(--tc, var(--accent)); color: var(--text); }
+.sd-table tbody tr.is-user .sd-name { font-weight: 800; }
+
+.sd-win { color: var(--rating-elite); font-weight: 700; }
+.sd-loss { color: var(--rating-poor); font-weight: 700; }
+
+/* clinch letters */
+.sd-clinch { display: inline-grid; place-items: center; min-width: 1.15rem; height: 1.15rem; padding: 0 3px; border-radius: 3px; font-size: 0.625rem; font-weight: 800; text-transform: lowercase;
+  background: var(--surface-raised); color: var(--text-soft); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.sd-clinch-z, .sd-clinch-y, .sd-clinch-x { color: var(--rating-elite); }
+.sd-clinch-p { color: var(--rating-below); }
+.sd-clinch-e { color: var(--text-muted); }
+
+/* postseason cut lines */
+.sd-table tbody tr.sd-line-auto > * { border-bottom: 2px solid var(--rating-elite); }
+.sd-table tbody tr.sd-line-playin > * { border-bottom: 2px dashed var(--rating-below); }
+.sd-table tbody tr.sd-line-playoff > * { border-bottom: 2px solid var(--accent); }
+.sd-cut td { height: 22px; padding: 0 12px; text-align: left !important; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); background: var(--surface-raised) !important; }
+.sd-cut td span { position: sticky; left: 12px; }
+.sd-cut-playin td { color: var(--rating-below); }
+
+.sd-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; font-size: 0.75rem; color: var(--text-soft); }
+.sd-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.sd-key { display: inline-block; width: 22px; height: 0; border-top: 2px solid var(--border-strong); }
+.sd-key-auto { border-top-color: var(--rating-elite); }
+.sd-key-playin { border-top: 2px dashed var(--rating-below); }
+.sd-key-playoff { border-top-color: var(--accent); }
+.sd-key-out { border-top-color: var(--border-strong); }
+.sd-rules { font-size: 0.75rem; color: var(--text-muted); }
+.sd-rules summary { cursor: pointer; font-weight: 700; min-height: 32px; display: flex; align-items: center; }
+.sd-rules p { margin: 4px 0; max-width: 60rem; line-height: 1.5; }
+
+@media (max-width: 640px) {
+  .sd-season { flex-basis: 100%; }
+  .sd-name { display: none; }
+  .sd-abbr { display: inline; font-weight: 800; }
+  .sd-team { max-width: none; }
+  .sd-table th, .sd-table td { padding: 0 8px; }
+}

@@ -94,7 +94,12 @@
       card('Record', st.wins + '–' + st.losses, gp ? gp + ' games played' : 'No games played'),
       card('Win %', pct == null ? '—' : pct.toFixed(3).replace(/^0/, ''), gp ? null : 'Season not started'),
       card('Team Overall', window.HDRatings.el(D().teamOverall(c.team), { className: 'db-card-value' }), window.HDOwnership.TIERS[tierKey].label),
-      card('Conference', st.conferenceRank ? window.HDStats.ordinal(st.conferenceRank) : '—', st.conferenceRank ? c.conferenceName : 'Not yet ranked'),
+      (function () {
+        // the standings service's rank (same ranking as the Standings tab and playoff seeding)
+        var sd = window.HDStandings && window.HDStandings.compute(save), r = sd && sd.teams[c.team.id];
+        var rank = r ? r.confRank : st.conferenceRank;
+        return card('Conference', rank ? window.HDStats.ordinal(rank) : '—', rank ? c.conferenceName : 'Not yet ranked');
+      })(),
       card('Streak', streak || '—', streak ? null : 'No games played'),
       card('Owner Confidence', String(conf), window.HDOwnership.confidenceLabel(conf),
         el('span', { class: 'db-card-bar', 'aria-hidden': 'true' }, [el('span', { style: { width: conf + '%' } })]))

@@ -436,7 +436,10 @@
       c.appendChild(sectionHeader(save, 'Schedule', 'Every game of the season: your team’s schedule and the whole league, day by day.'));
       window.HDScheduleUI.render(c, save, ctx);
     } },
-    { id: 'standings', label: 'Standings', icon: 'standings', render: placeholder('Standings', 'standings', 'Conference and league standings will appear here once regular-season games are played.') },
+    { id: 'standings', label: 'Standings', icon: 'standings', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'Standings', 'Conference and division standings from every completed regular-season game.'));
+      window.HDStandingsUI.render(c, save, ctx);
+    } },
     { id: 'league', label: 'League', icon: 'league', render: placeholder('League', 'league', 'League-wide leaders, team comparisons and transactions will appear here.') },
     { id: 'front-office', label: 'Front Office', icon: 'office', render: placeholder('Front Office', 'office', 'Trades, free agency, the draft and staff management will live here.') },
     { id: 'finances', label: 'Finances', icon: 'finances', render: renderFinances },
@@ -688,6 +691,11 @@
         go: function (s) { show(s, true); },
         // Settings saved a modified copy: adopt it and refresh the chrome
         replaceSave: function (next) { save = next; renderChrome(); renderNews(); },
+        // a team's page: its roster (any team, any season with data)
+        openTeam: function (teamId, seasonYear) {
+          rosterView = { saveId: save.id, teamId: teamId, seasonYear: seasonYear || save.calendar.seasonYear };
+          show('roster', true);
+        },
         openAppSettings: function () { options.onSettings(); }
       });
       main.scrollTop = 0;

@@ -22,9 +22,9 @@
     return node ? {
       engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'),
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
-      contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js')
+      contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -94,6 +94,7 @@
     });
     publishNews(save, g, rec);
     updatePhase(save);
+    if (opts.manual && d.standings) d.standings.syncLegacy(save);      // batch days sync once (advanceDay)
     return { recorded: true, game: g, record: rec };
   }
 
@@ -120,6 +121,7 @@
     var d = deps();
     var played = simulateDay(save);
     var next = d.season.addDays(today(save), 1);
+    if (d.standings) d.standings.syncLegacy(save);
     d.dynasty.advanceDate(save, next);
     updatePhase(save);
     d.log.prune(save, next);

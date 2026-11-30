@@ -36,11 +36,12 @@
     node ? require('./random.js') : root.HDRandom,
     node ? require('./season.js') : root.HDSeason,
     function () { return node ? require('./coaches.js') : root.HDCoaches; },
-    node ? require('../data/geo.js') : root.HDGeo
+    node ? require('../data/geo.js') : root.HDGeo,
+    function () { return node ? require('./standings.js') : root.HDStandings; }
   );
   if (node) module.exports = api;
   else root.HDSchedule = api;
-})(typeof self !== 'undefined' ? self : this, function (R, Season, Coaches, Geo) {
+})(typeof self !== 'undefined' ? self : this, function (R, Season, Coaches, Geo, Standings) {
   'use strict';
 
   var VERSION = 1;
@@ -1138,7 +1139,13 @@
 
   var ROUND_NAMES = { 'play-in': 'Play-In Tournament', 1: 'First Round', 2: 'Conference Semifinals', 3: 'Conference Finals', finals: 'Finals' };
 
+  // Seeds come from the standings service: the same ranking and tiebreakers
+  // the Standings tab shows (scripts/standings.js)
   function seeding(save, seasonYear, conf) {
+    if (Standings && Standings()) {
+      var o = Standings().conferenceOrder(save, seasonYear, conf).filter(function (id) { return teamById(save, id); });
+      if (o.length) return o;
+    }
     var s = season(save, seasonYear);
     var ids = Object.keys(s.teams).filter(function (id) { return s.teams[id].conference === conf && teamById(save, id); });
     var tb = R.rng('seeding:' + save.id + ':' + seasonYear);
