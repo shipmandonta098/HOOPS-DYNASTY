@@ -37,7 +37,12 @@
         row('Nationality', el('span', { class: 'pp-country' }, [el('span', { class: 'hd-flag', html: window.HDFlags.svg(c.nationality) }), el('span', { text: Bio.countryName(c.nationality) })])),
         row('College', c.college || el('span', { class: 'pp-none', 'aria-label': 'No college', text: '—' })),
         row('Relatives', relatives),
-        row('Specialty', C().SPECIALTIES[c.specialty])
+        row('Specialty', C().SPECIALTIES[c.specialty]),
+        C().offenseSystem ? (function () {
+          // the play-calling the game engine runs for his team (Stage 1 of every possession)
+          var sys = C().offenseSystem(c), w = sys.weights, pc = function (v) { return Math.round(v * 100) + '%'; };
+          return row('Offensive System', sys.name + ' · 3PT ' + pc(w.three) + ' · Rim ' + pc(w.rim) + ' · Post ' + pc(w.post) + ' · Mid ' + pc(w.mid) + ' · Ball movement ' + Math.round(sys.ballMovement * 100));
+        })() : null
       ])
     ]);
   }
