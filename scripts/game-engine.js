@@ -24,11 +24,12 @@
   var api = factory(
     function () { return node ? require('./player-tendencies.js') : root.HDTendencies; },
     function () { return node ? require('./coaches.js') : root.HDCoaches; },
-    function () { return node ? require('./roster.js') : root.HDRoster; }
+    function () { return node ? require('./roster.js') : root.HDRoster; },
+    function () { return node ? require('./schedule.js') : root.HDSchedule; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched) {
   'use strict';
 
   var VERSION = 1;
@@ -42,7 +43,7 @@
     assisted: { rim: 0.62, close: 0.46, mid: 0.52, long: 0.62, corner3: 0.92, three: 0.84, deep3: 0.6, heave: 0 },
     orb: 0.26, teamRebound: 0.04, putback: 0.42, transition: 0.13,
     ft: { base: 0.405, scale: 0.0058 },                  // FT% = base + attr * scale (60 → .81, 90 → .97 capped)
-    homeEdge: 0.016, talent: 0.5, leadEase: 0.003, fatigueDrain: 0.022, benchRecover: 0.05, foulRate: 1
+    homeEdge: 0.016, b2bShot: 0.012, talent: 0.5, leadEase: 0.003, fatigueDrain: 0.022, benchRecover: 0.05, foulRate: 1
   };
 
   /* --- seeded RNG (state is a plain number: saved and restored exactly) -------- */
@@ -123,7 +124,10 @@
       rng: hashSeed('game:' + save.id + ':' + game.id + ':' + (opts.seedSalt || '')),
       rules: { periods: 4, periodSec: qMin * 60, otSec: 300, shotClock: Number(rules.shotClock) || 24, orbReset: 14, foulLimit: Number(rules.foulLimit) || 6, bonus: 5 },
       teams: [teamSide(save, game.awayId, false), teamSide(save, game.homeId, true)].map(function (t) {
+        // second night of a back-to-back (no rest): the team starts a little tired
+        var cx = Sched() && Sched().context && game.phase !== 'play-in' ? Sched().context(save, game, t.id) : null;
         return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach,
+          tired: cx && cx.backToBack === 'second' ? 1 : 0,
           players: t.players.map(function (p) {
             return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS)];
           }) };
@@ -134,7 +138,7 @@
   /** Fresh pregame state from a snapshot (identical every time). */
   function restore(snap) {
     var teams = snap.teams.map(function (t) {
-      return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach,
+      return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach, tired: t.tired || 0,
         players: t.players.map(function (r) {
           return { id: r[0], name: r[1], short: r[2], pos: r[3], ovr: r[4], starter: !!r[5], target: r[6], a: obj(r[7], ATTR_KEYS), ten: obj(r[8], TEN_KEYS), m: obj(r[9], MENT_KEYS) };
         }) };
@@ -357,6 +361,7 @@
     if (/dunk/.test(type)) p += 0.14;
     if (/alley/.test(type)) p -= 0.04;
     if (st.teams[t].home) p += P.homeEdge;
+    if (st.teams[t].tired) p -= P.b2bShot;            // second night of a back-to-back (no rest)
     // game state: a comfortable lead eases off, a deficit sharpens focus
     p -= clamp(st.score[t] - st.score[d], -18, 18) * P.leadEase;
     if (clutchTime(st)) p += (ment(sh, 'clutch') - 55) * 0.0012;

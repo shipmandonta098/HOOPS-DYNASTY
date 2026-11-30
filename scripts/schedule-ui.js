@@ -43,7 +43,8 @@
   function b2bChip(save, g, teamId) {
     var c = S().context ? S().context(save, g, teamId) : null;
     if (!c || !c.backToBack) return null;
-    return el('span', { class: 'sc-b2b', title: (c.backToBack === 'second' ? 'Second' : 'First') + ' night of a back-to-back', text: 'B2B' });
+    var second = c.backToBack === 'second';
+    return el('span', { class: 'sc-b2b', title: (second ? 'Second' : 'First') + ' night of a back-to-back' + (second ? ' — no rest: the team starts a little tired' : ''), text: second ? 'B2B 2/2' : 'B2B 1/2' });
   }
   function monthKey(iso) { return iso.slice(0, -3); }          // "2025-11"
   function monthLabel(key) { var y = Number(key.slice(0, -3)), m = Number(key.slice(-2)); return Sn().MONTHS[m - 1] + ' ' + y; }
@@ -290,7 +291,7 @@
       ['Rest disadvantage games', o.restDisadvantage], ['Longest home stand', o.longestHomeStand], ['Longest road trip', o.longestRoadTrip],
       ['Estimated travel', o.travelMiles.toLocaleString('en-US') + ' mi']];
     var canRegen = ctx && ctx.replaceSave && st.season === save.calendar.seasonYear && S().regenerateSeason &&
-      !s.games.some(function (g) { return g.status === 'final'; }) && !s.series.length;
+      !s.games.some(function (g) { return g.status === 'final' || g.status === 'in-progress'; }) && !s.series.length;
     return el('details', { class: 'sc-overview' }, [
       el('summary', { text: 'Schedule Overview' }),
       el('dl', { class: 'sc-ov-grid' }, rows.map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: String(r[1]) })]); })),

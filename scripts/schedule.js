@@ -300,6 +300,22 @@
     modern: { maxConsecutive: 2, windows: [[5, 3], [12, 7], [30, 17]] },
     relaxed: { maxConsecutive: 2, windows: [[5, 4], [12, 8], [30, 18]] }
   };
+  // Opponent variety weights for the day-by-day scheduler (penalties in the
+  // daily scoring; only "three straight" is forbidden outright)
+  var VARIETY = {
+    repeat: 3,            // same opponent as the team's previous game (a two-game mini-series)
+    seriesGap: 20,        // games between mini-series before another is tolerated
+    seriesSoon: 6,
+    twiceInTen: 0.5,      // a second meeting within ten games
+    // (a third meeting within ten games is not allowed in daily placement)
+    alternate: 2,         // A, B, A, B
+    fixedLookahead: 16,   // days ahead a fixed-night meeting (Christmas, finale) counts as recent
+    spacing: 12, perDay: 0.2,           // ordinary rematches: at least ~12 days apart
+    interSpacing: 30, interPerDay: 0.12, // interconference home-and-home: a month or more apart
+    pace: 6, paceSlack: 0.08, catchUp: 4,  // season series spread across the season
+    sameVenue: 0.6,                     // alternate home/away in 3–4 game series
+    mixAhead: 0.25, mixBehind: 0.1      // division / conference / interconference pacing per team
+  };
   var B2B_TARGET = { fewer: 9, standard: 14.5, more: 19 };
 
   /* --- tip-off times (home team's local time) ------------------------------------------- */
@@ -345,12 +361,24 @@
     }
     var pool = list.map(function (g, i) { return { h: g[0], a: g[1], i: i, day: -1 }; });
     pool.forEach(function (g) { rem[g.h]++; rem[g.a]++; });
+    // Opponent memory (variety): each team's recent opponents, each pair's
+    // last meeting (day + host), meetings so far and season-series length
+    var recent = [], series = [];
+    for (var t0 = 0; t0 < n; t0++) { recent.push([]); series.push(-99); }
+    var pairTotal = new Int16Array(n * n), pairMet = new Int16Array(n * n), pairLast = new Int16Array(n * n).fill(-1), pairHost = new Int16Array(n * n).fill(-1);
+    function pk(x, y) { return x < y ? x * n + y : y * n + x; }
+    pool.forEach(function (g) { pairTotal[pk(g.h, g.a)]++; });
+    // Matchup categories per team (0 division, 1 conference, 2 interconference): each team's mix tracks the season
+    function cat(x, y) { return teams[x].division && teams[x].division === teams[y].division ? 0 : teams[x].conference === teams[y].conference ? 1 : 2; }
+    var catTotal = [], catPlayed = [];
+    for (var t1 = 0; t1 < n; t1++) { catTotal.push([0, 0, 0]); catPlayed.push([0, 0, 0]); }
+    pool.forEach(function (g) { var c0 = cat(g.h, g.a); catTotal[g.h][c0]++; catTotal[g.a][c0]++; });
     // nearAway[a][h]: a's unplaced road games at hosts within 700 miles of h (road-trip clusters)
     var near700 = dist.map(function (row) { var l = []; row.forEach(function (m, j) { if (m < 700) l.push(j); }); return l; });
     var nearAway = [];
     for (var na = 0; na < n; na++) nearAway.push(new Int16Array(n));
     pool.forEach(function (g) { near700[g.h].forEach(function (h2) { nearAway[g.a][h2]++; }); });
-    var placed = [];
+    var placed = [], fixedLater = [];
 
     function rebuild(t2) { var p = pre[t2]; for (var k = 0; k < D; k++) p[k + 1] = p[k] + played[t2][k]; }
     function countIn(t2, s, e) { s = Math.max(0, s); e = Math.min(D - 1, e); return e < s ? 0 : pre[t2][e + 1] - pre[t2][s]; }
@@ -375,6 +403,23 @@
       g.day = d; g.via = g.via || (d === 0 || d === finalDay || d === christmasDay ? 'fixed' : 'loop');
       placed.push(g);
       near700[g.h].forEach(function (h2) { nearAway[g.a][h2]--; });
+      var key = pk(g.h, g.a), c1 = cat(g.h, g.a);
+      pairMet[key]++; pairLast[key] = d; pairHost[key] = g.h;
+      catPlayed[g.h][c1]++; catPlayed[g.a][c1]++;
+      // Christmas / the finale are placed before the day loop: they join the
+      // recent-opponent memory when the loop reaches them (opening night is first anyway)
+      if (d === finalDay || (d === christmasDay && d > 0)) { fixedLater.push(g); return finishPut(g, d); }
+      remember(g);
+      finishPut(g, d);
+    }
+    function remember(g) {
+      [[g.h, g.a], [g.a, g.h]].forEach(function (x) {
+        var rc = recent[x[0]];
+        if (rc[rc.length - 1] === x[1]) series[x[0]] = count[x[0]];         // a two-game mini-series
+        rc.push(x[1]); if (rc.length > 9) rc.shift();
+      });
+    }
+    function finishPut(g, d) {
       [g.h, g.a].forEach(function (t2) {
         if (on(t2, d - 1)) b2b[t2]++;
         played[t2][d] = 1; rebuild(t2); rem[t2]--; count[t2]++;
@@ -386,6 +431,50 @@
       });
     }
     function strengthOf(t2) { return teams[t2].overall || 60; }
+
+    /* Opponent variety, spacing and season-series pacing for game g on day d
+       (a score adjustment; null = not allowed). See VARIETY. */
+    var VY = VARIETY;
+    function variety(g, d) {
+      var adj = 0, key = pk(g.h, g.a), inter = teams[g.h].conference !== teams[g.a].conference;
+      var sides = [[g.h, g.a], [g.a, g.h]];
+      for (var i = 0; i < 2; i++) {
+        var me = sides[i][0], op = sides[i][1], rc = recent[me], L = rc.length;
+        if (L >= 2 && rc[L - 1] === op && rc[L - 2] === op) return null;
+        var inLast9 = 0; for (var j = 0; j < L; j++) if (rc[j] === op) inLast9++;
+        // a fixed night (Christmas / the finale) against this opponent coming up soon counts too
+        for (var f = 0; f < fixedLater.length; f++) {
+          var fx = fixedLater[f];
+          if (fx.day > d && fx.day - d <= VY.fixedLookahead && ((fx.h === me && fx.a === op) || (fx.a === me && fx.h === op))) { inLast9++; adj -= VY.repeat; }
+        }
+        if (L && rc[L - 1] === op) {
+          adj -= VY.repeat;
+          if (count[me] - series[me] < VY.seriesGap) adj -= VY.seriesSoon;           // another mini-series right after one
+        } else if (inLast9 >= 2) return null;                                       // a third meeting within ten games
+        else if (inLast9 === 1) adj -= VY.twiceInTen;
+        if (L >= 3 && rc[L - 2] === op && rc[L - 1] !== op && rc[L - 3] === rc[L - 1]) adj -= VY.alternate;   // A,B,A,B
+      }
+      var last = pairLast[key];
+      if (last >= 0) {
+        var gap = Math.abs(d - last), want = inter ? VY.interSpacing : VY.spacing;   // (fixed nights can lie ahead)
+        if (gap < want) adj -= (want - gap) * (inter ? VY.interPerDay : VY.perDay);
+      }
+      // spread each season series across the season (only pushes back games that come too early)
+      var total = pairTotal[key];
+      if (total > 1) {
+        var ideal = (pairMet[key] + 0.5) / total, prog = d / D;
+        if (prog < ideal - VY.paceSlack) adj -= (ideal - VY.paceSlack - prog) * VY.pace;
+        else if (prog > ideal + VY.paceSlack) adj += Math.min(1.5, (prog - ideal - VY.paceSlack) * VY.catchUp);   // series falling behind
+      }
+      if (pairHost[key] === g.h && total >= 3) adj -= VY.sameVenue;                 // alternate venues in long series
+      // each team's division / conference / interconference mix stays close to its season share
+      var c2 = cat(g.h, g.a);
+      [g.h, g.a].forEach(function (t2) {
+        var expected = catTotal[t2][c2] * (count[t2] + 1) / G, diff = catPlayed[t2][c2] + 1 - expected;
+        adj -= diff > 0 ? diff * VY.mixAhead : diff * VY.mixBehind;      // ahead: penalty; behind: bonus
+      });
+      return adj;
+    }
 
     // Fixed nights first: opening night marquee, Christmas, the final day
     function marquee(dayIdx, howMany) {
@@ -425,6 +514,7 @@
     var wdMult = [0.75, 0.9, 1.05, 1.25, 0.7, 1.2, 1.1];    // Sun … Sat
 
     for (var d = 1; d < finalDay; d++) {
+      if (d === christmasDay + 1) fixedLater.filter(function (x) { return x.day === christmasDay; }).forEach(remember);
       if (off[d] || d === christmasDay) continue;
       var left = pool.filter(function (g) { return g.day < 0; });
       if (!left.length) break;
@@ -449,7 +539,9 @@
         // no long flights between the two nights of a back-to-back (unless a team is behind schedule)
         if (travel && ((on(g.h, d - 1) && dist[loc[g.h]][g.h] > 1500 && rem[g.h] / daysLeft <= 0.6) ||
             (on(g.a, d - 1) && dist[loc[g.a]][g.h] > 1500 && rem[g.a] / daysLeft <= 0.6))) return;
-        var s = (rem[g.h] / daysLeft + rem[g.a] / daysLeft) * 2.5;
+        var v = variety(g, d);
+        if (v === null) return;                                                          // never three straight vs. one team
+        var s = (rem[g.h] / daysLeft + rem[g.a] / daysLeft) * 2.5 + v;
         // home/away spread evenly through the season
         s += ((count[g.h] / 2 - homes[g.h]) + (homes[g.a] - count[g.a] / 2)) * 0.12;
         // opening week: everyone starts within a few days
@@ -463,7 +555,7 @@
         });
         if (travel) {
           var fromA = loc[g.a];
-          if (streak[g.a].type === 'A') s -= dist[fromA][g.h] / 1100;                   // next stop of the trip: nearby
+          if (streak[g.a].type === 'A') s -= dist[fromA][g.h] / 750;                   // next stop of the trip: nearby
           else {
             var near = nearAway[g.a][g.h] - 1;                                            // starting a trip: toward a cluster
             s += Math.min(near, 6) * 0.05;
@@ -543,6 +635,43 @@
         }
       }
     });
+    // Variety repair: never three straight games against one opponent. Move
+    // the middle game to another legal day that creates no new run.
+    function seqOf(t2) { return placed.filter(function (x) { return x.h === t2 || x.a === t2; }).sort(function (x, y) { return x.day - y.day; }); }
+    function oppOf(x, t2) { return x.h === t2 ? x.a : x.h; }
+    // games to move: the middle of three straight, or a third meeting inside ten games
+    function runsAt(t2) {
+      var sq = seqOf(t2), bad = [];
+      for (var q = 2; q < sq.length; q++) if (oppOf(sq[q], t2) === oppOf(sq[q - 1], t2) && oppOf(sq[q], t2) === oppOf(sq[q - 2], t2)) bad.push(sq[q - 1]);
+      for (var w0 = 0; w0 + 10 <= sq.length; w0++) {
+        var cnt = {}, last = {};
+        for (var w1 = w0; w1 < w0 + 10; w1++) { var o = oppOf(sq[w1], t2); cnt[o] = (cnt[o] || 0) + 1; if (cnt[o] === 3) last[o] = sq[w1]; }
+        Object.keys(last).forEach(function (o) {
+          // move a meeting that isn't a fixed night
+          var mv = sq.slice(w0, w0 + 10).filter(function (x) { return oppOf(x, t2) === Number(o) && x.day !== 0 && x.day !== finalDay && x.day !== christmasDay; })[1];
+          if (mv && bad.indexOf(mv) === -1) bad.push(mv);
+        });
+      }
+      return bad;
+    }
+    for (var pass = 0; pass < 4; pass++) {
+      var fixedAny = false;
+      for (var tt = 0; tt < n; tt++) {
+        runsAt(tt).forEach(function (m) {
+          if (m.day === 0 || m.day === finalDay || m.day === christmasDay || m.day < 0) return;
+          var from = m.day, before = runsAt(m.h).length + runsAt(m.a).length;
+          unput(m);
+          var opts = legalDays(m);
+          for (var oi = 0; oi < opts.length; oi++) {
+            quietPut(m, opts[oi].d);
+            if (runsAt(m.h).length + runsAt(m.a).length < before) { fixedAny = true; return; }
+            unput(m);
+          }
+          quietPut(m, from);
+        });
+      }
+      if (!fixedAny) break;
+    }
     var missing = pool.filter(function (g) { return g.day < 0; }).length;
     if (missing) { var e = new Error(missing + ' games couldn’t be placed within the scheduling limits.'); e.unplaced = missing; throw e; }
     return pool.map(function (g) { return { date: dates[g.day], home: g.h, away: g.a, special: g.day === christmasDay ? 'christmas' : g.day === 0 ? 'opening' : g.day === finalDay ? 'finale' : null, via: g.via }; });
@@ -601,6 +730,12 @@
         if (dv !== 16 || cf !== 36 || ot !== 30) problems.push(teams[t2].fullName + ' distribution ' + dv + '/' + cf + '/' + ot);
       }
     }
+    // never three straight games against the same opponent (leagues of 6+ teams)
+    if (n >= 6) {
+      var seq = []; for (var s0 = 0; s0 < n; s0++) seq.push([]);
+      placedGames.slice().sort(function (a, b) { return Season.compareDates(a.date, b.date); }).forEach(function (g) { seq[g.home].push(g.away); seq[g.away].push(g.home); });
+      seq.forEach(function (list, t) { for (var q = 2; q < list.length; q++) if (list[q] === list[q - 1] && list[q] === list[q - 2]) { problems.push(teams[t].fullName + ' plays one opponent three straight times'); break; } });
+    }
     // density in rolling windows
     days.forEach(function (set, t) {
       var nums = Object.keys(set).map(Season.dayNumber).sort(function (a, b) { return a - b; });
@@ -654,7 +789,9 @@
     var struct = standardStructure(teams, rules);
     var regular = null, attempts = 0, lastErr = null, directed = null;
     for (attempts = 1; attempts <= 8 && !regular; attempts++) {
-      var r = R.rng('schedule:' + save.id + ':' + Y + ':' + attempts);
+      // regenerations get a fresh draw (the first schedule keeps its original seed)
+      var regen = st.regens && st.regens[Y] ? ':r' + st.regens[Y] : '';
+      var r = R.rng('schedule:' + save.id + ':' + Y + ':' + attempts + regen);
       if (struct) directed = standardGames(teams, struct, Y).games;
       else {
         var W = rules.scheduleFormat === 'balanced' ? { division: 1, conference: 1, other: 1 } : CONFIG.weights;
@@ -716,10 +853,11 @@
   function regenerateSeason(save, seasonYear) {
     var Y = seasonYear == null ? save.calendar.seasonYear : seasonYear;
     var s = season(save, Y);
-    if (s && (s.games.some(function (g) { return g.status === 'final'; }) || s.series.length)) return { regenerated: false, reason: 'games-played' };
+    if (s && (s.games.some(function (g) { return g.status === 'final' || g.status === 'in-progress'; }) || s.series.length)) return { regenerated: false, reason: 'games-played' };
     var keep = s;
-    if (s) delete save.schedule.seasons[Y];
-    try { generateSeason(save, Y); } catch (e) { if (keep) save.schedule.seasons[Y] = keep; return { regenerated: false, reason: e.message }; }
+    var st0 = store(save), prevRegen = st0.regens && st0.regens[Y];
+    if (s) { delete save.schedule.seasons[Y]; st0.regens = st0.regens || {}; st0.regens[Y] = (prevRegen || 0) + 1; }
+    try { generateSeason(save, Y); } catch (e) { if (keep) { save.schedule.seasons[Y] = keep; if (prevRegen) st0.regens[Y] = prevRegen; else delete st0.regens[Y]; } return { regenerated: false, reason: e.message }; }
     return { regenerated: true };
   }
 
@@ -1190,7 +1328,7 @@
   return {
     VERSION: VERSION, CONFIG: CONFIG, SPREAD: SPREAD, ROUND_NAMES: ROUND_NAMES,
     validateConfig: validateConfig, generateSeason: generateSeason, ensure: ensure, regenerateSeason: regenerateSeason,
-    buildCalendar: buildCalendar, standardStructure: standardStructure, standardGames: standardGames, DENSITY: DENSITY, B2B_TARGET: B2B_TARGET,
+    buildCalendar: buildCalendar, standardStructure: standardStructure, standardGames: standardGames, DENSITY: DENSITY, B2B_TARGET: B2B_TARGET, VARIETY: VARIETY,
     context: context, overview: overview, absoluteTime: absoluteTime,
     season: season, seasons: seasons, games: games, get: get, teamGames: teamGames, gamesOn: gamesOn, seasonOfDate: seasonOfDate,
     identity: identity, record: record, isFinal: isFinal, statusLabel: statusLabel,
