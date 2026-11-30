@@ -790,7 +790,7 @@
 
   function teamSnapshot(t) {
     var g = Geo.forTeam(t);
-    return { fullName: t.fullName, city: t.city, name: t.name, abbreviation: t.abbreviation, logo: t.logo,
+    return { fullName: t.fullName, city: t.city, name: t.name, abbreviation: t.abbreviation, logo: t.logo, secondaryLogo: t.secondaryLogo || null,
       colors: { primary: t.colors.primary, secondary: t.colors.secondary, tertiary: t.colors.tertiary },
       conference: t.conference, division: t.division || null, geo: { lat: g.lat, lon: g.lon, tz: g.tz, region: g.region } };
   }
@@ -987,8 +987,14 @@
 
   // Identity of a team as of that season (falls back to the current team)
   function identity(save, seasonYear, teamId) {
-    var s = season(save, seasonYear);
-    return (s && s.teams[teamId]) || (function () { var t = teamById(save, teamId); return t ? teamSnapshot(t) : { fullName: teamId, abbreviation: '???', logo: '', colors: { primary: '#555555', secondary: '#dddddd', tertiary: '#999999' } }; })();
+    var s = season(save, seasonYear), snap = s && s.teams[teamId];
+    if (snap && !snap.secondaryLogo) {
+      // no secondary logo when the season was generated (or added later): borrow the team's current one
+      // only while its primary logo is unchanged (same branding)
+      var now = teamById(save, teamId);
+      return Object.assign({}, snap, { secondaryLogo: now && now.logo === snap.logo ? now.secondaryLogo || null : null });
+    }
+    return snap || (function () { var t = teamById(save, teamId); return t ? teamSnapshot(t) : { fullName: teamId, abbreviation: '???', logo: '', colors: { primary: '#555555', secondary: '#dddddd', tertiary: '#999999' } }; })();
   }
 
   /** Record from completed games: { w, l, last10: { w, l }, streak: { type, count }, pf, pa } */

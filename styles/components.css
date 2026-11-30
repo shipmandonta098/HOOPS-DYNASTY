@@ -313,6 +313,9 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 22%, transparent);
 }
 
+/* Images (team logos above all) keep their shape in any box: never stretched */
+img { object-fit: contain; }
+
 /* 7. DIALOG ---------------------------------------------------------------- */
 .hd-dialog {
   width: min(460px, calc(100vw - 2 * var(--gutter)));

@@ -51,6 +51,8 @@
   function recText(r) { return r.w + '–' + r.l; }
 
   function id(save, g, teamId) { return S().identity(save, g.seasonYear, teamId); }
+  // The Schedule shows a team's secondary logo when it has one (primary otherwise)
+  function badge(t) { return t.secondaryLogo || t.logo; }
   function logo(src, size, cls) { return el('img', { class: cls || 'sc-logo', src: src, alt: '', width: size, height: size, decoding: 'async' }); }
 
   // Result from one team's point of view: { text: 'W 112–105', win, label: 'W/OT' }
@@ -109,7 +111,7 @@
     var teamNow = function (tid) { return (save.teams || []).filter(function (t) { return t.id === tid; })[0]; };
     function side(t, tid, rec, score, won) {
       return el('div', { class: 'sc-gd-side' + (won ? ' is-winner' : '') }, [
-        logo(t.logo, 64, 'sc-gd-logo'),
+        logo(badge(t), 64, 'sc-gd-logo'),
         el('strong', { class: 'sc-gd-name', text: t.fullName }),
         el('span', { class: 'sc-gd-rec', text: recText(rec) + (teamNow(tid) && !final ? ' · ' + teamNow(tid).overall + ' OVR' : '') }),
         final ? el('span', { class: 'sc-gd-score', text: String(score) }) : null
@@ -235,7 +237,7 @@
       (g.status === 'canceled' ? ' is-canceled' : '') + (g.status === 'if-necessary' ? ' is-if' : '');
     return el('button', { class: cls, type: 'button', 'data-game-id': g.id, 'aria-label': (home ? 'Versus ' : 'At ') + opp.fullName + ', ' + dayLong(g.date) + (res ? ', ' + res.text : '') }, [
       el('span', { class: 'sc-card-ha', text: home ? 'VS' : '@' }),
-      logo(opp.logo, 36),
+      logo(badge(opp), 36),
       el('span', { class: 'sc-card-main' }, [
         el('span', { class: 'sc-card-opp' }, [el('strong', { text: opp.fullName }), el('span', { class: 'sc-card-abbr', text: ' ' + opp.abbreviation })]),
         el('span', { class: 'sc-card-meta', text: recText(oppRec) + ' · ' + dayLong(g.date) + (res ? '' : ' · ' + tipoff(g)) +
@@ -257,7 +259,7 @@
     var div = t.division && window.HDFranchises && window.HDFranchises.division(t.division);
     return el('div', { class: 'sc-team-head', style: { '--team-primary': dom.hex(t.colors.primary), '--team-secondary': dom.hex(t.colors.secondary) } }, [
       el('div', { class: 'hd-team-accent', 'aria-hidden': 'true' }, [el('span'), el('span'), el('span')]),
-      logo(t.logo, 56, 'sc-team-logo'),
+      logo(badge(t), 56, 'sc-team-logo'),
       el('div', { class: 'sc-team-text' }, [
         el('h2', { class: 'sc-team-name', text: t.fullName }),
         el('p', { class: 'sc-team-sub', text: conf + (div ? ' · ' + (/Division$/.test(div.name) ? div.name : div.name + ' Division') : '') + ' · ' + Sn().label(st.season) })
@@ -422,7 +424,7 @@
     function row(t, tid, score, won) {
       var r = S().record(save, g.seasonYear, tid, ph);
       return el('div', { class: 'sc-lg-row' + (won ? ' is-winner' : '') }, [
-        logo(t.logo, 28),
+        logo(badge(t), 28),
         el('span', { class: 'sc-lg-name' }, [el('span', { class: 'sc-lg-full', text: t.fullName }), el('span', { class: 'sc-lg-rec', text: ' ' + recText(r) })]),
         el('span', { class: 'sc-lg-score', text: final ? String(score) : '' })
       ]);

@@ -158,7 +158,8 @@
   /* --- logos ------------------------------------------------------------- */
 
   var LOCAL_LOGO = /^assets\/logos\/[A-Za-z0-9_-]+\.svg$/;
-  var DATA_LOGO = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/;
+  // (SVG is allowed: logos are only ever shown through <img>, where SVG can't run scripts)
+  var DATA_LOGO = /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+=*$/;
   var URL_LOGO = /^https?:\/\/[^\s"'<>]+$/i;
 
   function isLogoRef(v) {
