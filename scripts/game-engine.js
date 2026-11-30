@@ -32,7 +32,9 @@
 })(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched) {
   'use strict';
 
-  var VERSION = 1;
+  // 2: two-stage possession pipeline (coach's system → player tendencies).
+  // Games saved by version 1 keep replaying through the version-1 path.
+  var VERSION = 2;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -44,6 +46,44 @@
     orb: 0.26, teamRebound: 0.04, putback: 0.42, transition: 0.13,
     ft: { base: 0.405, scale: 0.0058 },                  // FT% = base + attr * scale (60 → .81, 90 → .97 capped)
     homeEdge: 0.016, b2bShot: 0.012, talent: 0.5, leadEase: 0.003, fatigueDrain: 0.022, benchRecover: 0.05, foulRate: 1
+  };
+
+  /* --- Possession pipeline weights (version 2) ------------------------------------
+     Stage 1 — Play creation (coach's Offensive System): the system rolls the
+       possession's goal (three / rim / post / mid) and picks the target by
+       usage × how well his position fits that play.
+     Stage 2 — Play resolution (player tendencies): the target shoots, resets
+       (passes out — the play is re-rolled for someone else), attacks for
+       contact, or pulls up for a floater, by his own tendencies.
+     Conflict: if the play clashes with the target's tendency for it, a
+       Basketball IQ / Discipline check: pass → reset; fail → he forces his
+       own best natural play with a spacing penalty.
+     All numbers below are placeholders meant to be tuned. */
+  var PLAYBOOK = {
+    // Stage 1: how game situations bend the coach's play weights
+    situation: {
+      transition: { three: 1.25, rim: 2.2, post: 0.3, mid: 0.6 },
+      lateClock:  { three: 1.3, rim: 0.8, post: 0.7, mid: 1.35 },
+      afterKick:  { three: 1.6, rim: 0.7, post: 0.6, mid: 1.0 }      // the ball just got kicked out of a drive
+    },
+    // Stage 1: target choice = usage × position fit for the play
+    positionFit: {
+      three: { PG: 1.2, SG: 1.35, SF: 1.15, PF: 0.75, C: 0.35 },
+      rim:   { PG: 1.1, SG: 1.0, SF: 1.1, PF: 1.0, C: 0.9 },
+      post:  { PG: 0.2, SG: 0.3, SF: 0.7, PF: 1.4, C: 1.75 },
+      mid:   { PG: 1.0, SG: 1.15, SF: 1.1, PF: 0.9, C: 0.6 }
+    },
+    clashBelow: 22,                 // tendency (0–100) for the play under which it "clashes" with the player
+    iqCheck: { base: 0.4, iq: 0.012, discipline: 0.008, min: 0.1, max: 0.95 },  // chance he passes instead of forcing
+    forcePenalty: 0.05,             // make-% lost when forcing his own play (broken spacing)
+    systemLook: 0.02,               // make-% gained on a shot the system created for him (cleaner look)
+    // Stage 2: resolution weights (multiplied by the player's tendencies)
+    resolve: { shoot: 1.0, reset: 0.5, drawFoul: 0.16, floater: 0.55 },
+    drawFoulBoost: 1.9,             // shooting-foul chance × this when attacking for contact
+    drawFoulPenalty: 0.03,          // …at a small cost in make-%
+    kickAssist: 0.85,               // a shot right after a reset is assisted this often (if it goes in)
+    reset: { maxPerPossession: 2, seconds: [2, 4], minPeriodClock: 10 },   // no resets in a period's last 10 s
+    durationScale: 1.0              // initial possession length × this (resets then spend more of the clock)
   };
 
   /* --- seeded RNG (state is a plain number: saved and restored exactly) -------- */
@@ -87,7 +127,12 @@
     var targets = raw.map(function (m) { return m * 240 / rawSum; });
     return {
       id: teamId, abbr: t.abbreviation, name: t.fullName, logo: t.logo, color: t.colors.primary, home: home,
-      coach: mods ? { pace: mods.possessionsPer48, off: mods.offensiveEfficiency, def: mods.defensiveEfficiency, tov: mods.turnoverRate } : { pace: 98, off: 1, def: 1, tov: 1 },
+      coach: (function () {
+        var base = mods ? { pace: mods.possessionsPer48, off: mods.offensiveEfficiency, def: mods.defensiveEfficiency, tov: mods.turnoverRate } : { pace: 98, off: 1, def: 1, tov: 1 };
+        var sys = Coaches() && Coaches().offenseSystem ? Coaches().offenseSystem(coach) : null;
+        if (sys) { base.sys = sys.weights; base.move = sys.ballMovement; base.sysName = sys.name; }
+        return base;
+      })(),
       players: order.map(function (p, i) {
         return {
           id: p.id, name: (p.firstName + ' ' + p.lastName), short: shortName(p), pos: p.position, ovr: p.overall,
@@ -341,6 +386,8 @@
       return r < 0.45 ? 'driving layup' : r < 0.7 ? 'layup' : r < 0.85 ? 'reverse layup' : 'finger roll layup';
     }
     if (z === 'close') {
+      if (ctx.style === 'floater') return 'driving floater';
+      if (ctx.style === 'post') { var pr = rand(st); return pr < 0.45 ? 'post hook' : pr < 0.75 ? 'turnaround jump shot' : 'hook shot'; }
       if (ten(sh, 'postUp') > 40 && chance(st, ten(sh, 'postUp') / 120)) return chance(st, 0.5) ? 'post hook' : 'hook shot';
       if (chance(st, ten(sh, 'floater') / 100)) return 'driving floater';
       return loc.d >= 7 ? 'turnaround jump shot' : 'hook shot';
@@ -386,6 +433,7 @@
     if (/stepback|fadeaway|contested|running/.test(type)) p -= 0.03;
     if (/catch-and-shoot|off-screen/.test(type)) p += 0.02;
     if (/dunk/.test(type)) p += 0.14;
+    if (ctx.penalty) p -= ctx.penalty;                 // forced against the system / attacking for contact
     if (/alley/.test(type)) p -= 0.04;
     if (st.teams[t].home) p += P.homeEdge;
     if (st.teams[t].tired) p -= P.b2bShot;            // second night of a back-to-back (no rest)
@@ -546,7 +594,7 @@
       return afterFreeThrows(st, t, miss);
     }
     // possession length (transition is quicker), never past the shot clock or period
-    var dur = st.ctx.transition ? between(st, 3, 8) : between(st, 7, 23) * (98 / pace);
+    var dur = st.ctx.transition ? between(st, 3, 8) : between(st, 7, 23) * (98 / pace) * (st.v >= 2 ? PLAYBOOK.durationScale : 1);
     var lateClock = false, heave = false;
     if (dur >= st.shotClock - 1) { dur = st.shotClock - between(st, 0.3, 1.8); lateClock = true; }
     if (st.clock <= 3) {
@@ -620,16 +668,103 @@
     return changePossession(st, t, { deadBall: true, offTO: true });
   }
 
+  /* --- Two-stage possession pipeline (version 2) ----------------------------------- */
+
+  var PLAYS = ['three', 'rim', 'post', 'mid'];
+  var SYS_DEFAULT = { three: 0.37, rim: 0.31, post: 0.11, mid: 0.21 };
+  // How much a player WANTS this kind of play (his tendency for it, 0–100)
+  function playFit(p, play) {
+    if (play === 'three') return ten(p, 'threePoint');
+    if (play === 'rim') return Math.max(ten(p, 'rimAttack'), ten(p, 'drive'));
+    if (play === 'post') return ten(p, 'postUp');
+    return ten(p, 'midRange');
+  }
+  function naturalPlay(p) { return PLAYS.slice().sort(function (a, b) { return playFit(p, b) - playFit(p, a); })[0]; }
+
+  // Stage 1 — the coach's system calls a play and a target
+  function callPlay(st, t, ctx, exclude) {
+    var coach = st.teams[t].coach, sys = coach.sys || SYS_DEFAULT, w = {};
+    PLAYS.forEach(function (k) {
+      w[k] = sys[k];
+      if (ctx.transition) w[k] *= PLAYBOOK.situation.transition[k];
+      if (ctx.lateClock) w[k] *= PLAYBOOK.situation.lateClock[k];
+      if (ctx.afterKick) w[k] *= PLAYBOOK.situation.afterKick[k];
+    });
+    var play = pickWeighted(st, PLAYS, function (k) { return w[k]; });
+    var slots = [0, 1, 2, 3, 4].filter(function (sl) { return st.on[t][sl] !== exclude; });
+    var target = st.on[t][pickWeighted(st, slots, function (sl) { var i = st.on[t][sl]; return usage(st, t, i) * (PLAYBOOK.positionFit[play][plr(st, t, i).pos] || 1); })];
+    return { play: play, target: target };
+  }
+
+  // Stage 1 → 2, with resets: -> { shooter, zone, style, penalty, foulBoost, kickFrom, forced }
+  function runPlay(st, t, ctx) {
+    var resets = 0, exclude = null, kickFrom = null, afterKick = false;
+    st.pb = st.pb || { plays: 0, resets: 0, clashes: 0, clashChecks: 0, clashPass: 0, forced: 0, drawFoul: 0, floater: 0 };
+    for (;;) {
+      var call = callPlay(st, t, { transition: ctx.transition, lateClock: ctx.lateClock, afterKick: afterKick }, exclude);
+      var p = plr(st, t, call.target), fit = playFit(p, call.play);
+      var canReset = resets < PLAYBOOK.reset.maxPerPossession && st.shotClock > PLAYBOOK.reset.seconds[1] + 1 && st.clock > PLAYBOOK.reset.minPeriodClock && !ctx.transition;
+      st.pb.plays++;
+      // Conflict: the call doesn't suit him -> Basketball IQ / Discipline check
+      if (fit < PLAYBOOK.clashBelow) {
+        st.pb.clashes++;
+        var ic = PLAYBOOK.iqCheck;
+        var smart = clamp(ic.base + (ment(p, 'iq') - 50) * ic.iq + (ment(p, 'discipline') - 50) * ic.discipline, ic.min, ic.max);
+        if (canReset) st.pb.clashChecks++;                 // (no time / resets left: no choice but to force it)
+        if (canReset && chance(st, smart)) {                 // pass: give it up, burn a few seconds, re-roll for someone else
+          st.pb.clashPass++; resets++; st.pb.resets++;
+          spend(st, between(st, PLAYBOOK.reset.seconds[0], PLAYBOOK.reset.seconds[1]));
+          exclude = call.target; kickFrom = call.target; afterKick = false;
+          continue;
+        }
+        st.pb.forced++;                                      // fail: forces his own best play, spacing broken
+        return finish(call.target, naturalPlay(p), 'shoot', PLAYBOOK.forcePenalty, true);
+      }
+      // Stage 2 — his tendencies decide how he resolves it
+      var R = PLAYBOOK.resolve, opts = { shoot: R.shoot * (0.5 + fit / 100) };
+      if (canReset) opts.reset = R.reset * (ten(p, 'passFirst') + ten(p, 'driveKick')) / 200 * (0.6 + (st.teams[t].coach.move == null ? 0.5 : st.teams[t].coach.move));
+      if (call.play === 'rim' || call.play === 'post') opts.drawFoul = R.drawFoul * ten(p, 'rimAttack') / 100 * attr(p, 'strength') / 60;
+      if (call.play === 'rim') opts.floater = R.floater * ten(p, 'floater') / 100;
+      var act = pickWeighted(st, Object.keys(opts), function (k) { return opts[k]; });
+      if (act === 'reset') {
+        resets++; st.pb.resets++;
+        spend(st, between(st, PLAYBOOK.reset.seconds[0], PLAYBOOK.reset.seconds[1]));
+        exclude = call.target; kickFrom = call.target; afterKick = call.play === 'rim';
+        continue;
+      }
+      return finish(call.target, call.play, act, -PLAYBOOK.systemLook, false);   // negative penalty = bonus
+    }
+    function finish(target, play, act, penalty, forced) {
+      var p2 = plr(st, t, target), zone, style = null, boost = 1;
+      if (act === 'drawFoul') { st.pb.drawFoul++; zone = 'rim'; boost = PLAYBOOK.drawFoulBoost; penalty += PLAYBOOK.drawFoulPenalty; }
+      else if (act === 'floater') { st.pb.floater++; zone = 'close'; style = 'floater'; }
+      else if (play === 'three') {
+        var deep = Tend() ? Tend().simProfile({ tendencies: p2.ten }).shotType.deepThree : 0.05;
+        zone = chance(st, deep) ? 'deep3' : chance(st, ten(p2, 'catchShoot') / 100 * 0.45) ? 'corner3' : 'three';
+      } else if (play === 'rim') zone = 'rim';
+      else if (play === 'post') { zone = 'close'; style = 'post'; }
+      else zone = chance(st, ctx.lateClock ? 0.55 : 0.42) ? 'long' : 'mid';
+      return { shooter: target, zone: zone, style: style, penalty: penalty, foulBoost: boost, kickFrom: kickFrom === target ? null : kickFrom, forced: forced };
+    }
+  }
+  // time passes while the ball moves (never past the shot clock or the period)
+  function spend(st, sec) { run(st, Math.max(0, Math.min(sec, st.shotClock - 1, st.clock - 0.5))); }
+
   function shoot(st, t, opts, putbackIdx) {
     var d = 1 - t;
-    var shIdx = putbackIdx != null ? putbackIdx : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return usage(st, t, st.on[t][s]); })];
-    var sh = plr(st, t, shIdx);
     var ctx = { transition: st.ctx.transition, lateClock: opts.lateClock, putback: putbackIdx != null, heave: opts.heave };
-    var zone = chooseZone(st, t, sh, ctx);
+    // version 2: the two-stage pipeline picks the shooter and the look (putbacks and heaves skip it)
+    var plan = st.v >= 2 && putbackIdx == null && !opts.heave ? runPlay(st, t, ctx) : null;
+    var shIdx = plan ? plan.shooter : putbackIdx != null ? putbackIdx : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return usage(st, t, st.on[t][s]); })];
+    var sh = plr(st, t, shIdx);
+    if (plan) { ctx.style = plan.style; ctx.penalty = plan.penalty; ctx.foulBoost = plan.foulBoost; ctx.forced = plan.forced; }
+    var zone = plan ? plan.zone : chooseZone(st, t, sh, ctx);
     var loc = shotLocation(st, zone);
     // potential assist decided before the shot (passer exists)
     var passer = null;
-    if (!ctx.putback && !ctx.heave && chance(st, P.assisted[zone] * (0.75 + avgTen(st, t, 'passFirst') / 200))) {
+    if (plan && plan.kickFrom != null && st.on[t].indexOf(plan.kickFrom) !== -1 && chance(st, PLAYBOOK.kickAssist)) {
+      passer = plan.kickFrom;                                // the reset pass found him
+    } else if (!ctx.putback && !ctx.heave && chance(st, P.assisted[zone] * (0.75 + avgTen(st, t, 'passFirst') / 200) * (plan && plan.forced ? 0.4 : 1))) {
       var mates = st.on[t].filter(function (i) { return i !== shIdx; });
       passer = mates[pickWeighted(st, [0, 1, 2, 3], function (s) { var p = plr(st, t, mates[s]); return Math.pow(attr(p, 'pass') / 55, 2.2) * (0.4 + ten(p, 'passFirst') / 70); })];
       ctx.alley = zone === 'rim' && chance(st, 0.08);
@@ -642,7 +777,7 @@
     var blocked = chance(st, blockP);
     var make = !blocked && chance(st, makeChance(st, t, sh, shIdx, loc, type, ctx));
     // shooting foul (draw: strength, attacking style; fouler: discipline)
-    var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1);
+    var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1);
     var fouled = !blocked && chance(st, foulP);
     var defIdx = st.on[d][st.on[t].indexOf(shIdx)];
     if (fouled && !make) {
@@ -793,5 +928,5 @@
     });
   }
 
-  return { VERSION: VERSION, PARAMS: P, create: create, snapshot: snapshot, snapshotCustom: snapshotCustom, restore: restore, step: step, run: runUntil, box: box, statusLabel: statusLabel, hashSeed: hashSeed };
+  return { VERSION: VERSION, PARAMS: P, PLAYBOOK: PLAYBOOK, create: create, snapshot: snapshot, snapshotCustom: snapshotCustom, restore: restore, step: step, run: runUntil, box: box, statusLabel: statusLabel, hashSeed: hashSeed };
 });

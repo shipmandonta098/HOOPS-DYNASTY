@@ -307,6 +307,39 @@
     };
   }
 
+  /**
+   * The coach's Offensive System: what kind of looks his play-calling hunts
+   * (Stage 1 of the engine's possession pipeline). Derived from who he is —
+   * specialty, pace, offensive IQ — plus a fixed per-coach lean, so every
+   * coach has one (no save migration) and it never changes on its own.
+   *   -> { key, name, weights: { three, rim, post, mid } (sum 1), ballMovement 0..1 }
+   */
+  var SYSTEM_BASE = { three: 0.37, rim: 0.31, post: 0.11, mid: 0.21 };   // ≈ the league's shot diet (tuned with tools/validate-sim.js)
+  function offenseSystem(c) {
+    var w = { three: SYSTEM_BASE.three, rim: SYSTEM_BASE.rim, post: SYSTEM_BASE.post, mid: SYSTEM_BASE.mid };
+    var move = 0.5;
+    if (c) {
+      var a = c.attributes, sp = c.specialty;
+      if (sp === 'shooting') w.three += 0.08;
+      if (sp === 'post') { w.post += 0.07; w.three -= 0.03; }
+      if (sp === 'playmaking') move += 0.15;
+      var pace = (a.pace - 50) / 50;                      // -1..1: fast teams run & shoot, slow teams grind inside
+      w.three += pace * 0.04; w.rim += pace * 0.03; w.post -= pace * 0.04; w.mid -= pace * 0.03;
+      move += (a.offense - 50) / 50 * 0.15;
+      // a personal lean (stable per coach): some love the three, some the post…
+      var h = 0; for (var i = 0; i < c.id.length; i++) h = (h * 31 + c.id.charCodeAt(i)) >>> 0;
+      var keys = ['three', 'rim', 'post', 'mid'], lean = keys[h % 4];
+      w[lean] += 0.05 + (h % 7) / 120;
+      move += ((h >> 3) % 11 - 5) / 50;
+    }
+    var sum = 0; Object.keys(w).forEach(function (k) { w[k] = Math.max(0.04, w[k]); sum += w[k]; });
+    Object.keys(w).forEach(function (k) { w[k] = Math.round(w[k] / sum * 1000) / 1000; });
+    move = Math.max(0.1, Math.min(0.95, move));
+    var key = w.three >= 0.41 ? 'pace-space' : w.post >= 0.17 ? 'inside-out' : w.rim >= 0.34 ? 'drive-kick' : move >= 0.57 ? 'motion' : w.mid >= 0.26 ? 'iso' : 'balanced';
+    var NAMES = { 'pace-space': 'Pace & Space', 'inside-out': 'Inside-Out', 'drive-kick': 'Drive & Kick', motion: 'Motion Offense', iso: 'Isolation / Mid-Range', balanced: 'Balanced' };
+    return { key: key, name: NAMES[key], weights: w, ballMovement: Math.round(move * 100) / 100 };
+  }
+
   function rotationSize(c) {
     if (!c) return 9;
     var r = c.attributes.rotation;
@@ -435,7 +468,7 @@
     VERSION: VERSION, ATTRIBUTES: ATTRIBUTES, KEYS: KEYS, GROUPS: GROUPS, SPECIALTIES: SPECIALTIES,
     ensure: ensure, newCoachRecord: newCoach, get: get, forTeam: forTeam, available: available, overall: overall, fullName: fullName,
     coachingInterest: coachingInterest, considerCoaching: considerCoaching, hire: hire,
-    gameModifiers: gameModifiers, rotationSize: rotationSize, progressionMultiplier: progressionMultiplier,
+    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, progressionMultiplier: progressionMultiplier,
     scoutingError: scoutingError, minutesScore: minutesScore, moraleFactor: moraleFactor, streakBuffer: streakBuffer,
     lobbying: lobbying, styleLabel: styleLabel, summary: summary, isValid: isValid
   };
