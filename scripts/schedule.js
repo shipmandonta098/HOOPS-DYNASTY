@@ -266,6 +266,41 @@
   // Preseason games per team: only when the league enables a preseason
   function preseasonCount(rules) { return rules.enablePreseason === 'on' ? Number(rules.preseasonGames == null ? 4 : rules.preseasonGames) : 0; }
 
+  /**
+   * A season's calendar events, for display: the stored ones (opening night,
+   * Christmas, the finale) plus the trade deadline and the All-Star Weekend
+   * events, derived from the calendar so older saves get them too.
+   *   trade deadline: the Thursday 10 days before the All-Star Game
+   *                   (2nd Thursday of February when there's no break)
+   *   All-Star Weekend: Friday Rising Stars, Saturday skills / three-point /
+   *                     dunk contests, Sunday All-Star Game
+   * -> [{ date, type, label, short }] in date order
+   */
+  function keyDates(s) {
+    var c = s.calendar, Y = s.seasonYear, asg = c.allStar ? c.allStar.game : null;
+    return {
+      deadline: asg ? Season.addDays(asg, -10) : nthWeekday(Y + 1, 2, 4, 2),
+      allStarFriday: asg ? Season.addDays(asg, -2) : null,
+      allStarSaturday: asg ? Season.addDays(asg, -1) : null,
+      allStarGame: asg
+    };
+  }
+  function eventsFor(save, seasonYear) {
+    var s = season(save, seasonYear);
+    if (!s || !s.calendar) return [];
+    var k = keyDates(s);
+    var SHORT = { 'opening-night': 'Opening', christmas: 'Christmas', finale: 'Finale' };
+    var list = (s.events || []).filter(function (e) { return e.type !== 'all-star'; })
+      .map(function (e) { return { date: e.date, type: e.type, label: e.label, short: SHORT[e.type] || e.label }; });
+    list.push({ date: k.deadline, type: 'trade-deadline', label: 'Trade Deadline', short: 'Deadline' });
+    if (k.allStarGame) {
+      list.push({ date: k.allStarFriday, type: 'all-star-friday', label: 'All-Star Friday: Rising Stars Challenge', short: 'Rising Stars' });
+      list.push({ date: k.allStarSaturday, type: 'all-star-saturday', label: 'All-Star Saturday: Skills Challenge · 3-Point Contest · Slam Dunk Contest', short: 'All-Star Sat' });
+      list.push({ date: k.allStarGame, type: 'all-star-game', label: 'All-Star Game', short: 'All-Star Game' });
+    }
+    return list.sort(function (a, b) { return Season.compareDates(a.date, b.date); });
+  }
+
   /** Dates for a season from the league rules (any year: no hardcoded weekdays). */
   function buildCalendar(Y, rules) {
     var oct20 = Season.isoDate(Y, 10, 20);
@@ -1328,7 +1363,7 @@
   return {
     VERSION: VERSION, CONFIG: CONFIG, SPREAD: SPREAD, ROUND_NAMES: ROUND_NAMES,
     validateConfig: validateConfig, generateSeason: generateSeason, ensure: ensure, regenerateSeason: regenerateSeason,
-    buildCalendar: buildCalendar, standardStructure: standardStructure, standardGames: standardGames, DENSITY: DENSITY, B2B_TARGET: B2B_TARGET, VARIETY: VARIETY,
+    buildCalendar: buildCalendar, standardStructure: standardStructure, standardGames: standardGames, DENSITY: DENSITY, B2B_TARGET: B2B_TARGET, VARIETY: VARIETY, eventsFor: eventsFor, keyDates: keyDates,
     context: context, overview: overview, absoluteTime: absoluteTime,
     season: season, seasons: seasons, games: games, get: get, teamGames: teamGames, gamesOn: gamesOn, seasonOfDate: seasonOfDate,
     identity: identity, record: record, isFinal: isFinal, statusLabel: statusLabel,

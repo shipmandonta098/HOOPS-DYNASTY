@@ -186,11 +186,11 @@
     var d = deps(), Y = seasonYear == null ? save.calendar.seasonYear : seasonYear;
     var s = d.schedule.season(save, Y), c = s && s.calendar;
     if (!c) return [];
-    var asg = c.allStar ? c.allStar.game : null;
+    var k = d.schedule.keyDates(s);                       // same dates the Schedule shows
     var list = [
       { key: 'regular', label: 'Regular Season', date: c.opening },
-      { key: 'deadline', label: 'Trade Deadline', date: asg ? d.season.addDays(asg, -10) : nthWeekday(Y + 1, 2, 4, 2) },
-      asg ? { key: 'allStar', label: 'All-Star Weekend', date: d.season.addDays(asg, -2) } : null,
+      { key: 'deadline', label: 'Trade Deadline', date: k.deadline },
+      k.allStarFriday ? { key: 'allStar', label: 'All-Star Weekend', date: k.allStarFriday } : null,
       { key: 'playoffs', label: 'Playoffs', date: s.config.playoffFormat === 'play-in' ? c.playInStart : c.playoffStart },
       { key: 'lottery', label: 'Draft Lottery', date: nthWeekday(Y + 1, 5, 1, 2) },
       { key: 'draft', label: 'Draft', date: nthWeekday(Y + 1, 6, 4, -1) },
