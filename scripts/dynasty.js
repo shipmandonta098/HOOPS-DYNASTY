@@ -162,7 +162,7 @@
 
   var DEFAULT_RULES = Object.freeze({
     seasonGames: 82,
-    playoffFormat: 'play-in',
+    playoffFormat: 'sixteen',        // no play-in unless the league turns it on
     seriesLength: 7,
     difficulty: 'pro',
     rosterSize: 15,
