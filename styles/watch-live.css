@@ -144,7 +144,36 @@
 .sc-actions .hd-btn { min-height: 34px; padding: 0.25rem 0.75rem; font-size: 0.75rem; }
 .sc-lg-item { display: flex; flex-direction: column; min-width: 0; }
 
+/* All-Star Weekend (scripts/all-star-ui.js) */
+.as-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 12px; }
+.as-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-lg); background: var(--surface); min-width: 0; }
+.as-card.is-done { border-left-color: var(--rating-elite); }
+.as-card-top { display: flex; align-items: center; gap: 8px; }
+.as-star { color: var(--accent-text); font-size: 1rem; }
+.as-card-title { margin: 0; font-size: 0.9375rem; font-weight: 800; }
+.as-card-sub { margin: 0; font-size: 0.8125rem; color: var(--text-soft); overflow-wrap: anywhere; }
+.as-rosters { font-size: 0.75rem; color: var(--text-soft); }
+.as-rosters summary { cursor: pointer; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.6875rem; min-height: 28px; display: flex; align-items: center; }
+.as-rosters p { margin: 4px 0; overflow-wrap: anywhere; }
+.sc-event-acts { flex-basis: 100%; }
+.as-head { display: flex; flex-direction: column; gap: 2px; }
+.as-title { margin: 0; font-size: 1.375rem; font-weight: 800; }
+.as-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); gap: 12px; }
+.as-board { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; min-height: 0; }
+.as-body .wl-feed { min-height: 0; }
+.as-rank { margin: 0; padding: 0; list-style: none; counter-reset: r; }
+.as-rank li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 0.8125rem; }
+.as-rank li.is-champ { font-weight: 800; color: var(--text); }
+.as-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as-val { font-variant-numeric: tabular-nums; font-weight: 700; }
+.as-champ { margin: 0; padding: 10px 12px; border-radius: var(--radius); background: color-mix(in srgb, var(--rating-elite) 14%, var(--surface)); font-weight: 800; }
+.as-ev { grid-template-columns: minmax(0, 1fr) !important; }
+.as-ev.is-win { font-weight: 800; }
+
 @media (max-width: 640px) {
+  .as-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(14rem, 1fr); overflow-y: auto; }
+  .as-board { overflow: visible; }
+  .as-ev { grid-template-areas: "text" !important; }
   .wl-shell { gap: 8px; padding-top: 6px; }
   .wl-board { padding: 10px; gap: 6px; }
   .wl-side, .wl-side:last-child { display: flex; flex-direction: column; align-items: center; gap: 2px; direction: ltr; }
