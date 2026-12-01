@@ -25,11 +25,12 @@
     function () { return node ? require('./player-tendencies.js') : root.HDTendencies; },
     function () { return node ? require('./coaches.js') : root.HDCoaches; },
     function () { return node ? require('./roster.js') : root.HDRoster; },
-    function () { return node ? require('./schedule.js') : root.HDSchedule; }
+    function () { return node ? require('./schedule.js') : root.HDSchedule; },
+    function () { return node ? require('./rotations.js') : root.HDRotations; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -125,8 +126,22 @@
     var raw = [36, 34, 33, 32, 31, 26, 22, 18, 13, 9, 6].map(function (m, i) { return i < rotation ? m : i < rotation + 1 ? 4 : 0; });
     var rawSum = raw.reduce(function (x, y) { return x + y; }, 0);
     var targets = raw.map(function (m) { return m * 240 / rawSum; });
+    // A saved rotation (Rotations tab) replaces the coach's default: its minutes,
+    // units, foul-trouble and garbage-time settings travel in the game snapshot
+    var R = Rotations() ? Rotations().forEngine(save, teamId) : null, rot = null;
+    if (R) {
+      var byId = {}; players.forEach(function (p) { byId[p.id] = p; });
+      order = R.starters.map(function (id) { return byId[id]; }).concat(players.filter(function (p) { return R.starters.indexOf(p.id) === -1; })
+        .sort(function (a, b) { return (R.minutes[b.id] || 0) - (R.minutes[a.id] || 0) || b.overall - a.overall || a.id.localeCompare(b.id); }));
+      targets = order.map(function (p) { return R.minutes[p.id] || 0; });
+      var ix = function (id) { return order.indexOf(byId[id]); };
+      var sec = {};
+      order.forEach(function (p, i) { var ps = R.positions[p.id]; if (ps && ps.secondary && ps.secondary !== p.position) sec[i] = ps.secondary; });
+      rot = { bench: R.bench.map(ix), closing: R.closing.map(ix), foulShift: Rotations().foulShift(R.foulAggression),
+        garbage: { on: R.garbage.enabled ? 1 : 0, margin: R.garbage.margin, sec: R.garbage.minutes * 60 }, sec: sec };
+    }
     return {
-      id: teamId, abbr: t.abbreviation, name: t.fullName, logo: t.logo, color: t.colors.primary, home: home,
+      id: teamId, abbr: t.abbreviation, name: t.fullName, logo: t.logo, color: t.colors.primary, home: home, rot: rot,
       coach: (function () {
         var base = mods ? { pace: mods.possessionsPer48, off: mods.offensiveEfficiency, def: mods.defensiveEfficiency, tov: mods.turnoverRate } : { pace: 98, off: 1, def: 1, tov: 1 };
         var sys = Coaches() && Coaches().offenseSystem ? Coaches().offenseSystem(coach) : null;
@@ -171,7 +186,7 @@
       teams: [teamSide(save, game.awayId, false), teamSide(save, game.homeId, true)].map(function (t) {
         // second night of a back-to-back (no rest): the team starts a little tired
         var cx = Sched() && Sched().context && game.phase !== 'play-in' ? Sched().context(save, game, t.id) : null;
-        return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach,
+        return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach, rot: t.rot || undefined,
           tired: cx && cx.backToBack === 'second' ? 1 : 0,
           players: t.players.map(function (p) {
             return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS)];
@@ -210,7 +225,7 @@
   /** Fresh pregame state from a snapshot (identical every time). */
   function restore(snap) {
     var teams = snap.teams.map(function (t) {
-      return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach, tired: t.tired || 0,
+      return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach, tired: t.tired || 0, rot: t.rot || null,
         players: t.players.map(function (r) {
           return { id: r[0], name: r[1], short: r[2], pos: r[3], ovr: r[4], starter: !!r[5], target: r[6], a: obj(r[7], ATTR_KEYS), ten: obj(r[8], TEN_KEYS), m: obj(r[9], MENT_KEYS) };
         }) };
@@ -289,10 +304,11 @@
     return clamp(done / total, 0, 1);
   }
   function foulTrouble(st, t, i) {
-    var f = st.stats[t][i].pf, lim = st.rules.foulLimit;
-    if (st.period >= 4 && st.clock < 360) return f >= lim - 1 && st.clock > 120;
-    var allowed = { 1: lim - 4, 2: lim - 3, 3: lim - 2 }[st.period];
-    return allowed != null && f >= allowed;
+    var f = st.stats[t][i].pf, lim = st.rules.foulLimit, rot = st.teams[t].rot;
+    var sh = rot ? rot.foulShift : 0;            // Rotations: conservative sits a foul earlier, aggressive up to two later
+    if (st.period >= 4 && st.clock < 360) return sh >= 1 ? false : f >= lim - 1 && st.clock > 120;
+    var allowed = { 1: lim - 4 + sh, 2: lim - 3 + sh, 3: lim - 2 + sh }[st.period];
+    return allowed != null && f >= Math.min(allowed, lim - 1);
   }
   // Minutes-owed rotation: at a dead ball the coach brings in whoever is
   // most owed minutes (role target, energy, fouls, game situation), with
@@ -302,7 +318,13 @@
     var owed = (p.target * Math.min(1, frac + 0.04) - s.sec) / 60;
     var sc = owed + (st.energy[t][i] - 80) / 6;
     if (foulTrouble(st, t, i)) sc -= 12;
-    if (sit.crunch) sc += (p.ovr - 70) / 2 + (p.starter ? 8 : 0);
+    var rot = st.teams[t].rot;
+    if (rot) {
+      // the user's units: the closing lineup finishes close games; the second
+      // unit is the preferred group when starters rest
+      if (sit.crunch) sc += rot.closing.indexOf(i) !== -1 ? 30 : -30;
+      else if (rot.bench.indexOf(i) !== -1 && !p.starter) sc += 2;
+    } else if (sit.crunch) sc += (p.ovr - 70) / 2 + (p.starter ? 8 : 0);
     if (sit.garbage) sc += p.starter ? -30 : 6;
     return sc;
   }
@@ -310,7 +332,9 @@
     var team = st.teams[t];
     var frac = elapsedFrac(st);
     var margin = Math.abs(st.score[0] - st.score[1]);
-    var sit = { garbage: st.period >= st.rules.periods && st.clock < 360 && margin >= 18, crunch: st.period >= st.rules.periods && st.clock < 300 && margin <= 10 };
+    var g = team.rot ? team.rot.garbage : null;      // Rotations: the user's blowout trigger
+    var sit = { garbage: g ? !!g.on && st.period >= st.rules.periods && st.clock < g.sec && margin >= g.margin : st.period >= st.rules.periods && st.clock < 360 && margin >= 18,
+      crunch: st.period >= st.rules.periods && st.clock < 300 && margin <= 10 };
     var changed = false;
     for (var n = 0; n < 5; n++) {
       var bench = team.players.map(function (p, i) { return i; }).filter(function (i) {
@@ -328,7 +352,8 @@
       });
       if (worst === null) break;
       var cur = st.on[t][worst], grp = GROUP[team.players[cur].pos];
-      var scored = bench.map(function (i) { return { i: i, sc: subScore(st, t, i, frac, sit) + (GROUP[team.players[i].pos] === grp ? 2.5 : 0) }; })
+      var fits = function (i) { return GROUP[team.players[i].pos] === grp || (team.rot && team.rot.sec[i] && GROUP[team.rot.sec[i]] === grp); };
+      var scored = bench.map(function (i) { return { i: i, sc: subScore(st, t, i, frac, sit) + (fits(i) ? 2.5 : 0) }; })
         .sort(function (x, y) { return y.sc - x.sc || x.i - y.i; });
       var best = scored[0];
       if (!st.out[t][cur] && best.sc - 2.5 < worstSc + 3) break;     // not worth a change

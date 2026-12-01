@@ -432,6 +432,10 @@
   var SECTIONS = [
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', render: function (c, save, ctx) { window.HDDashboard.render(c, save, ctx); } },
     { id: 'roster', label: 'Roster', icon: 'roster', render: renderRoster },
+    { id: 'rotations', label: 'Rotations', icon: 'rotations', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'Rotations', 'Your depth chart: who plays, how many minutes, the units the coach turns to, and how he handles fouls and blowouts.'));
+      window.HDRotationsUI.render(c, save, ctx);
+    } },
     { id: 'schedule', label: 'Schedule', icon: 'schedule', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'Schedule', 'Every game of the season: your team’s schedule and the whole league, day by day.'));
       window.HDScheduleUI.render(c, save, ctx);
