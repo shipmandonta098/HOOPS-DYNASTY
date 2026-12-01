@@ -52,7 +52,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 22;
+  var SCHEMA_VERSION = 23;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -73,6 +73,7 @@
       nationalities: dep('HDNationalities', '../data/nationalities.js'),
       playerCareer: dep('HDPlayerCareer', './player-career.js'),
       season: dep('HDSeason', './season.js'),
+      energy: dep('HDEnergy', './energy.js'),
       teams: dep('HDTeams', './teams.js'),
       playerAttributes: dep('HDPlayerAttributes', './player-attributes.js'),
       news: dep('HDNews', './news.js'),
@@ -772,6 +773,9 @@
     deps().schedule.ensure(save);
     // Played games: packed box scores and play-by-play (scripts/game-log.js)
     save.gameLog = { version: 1, games: {}, live: {} };
+    // Player condition: energy (scripts/energy.js) and persistent morale
+    deps().energy.ensure(save);
+    deps().morale.ensureState(save);
     return save;
   }
 
@@ -1086,6 +1090,17 @@
       if (!s.gameLog) s.gameLog = { version: 1, games: {}, live: {} };
       s.schemaVersion = 22;
       return s;
+    },
+    // 22 -> 23: player condition — energy (full: the dynasty was resting) and
+    // a persistent morale starting where the player's situation puts it.
+    // Nothing else changes; existing condition records are kept.
+    22: function (s) {
+      if (Array.isArray(s.players) && Array.isArray(s.teams) && s.league && s.calendar) {
+        deps().energy.ensure(s);
+        try { deps().morale.ensureState(s); } catch (e) { /* morale fills in lazily on the next game */ }
+      }
+      s.schemaVersion = 23;
+      return s;
     }
   };
 
@@ -1148,6 +1163,7 @@
     req(deps().transactions.isValid(d), 'Invalid transaction history.');
     req(deps().coaches.isValid(d) && deps().staff.isValid(d), 'Invalid coaching staff.');
     req(deps().schedule.isValid(d), 'Invalid schedule.');
+    req((d.players || []).every(function (p) { return deps().energy.isValid(p); }), 'Invalid player condition.');
     req(d.rotations === undefined || (d.rotations && typeof d.rotations === 'object' && Object.keys(d.rotations).every(function (id) { var r = d.rotations[id]; return r && r.minutes && r.units && r.positions; })), 'Invalid rotations.');
     req(d.gameLog === undefined || (d.gameLog && typeof d.gameLog.games === 'object' && typeof d.gameLog.live === 'object'), 'Invalid game log.');
     req(d.retiredPlayers === undefined || (Array.isArray(d.retiredPlayers) && d.retiredPlayers.every(function (p) { return p && typeof p.id === 'string'; })), 'Invalid retired players.');

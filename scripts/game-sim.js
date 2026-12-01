@@ -22,9 +22,9 @@
     return node ? {
       engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'),
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
-      contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js')
+      contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -93,9 +93,40 @@
       home: { teamId: g.homeId, players: d.log.statLines(rec, 1) }
     });
     publishNews(save, g, rec);
+    updateCondition(save, g, st);
     updatePhase(save);
     if (opts.manual && d.standings) d.standings.syncLegacy(save);      // batch days sync once (advanceDay)
     return { recorded: true, game: g, record: rec };
+  }
+
+  /**
+   * Energy + morale after a final (engine v3 only: older replays keep their
+   * original effects). Each player's reduced minutes get a reason so morale
+   * doesn't blame the coach for rest, fouls, ejections or a blowout.
+   */
+  function updateCondition(save, g, st) {
+    var d = deps();
+    if (!(st.v >= 3) || !d.energy) return;
+    var reg = st.rules.periods, ot = Math.max(0, st.period - reg), margin = Math.abs(st.score[0] - st.score[1]);
+    var players = [];
+    st.teams.forEach(function (team, t) {
+      if (!team || !team.players) return;
+      team.players.forEach(function (p, i) {
+        var s = st.stats[t][i], why = null;
+        if (st.out[t][i]) why = s.pf >= st.rules.foulLimit ? 'fouls' : 'ejection';
+        else if (s.pf >= st.rules.foulLimit - 1) why = 'fouls';
+        else if (typeof p.e0 === 'number' && p.e0 < 70) why = 'rest';
+        else if (margin >= 20) why = 'blowout';
+        players.push({ id: p.id, minutes: s.sec / 60, started: !!p.starter && !!st.played[t][i], e0: typeof p.e0 === 'number' ? p.e0 : 100, e1: st.energy[t][i], why: why, ot: ot });
+      });
+    });
+    d.energy.afterGame(save, { gameId: g.id, date: g.date, ot: ot, players: players });
+    if (d.morale && d.morale.afterGame && save.teams.some(function (t) { return t.id === g.homeId; })) {
+      var issues = d.morale.afterGame(save, g.id, [g.awayId, g.homeId].filter(function (id) { return save.teams.some(function (t) { return t.id === id; }); }), g.date);
+      if (d.news && issues.length) issues.forEach(function (x) {
+        if (x.kind === 'trade-request') d.news.record(save, { type: 'trade-request', key: x.playerId + ':' + g.date, data: { playerId: x.playerId } });
+      });
+    }
   }
 
   function simulate(save, gameId, opts) {
@@ -122,10 +153,24 @@
     var played = simulateDay(save);
     var next = d.season.addDays(today(save), 1);
     if (d.standings) d.standings.syncLegacy(save);
+    if (d.energy) d.energy.recover(save, today(save), travelFor(save, next));   // tonight's rest
     d.dynasty.advanceDate(save, next);
     updatePhase(save);
     d.log.prune(save, next);
     return { played: played.length, date: next };
+  }
+
+  /** -> fn(teamId): true when the team flies far tonight to play tomorrow (back-to-back travel). */
+  function travelFor(save, nextDate) {
+    var d = deps(), far = {};
+    if (!d.schedule.context) return function () { return false; };
+    d.schedule.gamesOn(save, nextDate).forEach(function (g) {
+      [g.awayId, g.homeId].forEach(function (id) {
+        var c = d.schedule.context(save, g, id);
+        if (c && c.restDays === 0 && c.travelMiles >= d.energy.CONFIG.recovery.travelMiles) far[id] = true;
+      });
+    });
+    return function (teamId) { return !!far[teamId]; };
   }
 
   /** Advance day by day until a game's date (its earlier games are simulated). */
@@ -258,6 +303,8 @@
     if (save.finances) save.finances.seasonYear = Y;
     d.dynasty.applyPendingRules(save);
     if (d.morale && d.morale.ensure) d.morale.ensure(save);
+    if (d.energy) save.players.forEach(function (p) { var c = d.energy.cond(p); c.energy = 100; c.log = []; c.recovered = null; delete c.expect; c.low = 0; });  // a summer of rest
+    if (d.morale && d.morale.ensureState) d.morale.ensureState(save);
     d.schedule.ensure(save);
     if (save.contracts && d.contracts.accrueTo) d.contracts.accrueTo(save, nc.currentDate);
     return { started: true, seasonYear: Y, resigned: resigned };
