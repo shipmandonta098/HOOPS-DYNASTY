@@ -1148,6 +1148,7 @@
     req(deps().transactions.isValid(d), 'Invalid transaction history.');
     req(deps().coaches.isValid(d) && deps().staff.isValid(d), 'Invalid coaching staff.');
     req(deps().schedule.isValid(d), 'Invalid schedule.');
+    req(d.rotations === undefined || (d.rotations && typeof d.rotations === 'object' && Object.keys(d.rotations).every(function (id) { var r = d.rotations[id]; return r && r.minutes && r.units && r.positions; })), 'Invalid rotations.');
     req(d.gameLog === undefined || (d.gameLog && typeof d.gameLog.games === 'object' && typeof d.gameLog.live === 'object'), 'Invalid game log.');
     req(d.retiredPlayers === undefined || (Array.isArray(d.retiredPlayers) && d.retiredPlayers.every(function (p) { return p && typeof p.id === 'string'; })), 'Invalid retired players.');
     req(!Array.isArray(d.players) || deps().morale.isValid(d), 'Invalid morale data.');
