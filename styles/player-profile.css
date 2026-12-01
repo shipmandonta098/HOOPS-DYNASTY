@@ -256,3 +256,7 @@
 .pp-tend.is-two .pp-tend-fill { background: var(--text-soft); }
 .pp-tend-mid { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--border-strong); z-index: 1; }
 .pp-tend-value { color: var(--text); }
+
+/* fatigue: temporary effective ratings (scripts/energy.js) */
+.pp-fatigue { font-size: 0.75em; font-weight: 700; color: var(--rating-below); font-variant-numeric: tabular-nums; }
+.pp-fatigue-note { grid-column: 1 / -1; margin: 0 0 4px; padding: 8px 10px; border-left: 3px solid var(--rating-below); border-radius: var(--radius); background: var(--surface-raised); font-size: 0.75rem; color: var(--text-soft); line-height: 1.45; }

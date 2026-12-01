@@ -37,13 +37,23 @@
   'use strict';
 
   var CONFIG = Object.freeze({
-    BASE: 60,
+    BASE: 67,
     MIN: 3, MAX: 98,
-    MOODS: [ // highest first
-      { id: 'high', min: 70, label: 'Happy' },
-      { id: 'mid',  min: 45, label: 'Content' },
-      { id: 'low',  min: 0,  label: 'Unhappy' }
+    MOODS: [ // highest first (id: the face icon / color — high, mid, low)
+      { id: 'high', min: 90, label: 'Thrilled', tier: 'thrilled' },
+      { id: 'high', min: 80, label: 'Happy', tier: 'happy' },
+      { id: 'mid',  min: 65, label: 'Content', tier: 'content' },
+      { id: 'mid',  min: 50, label: 'Concerned', tier: 'concerned' },
+      { id: 'low',  min: 30, label: 'Unhappy', tier: 'unhappy' },
+      { id: 'low',  min: 0,  label: 'Disgruntled', tier: 'disgruntled' }
     ],
+    // Persistent morale moves toward the evaluated (equilibrium) value after each game
+    DRIFT: { rate: 0.12, up: 1.5, down: 1.5, bigDown: 2.5, bigGap: 25 },
+    WINDOW: 8,                      // rolling games for playing-time satisfaction
+    PLAYING_TIME: { short: 28, maxPenalty: 25, over: 20, overMax: 8, met: 4, notStarting: 3 },
+    EXEMPT: ['blowout', 'fouls', 'rest', 'injury', 'ejection'],   // reduced minutes that don't count against the coach
+    COMPLAINT: { below: 50, cooldownDays: 21, minRole: 12, gap: 4 },   // only rotation-level expectations, 4+ MPG short
+    TRADE_REQUEST: { below: 30, games: 12, risk: 0.35, minRole: 22 },  // sustained, and only players who expect a real role
     TEMPERAMENT_SD: 7,
     ROTATION_SLOTS: 9,            // 5 starters + 4 regular rotation players
     VETERAN_AGE: 31
@@ -158,6 +168,95 @@
     return out;
   }
 
+  /* --- role expectations (what the player believes his role should be) ---------- */
+  // Kept separate from coach-recommended minutes (scripts/rotations.js):
+  // expectations come from ability, career, contract, age and personality.
+  var ROLE_CATALOG = [
+    { id: 'franchise', label: 'Franchise Player', min: 34, max: 38, starter: true },
+    { id: 'star', label: 'Star', min: 31, max: 36, starter: true },
+    { id: 'starter', label: 'Starter', min: 26, max: 33, starter: true },
+    { id: 'sixth', label: 'Sixth Man', min: 22, max: 28 },
+    { id: 'key', label: 'Key Rotation Player', min: 18, max: 25 },
+    { id: 'rotation', label: 'Rotation Player', min: 12, max: 20 },
+    { id: 'prospect', label: 'Developmental Prospect', min: 4, max: 14 },
+    { id: 'deep', label: 'Deep Bench Player', min: 2, max: 10 },
+    { id: 'reserve', label: 'Reserve', min: 0, max: 6 }
+  ];
+  function roleById(id) { return ROLE_CATALOG.filter(function (r) { return r.id === id; })[0]; }
+  function careerLast(save, p) {
+    var rows = save.careerStats && save.careerStats.players[p.id];
+    if (!rows) return null;
+    var prev = rows.filter(function (r) { return r.competition === 'regular' && r.seasonYear < save.calendar.seasonYear && r.g > 0; })
+      .sort(function (a, b) { return b.seasonYear - a.seasonYear; })[0];
+    return prev ? { mpg: prev.mp / prev.g, gsShare: prev.gs / prev.g } : null;
+  }
+  function contractShare(save, p) {
+    var K = save.contracts, cap = save.league.rules.salaryCap || 141000000;
+    if (!K || !K.byPlayer || !K.byPlayer[p.id]) return 0;
+    var c = K.byPlayer[p.id].map(function (id) { return K.contracts[id]; }).filter(function (x) { return x && x.status === 'active'; })[0];
+    var y = c && c.years.filter(function (y) { return y.seasonYear === save.calendar.seasonYear; })[0];
+    return y ? y.salary / cap : 0;
+  }
+  /** Expected role and playing-time range (cached per season on player.condition.expect). */
+  function roleExpectation(save, p, opts) {
+    var c = p.condition;
+    if (!(opts && opts.fresh) && c && c.expect && c.expect.season === save.calendar.seasonYear && c.expect.teamId === p.teamId) return c.expect;
+    var mates = save.players.filter(function (q) { return q.teamId === p.teamId; }).sort(function (a, b) { return b.overall - a.overall || a.id.localeCompare(b.id); });
+    var rank = Math.max(0, mates.indexOf(p));
+    var last = careerLast(save, p), share = contractShare(save, p), tr = p.traits || {};
+    var s = p.overall;
+    if (last) s += (last.mpg >= 30 ? 3 : last.mpg >= 24 ? 1 : last.mpg < 12 ? -2 : 0) + (last.gsShare >= 0.6 ? 2 : 0);
+    s += share >= 0.3 ? 5 : share >= 0.2 ? 3 : share >= 0.1 ? 1 : 0;
+    var ego = p.personality === 'spotlight' ? 3 : p.personality === 'volatile' ? 1 : 0;
+    if ((p.personality === 'professional' || p.personality === 'easygoing') && p.age >= CONFIG.VETERAN_AGE) ego -= 2;
+    if (typeof tr.loyalty === 'number') ego += (50 - tr.loyalty) / 50;          // less loyal: thinks he's owed more
+    s += ego;
+    var id;
+    if (rank === 0 && s >= 84) id = 'franchise';
+    else if (rank <= 2 && s >= 80) id = 'star';
+    else if (rank <= 4 || s >= 76) id = 'starter';
+    else if (p.age <= 22 && p.potential - p.overall >= 10 && p.overall < 72) id = 'prospect';
+    else if (rank === 5) id = 'sixth';
+    else if (rank <= 7) id = 'key';
+    else if (rank <= 9) id = 'rotation';
+    else if (rank <= 11) id = 'deep';
+    else id = 'reserve';
+    // an established veteran expects to keep playing (unless he's a team-first professional)
+    if (last && p.age >= CONFIG.VETERAN_AGE && last.mpg >= 28 && ['sixth', 'key', 'rotation', 'deep', 'reserve'].indexOf(id) !== -1 && p.personality !== 'professional') id = 'sixth';
+    var r = roleById(id);
+    var out = { season: save.calendar.seasonYear, teamId: p.teamId, role: id, label: r.label, min: r.min, max: r.max, starter: !!r.starter };
+    if (c) c.expect = out;
+    return out;
+  }
+
+  // Rolling playing time vs. the expected range -> one "Playing time & role" factor
+  function playingTime(save, p, P, ctx) {
+    var c = p.condition, log = c && Array.isArray(c.log) ? c.log : [];
+    var season = log.filter(function (x) { return x.d >= Season.isoDate(save.calendar.seasonYear, 7, 1); }).slice(-CONFIG.WINDOW);
+    if (season.length < 3) return null;                                     // not enough games: the lineup role decides
+    var exp = roleExpectation(save, p), PT = CONFIG.PLAYING_TIME;
+    var exempt = 0, sum = 0, starts = 0;
+    season.forEach(function (x) {
+      var reg = x.m * 48 / (48 + 5 * (x.o || 0));                            // overtime minutes don't inflate the role
+      if (x.why && CONFIG.EXEMPT.indexOf(x.why) !== -1) { exempt++; sum += Math.max(reg, exp.min); } else sum += reg;
+      if (x.s) starts++;
+    });
+    var mpg = sum / season.length, impact, detail;
+    var tr = p.traits || {}, accept = 0.75 + (typeof tr.volatility === 'number' ? tr.volatility / 200 : 0.25) + (typeof tr.loyalty === 'number' ? (100 - tr.loyalty) / 400 : 0.12);
+    // a championship-focused veteran on a contender accepts less
+    if (p.personality === 'competitor' && p.age >= CONFIG.VETERAN_AGE && ctx.winPct != null && ctx.winPct >= 0.6) accept *= 0.5;
+    if (mpg < exp.min) {
+      impact = -Math.min(PT.maxPenalty, (exp.min - mpg) / Math.max(exp.min, 6) * PT.short * P.role * accept);
+      if (exp.starter && starts / season.length < 0.5) impact -= PT.notStarting * P.role;   // same issue (a demotion): folded into one factor
+      detail = 'Expects ' + exp.min + '–' + exp.max + ' MPG as a ' + exp.label.toLowerCase() + '; averaging ' + mpg.toFixed(1) + ' over the last ' + season.length + ' games.';
+    } else if (mpg > exp.max) {
+      impact = Math.min(PT.overMax, (mpg - exp.max) / Math.max(exp.max, 6) * PT.over);
+      detail = 'An expanded role: ' + mpg.toFixed(1) + ' MPG (expected ' + exp.min + '–' + exp.max + ').';
+    } else { impact = PT.met; detail = 'Playing time matches ' + (p.gender === 'F' ? 'her' : 'his') + ' role (' + mpg.toFixed(1) + ' MPG; expected ' + exp.min + '–' + exp.max + ').'; }
+    if (exempt) detail += ' ' + exempt + ' game' + (exempt > 1 ? 's' : '') + ' with reduced minutes for rest, fouls or a blowout aren’t held against the coach.';
+    return { impact: Math.max(-PT.maxPenalty, impact), detail: detail, mpg: mpg, games: season.length, starts: starts, expect: exp };
+  }
+
   /* --- context shared by a team ------------------------------------------- */
 
   function teamContext(save, teamId) {
@@ -199,7 +298,8 @@
     var factors = [];
     function add(id, label, impact, detail) { factors.push({ id: id, label: label, impact: impact, detail: detail }); }
 
-    // Playing time & role
+    // Playing time & role: actual rolling minutes once games are played (below), else the lineup role
+    var ptf = playingTime(save, player, P, ctx);
     var exp = expectedRole(player), act = ctx.roles[player.id] || 'reserve';
     var diff = ROLES.indexOf(act) - ROLES.indexOf(exp);
     var roleImpact = diff < 0 ? diff * 8 * P.role : diff > 0 ? Math.min(8, diff * 4) : 4;
@@ -208,7 +308,8 @@
     // Player relations on the staff soften limited-minutes frustration
     var fx = staffEffects(save, player.teamId);
     if (roleImpact < 0 && fx.benchBuffer > 0) roleImpact *= 1 - fx.benchBuffer;
-    add('role', 'Playing time & role', roleImpact,
+    if (ptf) add('role', 'Playing time & role', ptf.impact, ptf.detail);
+    else add('role', 'Playing time & role', roleImpact,
       diff < 0 ? 'Expects a ' + ROLE_LABELS[exp].toLowerCase() + ' role; currently ' + ROLE_LABELS[act].toLowerCase() + '.'
         : diff > 0 ? 'Getting more than expected: ' + ROLE_LABELS[act].toLowerCase() + '.'
         : 'Role matches expectations (' + ROLE_LABELS[act].toLowerCase() + ').');
@@ -284,10 +385,13 @@
 
     // Swings: personality / room amplify or buffer every factor's distance from neutral
     var total = factors.reduce(function (s, f) { return s + f.impact; }, 0);
-    var value = Math.round(clamp(CONFIG.BASE + temper + total * swing, CONFIG.MIN, CONFIG.MAX));
+    var target = Math.round(clamp(CONFIG.BASE + temper + total * swing, CONFIG.MIN, CONFIG.MAX));
     factors.forEach(function (f) { f.impact = Math.round(f.impact * swing * 10) / 10; });
+    // the player's current (persistent) morale; target = where his situation is pulling it
+    var current = player.condition && typeof player.condition.morale === 'number' ? player.condition.morale : target;
+    var value = Math.round(current);
     return {
-      value: value, mood: moodFor(value), personality: player.personality, expectedRole: exp, role: act,
+      value: value, target: target, playingTime: ptf, expectation: roleExpectation(save, player), mood: moodFor(value), personality: player.personality, expectedRole: exp, role: act,
       captain: !!isCaptain, swing: Math.round(swing * 100) / 100, factors: factors
     };
   }
@@ -297,6 +401,82 @@
     var out = {};
     ctx.roster.forEach(function (p) { out[p.id] = evaluate(save, p, ctx); });
     return { players: out, context: ctx };
+  }
+
+  /* --- persistent morale: after each game --------------------------------------- */
+
+  /** Give every player a starting morale from his situation (never resets an existing one). */
+  function ensureState(save) {
+    ensure(save);
+    var teams = {};
+    (save.players || []).forEach(function (p) {
+      if (!p.teamId) return;
+      if (!p.condition) p.condition = { energy: 100, morale: null, log: [] };
+      if (typeof p.condition.morale !== 'number') {
+        var ctx = teams[p.teamId] || (teams[p.teamId] = teamContext(save, p.teamId));
+        p.condition.morale = evaluate(save, p, ctx).target;
+      }
+      roleExpectation(save, p);
+    });
+    return save;
+  }
+
+  /**
+   * After a completed game: each player on both teams moves a capped step
+   * toward the morale his situation now produces. Idempotent per game id.
+   * -> [{ playerId, kind: 'complaint'|'trade-request', text }] new issues
+   */
+  function afterGame(save, gameId, teamIds, date) {
+    if (!save.morale || !save.morale.captains) ensure(save);
+    var out = [], D = CONFIG.DRIFT;
+    if (!save.morale.processed) save.morale.processed = [];
+    if (save.morale.processed.indexOf(gameId) !== -1) return out;
+    save.morale.processed.push(gameId);
+    if (save.morale.processed.length > 60) save.morale.processed.splice(0, save.morale.processed.length - 60);
+    teamIds.forEach(function (teamId) {
+      var ctx = teamContext(save, teamId), fx = staffEffects(save, teamId);
+      ctx.roster.forEach(function (p) {
+        if (!p.condition) p.condition = { energy: 100, morale: null, log: [] };
+        var c = p.condition, ev = evaluate(save, p, ctx);
+        var m = typeof c.morale === 'number' ? c.morale : ev.target, gap = ev.target - m;
+        var step = clamp(gap * D.rate, -(gap < -D.bigGap ? D.bigDown : D.down), D.up);
+        c.morale = Math.round(clamp(m + step, 0, 100) * 10) / 10;
+        if (Math.abs(step) >= 0.3) {
+          var worst = ev.factors.slice().sort(function (a, b) { return step < 0 ? a.impact - b.impact : b.impact - a.impact; })[0];
+          c.moraleLog = (c.moraleLog || []).concat([{ d: date, delta: Math.round(step * 10) / 10, why: worst ? worst.label : '' }]).slice(-8);
+        }
+        // consequences of sustained low morale (with cooldowns; none from one ordinary game)
+        var ptBad = ev.playingTime && ev.playingTime.impact < 0;
+        c.low = c.morale < CONFIG.TRADE_REQUEST.below ? (c.low || 0) + 1 : 0;
+        var PTd = ev.playingTime, CP = CONFIG.COMPLAINT;
+        if (c.morale < CP.below && ptBad && PTd.expect.min >= CP.minRole && PTd.expect.min - PTd.mpg >= CP.gap && (!c.complaintAt || Season.daysBetween(c.complaintAt, date) >= CONFIG.COMPLAINT.cooldownDays)) {
+          c.complaintAt = date;
+          out.push({ playerId: p.id, teamId: teamId, kind: 'complaint', text: 'wants a bigger role: ' + ev.playingTime.detail });
+        }
+        var tr = p.traits || {}, outlook = contractOutlook(c.morale, p.personality, p.traits);
+        var temperament = (typeof tr.volatility === 'number' && tr.volatility >= 60) || p.personality === 'spotlight' || p.personality === 'volatile';
+        if (c.low >= CONFIG.TRADE_REQUEST.games && temperament && ev.expectation.min >= CONFIG.TRADE_REQUEST.minRole && outlook.tradeRequestRisk * (fx.tradeDemand || 1) >= CONFIG.TRADE_REQUEST.risk &&
+          (!c.tradeRequestAt || c.tradeRequestAt < Season.isoDate(save.calendar.seasonYear, 7, 1))) {
+          c.tradeRequestAt = date;
+          out.push({ playerId: p.id, teamId: teamId, kind: 'trade-request', text: 'has requested a trade.' });
+        }
+      });
+    });
+    if (out.length) {
+      save.morale.complaints = (save.morale.complaints || []).concat(out.map(function (x) { return Object.assign({ date: date }, x); })).slice(-60);
+    }
+    return out;
+  }
+
+  /** Why a player's morale is where it is (for the Rotations / profile breakdown). */
+  function breakdown(save, p) {
+    var ev = evaluate(save, p);
+    var c = p.condition || {}, recent = (c.log || []).slice(-10);
+    var mpg10 = recent.length ? recent.reduce(function (s, x) { return s + x.m; }, 0) / recent.length : null;
+    var factors = ev.factors.filter(function (f) { return Math.abs(f.impact) >= 0.5 || f.id === 'role'; });
+    var concern = ev.factors.slice().sort(function (a, b) { return a.impact - b.impact; })[0];
+    return { value: ev.value, target: ev.target, mood: ev.mood, expectation: ev.expectation, mpg10: mpg10, games: recent.length,
+      factors: factors, concern: concern && concern.impact < -1 ? concern : null, trend: (c.moraleLog || []).slice(-3), complaintAt: c.complaintAt || null, tradeRequestAt: c.tradeRequestAt || null };
   }
 
   /* --- rotation health ----------------------------------------------------- */
@@ -427,6 +607,7 @@
     pickCaptain: pickCaptain,
     setCaptain: setCaptain,
     expectedRole: expectedRole,
+    ROLE_CATALOG: ROLE_CATALOG, roleExpectation: roleExpectation, ensureState: ensureState, afterGame: afterGame, breakdown: breakdown,
     actualRoles: actualRoles,
     moodFor: moodFor,
     evaluate: evaluate,

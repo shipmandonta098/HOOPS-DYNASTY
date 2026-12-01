@@ -26,16 +26,19 @@
     function () { return node ? require('./coaches.js') : root.HDCoaches; },
     function () { return node ? require('./roster.js') : root.HDRoster; },
     function () { return node ? require('./schedule.js') : root.HDSchedule; },
-    function () { return node ? require('./rotations.js') : root.HDRotations; }
+    function () { return node ? require('./rotations.js') : root.HDRotations; },
+    (function () { var E; return function () { return E || (E = node ? require('./energy.js') : root.HDEnergy); }; })()
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
   // Games saved by version 1 keep replaying through the version-1 path.
-  var VERSION = 2;
+  // 3: persistent energy (fatigue as temporary effective attributes, workload drain,
+  //    partial bench recovery) and a small morale effect. Versions 1–2 replay unchanged.
+  var VERSION = 3;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -46,7 +49,11 @@
     assisted: { rim: 0.62, close: 0.46, mid: 0.52, long: 0.62, corner3: 0.92, three: 0.84, deep3: 0.6, heave: 0 },
     orb: 0.26, teamRebound: 0.04, putback: 0.42, transition: 0.13,
     ft: { base: 0.405, scale: 0.0058 },                  // FT% = base + attr * scale (60 → .81, 90 → .97 capped)
-    homeEdge: 0.016, b2bShot: 0.012, talent: 0.5, leadEase: 0.003, fatigueDrain: 0.022, benchRecover: 0.05, foulRate: 1
+    homeEdge: 0.016, b2bShot: 0.012,
+    // version 3 (energy): drain per second on the floor, bench / break recovery, morale
+    v3: { drain: 0.024, residual: 0.6,   // residual: share of the drain that stays until overnight recovery
+       stamina: [1.4, 0.8], loadMax: 0.3, ageFrom: 30, agePerYear: 0.02, longStint: 480, longStintMult: 1.15,
+      bench: 0.012, quarterBreak: 2, halftime: 6, timeout: 1, moraleShot: 0.006 }, talent: 0.5, leadEase: 0.003, fatigueDrain: 0.022, benchRecover: 0.05, foulRate: 1
   };
 
   /* --- Possession pipeline weights (version 2) ------------------------------------
@@ -129,6 +136,15 @@
     // A saved rotation (Rotations tab) replaces the coach's default: its minutes,
     // units, foul-trouble and garbage-time settings travel in the game snapshot
     var R = Rotations() ? Rotations().forEngine(save, teamId) : null, rot = null;
+    // No saved rotation: the coaching staff's recommendation for this game
+    // (energy, back-to-backs, phase, game length) instead of a fixed preset
+    if (!R && Rotations() && Rotations().recommend && starterIds.length === 5) {
+      var rec = Rotations().recommend(save, teamId);
+      var byId0 = {}; players.forEach(function (p) { byId0[p.id] = p; });
+      order = starterIds.map(function (id) { return byId0[id]; }).filter(Boolean).concat(players.filter(function (p) { return starterIds.indexOf(p.id) === -1; })
+        .sort(function (a, b) { return (rec.minutes[b.id] || 0) - (rec.minutes[a.id] || 0) || b.overall - a.overall || a.id.localeCompare(b.id); }));
+      targets = order.map(function (p) { return rec.minutes[p.id] || 0; });
+    }
     if (R) {
       var byId = {}; players.forEach(function (p) { byId[p.id] = p; });
       order = R.starters.map(function (id) { return byId[id]; }).concat(players.filter(function (p) { return R.starters.indexOf(p.id) === -1; })
@@ -152,7 +168,8 @@
         return {
           id: p.id, name: (p.firstName + ' ' + p.lastName), short: shortName(p), pos: p.position, ovr: p.overall,
           a: p.attributes, ten: p.tendencies || (Tend() ? Tend().generate(p, 'engine') : {}), m: p.mental || {}, tr: p.traits || {},
-          starter: i < 5, target: (targets[i] || 0) * 60
+          starter: i < 5, target: (targets[i] || 0) * 60,
+          cond: [p.condition && typeof p.condition.energy === 'number' ? p.condition.energy : 100, p.condition && typeof p.condition.morale === 'number' ? p.condition.morale : 60, p.age || 26]
         };
       })
     };
@@ -189,14 +206,14 @@
         return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach, rot: t.rot || undefined,
           tired: cx && cx.backToBack === 'second' ? 1 : 0,
           players: t.players.map(function (p) {
-            return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS)];
+            return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS), p.cond];
           }) };
       })
     };
   }
 
   function packPlayer(p) {
-    return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS)];
+    return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS), p.cond];
   }
 
   /**
@@ -216,7 +233,8 @@
         return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: false, coach: t.coach || { pace: 98, off: 1, def: 1, tov: 1 }, tired: 0,
           players: t.players.map(function (p, i) {
             return packPlayer({ id: p.id, name: p.firstName + ' ' + p.lastName, short: shortName(p), pos: p.position, ovr: p.overall,
-              a: p.attributes, ten: p.tendencies || (Tend() ? Tend().generate(p, 'engine') : {}), m: p.mental || {}, starter: i < 5, target: (t.minutes[i] || 0) * 60 });
+              a: p.attributes, ten: p.tendencies || (Tend() ? Tend().generate(p, 'engine') : {}), m: p.mental || {}, starter: i < 5, target: (t.minutes[i] || 0) * 60,
+              cond: [p.condition && typeof p.condition.energy === 'number' ? p.condition.energy : 100, p.condition && typeof p.condition.morale === 'number' ? p.condition.morale : 60, p.age || 26] });
           }) };
       })
     };
@@ -227,9 +245,12 @@
     var teams = snap.teams.map(function (t) {
       return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach, tired: t.tired || 0, rot: t.rot || null,
         players: t.players.map(function (r) {
-          return { id: r[0], name: r[1], short: r[2], pos: r[3], ovr: r[4], starter: !!r[5], target: r[6], a: obj(r[7], ATTR_KEYS), ten: obj(r[8], TEN_KEYS), m: obj(r[9], MENT_KEYS) };
+          var o = { id: r[0], name: r[1], short: r[2], pos: r[3], ovr: r[4], starter: !!r[5], target: r[6], a: obj(r[7], ATTR_KEYS), ten: obj(r[8], TEN_KEYS), m: obj(r[9], MENT_KEYS) };
+          if (snap.v >= 3) { var c = r[10] || [100, 60, 26]; o.e0 = c[0]; o.mo = c[1]; o.age = c[2]; }
+          return o;
         }) };
     });
+    if (snap.v >= 3) teams.forEach(function (t, ti) { t.players.forEach(function (p, pi) { p.ti = ti; p.pi = pi; }); });
     var R = snap.rules;
     return {
       v: snap.v, gameId: snap.gameId, seasonYear: snap.seasonYear, phase: snap.phase, date: snap.date, rng: snap.rng,
@@ -238,7 +259,8 @@
       period: 0, clock: 0, shotClock: R.shotClock, poss: 0, arrow: 0, possId: 0, status: 'pregame', done: false,
       score: [0, 0], periodScores: [[], []], teamFouls: [0, 0], timeouts: [7, 7], lastTimeoutRun: [0, 0],
       on: [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]],
-      energy: teams.map(function (t) { return t.players.map(function () { return 100; }); }),
+      energy: teams.map(function (t) { return t.players.map(function (p) { return snap.v >= 3 && typeof p.e0 === 'number' ? p.e0 : 100; }); }),
+      resid: snap.v >= 3 ? teams.map(function (t) { return t.players.map(function () { return 0; }); }) : undefined,
       stats: teams.map(function (t) { return t.players.map(emptyStats); }),
       played: teams.map(function (t) { return t.players.map(function (p, i) { return i < 5; }); }),
       out: teams.map(function (t) { return t.players.map(function () { return false; }); }),
@@ -289,10 +311,17 @@
 
   // Ratings are compressed toward the league middle by P.talent so huge rating gaps
   // produce NBA-like (not absurd) gaps in results
-  function attr(p, k) { var v = p.a && typeof p.a[k] === 'number' ? p.a[k] : 50; return 60 + (v - 60) * P.talent; }
+  // The state being stepped (set by step): version-3 attributes read the player's current energy
+  var CUR = null;
+  function attr(p, k) {
+    var v = p.a && typeof p.a[k] === 'number' ? p.a[k] : 50;
+    if (CUR && CUR.v >= 3 && p.ti != null && Energy()) v = Energy().effective(v, k, CUR.energy[p.ti][p.pi]);   // effective (fatigued) rating
+    return 60 + (v - 60) * P.talent;
+  }
   function ten(p, k) { return p.ten && typeof p.ten[k] === 'number' ? p.ten[k] : 50; }
   function ment(p, k) { return p.m && typeof p.m[k] === 'number' ? p.m[k] : 50; }
-  function fatigue(st, t, i) { return 0.93 + 0.07 * st.energy[t][i] / 100; }
+  // versions 1–2: a blanket fatigue multiplier; version 3 applies fatigue through effective attributes instead (never both)
+  function fatigue(st, t, i) { return st.v >= 3 ? 1 : 0.93 + 0.07 * st.energy[t][i] / 100; }
   function clutchTime(st) { return st.period >= 4 && st.clock <= 300 && Math.abs(st.score[0] - st.score[1]) <= 6; }
 
   /* --- substitutions ------------------------------------------------------------------ */
@@ -316,7 +345,7 @@
   function subScore(st, t, i, frac, sit) {
     var p = st.teams[t].players[i], s = st.stats[t][i];
     var owed = (p.target * Math.min(1, frac + 0.04) - s.sec) / 60;
-    var sc = owed + (st.energy[t][i] - 80) / 6;
+    var sc = owed + (st.v >= 3 ? (st.energy[t][i] - 68) / 9 : (st.energy[t][i] - 80) / 6);   // v3 energy runs lower (residual fatigue): weigh it gentler
     if (foulTrouble(st, t, i)) sc -= 12;
     var rot = st.teams[t].rot;
     if (rot) {
@@ -461,7 +490,8 @@
     if (ctx.penalty) p -= ctx.penalty;                 // forced against the system / attacking for contact
     if (/alley/.test(type)) p -= 0.04;
     if (st.teams[t].home) p += P.homeEdge;
-    if (st.teams[t].tired) p -= P.b2bShot;            // second night of a back-to-back (no rest)
+    if (st.teams[t].tired && st.v < 3) p -= P.b2bShot;  // v1–2: back-to-back penalty (v3: the players' actual energy instead)
+    if (st.v >= 3 && typeof sh.mo === 'number') p += clamp((sh.mo - 60) / 40, -1.5, 1) * P.v3.moraleShot;   // morale: confidence, a small edge
     // game state: a comfortable lead eases off, a deficit sharpens focus
     p -= clamp(st.score[t] - st.score[d], -18, 18) * P.leadEase;
     if (clutchTime(st)) p += (ment(sh, 'clutch') - 55) * 0.0012;
@@ -526,6 +556,21 @@
 
   /* --- clock ----------------------------------------------------------------------------- */
 
+  // Version 3: energy spent per second on the floor — stamina, workload (usage,
+  // ball handling, on-ball defense), pace, age and long stints
+  function drainRate(st, t, i) {
+    var p = st.teams[t].players[i], V = P.v3;
+    var stam = p.a && typeof p.a.stamina === 'number' ? p.a.stamina : 60;
+    var r = V.drain * (V.stamina[0] - stam / 100 * V.stamina[1]);
+    var load = (ten(p, 'iso') + ten(p, 'pnrHandler') + (100 - ten(p, 'passFirst')) + ten(p, 'onBallPressure')) / 400;   // 0..1
+    r *= 1 + V.loadMax * (load - 0.4);
+    r *= (st.teams[t].coach.pace || 98) / 98;
+    if (p.age > V.ageFrom) r *= 1 + (p.age - V.ageFrom) * V.agePerYear;
+    if (st.stats[t][i].sec - (st.stint[t][i] || 0) > V.longStint) r *= V.longStintMult;
+    return r;
+  }
+  // version 3: how high rest can bring a player back during this game
+  function cap3(st, t, i) { return Math.max(0, st.teams[t].players[i].e0 - st.resid[t][i]); }
   function run(st, sec) {
     sec = Math.max(0, Math.min(sec, st.clock));
     st.clock -= sec;
@@ -534,8 +579,10 @@
       st.teams[t].players.forEach(function (p, i) {
         if (st.on[t].indexOf(i) !== -1) {
           st.stats[t][i].sec += sec;
-          st.energy[t][i] = clamp(st.energy[t][i] - sec * P.fatigueDrain * (1.3 - attr(p, 'stamina') / 160), 0, 100);
-        } else st.energy[t][i] = clamp(st.energy[t][i] + sec * P.benchRecover, 0, 100);
+          if (st.v >= 3) { var dr = sec * drainRate(st, t, i); st.energy[t][i] = clamp(st.energy[t][i] - dr, 0, 100); st.resid[t][i] += dr * P.v3.residual; }
+          else st.energy[t][i] = clamp(st.energy[t][i] - sec * P.fatigueDrain * (1.3 - attr(p, 'stamina') / 160), 0, 100);
+        } else if (st.v >= 3) st.energy[t][i] = Math.min(Math.max(st.energy[t][i], cap3(st, t, i)), st.energy[t][i] + sec * P.v3.bench);   // bench: partial — never past pregame energy minus the game's residual fatigue
+        else st.energy[t][i] = clamp(st.energy[t][i] + sec * P.benchRecover, 0, 100);
       });
     }
     return sec;
@@ -555,7 +602,10 @@
     // breaks restore energy; starters open the 1st and 3rd quarters and OT
     for (var t = 0; t < 2; t++) {
       var boost = st.period === 3 ? 30 : 14;
-      st.energy[t] = st.energy[t].map(function (e) { return clamp(e + boost, 0, 100); });
+      if (st.v >= 3) {
+        var br = st.period === 3 ? P.v3.halftime : P.v3.quarterBreak, pl = st.teams[t].players;
+        st.energy[t] = st.energy[t].map(function (e, i) { return Math.min(Math.max(e, cap3(st, t, i)), e + br); });
+      } else st.energy[t] = st.energy[t].map(function (e) { return clamp(e + boost, 0, 100); });
       if (st.period === 1 || st.period === 3 || ot) {
         var avail = st.teams[t].players.map(function (p, i) { return i; }).filter(function (i) { return !st.out[t][i]; });
         var starters = avail.filter(function (i) { return st.teams[t].players[i].starter; });
@@ -881,8 +931,10 @@
         st.timeouts[t]--;
         emit(st, { t: 'timeout', tm: t, v: st.timeouts[t] });
         st.ctx.run = [0, 0];
-        st.energy[t] = st.energy[t].map(function (e) { return clamp(e + 4, 0, 100); });
-        st.energy[other] = st.energy[other].map(function (e) { return clamp(e + 4, 0, 100); });
+        [t, other].forEach(function (tt) {
+          var pl = st.teams[tt].players;
+          st.energy[tt] = st.energy[tt].map(function (e, i) { return st.v >= 3 ? Math.min(Math.max(e, cap3(st, tt, i)), e + P.v3.timeout) : clamp(e + 4, 0, 100); });
+        });
         substitutions(st, t, 'timeout'); substitutions(st, other, 'timeout');
         return true;
       }
@@ -895,6 +947,7 @@
   /** Advance the game by one possession (or a period boundary). -> events added */
   function step(st) {
     if (st.done) return 0;
+    CUR = st;
     var before = st.events.length;
     if (st.period === 0 || st.between) {
       st.between = false;

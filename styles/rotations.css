@@ -26,6 +26,7 @@
 .ro-bar.is-error .ro-msg { color: var(--rating-poor); }
 .ro-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ro-actions .hd-btn { min-height: 38px; }
+.ro-short { display: none; }
 .ro-issues { margin: -8px 0 0; padding: 0 0 0 1.1rem; font-size: 0.75rem; }
 .ro-issues .is-error { color: var(--rating-poor); }
 .ro-issues .is-warn { color: var(--text-muted); }
@@ -53,8 +54,10 @@
 .ro-list-head h3 { margin: 0; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-soft); }
 .ro-empty { margin: 0; padding: 14px; font-size: 0.8125rem; color: var(--text-muted); text-align: center; }
 .ro-rows { margin: 0; padding: 0; list-style: none; }
+.ro-cols, .ro-row { grid-template-columns: 36px minmax(9rem, 1.3fr) auto minmax(8rem, 1.4fr) 4.2rem minmax(8.5rem, 10rem); }
+.ro-cols { display: grid; gap: 0 12px; padding: 6px 12px 4px 6px; border-bottom: 1px solid var(--border); font-size: 0.625rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
 .ro-row {
-  display: grid; grid-template-columns: 36px minmax(9rem, 1.3fr) auto minmax(10rem, 1.6fr) 7.5rem; align-items: center; gap: 8px 12px;
+  display: grid; align-items: center; gap: 8px 12px;
   padding: 6px 12px 6px 6px; border-bottom: 1px solid var(--border);
 }
 .ro-row:last-child { border-bottom: 0; }
@@ -73,6 +76,50 @@
 .ro-mins input[type=range] { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); }
 .ro-num { width: 3.6rem; min-height: 34px; padding: 0 0.4rem; text-align: center; font-variant-numeric: tabular-nums; }
 .ro-split { font-size: 0.6875rem; color: var(--text-muted); text-align: right; font-variant-numeric: tabular-nums; }
+
+/* recommended minutes, difference */
+.ro-rec { display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; }
+.ro-rec-num { font-size: 0.875rem; font-weight: 800; color: var(--text-soft); }
+.ro-delta { font-size: 0.6875rem; font-weight: 700; color: var(--text-muted); }
+.ro-delta.is-up { color: var(--rating-below); }
+.ro-delta.is-down { color: var(--accent-text); }
+
+/* morale + energy meters (a button: opens the breakdown) */
+.ro-cond { display: flex; flex-direction: column; gap: 4px; width: 100%; min-height: 40px; padding: 4px 6px; border: 1px solid transparent; border-radius: var(--radius); background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.ro-cond:hover, .ro-cond[aria-expanded="true"] { border-color: var(--border); background: var(--surface-raised); }
+.ro-cond:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ro-meter { display: grid; grid-template-columns: 0.8rem minmax(0, 1fr) 1.6rem; align-items: center; gap: 6px; font-size: 0.6875rem; font-variant-numeric: tabular-nums; }
+.ro-meter-k { font-weight: 800; color: var(--text-muted); }
+.ro-meter-v { font-weight: 700; text-align: right; }
+.ro-meter-bar { height: 5px; border-radius: 3px; background: var(--surface-raised); overflow: hidden; box-shadow: inset 0 0 0 1px var(--border); }
+.ro-meter-bar > span { display: block; height: 100%; background: var(--text-muted); }
+.ro-meter.is-thrilled .ro-meter-bar > span, .ro-meter.is-happy .ro-meter-bar > span, .ro-meter.is-e-fresh .ro-meter-bar > span, .ro-meter.is-e-rested .ro-meter-bar > span { background: var(--rating-elite); }
+.ro-meter.is-content .ro-meter-bar > span, .ro-meter.is-e-slight .ro-meter-bar > span { background: var(--rating-great); }
+.ro-meter.is-concerned .ro-meter-bar > span, .ro-meter.is-e-fatigued .ro-meter-bar > span { background: var(--rating-below); }
+.ro-meter.is-unhappy .ro-meter-bar > span, .ro-meter.is-disgruntled .ro-meter-bar > span, .ro-meter.is-e-exhausted .ro-meter-bar > span, .ro-meter.is-e-severe .ro-meter-bar > span { background: var(--rating-poor); }
+
+/* breakdown drawer */
+.ro-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 10px 20px; padding: 10px 14px 12px 48px; border-bottom: 1px solid var(--border); background: var(--surface-raised); font-size: 0.75rem; color: var(--text-soft); }
+.ro-d-col p { margin: 0 0 6px; line-height: 1.45; }
+.ro-d-head { color: var(--text); }
+.ro-d-factors { margin: 0 0 6px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.ro-d-factors li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; }
+.ro-d-factors small { grid-column: 1 / -1; color: var(--text-muted); font-size: 0.6875rem; }
+.ro-d-imp { font-weight: 800; font-variant-numeric: tabular-nums; }
+.ro-d-factors .is-good .ro-d-imp { color: var(--rating-elite); }
+.ro-d-factors .is-bad .ro-d-imp { color: var(--rating-poor); }
+.ro-d-concern { font-weight: 700; color: var(--rating-below); }
+.ro-d-note { font-style: italic; }
+
+/* coach's notes */
+.ro-notes { padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.ro-notes-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 6px; }
+.ro-notes-ctx { font-size: 0.6875rem; color: var(--text-muted); }
+.ro-notes-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
+.ro-note { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: 0.8125rem; line-height: 1.4; }
+.ro-note-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); transform: translateY(-1px); }
+.ro-note.is-warn .ro-note-dot { background: var(--rating-below); }
+.ro-note.is-good .ro-note-dot { background: var(--rating-elite); }
 
 /* units */
 .ro-units { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 12px; }
@@ -116,16 +163,22 @@
   .ro-cov { grid-template-columns: 1fr; grid-template-rows: auto auto auto; padding: 6px; text-align: center; }
   .ro-cov-pos { grid-row: auto; }
   .ro-cov-min { font-size: 0.625rem; }
-  .ro-row { grid-template-columns: 36px minmax(0, 1fr) auto; grid-template-areas: "grip who poss" "mins mins mins" "split split split"; }
+  .ro-cols { display: none; }
+  .ro-row { grid-template-columns: 36px minmax(0, 1fr) auto; grid-template-areas: "grip who poss" "mins mins rec" "cond cond cond"; }
   .ro-grip { grid-area: grip; }
   .ro-who { grid-area: who; }
   .ro-poss { grid-area: poss; }
   .ro-mins { grid-area: mins; padding-left: 4px; }
-  .ro-split { grid-area: split; text-align: left; padding-left: 4px; }
+  .ro-rec { grid-area: rec; justify-content: flex-end; }
+  .ro-cond { grid-area: cond; flex-direction: row; gap: 12px; min-height: 32px; }
+  .ro-cond .ro-meter { flex: 1 1 0; }
+  .ro-detail { padding: 10px 12px; }
   .ro-two { grid-template-columns: 1fr; }
   .ro-bar { top: 0; padding: 8px 10px; gap: 4px 10px; }
   .ro-count-num { font-size: 1.125rem; }
   .ro-msg { flex-basis: 100%; order: 3; font-size: 0.75rem; }
   .ro-actions { order: 2; flex: 1 1 auto; justify-content: flex-end; gap: 4px; }
   .ro-actions .hd-btn { min-height: 32px; padding: 0.25rem 0.55rem; font-size: 0.625rem; letter-spacing: 0.04em; }
+  .ro-long { display: none; }
+  .ro-short { display: inline; }
 }

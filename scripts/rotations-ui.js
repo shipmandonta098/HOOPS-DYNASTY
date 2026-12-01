@@ -6,8 +6,12 @@
    2  Lineup units: Starting Five, Second Unit, Closing Lineup (drag players
       into position slots).
    3  Tactics: foul-trouble aggression and the garbage-time trigger.
-   Saving requires exactly 240 minutes and complete units. The engine plays
-   the saved rotation (scripts/rotations.js → scripts/game-engine.js).
+   Saving requires exactly 5 × game-length minutes (240 for 48-minute games)
+   and complete units. The engine plays the saved rotation
+   (scripts/rotations.js → scripts/game-engine.js).
+   Each row also shows the staff's recommended minutes (REC), the difference,
+   and the player's morale and energy (tap them for the breakdown). "Apply
+   recommendations" only changes the draft: nothing is saved until Save.
 
    Drag & drop uses pointer events (mouse, pen and touch alike). Without a
    pointer: select a player (click / Enter), then choose where he goes.
@@ -18,6 +22,8 @@
 
   var dom = window.HDDom, el = dom.el;
   function Ro() { return window.HDRotations; }
+  function Mo() { return window.HDMorale; }
+  function En() { return window.HDEnergy; }
   var POS = ['PG', 'SG', 'SF', 'PF', 'C'];
 
   // per dynasty: the draft being edited survives leaving the screen
@@ -31,7 +37,13 @@
     }
     var players = save.players.filter(function (p) { return p.teamId === teamId; });
     var byId = {}; players.forEach(function (p) { byId[p.id] = p; });
-    var rot = state.draft;
+    var rot = state.draft, T = Ro().totals(save);
+    var recCache = { key: null, rec: null };
+    function rec() {
+      var key = JSON.stringify([rot.units.starters, rot.positions]);
+      if (recCache.key !== key) { recCache.key = key; try { recCache.rec = Ro().recommend(save, teamId, { rot: rot }); } catch (err) { recCache.rec = null; } }
+      return recCache.rec;
+    }
     if (!state.order) state.order = players.map(function (p) { return p.id; }).sort(function (a, b) { return (rot.minutes[b] || 0) - (rot.minutes[a] || 0) || byId[b].overall - byId[a].overall; });
     state.order = state.order.filter(function (id) { return byId[id]; }).concat(players.map(function (p) { return p.id; }).filter(function (id) { return state.order.indexOf(id) === -1; }));
 
@@ -42,11 +54,11 @@
     function name(id) { var p = byId[id]; return p ? p.firstName + ' ' + p.lastName : '—'; }
     function short(id) { var p = byId[id]; return p ? p.firstName.charAt(0) + '. ' + p.lastName : '—'; }
     function dirty() { return JSON.stringify(rot) !== state.base; }
-    function fill() { var v = Ro().validate(save, teamId, rot); return v.delta < 0 ? Math.max(1, Math.min(Ro().MAX, -v.delta)) : 6; }
+    function fill() { var v = Ro().validate(save, teamId, rot); return v.delta < 0 ? Math.max(1, Math.min(T.max, -v.delta)) : 6; }
     function say(t) { live.textContent = t; }
 
     /* --- actions --- */
-    function setMinutes(id, m) { rot.minutes[id] = Math.max(0, Math.min(Ro().MAX, Math.round(Number(m) || 0))); }
+    function setMinutes(id, m) { rot.minutes[id] = Math.max(0, Math.min(T.max, Math.round(Number(m) || 0))); }
     function removeFromUnits(id) { Ro().UNITS.forEach(function (u) { POS.forEach(function (k) { if (rot.units[u.key][k] === id) rot.units[u.key][k] = null; }); }); }
     function move(id, target) {
       if (!byId[id] || !target) return;
@@ -65,16 +77,22 @@
     function autoBalance() {
       var ids = Object.keys(rot.minutes).filter(function (id) { return rot.minutes[id] > 0; });
       var total = ids.reduce(function (a, id) { return a + rot.minutes[id]; }, 0);
-      if (!ids.length || total === Ro().TOTAL) return;
-      var k = Ro().TOTAL / total;
+      if (!ids.length || total === T.total) return;
+      var k = T.total / total;
       ids.forEach(function (id) { setMinutes(id, Math.max(1, rot.minutes[id] * k)); });
-      var diff = Ro().TOTAL - ids.reduce(function (a, id) { return a + rot.minutes[id]; }, 0);
+      var diff = T.total - ids.reduce(function (a, id) { return a + rot.minutes[id]; }, 0);
       ids.sort(function (a, b) { return rot.minutes[b] - rot.minutes[a]; });
-      for (var i = 0; diff !== 0 && i < ids.length * 48; i++) {
+      for (var i = 0; diff !== 0 && i < ids.length * T.max; i++) {
         var id = ids[i % ids.length], step = diff > 0 ? 1 : -1;
-        if (rot.minutes[id] + step >= 1 && rot.minutes[id] + step <= Ro().MAX) { rot.minutes[id] += step; diff -= step; }
+        if (rot.minutes[id] + step >= 1 && rot.minutes[id] + step <= T.max) { rot.minutes[id] += step; diff -= step; }
       }
-      say('Minutes balanced to 240.');
+      say('Minutes balanced to ' + T.total + '.');
+    }
+    function applyRec() {
+      var r = rec(); if (!r) return;
+      rot = state.draft = Ro().applyRecommendation(save, teamId, rot, r);
+      state.order = null;
+      say('Staff recommendations applied to the draft. Review, then save to use them.');
     }
 
     /* --- drawing --- */
@@ -82,40 +100,59 @@
       var focusKey = document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute('data-focus') : null;
       root.textContent = '';
       var v = Ro().validate(save, teamId, rot), saved = save.rotations && save.rotations[teamId];
+      var r0 = rec(), fb = r0 ? Ro().feedback(save, teamId, rot, r0) : [];
+      var fbText = fb.map(function (n) { return n.text; });
+      var warns = v.warnings.filter(function (t) { return fbText.indexOf(t) === -1; });   // shown once: in the coach's notes
       var using = !saved ? 'Using the coach’s default rotation.' : Ro().forEngine(save, teamId) ? 'Using your rotation (saved ' + (saved.savedOn ? dom.gameDate(saved.savedOn) : '') + ').' : 'Your saved rotation no longer fits the roster, so the coach’s default is in use until you update it.';
       // validation bar
       var cls = v.delta === 0 ? (v.valid ? 'is-ok' : 'is-warn') : 'is-error';
       root.appendChild(el('div', { class: 'ro-bar ' + cls }, [
         el('div', { class: 'ro-count' }, [
-          el('span', { class: 'ro-count-num', text: v.total + '/' + Ro().TOTAL }),
+          el('span', { class: 'ro-count-num', text: v.total + '/' + T.total }),
           el('span', { class: 'ro-count-label', text: 'minutes allocated' })
         ]),
         el('p', { class: 'ro-msg', role: 'alert', text: v.valid ? (dirty() ? 'Ready to save.' : using) : 'Error: ' + v.errors[0] }),
         el('div', { class: 'ro-actions' }, [
           v.delta !== 0 ? el('button', { class: 'hd-btn', type: 'button', 'data-ro': 'balance', 'data-focus': 'balance', text: 'Auto-balance' }) : null,
+          r0 ? el('button', { class: 'hd-btn', type: 'button', 'data-ro': 'apply-rec', 'data-focus': 'apply-rec', title: 'Fill the draft with the staff’s minutes (not saved until you press Save)', 'aria-label': 'Apply Recommendations' },
+            [el('span', { class: 'ro-long', text: 'Apply Recommendations' }), el('span', { class: 'ro-short', 'aria-hidden': 'true', text: 'Apply REC' })]) : null,
           el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-ro': 'defaults', 'data-focus': 'defaults', text: 'Coach’s default' }),
           dirty() ? el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-ro': 'undo', 'data-focus': 'undo', text: 'Undo changes' }) : null,
           el('button', { class: 'hd-btn is-primary', type: 'button', 'data-ro': 'save', 'data-focus': 'save', disabled: !v.valid || !dirty(), text: 'Save Rotation' })
         ])
       ]));
-      if (v.errors.length > 1 || v.warnings.length) root.appendChild(el('ul', { class: 'ro-issues' }, v.errors.slice(1).map(function (t) { return el('li', { class: 'is-error', text: t }); })
-        .concat(v.warnings.map(function (t) { return el('li', { class: 'is-warn', text: t }); }))));
+      if (v.errors.length > 1 || warns.length) root.appendChild(el('ul', { class: 'ro-issues' }, v.errors.slice(1).map(function (t) { return el('li', { class: 'is-error', text: t }); })
+        .concat(warns.map(function (t) { return el('li', { class: 'is-warn', text: t }); }))));
       if (state.selected) root.appendChild(el('p', { class: 'ro-selected', role: 'status' }, [
         el('strong', { text: name(state.selected) }), document.createTextNode(' selected — choose a rotation list or a lineup spot. '),
         el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-ro': 'deselect', text: 'Cancel' })]));
 
+      // coach's notes
+      if (r0) {
+        var ctxNext = r0.context && r0.context.game ? r0.context : null;
+        root.appendChild(el('section', { class: 'ro-notes', 'aria-labelledby': 'ro-notes-h' }, [
+          el('div', { class: 'ro-notes-head' }, [
+            el('h2', { class: 'ro-h', id: 'ro-notes-h', text: 'Coach’s Notes' }),
+            el('span', { class: 'ro-notes-ctx', text: (r0.phase === 'playoffs' ? 'Playoffs' : r0.phase === 'preseason' ? 'Preseason' : 'Regular season') + ' · ' + r0.size + '-man plan' +
+              (ctxNext ? ' · next game ' + dom.gameDate(ctxNext.game.date) + (ctxNext.backToBack ? ' (back-to-back)' : '') : '') })
+          ]),
+          el('ul', { class: 'ro-notes-list' }, fb.map(function (n) { return el('li', { class: 'ro-note is-' + n.level }, [el('span', { class: 'ro-note-dot', 'aria-hidden': 'true' }), el('span', { text: n.text })]); }))
+        ]));
+      }
+
       // 1 — minutes
       var inIds = state.order.filter(function (id) { return rot.minutes[id] > 0; }), outIds = state.order.filter(function (id) { return !(rot.minutes[id] > 0); });
-      var sp = Ro().spill(rot);
+      var cov = v.delta === 0 ? Ro().coverage(rot, T.game) : null, sp = cov && cov.ok ? cov.minutes : Ro().spill(rot);
       root.appendChild(el('section', { class: 'ro-section', 'aria-labelledby': 'ro-s1' }, [
         el('h2', { class: 'ro-h', id: 'ro-s1', text: 'Minute Allocation' }),
-        el('p', { class: 'ro-sub', text: 'Spread 240 minutes (48 × 5 spots) across the roster. Drag players in and out of the rotation, or select one and pick where he goes.' }),
-        el('div', { class: 'ro-coverage', 'aria-label': 'Minutes by position' }, POS.map(function (k) {
-          var m = sp[k], pct = Math.min(100, m / 72 * 100);
-          return el('div', { class: 'ro-cov' + (m < 30 ? ' is-thin' : m > 66 ? ' is-heavy' : '') }, [
+        el('p', { class: 'ro-sub', text: 'Spread ' + T.total + ' minutes (' + T.game + ' × 5 spots) across the roster. REC is the staff’s plan for the next game; minutes are targets, not guarantees. Drag players in and out of the rotation, or select one and pick where he goes.' }),
+        el('div', { class: 'ro-coverage', 'aria-label': cov ? 'Position coverage' : 'Minutes by position (coverage is checked once the minutes add up)' }, POS.map(function (k) {
+          var G = T.game, m = sp[k], top = G * 1.5, pct = Math.min(100, m / top * 100);
+          var thin = cov ? !!cov.shortage[k] : m < G * 0.6;
+          return el('div', { class: 'ro-cov' + (thin ? ' is-thin' : !cov && m > G * 1.4 ? ' is-heavy' : '') }, [
             el('span', { class: 'ro-cov-pos', text: k }),
-            el('span', { class: 'ro-cov-bar', 'aria-hidden': 'true' }, [el('span', { style: { width: pct + '%' } }), el('span', { class: 'ro-cov-48', style: { left: (48 / 72 * 100) + '%' } })]),
-            el('span', { class: 'ro-cov-min', text: (Math.round(m * 10) / 10) + ' / 48' })
+            el('span', { class: 'ro-cov-bar', 'aria-hidden': 'true' }, [el('span', { style: { width: pct + '%' } }), el('span', { class: 'ro-cov-48', style: { left: (G / top * 100) + '%' } })]),
+            el('span', { class: 'ro-cov-min', text: (Math.round(m * 10) / 10) + ' / ' + G + (cov && cov.shortage[k] ? ' · short ' + cov.shortage[k] : '') })
           ]);
         })),
         list('in', 'In the Rotation', inIds, 'No one yet — drag players here.'),
@@ -180,15 +217,53 @@
       if (focusKey) { var f = root.querySelector('[data-focus="' + focusKey + '"]'); if (f) f.focus(); }
     }
 
+    function meter(label, v, cls, txt) {
+      return el('span', { class: 'ro-meter is-' + cls }, [
+        el('span', { class: 'ro-meter-k', text: label.charAt(0) }),
+        el('span', { class: 'ro-meter-bar' }, [el('span', { style: { width: Math.max(2, Math.min(100, v)) + '%' } })]),
+        el('span', { class: 'ro-meter-v', text: txt })
+      ]);
+    }
+    // the expanded breakdown under a row: why his morale is where it is, and his energy
+    function detail(id) {
+      var p = byId[id], r = rec(), E = En(), M = Mo(), his = p.gender === 'F' ? 'her' : 'his', him = p.gender === 'F' ? 'her' : 'him';
+      var b = M && M.breakdown ? M.breakdown(save, p) : null, en = E ? E.energyOf(p) : 100;
+      var pen = E ? Math.round(E.penalty(en) * 100) : 0, last = p.condition && p.condition.log && p.condition.log.slice(-1)[0];
+      var recent = E ? E.recentMpg(p, 5) : null, nxt = r && r.energy[id] != null ? r.energy[id] : null;
+      var mor = [];
+      if (b) {
+        mor.push(el('p', { class: 'ro-d-head' }, [el('strong', { text: 'Morale ' + b.value + ' · ' + b.mood.label }),
+          document.createTextNode(b.target > b.value + 1 ? ' · trending up' : b.target < b.value - 1 ? ' · trending down' : ' · steady')]));
+        mor.push(el('p', { text: 'Expects: ' + b.expectation.label + ' (' + b.expectation.min + '–' + b.expectation.max + ' MPG).' + (b.mpg10 != null ? ' Last ' + b.games + ' games: ' + b.mpg10.toFixed(1) + ' MPG.' : ' No games yet.') }));
+        mor.push(el('ul', { class: 'ro-d-factors' }, b.factors.map(function (f) {
+          return el('li', { class: f.impact > 0.4 ? 'is-good' : f.impact < -0.4 ? 'is-bad' : '' }, [el('span', { text: f.label }), el('span', { class: 'ro-d-imp', text: (f.impact > 0 ? '+' : '') + f.impact.toFixed(1) }), f.detail ? el('small', { text: f.detail }) : null]);
+        })));
+        if (b.concern) mor.push(el('p', { class: 'ro-d-concern', text: 'Main concern: ' + b.concern.label.toLowerCase() + '.' }));
+        if (b.tradeRequestAt) mor.push(el('p', { class: 'ro-d-concern', text: 'Requested a trade on ' + dom.gameDate(b.tradeRequestAt) + '.' }));
+        else if (b.complaintAt) mor.push(el('p', { class: 'ro-d-concern', text: 'Last complained about ' + his + ' role on ' + dom.gameDate(b.complaintAt) + '.' }));
+      }
+      var energy = [
+        el('p', { class: 'ro-d-head' }, [el('strong', { text: 'Energy ' + Math.round(en) + ' · ' + (E ? E.tier(en).label : '') })]),
+        el('p', { text: (last ? 'Last game: ' + last.m + ' min (' + last.e0 + ' → ' + last.e1 + ').' : 'Hasn’t played yet.') + (recent != null ? ' Recent load: ' + recent.toFixed(1) + ' MPG.' : '') }),
+        el('p', { text: (nxt != null ? 'Projected for the next game: ' + nxt + (r.context && r.context.backToBack ? ' (back-to-back).' : '.') : '') + ' Stamina ' + ((p.attributes || {}).stamina || '—') + ', durability ' + ((p.attributes || {}).durability || '—') + '.' }),
+        el('p', { text: pen ? 'Fatigue costs ' + him + ' about ' + pen + '% on athletic ratings (speed, vertical, defense) right now; shooting and passing are hit less. Ratings recover with rest.' : 'No fatigue penalty on ' + his + ' ratings.' })
+      ];
+      if (r && r.notes[id]) energy.push(el('p', { class: 'ro-d-note', text: 'Staff: ' + r.notes[id].join(' ') }));
+      return el('li', { class: 'ro-detail' }, [el('div', { class: 'ro-d-col' }, mor), el('div', { class: 'ro-d-col' }, energy)]);
+    }
+
     function list(key, title, ids, empty) {
       return el('div', { class: 'ro-list', 'data-drop': key }, [
         el('div', { class: 'ro-list-head' }, [el('h3', { text: title + ' (' + ids.length + ')' }),
           state.selected ? el('button', { class: 'ro-place', type: 'button', 'data-place': key, text: key === 'in' ? 'Move into rotation' : 'Move out of rotation' }) : null]),
-        ids.length ? el('ol', { class: 'ro-rows' }, ids.map(function (id) { return row(id, key === 'in'); })) : el('p', { class: 'ro-empty', text: empty })
+        ids.length ? el('div', { class: 'ro-cols', 'aria-hidden': 'true' }, [el('span'), el('span', { text: 'Player' }), el('span', { text: 'Pos' }), el('span', { text: 'Minutes' }), el('span', { text: 'REC' }), el('span', { text: 'Morale · Energy' })]) : null,
+        ids.length ? el('ol', { class: 'ro-rows' }, ids.reduce(function (acc, id) { acc.push(row(id, key === 'in')); if (state.info === id) acc.push(detail(id)); return acc; }, [])) : el('p', { class: 'ro-empty', text: empty })
       ]);
     }
     function row(id, inRot) {
-      var p = byId[id], ps = rot.positions[id], m = rot.minutes[id] || 0;
+      var p = byId[id], ps = rot.positions[id], m = rot.minutes[id] || 0, r = rec(), rm = r ? r.minutes[id] || 0 : null, d = rm == null ? 0 : m - rm;
+      var mor = p.condition && typeof p.condition.morale === 'number' ? Math.round(p.condition.morale) : null, mood = mor != null && Mo() ? Mo().moodFor(mor) : null;
+      var en = En() ? Math.round(En().energyOf(p)) : 100, tier = En() ? En().tier(en) : { id: 'fresh', label: 'Fresh' };
       var split = ps.secondary && ps.secondary !== ps.primary ? ps.primary + ' ' + Math.round(m * Ro().SPLIT.primary) + ' · ' + ps.secondary + ' ' + Math.round(m * Ro().SPLIT.secondary) : ps.primary + ' ' + m;
       function posSel(which) {
         var opts = (which === 'secondary' ? [['', '—']] : []).concat(POS.map(function (k) { return [k, k]; }));
@@ -200,14 +275,22 @@
           'aria-label': 'Move ' + name(id) + (state.selected === id ? ' (selected)' : ''), title: 'Drag, or press to select' }, [el('span', { 'aria-hidden': 'true', text: '⠿' })]),
         el('div', { class: 'ro-who' }, [
           el('span', { class: 'ro-name', text: name(id) }),
-          el('span', { class: 'ro-meta', text: p.overall + ' OVR · ' + p.age + ' yrs' })
+          el('span', { class: 'ro-meta', text: p.overall + ' OVR · ' + p.age + ' yrs · ' + (m ? (ps.secondary && ps.secondary !== ps.primary ? ps.primary + ' ' + Math.round(m * Ro().SPLIT.primary) + '/' + ps.secondary + ' ' + Math.round(m * Ro().SPLIT.secondary) : ps.primary + ' ' + m) : 'DNP') })
         ]),
         el('div', { class: 'ro-poss' }, [posSel('primary'), el('span', { class: 'ro-slash', 'aria-hidden': 'true', text: '/' }), posSel('secondary')]),
         el('div', { class: 'ro-mins' }, [
-          el('input', { type: 'range', min: '0', max: String(Ro().MAX), step: '1', value: String(m), 'data-ro-min': id, 'data-focus': 'r' + id, 'aria-label': 'Target minutes for ' + name(id) }),
-          el('input', { class: 'hd-input ro-num', type: 'number', inputmode: 'numeric', min: '0', max: String(Ro().MAX), value: String(m), 'data-ro-min': id, 'data-focus': 'n' + id, 'aria-label': 'Minutes for ' + name(id) })
+          el('input', { type: 'range', min: '0', max: String(T.max), step: '1', value: String(m), 'data-ro-min': id, 'data-focus': 'r' + id, 'aria-label': 'Target minutes for ' + name(id) }),
+          el('input', { class: 'hd-input ro-num', type: 'number', inputmode: 'numeric', min: '0', max: String(T.max), value: String(m), 'data-ro-min': id, 'data-focus': 'n' + id, 'aria-label': 'Minutes for ' + name(id) })
         ]),
-        el('span', { class: 'ro-split', text: m ? split : 'DNP' })
+        el('div', { class: 'ro-rec', 'data-rec': id, title: r && r.notes[id] ? r.notes[id].join(' ') : 'The staff’s recommended minutes for the next game' }, rm == null ? [] : [
+          el('span', { class: 'ro-rec-num', 'aria-label': 'Recommended ' + rm + ' minutes', text: String(rm) }),
+          el('span', { class: 'ro-delta' + (d > 0 ? ' is-up' : d < 0 ? ' is-down' : ''), 'data-delta': id, text: d === 0 ? '=' : (d > 0 ? '+' : '−') + Math.abs(d) })
+        ]),
+        el('button', { class: 'ro-cond', type: 'button', 'data-info': id, 'data-focus': 'info' + id, 'aria-expanded': String(state.info === id),
+          'aria-label': 'Morale ' + (mor != null ? mor + ', ' + mood.label : 'unknown') + '; energy ' + en + ', ' + tier.label + '. Show details for ' + name(id) }, [
+          meter('Morale', mor == null ? 0 : mor, mood ? mood.tier || mood.id : 'mid', mor == null ? '—' : String(mor)),
+          meter('Energy', en, 'e-' + tier.id, String(en))
+        ])
       ]);
     }
 
@@ -219,6 +302,8 @@
         // live: keep the twin control + the counter in step without a full redraw while sliding
         var twin = root.querySelectorAll('[data-ro-min="' + id + '"]');
         twin.forEach(function (x) { if (x !== t) x.value = String(rot.minutes[id]); });
+        var r = rec(), dEl = root.querySelector('[data-delta="' + id + '"]');
+        if (r && dEl) { var dd = rot.minutes[id] - (r.minutes[id] || 0); dEl.textContent = dd === 0 ? '=' : (dd > 0 ? '+' : '−') + Math.abs(dd); dEl.className = 'ro-delta' + (dd > 0 ? ' is-up' : dd < 0 ? ' is-down' : ''); }
         if (t.type === 'range') { updateBar(); return; }
       }
     });
@@ -226,7 +311,7 @@
       var v = Ro().validate(save, teamId, rot);
       var bar = root.querySelector('.ro-bar');
       bar.className = 'ro-bar ' + (v.delta === 0 ? (v.valid ? 'is-ok' : 'is-warn') : 'is-error');
-      bar.querySelector('.ro-count-num').textContent = v.total + '/' + Ro().TOTAL;
+      bar.querySelector('.ro-count-num').textContent = v.total + '/' + T.total;
       bar.querySelector('.ro-msg').textContent = v.valid ? 'Ready to save.' : 'Error: ' + v.errors[0];
       bar.querySelector('[data-ro="save"]').disabled = !v.valid || !dirty();
     }
@@ -256,11 +341,13 @@
     root.addEventListener('click', function (e) {
       if (drag.suppressClick) { drag.suppressClick = false; return; }
       var t;
+      if ((t = e.target.closest('[data-info]'))) { var iid = t.getAttribute('data-info'); state.info = state.info === iid ? null : iid; draw(); return; }
       if ((t = e.target.closest('[data-place]'))) { move(state.selected, t.getAttribute('data-place')); state.selected = null; draw(); return; }
       if ((t = e.target.closest('[data-pick]'))) { var id = t.getAttribute('data-pick'); state.selected = state.selected === id ? null : id; if (state.selected) say(name(id) + ' selected. Choose where he goes.'); draw(); return; }
       if (!(t = e.target.closest('[data-ro]'))) return;
       var a = t.getAttribute('data-ro');
       if (a === 'balance') autoBalance();
+      if (a === 'apply-rec') applyRec();
       if (a === 'deselect') state.selected = null;
       if (a === 'closing-starters') rot.units.closing = Object.assign({}, rot.units.starters);
       if (a === 'undo') { rot = state.draft = JSON.parse(state.base); }

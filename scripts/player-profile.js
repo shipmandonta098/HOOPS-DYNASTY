@@ -176,6 +176,9 @@
     var Rt = window.HDRatings;
     if (!p.attributes) return el('p', { class: 'pp-none', text: 'Ratings aren’t available for this player.' });
     var grid = el('div', { class: 'pp-attr-groups' });
+    // Fatigue: temporary effective ratings (scripts/energy.js) — base ratings never change
+    var En = window.HDEnergy, fx = ctx.current && En && p.condition ? En.effectiveAttributes(p) : null;
+    var tired = fx && Object.keys(fx).some(function (k) { return fx[k].delta < 0; });
     A.GROUPS.forEach(function (g) {
       var attrs = A.ATTRIBUTES.filter(function (a) { return a.group === g.id; });
       grid.appendChild(el('div', { class: 'pp-attr-group', role: 'group', 'aria-labelledby': 'pp-attr-' + g.id }, [
@@ -183,8 +186,10 @@
         el('ul', { class: 'pp-attrs' }, attrs.map(function (a) {
           var v = p.attributes[a.key];
           var valid = Rt.tier(v) !== null;
-          return el('li', { class: 'pp-attr' }, [
-            el('span', { class: 'pp-attr-name', text: a.label }),
+          var dl = tired && fx[a.key] ? fx[a.key].delta : 0;
+          return el('li', { class: 'pp-attr', title: dl ? a.label + ': ' + v + ' (' + dl + ' from fatigue: effective ' + fx[a.key].effective + ')' : null }, [
+            el('span', { class: 'pp-attr-name' }, [document.createTextNode(a.label),
+              dl ? el('span', { class: 'pp-fatigue', 'aria-label': dl + ' from fatigue', text: ' (' + dl + ')' }) : null]),
             el('span', { class: 'pp-attr-bar', 'aria-hidden': 'true' }, [
               el('span', { class: 'pp-attr-fill ' + Rt.className(v), style: { width: (valid ? v : 0) + '%' } })
             ]),
@@ -193,6 +198,13 @@
         }))
       ]));
     });
+    if (tired) {
+      var e = Math.round(En.energyOf(p));
+      grid.insertBefore(el('p', { class: 'pp-fatigue-note' }, [
+        el('strong', { text: 'Energy ' + e + ' · ' + En.tier(e).label + '. ' }),
+        document.createTextNode('Numbers in parentheses are temporary fatigue effects on game performance; they fade with rest. IQ, stamina, durability, potential and overall are never affected.')
+      ]), grid.firstChild);
+    }
     // Mental attributes (on-court IQ): multipliers on the skills above
     var PM = window.HDPlayerMental;
     if (PM && p.mental) {
