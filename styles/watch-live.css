@@ -57,7 +57,7 @@
 .wl-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .wl-controls .hd-btn { min-height: 40px; }
 .wl-play { min-width: 6.5rem; }
-.wl-speed span { padding-left: 0.75rem; padding-right: 0.75rem; }
+.wl-speed span { padding-left: 0.75rem; padding-right: 0.75rem; white-space: nowrap; }
 .wl-done { margin: 0 auto 0 0; font-size: 0.8125rem; color: var(--text-soft); }
 
 /* Body */
@@ -200,4 +200,5 @@
   .wl-controls .hd-btn { flex: 1 1 auto; }
   .wl-speed { flex: 1 1 10rem; }
   .wl-speed span { padding-left: 0.4rem; padding-right: 0.4rem; min-height: 32px; }
+  .wl-speed { flex-basis: 100%; overflow-x: auto; }   /* seven speeds: their own row on phones */
 }

@@ -107,8 +107,8 @@
         return;
       }
       controls.appendChild(el('button', { class: 'hd-btn is-primary wl-play', type: 'button', 'data-as': playing ? 'pause' : 'play', text: playing ? 'Pause' : shown ? 'Play' : 'Start' }));
-      controls.appendChild(el('div', { class: 'hd-segmented wl-speed', role: 'radiogroup', 'aria-label': 'Playback speed' }, [1, 2, 4, 8].map(function (s) {
-        return el('label', null, [el('input', { type: 'radio', name: 'as-speed-' + key, value: String(s), checked: speed === s, 'data-as-speed': '' }), el('span', { text: s + '×' })]);
+      controls.appendChild(el('div', { class: 'hd-segmented wl-speed', role: 'radiogroup', 'aria-label': 'Playback speed' }, [0.25, 0.5, 1, 2, 4, 8].map(function (s) {
+        return el('label', null, [el('input', { type: 'radio', name: 'as-speed-' + key, value: String(s), checked: speed === s, 'data-as-speed': '' }), el('span', { text: s === 0.25 ? '¼×' : s === 0.5 ? '½×' : s + '×' })]);
       })));
       controls.appendChild(el('button', { class: 'hd-btn', type: 'button', 'data-as': 'end', text: 'Simulate to End' }));
     }
