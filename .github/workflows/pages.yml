@@ -1,0 +1,48 @@
+# Deploys the game to GitHub Pages as plain static files: no Jekyll build and no
+# container image to pull. To use it, Settings → Pages → Source must be
+# "GitHub Actions" (not "Deploy from a branch").
+# Runs on every push to main; can also be started by hand (Actions → Deploy to
+# GitHub Pages → Run workflow).
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; a newer push replaces a deploy still waiting to start
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Only the files the browser needs (the Python prototype and dev tools stay out)
+      - name: Collect site files
+        run: |
+          mkdir _site
+          cp -r index.html assets data scripts styles _site/
+          touch _site/.nojekyll
+          ls -R _site | head -50
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
