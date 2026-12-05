@@ -43,7 +43,7 @@ games.forEach(function (g) {
     else if (e.t === 'shot' || e.t === 'shotFouled') {
       if (!/heave/.test(e.st) && hold && e.p1 !== hold) prob(g.id, e, 'shot by ' + e.p1 + ' but ' + hold + ' has the ball');
       if (e.t === 'shot' && e.p2 && e.p2 !== lastPasser) prob(g.id, e, 'assist to ' + e.p2 + ' but the last pass came from ' + lastPasser);
-      if (e.t === 'shot' && e.d == null) prob(g.id, e, 'field goal without a distance');
+      if (e.t === 'shot' && e.d == null) prob(g.id, e, 'field goal without a distance in the data');
       hold = null; lastPasser = null;
     } else if (e.t === 'tov') {
       if (e.p1 && hold && e.p1 !== hold && e.k !== 'offensive foul') prob(g.id, e, 'turnover by ' + e.p1 + ' but ' + hold + ' has the ball');
