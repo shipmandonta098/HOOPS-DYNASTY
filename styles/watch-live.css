@@ -100,11 +100,6 @@
 }
 .wl-ev.is-scoring { background: color-mix(in srgb, var(--rating-elite) 9%, transparent); }
 .wl-ev.is-admin { color: var(--text-muted); font-style: italic; }
-/* possession development (passes, screens, drives, defensive reactions): neutral and a little quieter than the statistical plays */
-.wl-ev.is-flow { color: var(--text-soft); padding-top: 4px; padding-bottom: 4px; }
-.wl-ev.is-flow .wl-seq, .wl-ev.is-flow .wl-ev-team { opacity: 0.75; }
-.wl-detail { align-self: flex-start; flex: 0 0 auto; max-width: 100%; overflow-x: auto; }
-.wl-detail span { padding-left: 0.75rem; padding-right: 0.75rem; white-space: nowrap; min-height: 32px; }
 .wl-seq { font-size: 0.6875rem; color: var(--text-muted); font-variant-numeric: tabular-nums; text-align: right; }
 .wl-time { font-variant-numeric: tabular-nums; color: var(--text-soft); }
 .wl-ev-team { display: inline-flex; align-items: center; gap: 4px; font-size: 0.6875rem; font-weight: 800; color: var(--text-muted); align-self: center; }

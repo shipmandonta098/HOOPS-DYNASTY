@@ -9,9 +9,6 @@
    never change the outcome. Only revealed events reach the scoreboard,
    feed, box score and team stats. The in-progress game (state, RNG,
    playback position) is saved at period breaks and on "Resume Later".
-   Detail (Detailed / Standard / Compact) only chooses which events the feed
-   shows: hidden ball-movement events are revealed together with the next
-   shown play, without pauses of their own. Every event is kept.
 
      HDWatchLive.open(save, gameId, {
        mode: 'live' | 'history', tab: 'pregame' | 'pbp' | 'box' | 'team', summary: bool,
@@ -36,11 +33,8 @@
   function speedLabel(s) { return SPEED_LABEL[s] || s + '×'; }
   function parseSpeed(v) { if (v === 'real') return 'real'; var n = Number(v); return SPEEDS.indexOf(n) !== -1 ? n : 1; }
   var TABS = [['pregame', 'Pregame'], ['pbp', 'Play-by-Play'], ['box', 'Box Score'], ['team', 'Team Stats']];
-  var prefs = { speed: 1, detail: 'detailed' };
-  try {
-    prefs.speed = parseSpeed(localStorage.getItem('hoopsDynasty.liveSpeed'));
-    var dl = localStorage.getItem('hoopsDynasty.pbpDetail'); if (dl === 'standard' || dl === 'compact') prefs.detail = dl;
-  } catch (e) { /* storage blocked */ }
+  var prefs = { speed: 1 };
+  try { prefs.speed = parseSpeed(localStorage.getItem('hoopsDynasty.liveSpeed')); } catch (e) { /* storage blocked */ }
 
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
   function pct(m, a) { return a ? (m / a * 100).toFixed(1) : '—'; }
@@ -90,7 +84,7 @@
       revealed = events ? events.length : 0;
       boxSnap = { box: Log().box(rec), leadChanges: rec.extra.leadChanges, ties: rec.extra.ties };
     }
-    var ui = { tab: opts.tab || (mode === 'live' ? (revealed ? 'pbp' : 'pregame') : 'box'), playing: false, speed: prefs.speed, detail: prefs.detail, follow: true,
+    var ui = { tab: opts.tab || (mode === 'live' ? (revealed ? 'pbp' : 'pregame') : 'box'), playing: false, speed: prefs.speed, follow: true,
       filter: { cat: 'all', period: 'all', team: 'all', player: 'all' }, timer: null, finished: mode === 'history', busy: false };
 
     function snapshot() {
@@ -110,10 +104,7 @@
       var p = (work.players || []).concat(work.retiredPlayers || []).filter(function (x) { return x.id === line.playerId; })[0];
       return p ? p.firstName + ' ' + p.lastName : line.short;
     }
-    var ctx = { name: shortName, team: teamsMeta, regPeriods: 4, detail: ui.detail };
-    function visible(e) { return T().level(e) <= T().DETAIL_LEVEL[ui.detail]; }
-    function nextVisible(from) { for (var j = from; j < events.length; j++) if (visible(events[j])) return j; return -1; }
-    function lastVisibleBefore(to) { for (var j = to - 1; j >= 0; j--) if (visible(events[j])) return events[j]; return null; }
+    var ctx = { name: shortName, team: teamsMeta, regPeriods: 4 };
     ctx.regPeriods = regPeriods();
 
     /* --- dialog skeleton --- */
@@ -163,9 +154,6 @@
         case 'steal': return e.tm;
         case 'ft': var k = String(e.k || '').split(' ')[0].split('/'); return k[0] === k[1] && e.r ? 1 - e.tm : prev;
         case 'foul': return e.k === 'offensive' ? 1 - e.tm : 1 - e.tm;
-        // possession development: the offense acts, the defense reacts
-        case 'adv': case 'inbound': case 'pass': case 'drive': case 'screen': case 'pnr': case 'roll': case 'pop': case 'cut': case 'post': case 'move': case 'iso': case 'reset': return e.tm;
-        case 'help': case 'double': case 'switch': case 'closeout': case 'pressure': case 'deflect': return 1 - e.tm;
         default: return prev;
       }
     }
@@ -266,7 +254,6 @@
     }
     function matches(e) {
       var f = ui.filter;
-      if (!visible(e)) return false;
       if (f.cat !== 'all' && T().categories(e).indexOf(f.cat) === -1) return false;
       if (f.period !== 'all' && String(e.p) !== f.period) return false;
       if (f.team !== 'all' && String(e.tm) !== f.team) return false;
@@ -288,9 +275,6 @@
       for (var p = 1; p <= maxP; p++) periods.push([String(p), T().periodName(p, regPeriods())]);
       var narrow = window.matchMedia && window.matchMedia('(max-width: 640px)').matches;
       var active = Object.keys(ui.filter).filter(function (k) { return ui.filter[k] !== 'all'; }).length;
-      wrap.appendChild(el('div', { class: 'hd-segmented wl-detail', role: 'radiogroup', 'aria-label': 'Play-by-play detail' }, T().DETAILS.map(function (o) {
-        return el('label', null, [el('input', { type: 'radio', name: 'wl-detail-' + gameId, value: o[0], checked: ui.detail === o[0], 'data-wl-detail': '' }), el('span', { text: o[1] })]);
-      })));
       wrap.appendChild(el('details', { class: 'wl-filter-box', open: !narrow || active > 0 || ui.filtersOpen }, [
         el('summary', { class: 'wl-filter-sum', text: 'Filters' + (active ? ' (' + active + ')' : '') }),
         el('div', { class: 'wl-filters' }, [
@@ -327,13 +311,12 @@
         }
         if (!matches(e)) continue;
         var dsc = T().describe(e, ctx);
-        var row = el('li', { class: 'wl-ev' + (dsc.scoring ? ' is-scoring' : '') + (e.tm < 0 ? ' is-admin' : '') + (dsc.flow ? ' is-flow' : '') }, [
+        var row = el('li', { class: 'wl-ev' + (dsc.scoring ? ' is-scoring' : '') + (e.tm < 0 ? ' is-admin' : '') }, [
           el('span', { class: 'wl-seq', text: String(e.s) }),
           el('span', { class: 'wl-time', text: T().clock(e.c) }),
           e.tm >= 0 ? el('span', { class: 'wl-ev-team' }, [el('img', { src: ident[e.tm].logo, alt: '', width: 20, height: 20 }), el('span', { text: ident[e.tm].abbreviation })]) : el('span', { class: 'wl-ev-team' }),
           el('span', { class: 'wl-text', text: dsc.text }),
-          dsc.flow ? el('span', { class: 'wl-run' }) :
-            el('span', { class: 'wl-run' }, [el('span', { class: dsc.scoring && e.tm === 0 ? 'is-up' : null, text: String(e.a) }), document.createTextNode('–'), el('span', { class: dsc.scoring && e.tm === 1 ? 'is-up' : null, text: String(e.h) })])
+          el('span', { class: 'wl-run' }, [el('span', { class: dsc.scoring && e.tm === 0 ? 'is-up' : null, text: String(e.a) }), document.createTextNode('–'), el('span', { class: dsc.scoring && e.tm === 1 ? 'is-up' : null, text: String(e.h) })])
         ]);
         frag.appendChild(row); added++;
       }
@@ -424,11 +407,10 @@
         if (!prev || prev.p !== e.p) return 4000;                                 // period change: a short pause, not a 15-minute halftime
         return Math.max(350, Math.min(60000, (prev.c - e.c) * 100));             // tenths of a second -> ms; simultaneous plays still read one at a time
       }
-      var s = 0.45, gap = prev && prev.p === e.p ? (prev.c - e.c) / 10 : 0;
+      var s = 0.45;
       if (e.t === 'periodEnd' || e.t === 'periodStart' || e.t === 'otStart') s = 1.6;
-      else if (T().level(e) > 1) s = Math.max(0.25, Math.min(1, 0.12 + gap * 0.06));     // ball movement: quick beats, so a game doesn't drag
       else if (e.t === 'sub' || e.t === 'foul' || e.t === 'teamReb' || e.t === 'steal' || e.t === 'block') s = 0.35;
-      else if (prev && prev.p === e.p) s = Math.max(0.45, Math.min(2.2, gap * 0.12));
+      else if (prev && prev.p === e.p) s = Math.max(0.45, Math.min(2.2, (prev.c - e.c) / 10 * 0.12));
       return s * 1000 / ui.speed;
     }
     function breakDelay() { return ui.speed === 'real' ? 6000 : 2400 / ui.speed; }
@@ -437,7 +419,7 @@
     function runClock(prev, next, ms) {
       stopClock();
       if (!next || !prev || next.p !== prev.p || ms < 1500 || prev.c - next.c < 20) return;
-      var t0 = Date.now(), gap = prev.c - next.c, samePos = next.pos === prev.pos && next.sc <= prev.sc;   // (an offensive rebound resets it mid-possession)
+      var t0 = Date.now(), gap = prev.c - next.c, samePos = next.pos === prev.pos;
       ui.clockTimer = setInterval(function () {
         var f = Math.min(1, (Date.now() - t0) / ms), c = Math.round(prev.c - gap * f);
         var ck = d.querySelector('.wl-clock'), sh = d.querySelector('.wl-shot');
@@ -446,33 +428,28 @@
         if (f >= 1) stopClock();
       }, 250);
     }
-    // One shown play per tick; events hidden at the current detail level are revealed
-    // with the next shown play (no pause of their own)
     function tick() {
       ui.timer = null;
       if (!ui.playing || ui.finished) return;
-      var nv = nextVisible(revealed);
-      if (nv !== -1) {
-        revealed = nv + 1;
-        var e = events[nv];
-        var nn = nextVisible(revealed);
-        if (nn === -1) boxSnap = snapshot();
+      if (revealed < events.length) {
+        revealed++;
+        var e = events[revealed - 1];
+        if (revealed === events.length) boxSnap = snapshot();
         refreshLive();
         if (e.t === 'periodEnd') persistLive();
-        if (nn !== -1) { var wait = delayFor(events[nn], e); ui.timer = setTimeout(tick, wait); runClock(e, events[nn], wait); }
+        if (revealed < events.length) { var wait = delayFor(events[revealed], e); ui.timer = setTimeout(tick, wait); runClock(e, events[revealed], wait); }
         else { stopClock(); ui.timer = setTimeout(tick, e.t === 'periodEnd' ? breakDelay() : 0); }
         return;
       }
-      if (st.done) { revealed = events.length; boxSnap = snapshot(); refreshLive(); complete(); return; }
+      if (st.done) { complete(); return; }
       // The reveal caught up with the engine: generate the next play, then wait
       // its proper delay after the last play shown (not a near-zero gap)
-      var lastShown = lastVisibleBefore(revealed);
-      for (var guard = 0; nextVisible(revealed) === -1 && !st.done && guard < 50; guard++) E().step(st);
-      var nx = nextVisible(revealed);
-      if (nx !== -1 && lastShown) {
-        var w = delayFor(events[nx], lastShown);
+      var lastShown = events[revealed - 1];
+      for (var guard = 0; revealed >= events.length && !st.done && guard < 50; guard++) E().step(st);
+      if (revealed < events.length && lastShown) {
+        var w = delayFor(events[revealed], lastShown);
         if (lastShown.t === 'periodEnd') w = Math.max(0, w - breakDelay());      // the break already paused
-        ui.timer = setTimeout(tick, w); runClock(lastShown, events[nx], w);
+        ui.timer = setTimeout(tick, w); runClock(lastShown, events[revealed], w);
       } else ui.timer = setTimeout(tick, 0);
     }
     function refreshLive() {
@@ -577,14 +554,6 @@
     d.addEventListener('change', function (e) {
       var t = e.target;
       if (t.hasAttribute('data-wl-speed')) { stopClock(); ui.speed = parseSpeed(t.value); prefs.speed = ui.speed; try { localStorage.setItem('hoopsDynasty.liveSpeed', String(ui.speed)); } catch (err) { /* ignore */ } if (ui.timer && ui.playing) { clearTimeout(ui.timer); ui.timer = setTimeout(tick, 100); } return; }
-      if (t.hasAttribute('data-wl-detail')) {
-        ui.detail = t.value; ctx.detail = ui.detail; prefs.detail = ui.detail;
-        try { localStorage.setItem('hoopsDynasty.pbpDetail', ui.detail); } catch (err) { /* ignore */ }
-        ui.follow = true; drawBody();
-        var dd = body.querySelector('[data-wl-detail][value="' + ui.detail + '"]'); if (dd) dd.focus();
-        if (ui.timer && ui.playing) { clearTimeout(ui.timer); stopClock(); ui.timer = setTimeout(tick, 150); }
-        return;
-      }
       var k = t.getAttribute('data-wl-filter');
       if (k) { ui.filter[k] = t.value; ui.follow = true; drawBody(); var f = body.querySelector('[data-wl-filter="' + k + '"]'); if (f) f.focus(); }
     });
