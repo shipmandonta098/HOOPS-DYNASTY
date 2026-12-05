@@ -81,9 +81,9 @@
   }
   function isScoring(e) { return (e.t === 'shot' || e.t === 'ft') && e.r === 1; }
 
-  // compact distance on every field goal attempt: "25' three-point jump shot"
+  // compact distance on field goal attempts ("25' three-point jump shot"); layups and dunks read without one
   function shotText(e) {
-    return (e.d != null ? e.d + "' " : '') + e.st;
+    return (e.d != null && !/layup|dunk/.test(e.st) ? e.d + "' " : '') + e.st;
   }
 
   function describe(e, ctx) {
