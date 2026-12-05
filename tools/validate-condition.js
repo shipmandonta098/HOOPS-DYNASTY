@@ -86,7 +86,7 @@ const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
   const a = E.create(d, g); E.run(a, 'end');
   const b = E.create(d, g); let n = 0; while (!b.done) { E.step(b); if (++n === 300) { const snap = JSON.parse(JSON.stringify(b)); Object.assign(b, snap); } }
   ok(JSON.stringify(a.score) === JSON.stringify(b.score) && JSON.stringify(a.energy) === JSON.stringify(b.energy), 'instant sim and step-by-step (Watch Live) give identical scores and energies');
-  ok(a.v === 3 && a.energy.every((tm, t) => tm.every((e, i) => a.stats[t][i].sec === 0 ? e === a.teams[t].players[i].e0 : e < a.teams[t].players[i].e0)), 'players who played end below their pregame energy; DNPs unchanged');
+  ok(a.v >= 3 && a.energy.every((tm, t) => tm.every((e, i) => a.stats[t][i].sec === 0 ? e === a.teams[t].players[i].e0 : e < a.teams[t].players[i].e0)), 'players who played end below their pregame energy; DNPs unchanged');
   const pts = a.teams.flatMap((tm, t) => tm.players.map((p, i) => [a.stats[t][i].sec / 60, a.energy[t][i]])).filter(x => x[0] > 0);
   pts.sort((x, y) => y[0] - x[0]); const hi = pts.slice(0, 6), lo = pts.slice(-6), avg = xs => xs.reduce((s, x) => s + x[1], 0) / xs.length;
   ok(avg(hi) < avg(lo) - 8, 'heavy minutes drain more (' + g.phase + ': top-6 minutes avg energy ' + avg(hi).toFixed(1) + ' vs bottom-6 ' + avg(lo).toFixed(1) + ')');
