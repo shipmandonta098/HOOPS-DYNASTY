@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+/* Dev tool: play-by-play commentary (engine version 4). Checks that every
+   possession reads coherently and that commentary never changes the game:
+     · every action is by the player holding the ball; passes go between
+       teammates on the floor; the shooter / turnover is by the holder
+     · a made shot's assist is the last pass; kick-outs only come out of the paint
+     · clocks never run backwards; the shot clock never goes negative
+     · version 4 plays exactly the version-3 game (same stats events and box)
+     node tools/validate-pbp.js [games=200] */
+'use strict';
+var F = require('../data/franchises.js');
+var D = require('../scripts/dynasty.js');
+var E = require('../scripts/game-engine.js');
+
+var N = Number(process.argv[2]) || 200;
+var save = D.createDynasty({ leagueName: 'Commentary League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-001' }, F);
+var games = save.schedule.seasons[save.calendar.seasonYear].games.filter(function (g) { return g.phase === 'regular'; }).slice(0, N);
+var NAR = { inbound: 1, adv: 1, pass: 1, drive: 1, screen: 1, use: 1, post: 1, iso: 1, reset: 1 };
+var HOLDER = { adv: 1, pass: 1, drive: 1, use: 1, post: 1, iso: 1, reset: 1 };   // actions only the ball handler makes
+var problems = [], c = { games: 0, ev: 0, nar: 0, pass: 0, poss: 0, types: {}, sameAsV3: 0 };
+function prob(g, e, m) { if (problems.length < 30) problems.push(g + ' #' + e.s + ' ' + e.t + ': ' + m); else problems.length++; }
+
+games.forEach(function (g) {
+  var st = E.create(save, g); E.run(st, 'end'); c.games++;
+  var on = [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]], hold = null, lastPasser = null, lastAct = null, pos = null;
+  function onCourt(k) { var a = k.split(':'); return on[a[0]].indexOf(+a[1]) !== -1; }
+  st.events.forEach(function (e, n) {
+    c.ev++; if (NAR[e.t]) { c.nar++; c.types[e.t + (e.k ? ':' + e.k : '')] = (c.types[e.t + (e.k ? ':' + e.k : '')] || 0) + 1; }
+    if (e.pos !== pos) { pos = e.pos; c.poss++; }
+    if (e.t === 'sub') { var a = e.p1.split(':'), b = e.p2.split(':'); on[a[0]][on[a[0]].indexOf(+b[1])] = +a[1]; return; }
+    if (NAR[e.t]) {
+      [e.p1, e.p2].forEach(function (k) { if (k && !onCourt(k)) prob(g.id, e, k + ' is not on the floor'); if (k && +k.split(':')[0] !== e.tm) prob(g.id, e, k + ' is on the other team'); });
+      if (HOLDER[e.t] && hold && e.p1 !== hold) prob(g.id, e, e.p1 + ' acts without the ball (' + hold + ' has it)');
+    }
+    if (e.t === 'inbound') { hold = e.p2; lastPasser = e.p1; lastAct = 'inbound'; }
+    else if (e.t === 'pass') {
+      c.pass++;
+      if (e.p1 === e.p2) prob(g.id, e, 'passes to himself');
+      if (e.k === 'kickout' && !/drive|post|reb/.test(lastAct)) prob(g.id, e, 'kick-out not from inside (after ' + lastAct + ')');
+      hold = e.p2; lastPasser = e.p1; lastAct = 'pass';
+    } else if (NAR[e.t]) { if (e.t !== 'screen') { if (!hold) hold = e.p1; lastAct = e.t; } }
+    else if (e.t === 'reb') { hold = e.p1; lastPasser = null; lastAct = 'reb'; }
+    else if (e.t === 'shot' || e.t === 'shotFouled') {
+      if (!/heave/.test(e.st) && hold && e.p1 !== hold) prob(g.id, e, 'shot by ' + e.p1 + ' but ' + hold + ' has the ball');
+      if (e.t === 'shot' && e.p2 && e.p2 !== lastPasser) prob(g.id, e, 'assist to ' + e.p2 + ' but the last pass came from ' + lastPasser);
+      if (e.t === 'shot' && e.d == null) prob(g.id, e, 'field goal without a distance');
+      hold = null; lastPasser = null;
+    } else if (e.t === 'tov') {
+      if (e.p1 && hold && e.p1 !== hold && e.k !== 'offensive foul') prob(g.id, e, 'turnover by ' + e.p1 + ' but ' + hold + ' has the ball');
+      hold = null;
+    } else if (e.t === 'foul' || e.t === 'timeout' || e.t === 'periodEnd') { hold = null; lastPasser = null; }
+    var prev = st.events[n - 1];
+    if (prev && prev.p === e.p && prev.c < e.c) prob(g.id, e, 'game clock went up');
+    if (e.sc < 0 || e.c < 0) prob(g.id, e, 'negative clock');
+  });
+  // the same game as version 3
+  var snap = JSON.parse(JSON.stringify(st.snapshot)); snap.v = 3;
+  var v3 = E.restore(snap); E.run(v3, 'end');
+  function stats(evs) { return JSON.stringify(evs.filter(function (e) { return !NAR[e.t]; }).map(function (e) { var x = Object.assign({}, e); delete x.s; return x; })); }
+  if (stats(v3.events) === stats(st.events) && JSON.stringify(E.box(v3)) === JSON.stringify(E.box(st))) c.sameAsV3++;
+  else problems.push(g.id + ': version 4 result differs from version 3');
+});
+// instant vs. step by step (with JSON round trips, as Watch Live saves and resumes)
+var g0 = games[0], x1 = E.create(save, g0); E.run(x1, 'end');
+var x2 = E.create(save, g0); while (!x2.done) { E.step(x2); x2 = JSON.parse(JSON.stringify(x2)); }
+if (JSON.stringify(x1.events) !== JSON.stringify(x2.events)) problems.push('instant and step-by-step differ');
+
+console.log('Games ' + c.games + '   events/game ' + (c.ev / c.games).toFixed(0) + ' (commentary ' + (c.nar / c.games).toFixed(0) + ', ' + (c.nar / c.poss).toFixed(1) + ' per possession; passes ' + (c.pass / c.games).toFixed(0) + ')');
+console.log('Same result as version 3: ' + c.sameAsV3 + '/' + c.games);
+console.log('Commentary per game: ' + Object.keys(c.types).sort(function (a, b) { return c.types[b] - c.types[a]; }).map(function (k) { return k + ' ' + (c.types[k] / c.games).toFixed(1); }).join(', '));
+console.log(problems.length ? 'PROBLEMS (' + problems.length + '):\n  ' + problems.slice(0, 30).join('\n  ') : 'Play-by-play checks: all passed');
+process.exitCode = problems.length ? 1 : 0;

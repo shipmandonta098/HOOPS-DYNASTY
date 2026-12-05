@@ -6,6 +6,9 @@
        ctx.name(key) -> player short name, ctx.team(t) -> { abbr, name }
      HDPlayByPlay.categories(e)   -> filter categories
      HDPlayByPlay.clock(tenths)   -> "7:42" / "24.6"
+   Commentary events (engine version 4: inbound, adv, pass, drive, screen, use,
+   post, iso, reset) read from the PHRASES table; the wording is picked from the
+   event's sequence number, so a line always reads the same.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -17,6 +20,31 @@
 
   var FILTERS = [['all', 'All Plays'], ['scoring', 'Scoring Plays'], ['missed', 'Missed Shots'], ['rebounds', 'Rebounds'], ['assists', 'Assists'],
     ['defensive', 'Steals & Blocks'], ['turnovers', 'Turnovers'], ['fouls', 'Fouls'], ['subs', 'Substitutions'], ['timeouts', 'Timeouts']];
+
+  // {a} = the player acting, {b} = the teammate (receiver / player screened for)
+  var PHRASES = {
+    inbound: ['{b} receives the inbound pass.', '{a} inbounds to {b}.'],
+    adv: { up: ['{a} brings the ball up the floor.', '{a} brings it up.', '{a} walks it up the floor.'],
+      push: ['{a} pushes the ball up the floor.', '{a} pushes it in transition.'] },
+    pass: { pass: ['{a} passes to {b}.', '{a} passes to {b}.', '{a} gets it to {b}.'], back: ['{a} passes back to {b}.', '{a} gives it back to {b}.'],
+      swing: ['{a} swings it to {b}.'], outlet: ['{a} outlets to {b}.'], ahead: ['{a} throws it ahead to {b}.'],
+      kickout: ['{a} kicks it out to {b}.'], entry: ['{a} feeds {b} in the post.', '{a} dumps it into the post to {b}.'],
+      find: ['{a} finds {b}.', '{a} finds {b} open.'], roll: ['{a} finds {b} rolling to the basket.'], cut: ['{a} finds {b} cutting to the basket.'],
+      lob: ['{a} throws the lob to {b}.'] },
+    drive: { '': ['{a} drives toward the basket.', '{a} drives into the lane.', '{a} attacks the basket.'], baseline: ['{a} drives baseline.'],
+      transition: ['{a} races to the basket.'] },
+    screen: ['{a} sets a screen for {b}.'],
+    use: ['{a} comes off the screen.', '{a} uses the screen.'],
+    post: ['{a} posts up.', '{a} sets up in the post.'],
+    iso: ['{a} isolates.', '{a} goes one-on-one.'],
+    reset: ['{a} resets the offense.']
+  };
+  function commentary(e, n) {
+    var p = PHRASES[e.t];
+    if (!p) return null;
+    var list = Array.isArray(p) ? p : p[e.k] || p[''] || p[Object.keys(p)[0]];
+    return list[((e.s || 0) * 7 + (e.pos || 0)) % list.length].replace('{a}', n(e.p1)).replace('{b}', n(e.p2));
+  }
 
   function ordinal(n) { var s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
   function periodName(p, regPeriods) {
@@ -53,9 +81,9 @@
   }
   function isScoring(e) { return (e.t === 'shot' || e.t === 'ft') && e.r === 1; }
 
+  // compact distance on every field goal attempt: "25' three-point jump shot"
   function shotText(e) {
-    var dist = e.z === 'rim' && e.d <= 2 ? '' : e.d + '-foot ';
-    return dist + e.st;
+    return (e.d != null ? e.d + "' " : '') + e.st;
   }
 
   function describe(e, ctx) {
@@ -69,7 +97,7 @@
       case 'jumpBall': text = 'Jump ball: ' + n(e.p1) + ' vs. ' + n(e.p2) + (e.k ? ' — ' + n(e.k) + ' gains possession.' : '.'); break;
       case 'shot':
         if (e.r) {
-          text = n(e.p1) + ' makes ' + shotText(e) + ' (' + e.v + ' PTS)' + (e.p2 ? ' — assist ' + n(e.p2) + ' (' + e.v2 + ' AST)' : '') + (e.k === 'and-one' ? '. And one!' : '.');
+          text = n(e.p1) + ' makes ' + shotText(e) + ' (' + e.v + ' PTS).' + (e.p2 ? ' Assist: ' + n(e.p2) + ' (' + e.v2 + ' AST).' : '') + (e.k === 'and-one' ? ' And one!' : '');
           if (e.c === 0) text = text.replace(/\.$/, '') + ' — at the buzzer!';
         } else text = n(e.p1) + ' misses ' + shotText(e) + (e.k === 'blocked' ? ' (blocked).' : '.');
         break;
@@ -98,7 +126,7 @@
         text = e.p >= reg && e.a === e.h ? 'End of ' + (e.p === reg ? 'Regulation' : 'the ' + periodName(e.p, reg)) + ' — tied at ' + e.a + '.' : 'End of the ' + periodName(e.p, reg) + '.';
         break;
       case 'gameEnd': text = 'Final' + (e.k ? '/' + e.k : '') + '.'; break;
-      default: text = e.t;
+      default: text = commentary(e, n) || e.t;
     }
     return { text: text, scoring: isScoring(e), team: e.tm };
   }

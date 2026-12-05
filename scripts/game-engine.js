@@ -17,6 +17,10 @@
        tm team (0 away / 1 home / -1), p1, p2 (player keys "t:i"), st shotType,
        z zone, d distance ft, x, y (ft from basket), r 1 make / 0 miss,
        pts, a away score, h home score, v / v2 cumulative stats, k kind }
+   Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
+     inbound · adv (up | push) · pass (pass | back | swing | outlet | ahead | kickout |
+     entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
+     use · post · iso · reset
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -38,7 +42,10 @@
   // Games saved by version 1 keep replaying through the version-1 path.
   // 3: persistent energy (fatigue as temporary effective attributes, workload drain,
   //    partial bench recovery) and a small morale effect. Versions 1–2 replay unchanged.
-  var VERSION = 3;
+  // 4: play-by-play commentary between the statistical events (bring-up, passes, drives,
+  //    screens, post-ups, resets) narrating the possession the engine already simulates.
+  //    It has its own random stream, so results are exactly those of version 3.
+  var VERSION = 4;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -268,6 +275,7 @@
       extra: { paint: [0, 0], fastBreak: [0, 0], second: [0, 0], bench: [0, 0], offTO: [0, 0], largest: [0, 0], leadChanges: 0, ties: 0, teamReb: [0, 0], lastLeader: null },
       ctx: { transition: false, second: false, offTO: false, run: [0, 0] },
       events: [], seq: 0,
+      nr: snap.v >= 4 ? hashSeed('pbp:' + snap.gameId + ':' + snap.rng) : undefined,
       snapshot: snap
     };
   }
@@ -588,6 +596,160 @@
     return sec;
   }
 
+  /* --- Possession commentary (version 4) ---------------------------------------------
+     The simulation above already decides, inside each possession, who brings the ball
+     up (the handler), the passes the play pipeline makes (resets, kick-outs), who sets
+     up the shot (the assist passer) and the shot itself — but used to emit only the
+     shot. Version 4 narrates that same possession as a short chain of actions between
+     the statistical events: inbound / outlet / bring-up, passes between the players on
+     the floor, drives, screens, post-ups, resets. Rules:
+       · the ball goes from player to player: every action is by the player holding it,
+         and the shooter (or the player who turns it over) is the one holding it last;
+       · a made shot's assist is always the last pass in the chain; ordinary passes
+         never earn one;
+       · the chain fits the possession's real time: each action gets a game clock and a
+         shot clock between the possession's start and the shot.
+     Commentary draws from its OWN random stream (st.nr), so it can never change what
+     happens: scores, stats and box scores are exactly what version 3 produces for the
+     same game. */
+  function nrand(st) {
+    st.nr = (st.nr + 0x6D2B79F5) >>> 0;
+    var t = st.nr;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  // relative time each action takes (scaled to the possession's real length)
+  var NARRATE_TIME = { inbound: 0.6, adv: 4.5, push: 2, pass: 2.2, drive: 2, screen: 1.4, use: 1.4, post: 2.5, iso: 2, reset: 3 };
+
+  // start of a possession: remember who has it and the clocks (version 4)
+  function narrateStart(st, t, handler) {
+    if (st.v < 4) return;
+    st.pz = { t: t, H: handler, c0: st.clock, sc0: st.shotClock, entry: st.ctx.entry || { k: 'dead' }, trans: !!st.ctx.transition, resets: [] };
+    st.ctx.entry = null;
+  }
+
+  // o.end: 'shot' { shooter, passer, type, zone, heave } | 'tov' { who, kind } | 'violation' |
+  //        'foul' { holder, late } | 'offFoul' { who }
+  function narrate(st, o) {
+    var z = st.pz;
+    if (!z || st.v < 4) return;
+    st.pz = null;
+    var t = z.t, on = st.on[t], chain = [], hold = null, lastFrom = null, kick = false;
+    function nr() { return nrand(st); }
+    function P_(i) { return plr(st, t, i); }
+    function inOn(i) { return i != null && on.indexOf(i) !== -1; }
+    function isBig(i) { var pos = P_(i).pos; return pos === 'C' || pos === 'PF'; }
+    function add(type, a, b, k) { chain.push({ t: type, tm: t, p1: key(t, a), p2: b != null ? key(t, b) : null, k: k || '' }); }
+    function pass(to, k) {
+      if (to === hold || hold == null) { hold = to; return; }
+      if (kick) k = 'kickout';                                   // the ball comes back out of the paint / post
+      else if (!k || k === 'pass') k = to === lastFrom ? 'back' : nr() < 0.3 ? 'swing' : 'pass';
+      add('pass', hold, to, k);
+      lastFrom = hold; hold = to; kick = false;
+    }
+    function mate(ex, wfn) {
+      var m = on.filter(function (i) { return ex.indexOf(i) === -1; });
+      if (!m.length) return null;
+      var w = m.map(function (i) { return Math.max(0.01, wfn ? wfn(i) : 1); }), tot = w.reduce(function (a, b) { return a + b; }, 0), r = nr() * tot;
+      for (var j = 0; j < m.length; j++) { r -= w[j]; if (r <= 0) return m[j]; }
+      return m[m.length - 1];
+    }
+    function screener(ex) { return mate(ex, function (i) { return ({ C: 3, PF: 2.2, SF: 1, SG: 0.4, PG: 0.3 }[P_(i).pos] || 1) * (1.2 - ten(P_(i), 'pnrHandler') / 100); }); }
+    function drive(i) { add('drive', i, null, nr() < 0.2 ? 'baseline' : ''); kick = true; }
+
+    // 1) the ball comes in
+    var H = inOn(z.H) ? z.H : on[0], en = z.entry, ei = inOn(en.i) ? en.i : null;
+    if (en.k === 'orb') {                                        // offensive rebound, no putback
+      hold = ei != null ? ei : H;
+      if (hold !== H) { kick = true; pass(H); } else if (nr() < 0.5) add('reset', H);
+    } else if (en.k === 'side' || o.late) {
+      add('inbound', mate([H], function (i) { return isBig(i) ? 2 : 1; }), H, 'side'); hold = H;
+    } else {
+      if (en.k === 'drb' || en.k === 'steal' || en.k === 'tip') {
+        hold = ei != null ? ei : H;
+        if (hold !== H) pass(H, en.k === 'drb' ? 'outlet' : en.k === 'steal' && z.trans ? 'ahead' : 'pass');
+      } else { add('inbound', mate([H], function (i) { return isBig(i) ? 2 : 1; }), H, en.k); hold = H; }
+      if (!o.heave && !(o.end === 'foul' && o.late)) add('adv', H, null, z.trans ? 'push' : 'up');
+    }
+
+    // 2) the passes the play pipeline made on the way (the "resets")
+    if (o.end === 'shot' && !o.heave) z.resets.forEach(function (rs) {
+      if (!inOn(rs.i)) return;
+      if (rs.play === 'post' && !kick) { pass(rs.i, 'entry'); add('post', rs.i); kick = true; return; }
+      pass(rs.i);
+      if (rs.play === 'rim' && !rs.clash) drive(rs.i);
+    });
+
+    // 3) how it ends
+    if (o.end === 'shot') {
+      var S = o.shooter, A = inOn(o.passer) ? o.passer : null, T = o.type || '', zn = o.zone;
+      var isPost = zn === 'close' && /hook|turnaround|post/.test(T), isDrive = /driving|floater|running/.test(T);
+      var isRim = zn === 'rim', isTrans = /fast-break/.test(T) || z.trans;
+      if (/off-screen/.test(T) && hold !== S && !kick) { var os = screener([hold, S]); if (os != null) add('screen', os, S); }
+      if (o.heave) pass(S);
+      else if (A != null) {
+        // the assist: the last pass comes from the passer
+        if (hold !== A) { if (hold === S && kick) kick = false; pass(A); }
+        if (/alley/.test(T)) pass(S, 'lob');
+        else if (isTrans) pass(S, 'ahead');
+        else if (isRim && !isDrive) {
+          if (isBig(S) && nr() < 0.55) { add('screen', S, A); add('use', A); kick = false; pass(S, 'roll'); }
+          else { kick = false; pass(S, 'cut'); }
+        } else if (isPost) { kick = false; pass(S, 'entry'); add('post', S); }
+        else if (isDrive) { pass(S); add('drive', S, null, ''); }
+        else {
+          var r = nr(), dk = ten(P_(A), 'driveKick') / 100;
+          if (!kick && r < 0.25 + dk * 0.3) { drive(A); pass(S); }
+          else if (r < 0.75) { var x = screener([A, S]); if (x != null && !kick) add('screen', x, S); pass(S, kick ? 'kickout' : 'find'); }
+          else pass(S);
+        }
+      } else {
+        // no assist: he makes it himself
+        if (hold !== S) pass(S);
+        if (isPost) add('post', S);
+        else if (isTrans && isRim) add('drive', S, null, 'transition');
+        else if (isDrive || isRim) {
+          if (nr() < ten(P_(S), 'pnrHandler') / 200) { var sc = screener([S]); if (sc != null) { add('screen', sc, S); add('use', S); } }
+          else if (nr() < ten(P_(S), 'iso') / 150) add('iso', S);
+          add('drive', S, null, '');
+        } else if (!/catch-and-shoot|off-screen/.test(T)) {
+          var r2 = nr();
+          if (r2 < ten(P_(S), 'iso') / 160) add('iso', S);
+          else if (r2 < 0.35 + ten(P_(S), 'pnrHandler') / 300) { var sc2 = screener([S]); if (sc2 != null) { add('screen', sc2, S); add('use', S); } }
+        }
+      }
+    } else if (o.end === 'tov') {
+      if (o.kind === 'bad pass') { if (hold !== o.who) pass(o.who); }
+      else {
+        if (hold !== o.who) pass(o.who);
+        if (o.kind === 'lost ball' && nr() < 0.5) add('drive', o.who, null, '');
+      }
+    } else if (o.end === 'violation') {
+      for (var n = 0; n < 2; n++) { var m2 = mate([hold]); if (m2 != null) pass(m2); }
+      add('reset', hold);
+    } else if (o.end === 'offFoul') {
+      if (o.who !== hold && inOn(o.who)) add('screen', o.who, hold);          // illegal (moving) screen
+      else add('drive', hold, null, '');
+    } else if (o.end === 'foul' && !o.late) {
+      if (hold !== o.holder && inOn(o.holder)) pass(o.holder);
+      if (nr() < 0.4) add('drive', o.holder, null, '');
+    }
+
+    // 4) clocks: spread the actions over the possession's real time (the end event keeps the current clocks)
+    if (!chain.length) return;
+    var total = Math.max(0, z.c0 - st.clock), tail = o.end === 'shot' ? Math.min(total * 0.12, 0.4 + nr()) : Math.min(total * 0.1, 0.3);
+    var w = chain.map(function (e) { return NARRATE_TIME[e.t === 'adv' && e.k === 'push' ? 'push' : e.t] || 2; });
+    var W = w.reduce(function (a, b) { return a + b; }, 0), acc = 0, cl = st.clock, sc = st.shotClock;
+    chain.forEach(function (e, j) {
+      acc += w[j];
+      var el = (total - tail) * acc / W;
+      st.clock = z.c0 - el; st.shotClock = Math.max(sc, z.sc0 - el);
+      emit(st, e);
+    });
+    st.clock = cl; st.shotClock = sc;
+  }
+
   /* --- one possession ------------------------------------------------------------------- */
 
   function startPeriod(st) {
@@ -623,14 +785,16 @@
       var win = chance(st, clamp(0.5 + (attr(p0, 'vertical') - attr(p1, 'vertical')) / 200, 0.25, 0.75)) ? 0 : 1;
       var tipTo = st.on[win][pickWeighted(st, [0, 1, 2], function () { return 1; })];
       emit(st, { t: 'jumpBall', tm: win, p1: key(0, c0), p2: key(1, c1), k: key(win, tipTo) });
+      var tipEntry = { k: 'tip', i: tipTo };
       st.poss = win; st.arrow = 1 - win; st.tipWinner = win;
     } else if (!ot) st.poss = st.period === 4 ? st.tipWinner : 1 - st.tipWinner;
     else {
       var w2 = chance(st, 0.5) ? 0 : 1;
       emit(st, { t: 'jumpBall', tm: w2, p1: key(0, st.on[0][4]), p2: key(1, st.on[1][4]), k: key(w2, st.on[w2][1]) });
-      st.poss = w2;
+      st.poss = w2; tipEntry = { k: 'tip', i: st.on[w2][1] };
     }
     st.ctx = { transition: false, second: false, offTO: false, run: [0, 0] };
+    if (st.v >= 4) st.ctx.entry = tipEntry || { k: 'start' };
   }
 
   function endPeriod(st) {
@@ -660,8 +824,10 @@
     // late game: trailing defense fouls on purpose
     var lateFoul = st.period >= st.rules.periods && st.clock <= 50 && st.clock > 2 && (st.score[d] - st.score[t]) <= -3 && (st.score[t] - st.score[d]) <= 9;
     var handler = st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, t, st.on[t][s]); return (ten(p, 'pnrHandler') + 20) * (p.pos === 'PG' ? 1.6 : 1); })];
+    narrateStart(st, t, handler);
     if (lateFoul) {
       run(st, between(st, 1.5, 4));
+      narrate(st, { end: 'foul', holder: handler, late: true });
       var fouler = st.on[d][Math.floor(rand(st) * 5)];
       personalFoul(st, d, fouler, 'intentional', key(t, handler));
       substitutions(st, d, 'foul');
@@ -694,6 +860,7 @@
     // shot clock violation (rare)
     if (!heave && st.clock > st.shotClock && chance(st, P.shotClockViolation)) {
       run(st, st.shotClock);
+      narrate(st, { end: 'violation' });
       st.stats[t][handler].tov++;
       emit(st, { t: 'tov', tm: t, p1: null, k: 'shot clock violation', v: null });
       return changePossession(st, t, { deadBall: true });
@@ -706,17 +873,21 @@
       if (chance(st, 0.18 + (50 - ment(defP, 'discipline')) / 400)) {
         // offensive foul (charge) instead
         var offIdx = st.on[t][Math.floor(rand(st) * 5)];
+        narrate(st, { end: 'offFoul', who: offIdx });
         personalFoul(st, t, offIdx, 'offensive', key(d, df));
         st.stats[t][offIdx].tov++;
         emit(st, { t: 'tov', tm: t, p1: key(t, offIdx), k: 'offensive foul', v: st.stats[t][offIdx].tov });
         substitutions(st, t, 'foul');
         return changePossession(st, t, { deadBall: true, offTO: true });
       }
-      personalFoul(st, d, df, chance(st, 0.12) ? 'loose ball' : 'personal', key(t, handler));
+      var kindNS = chance(st, 0.12) ? 'loose ball' : 'personal';
+      narrate(st, { end: 'foul', holder: handler });
+      personalFoul(st, d, df, kindNS, key(t, handler));
       substitutions(st, d, 'foul'); substitutions(st, t, 'dead ball');
       if (inBonus(st, d)) { var m2 = freeThrows(st, t, handler, 2); return afterFreeThrows(st, t, m2); }
       st.ctx.keepShotClock = true; st.shotClock = Math.max(st.shotClock, 14);
       st.ctx.transition = false; st.ctx.second = false;
+      if (st.v >= 4) st.ctx.entry = { k: 'side' };
       return null;                                          // same team inbounds: possession continues
     }
     run(st, dur);
@@ -731,13 +902,14 @@
     var stealable = r < 0.78;
     var kind = r < 0.45 ? 'bad pass' : r < 0.78 ? 'lost ball' : r < 0.86 ? 'traveling' : r < 0.9 ? 'out of bounds' : r < 0.93 ? 'double dribble' : r < 0.95 ? 'backcourt violation' : 'out of bounds';
     var who = kind === 'bad pass' ? handler : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return usage(st, t, st.on[t][s]); })];
+    narrate(st, { end: 'tov', who: who, kind: kind });
     st.stats[t][who].tov++;
     emit(st, { t: 'tov', tm: t, p1: key(t, who), k: kind, v: st.stats[t][who].tov });
     if (stealable && chance(st, P.stealShare)) {
       var thief = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, d, st.on[d][s]); return Math.pow(attr(p, 'steal') / 50, 2) * (0.5 + ten(p, 'gamble') / 80); })];
       st.stats[d][thief].stl++;
       emit(st, { t: 'steal', tm: d, p1: key(d, thief), v: st.stats[d][thief].stl });
-      return changePossession(st, t, { live: true, offTO: true, transition: chance(st, 0.55) });
+      return changePossession(st, t, { live: true, offTO: true, transition: chance(st, 0.55), entry: { k: 'steal', i: thief } });
     }
     substitutions(st, t, 'dead ball'); substitutions(st, d, 'dead ball');
     return changePossession(st, t, { deadBall: true, offTO: true });
@@ -788,6 +960,7 @@
         if (canReset) st.pb.clashChecks++;                 // (no time / resets left: no choice but to force it)
         if (canReset && chance(st, smart)) {                 // pass: give it up, burn a few seconds, re-roll for someone else
           st.pb.clashPass++; resets++; st.pb.resets++;
+          if (st.pz) st.pz.resets.push({ i: call.target, play: call.play, clash: true });
           spend(st, between(st, PLAYBOOK.reset.seconds[0], PLAYBOOK.reset.seconds[1]));
           exclude = call.target; kickFrom = call.target; afterKick = false;
           continue;
@@ -803,6 +976,7 @@
       var act = pickWeighted(st, Object.keys(opts), function (k) { return opts[k]; });
       if (act === 'reset') {
         resets++; st.pb.resets++;
+        if (st.pz) st.pz.resets.push({ i: call.target, play: call.play, clash: false });
         spend(st, between(st, PLAYBOOK.reset.seconds[0], PLAYBOOK.reset.seconds[1]));
         exclude = call.target; kickFrom = call.target; afterKick = call.play === 'rim';
         continue;
@@ -855,6 +1029,7 @@
     var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1);
     var fouled = !blocked && chance(st, foulP);
     var defIdx = st.on[d][st.on[t].indexOf(shIdx)];
+    if (!ctx.putback) narrate(st, { end: 'shot', shooter: shIdx, passer: passer, type: type, zone: zone, heave: opts.heave });
     if (fouled && !make) {
       // missed while fouled: not a field goal attempt
       personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
@@ -903,12 +1078,13 @@
         return shoot(st, t, {}, rb.idx);
       }
       st.ctx.keepShotClock = true; st.shotClock = st.rules.orbReset;
+      if (st.v >= 4) st.ctx.entry = rb.idx == null ? { k: 'side' } : { k: 'orb', i: rb.idx };
       if (rb.idx == null) substitutions(st, t, 'dead ball');
       return null;                                              // same team keeps it
     }
     var push = st.teams[1 - t].players[rb.idx != null ? rb.idx : 0];
     var trans = rb.idx != null && chance(st, P.transition + ten(push, 'transition') / 500);
-    return changePossession(st, t, { live: true, transition: trans });
+    return changePossession(st, t, { live: true, transition: trans, entry: rb.idx == null ? { k: 'dead' } : { k: 'drb', i: rb.idx } });
   }
 
   function afterFreeThrows(st, t, lastMissed) {
@@ -920,6 +1096,7 @@
   function changePossession(st, t, o) {
     st.poss = 1 - t;
     st.ctx = { transition: !!o.transition, second: false, offTO: !!o.offTO, run: st.ctx.run, keepShotClock: false, inFrontcourt: false };
+    if (st.v >= 4) st.ctx.entry = o.entry || (o.made ? { k: 'made' } : { k: 'dead' });   // how the ball comes in next (commentary)
     return 'change';
   }
 
@@ -931,6 +1108,7 @@
         st.timeouts[t]--;
         emit(st, { t: 'timeout', tm: t, v: st.timeouts[t] });
         st.ctx.run = [0, 0];
+        if (st.v >= 4) st.ctx.entry = { k: 'timeout' };
         [t, other].forEach(function (tt) {
           var pl = st.teams[tt].players;
           st.energy[tt] = st.energy[tt].map(function (e, i) { return st.v >= 3 ? Math.min(Math.max(e, cap3(st, tt, i)), e + P.v3.timeout) : clamp(e + 4, 0, 100); });

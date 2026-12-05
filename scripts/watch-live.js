@@ -32,6 +32,8 @@
   var SPEED_LABEL = { real: 'Real time', 0.25: '¼×', 0.5: '½×' };
   function speedLabel(s) { return SPEED_LABEL[s] || s + '×'; }
   function parseSpeed(v) { if (v === 'real') return 'real'; var n = Number(v); return SPEEDS.indexOf(n) !== -1 ? n : 1; }
+  // play-by-play commentary between the statistical events (engine version 4)
+  var COMMENTARY = { inbound: 1, adv: 1, pass: 1, drive: 1, screen: 1, use: 1, post: 1, iso: 1, reset: 1 };
   var TABS = [['pregame', 'Pregame'], ['pbp', 'Play-by-Play'], ['box', 'Box Score'], ['team', 'Team Stats']];
   var prefs = { speed: 1 };
   try { prefs.speed = parseSpeed(localStorage.getItem('hoopsDynasty.liveSpeed')); } catch (e) { /* storage blocked */ }
@@ -154,7 +156,7 @@
         case 'steal': return e.tm;
         case 'ft': var k = String(e.k || '').split(' ')[0].split('/'); return k[0] === k[1] && e.r ? 1 - e.tm : prev;
         case 'foul': return e.k === 'offensive' ? 1 - e.tm : 1 - e.tm;
-        default: return prev;
+        default: return COMMENTARY[e.t] ? e.tm : prev;
       }
     }
 
@@ -409,6 +411,7 @@
       }
       var s = 0.45;
       if (e.t === 'periodEnd' || e.t === 'periodStart' || e.t === 'otStart') s = 1.6;
+      else if (COMMENTARY[e.t]) s = prev && prev.p === e.p ? Math.max(0.3, Math.min(1.2, (prev.c - e.c) / 10 * 0.1)) : 0.3;   // passes, drives…: quicker beats
       else if (e.t === 'sub' || e.t === 'foul' || e.t === 'teamReb' || e.t === 'steal' || e.t === 'block') s = 0.35;
       else if (prev && prev.p === e.p) s = Math.max(0.45, Math.min(2.2, (prev.c - e.c) / 10 * 0.12));
       return s * 1000 / ui.speed;
