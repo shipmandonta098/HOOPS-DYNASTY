@@ -4,6 +4,9 @@
      · every action is by the player holding the ball; passes go between
        teammates on the floor; the shooter / turnover is by the holder
      · a made shot's assist is the last pass; kick-outs only come out of the paint
+     · the bring-up fits what came before: never "walks it up" after an outlet,
+       a steal or a defensive rebound; no set play (screen, isolation, post-up,
+       reset, shot-clock violation) after a transition push
      · clocks never run backwards; the shot clock never goes negative
      · version 4 plays exactly the version-3 game (same stats events and box)
      node tools/validate-pbp.js [games=200] */
@@ -22,11 +25,19 @@ function prob(g, e, m) { if (problems.length < 30) problems.push(g + ' #' + e.s 
 
 games.forEach(function (g) {
   var st = E.create(save, g); E.run(st, 'end'); c.games++;
-  var on = [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]], hold = null, lastPasser = null, lastAct = null, pos = null;
+  var on = [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]], hold = null, lastPasser = null, lastAct = null, pos = null, live = false, pushed = false;
   function onCourt(k) { var a = k.split(':'); return on[a[0]].indexOf(+a[1]) !== -1; }
   st.events.forEach(function (e, n) {
     c.ev++; if (NAR[e.t]) { c.nar++; c.types[e.t + (e.k ? ':' + e.k : '')] = (c.types[e.t + (e.k ? ':' + e.k : '')] || 0) + 1; }
-    if (e.pos !== pos) { pos = e.pos; c.poss++; }
+    if (e.pos !== pos) { pos = e.pos; c.poss++; pushed = false; }
+    if (e.t === 'adv') {
+      if (e.k === 'walk' && live) prob(g.id, e, 'walks it up right after a live ball (' + lastAct + ')');
+      pushed = e.k === 'push';
+    }
+    if (pushed && /^(screen|iso|post|reset)$/.test(e.t)) prob(g.id, e, 'set play right after a transition push');
+    if (pushed && e.t === 'tov' && /shot clock/.test(e.k)) prob(g.id, e, 'shot-clock violation after a transition push');
+    if (e.t === 'steal' || (e.t === 'reb' && e.k === 'defensive') || (e.t === 'pass' && /outlet|ahead/.test(e.k))) live = true;
+    else if (e.t !== 'sub' && e.t !== 'adv' && !(e.t === 'pass' && live)) live = false;
     if (e.t === 'sub') { var a = e.p1.split(':'), b = e.p2.split(':'); on[a[0]][on[a[0]].indexOf(+b[1])] = +a[1]; return; }
     if (NAR[e.t]) {
       [e.p1, e.p2].forEach(function (k) { if (k && !onCourt(k)) prob(g.id, e, k + ' is not on the floor'); if (k && +k.split(':')[0] !== e.tm) prob(g.id, e, k + ' is on the other team'); });

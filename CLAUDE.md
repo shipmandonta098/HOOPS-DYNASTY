@@ -1,0 +1,28 @@
+# CLAUDE.md — Hoops Dynasty
+
+**Before any significant change, read [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md).** It covers the architecture, feature status, the simulation engine, design decisions and current state. Then read the header comment of every module you touch; the headers are the specs.
+
+## What this is
+A browser basketball dynasty/GM game built with vanilla JS, HTML and CSS. There's no build step and no framework. UMD modules in `scripts/` expose `HD*` globals and are loaded in order by `index.html`. Saves use IndexedDB through `scripts/save-manager.js`. The site deploys to GitHub Pages on every push to `main`. The Python files at the root are an unused legacy prototype.
+
+## Run and test
+- Run: serve the repo root statically (`python3 -m http.server`) and open `index.html`.
+- Fast checks: `node tools/validate-sim.js` and `node tools/validate-pbp.js`.
+- Slower checks (30–60 s each): `validate-condition.js`, `validate-schedule.js`, `validate-generation.js`, `validate-ratings.js`, `check-franchises.js`.
+- For UI changes, also check in a browser (Playwright/Chromium). Check all three display modes, Extra Large text, and a phone width.
+
+## Rules
+- Make targeted changes, not rewrites. Don't expand features or add unrequested settings, stats, attributes or tendencies.
+- Reuse the authoritative modules: `season.js` (dates), `schedule.js` (games), `standings.js`, `stats.js`/`career-stats.js`, `contracts.js`, `transactions.js`, `rating-config.js`, and `HDEngine` (the only sim).
+- Never fabricate data. Show "—" or "unavailable" instead.
+- Saves must stay backward-compatible. Bump `SCHEMA_VERSION` in `dynasty.js` and add a `MIGRATIONS` step.
+- Engine changes that consume `st.rng` must be gated behind a new engine `VERSION` (or use a separate stream), so completed games still replay identically.
+- Play-by-play text is derived by `HDPlayByPlay`, never stored.
+- UI must use the `styles/theme.css` tokens and rem units. Keep the Original, Dark and Light modes and the text-size preference working, on both desktop and mobile.
+- Logic belongs in model modules (no DOM). Rendering goes through `HDDom.el` with `textContent`.
+
+## Workflow
+- Work on the assigned `claude/...` branch. Always open a PR after pushing. Never merge without the user's explicit OK.
+- No model names in commits, PRs or code.
+- GitHub is reachable only through `gh api` REST; GraphQL and `gh pr` don't work here.
+- Update `PROJECT_CONTEXT.md` (§3 feature status and §6 current state) when a feature lands.

@@ -24,8 +24,13 @@
   // {a} = the player acting, {b} = the teammate (receiver / player screened for)
   var PHRASES = {
     inbound: ['{b} receives the inbound pass.', '{a} inbounds to {b}.'],
-    adv: { up: ['{a} brings the ball up the floor.', '{a} brings it up.', '{a} walks it up the floor.'],
-      push: ['{a} pushes the ball up the floor.', '{a} pushes it in transition.'] },
+    // push: a real break · settle: a live ball (rebound, steal) or a break that fizzled ·
+    // up: a neutral bring-up · walk: a dead ball (made basket, timeout), the defense set
+    adv: { up: ['{a} brings the ball up the floor.', '{a} brings it up.'],
+      walk: ['{a} brings the ball up the floor.', '{a} brings it up.', '{a} walks it up the floor.'],
+      push: ['{a} pushes the ball up the floor.', '{a} pushes it in transition.', '{a} pushes the pace.', '{a} advances the ball in transition.'],
+      settle: ['{a} pushes it ahead, then slows down and sets up the offense.', '{a} looks to run, but pulls it back as the defense gets set.',
+        '{a} pushes the pace, but the defense is back.', '{a} brings it up and sets up the offense.'] },
     pass: { pass: ['{a} passes to {b}.', '{a} passes to {b}.', '{a} gets it to {b}.'], back: ['{a} passes back to {b}.', '{a} gives it back to {b}.'],
       swing: ['{a} swings it to {b}.'], outlet: ['{a} outlets to {b}.'], ahead: ['{a} throws it ahead to {b}.'],
       kickout: ['{a} kicks it out to {b}.'], entry: ['{a} feeds {b} in the post.', '{a} dumps it into the post to {b}.'],

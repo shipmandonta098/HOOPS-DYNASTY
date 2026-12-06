@@ -18,7 +18,7 @@
        z zone, d distance ft, x, y (ft from basket), r 1 make / 0 miss,
        pts, a away score, h home score, v / v2 cumulative stats, k kind }
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
-     inbound · adv (up | push) · pass (pass | back | swing | outlet | ahead | kickout |
+     inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
      use · post · iso · reset
    ========================================================================== */
@@ -621,6 +621,8 @@
   }
   // relative time each action takes (scaled to the possession's real length)
   var NARRATE_TIME = { inbound: 0.6, adv: 4.5, push: 2, pass: 2.2, drive: 2, screen: 1.4, use: 1.4, post: 2.5, iso: 2, reset: 3 };
+  // live-ball entries (the defense may not be set) vs. dead-ball ones (it is)
+  var LIVE_ENTRY = { drb: 1, steal: 1 };
 
   // start of a possession: remember who has it and the clocks (version 4)
   function narrateStart(st, t, handler) {
@@ -658,6 +660,15 @@
     function screener(ex) { return mate(ex, function (i) { return ({ C: 3, PF: 2.2, SF: 1, SG: 0.4, PG: 0.3 }[P_(i).pos] || 1) * (1.2 - ten(P_(i), 'pnrHandler') / 100); }); }
     function drive(i) { add('drive', i, null, nr() < 0.2 ? 'baseline' : ''); kick = true; }
 
+    // 0) transition or half court? A transition possession whose shot needs a set offense
+    //    (post-up, coming off a screen) or that dies on the shot clock is a break that
+    //    fizzled: the bring-up says so, and the half-court actions follow. A real break
+    //    has no time for screens, isolations or post entries.
+    var T0 = o.end === 'shot' ? o.type || '' : '';
+    var setPlay = o.end === 'violation' || (o.end === 'offFoul' && o.who !== z.H) ||
+      (o.end === 'shot' && (/off-screen/.test(T0) || (o.zone === 'close' && /hook|turnaround|post/.test(T0))));
+    var brk = z.trans && !setPlay;
+
     // 1) the ball comes in
     var H = inOn(z.H) ? z.H : on[0], en = z.entry, ei = inOn(en.i) ? en.i : null;
     if (en.k === 'orb') {                                        // offensive rebound, no putback
@@ -668,9 +679,14 @@
     } else {
       if (en.k === 'drb' || en.k === 'steal' || en.k === 'tip') {
         hold = ei != null ? ei : H;
-        if (hold !== H) pass(H, en.k === 'drb' ? 'outlet' : en.k === 'steal' && z.trans ? 'ahead' : 'pass');
+        var handed = hold !== H;
+        if (handed) pass(H, en.k === 'drb' ? 'outlet' : en.k === 'steal' && z.trans ? 'ahead' : 'pass');
       } else { add('inbound', mate([H], function (i) { return isBig(i) ? 2 : 1; }), H, en.k); hold = H; }
-      if (!o.heave && !(o.end === 'foul' && o.late)) add('adv', H, null, z.trans ? 'push' : 'up');
+      // the bring-up follows what came before: push the break; after a rebound or a steal
+      // without one, the ball is pushed and then pulled back (or simply brought up) —
+      // never walked up; walking it up is for dead balls (made basket, timeout...)
+      var adv = brk ? 'push' : (z.trans || LIVE_ENTRY[en.k]) ? (z.trans || handed || nr() < 0.6 ? 'settle' : 'up') : en.k === 'tip' ? 'up' : 'walk';
+      if (!o.heave && !(o.end === 'foul' && o.late)) add('adv', H, null, adv);
     }
 
     // 2) the passes the play pipeline made on the way (the "resets")
@@ -685,7 +701,7 @@
     if (o.end === 'shot') {
       var S = o.shooter, A = inOn(o.passer) ? o.passer : null, T = o.type || '', zn = o.zone;
       var isPost = zn === 'close' && /hook|turnaround|post/.test(T), isDrive = /driving|floater|running/.test(T);
-      var isRim = zn === 'rim', isTrans = /fast-break/.test(T) || z.trans;
+      var isRim = zn === 'rim', isTrans = /fast-break/.test(T) || brk;
       if (/off-screen/.test(T) && hold !== S && !kick) { var os = screener([hold, S]); if (os != null) add('screen', os, S); }
       if (o.heave) pass(S);
       else if (A != null) {
@@ -709,6 +725,7 @@
         if (hold !== S) pass(S);
         if (isPost) add('post', S);
         else if (isTrans && isRim) add('drive', S, null, 'transition');
+        else if (isTrans) { if (isDrive) add('drive', S, null, ''); }      // on the break: straight at it, no set play
         else if (isDrive || isRim) {
           if (nr() < ten(P_(S), 'pnrHandler') / 200) { var sc = screener([S]); if (sc != null) { add('screen', sc, S); add('use', S); } }
           else if (nr() < ten(P_(S), 'iso') / 150) add('iso', S);

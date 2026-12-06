@@ -1,0 +1,356 @@
+# Hoops Dynasty — Project Context
+
+Compiled 2026-12-05 from the code on `main` at `78024a0` (the PR #48 merge). It reflects what the code actually does. Planned items are labeled as planned. When this file and the code disagree, the code wins, and this file should be fixed.
+
+---
+
+## 1. Project Overview
+
+**Concept.** Hoops Dynasty is a single-player basketball franchise ("dynasty") management game that runs in the browser. You create a league, take over one franchise as its general manager, and run it season after season. You set rotations, play or simulate games, follow standings and stats, and deal with contracts, morale and ownership.
+
+**Goals.**
+- A deep, believable front-office simulation.
+- Every number comes from real systems. Nothing is invented for display.
+- Deterministic generation, so the same seed gives the same league.
+- One authoritative source for each kind of data.
+
+**Technical stack.**
+- Plain HTML, CSS and vanilla JavaScript. There is no framework, no bundler and no build step.
+- `index.html` loads about 60 UMD modules in order with `<script>` tags. Each module exposes a browser global (`HDEngine`, `HDSchedule`, `HDSaves`, and so on) and also works with Node `require()` for tools and tests.
+- Storage: IndexedDB, with a localStorage fallback (see §2.5).
+- Deploy: GitHub Pages via `.github/workflows/pages.yml`, which uploads the repo as static files on every push to `main`.
+- Node scripts in `tools/` handle validation. There is no npm `package.json` and no test runner; each `tools/*.js` file runs directly with `node`.
+- The Python files at the root (`main.py`, `title_screen.py`, `theme.py`, `requirements.txt` with rich and pyfiglet) are the original terminal title-screen prototype. The web game doesn't use them. They're legacy and untouched since the early commits.
+
+**Status.**
+- Playable through full seasons: create a dynasty, play or simulate every game, go through the postseason, then roll over to the next season.
+- Front-office systems (trades, free agency, draft, staff management) are **not built**. Their nav sections are placeholders.
+
+**Design philosophy.**
+- Authoritative sources: one module owns each dataset, and everything else reads from it.
+- No fabricated data: show "—" or "unavailable" instead of an invented number.
+- Deterministic seeded RNG.
+- Saves must stay backward-compatible through migrations.
+- Text is derived from structured data, never stored.
+- Make targeted changes instead of rewrites.
+
+---
+
+## 2. Architecture
+
+### 2.1 Repository structure
+```
+index.html            all screens' markup + inline page router (title, settings, new/load dynasty, in-game shell)
+scripts/              ~61 JS modules (~21.8k lines). Model modules have no DOM; *-ui.js modules render.
+styles/               22 CSS files; theme.css holds the tokens for all three display modes
+data/                 static data: franchises (30 + 13 expansion), owners, nationalities, name pools (male/female),
+                      colleges, geo (cities/coords for travel), contract rules, rating config
+assets/logos/         franchise primary/secondary logos
+tools/                Node validators (see §6.7) + build-logos, check-franchises, demo-action-chain
+.github/workflows/    pages.yml (GitHub Pages deploy)
+*.py, requirements.txt  legacy terminal prototype (unused)
+```
+
+### 2.2 Key files
+| Area | Files |
+|---|---|
+| Boot, routing, title screen | `index.html` (inline script, about lines 1159–1619) |
+| Display preferences | `scripts/preferences.js` (HDPrefs, loaded first and blocking), `scripts/settings.js`, `styles/theme.css` |
+| Save model, schema, migrations | `scripts/dynasty.js` (HDDynasty: `SCHEMA_VERSION = 23`, `MIGRATIONS`, `createDynasty`, `validateDynasty`, rules) |
+| Storage | `scripts/save-manager.js` (HDSaves: the **only** code that touches dynasty storage) |
+| In-game shell and nav | `scripts/game-shell.js` (HDGameShell: `SECTIONS`, top bar, Advance menu) |
+| Calendar | `scripts/season.js` (HDSeason: the only place dates are built, parsed and formatted) |
+| Schedule | `scripts/schedule.js` (HDSchedule: the single authoritative game list, postseason, `recordResult`) |
+| Simulation | `scripts/game-engine.js` (HDEngine), `scripts/game-sim.js` (HDGameSim: the integration path), `scripts/game-log.js` (HDGameLog) |
+| Play-by-play / Watch Live | `scripts/play-by-play.js` (HDPlayByPlay), `scripts/watch-live.js` (HDWatchLive) |
+| Players | `roster.js`, `player-ratings.js` + `data/rating-config.js`, `player-attributes.js`, `player-identity.js`, `player-bio.js`, `player-career.js`, `player-mental.js`, `player-tendencies.js`, `portraits.js` |
+| Condition | `energy.js` (HDEnergy), `morale.js` (HDMorale), `morale-ui.js` |
+| Teams and staff | `coaches.js`, `coaching-staff.js`, `rotations.js`, `rotations-ui.js`, `ownership.js`, `owner-welcome.js` |
+| Results data | `standings.js`, `stats.js` (season totals), `career-stats.js`, `transactions.js`, `contracts.js`, `finance.js`, `news.js` |
+| Dynasty setup | `new-dynasty.js`, `league-editor.js`, `teams.js`, `presets.js`, `preset-store.js`, `preset-ui.js`, `recent-names.js`, `load-dynasty.js` |
+| All-Star | `all-star.js`, `all-star-ui.js` |
+| Not wired in | `scripts/action-chain.js` (a standalone demo of scripted action chains, used by `tools/demo-action-chain.js` only, not loaded by `index.html`) |
+
+### 2.3 Routing and navigation
+- **Top-level screens** use `body[data-screen]` and live in `index.html`: title, settings, new-dynasty, load-dynasty, owner-welcome, and dashboard (the in-game shell).
+- The title menu's `ACTIONS` map covers Continue (the most recently played save), New Dynasty, Load Dynasty and Settings. **How to Play** only shows a "coming soon" toast.
+- The **in-game shell** (`game-shell.js` `SECTIONS`) has: Dashboard, Roster, Rotations, Schedule, Standings, League *(placeholder)*, Front Office *(placeholder)*, Finances, Owner and Settings. To add a section, add one entry with `render(container, save, ctx)`.
+- Navigation is a sidebar on desktop and a slide-out drawer on phones. The top bar has the sim controls (Advance Day / Week / Month / to a milestone / to Next Season).
+- Player and coach profiles open as a full-screen dialog (`player-profile.js`, `coach-profile.js`) from any player name.
+- Watch Live / Game Center is its own view (`watch-live.js`).
+
+### 2.4 State management
+- There's one in-memory **save object** (the active dynasty), and the shell renders every section from it. There's no reactive store: modules mutate the save through their own APIs, and the shell persists it through HDSaves (Save & Exit, plus saves after sim actions).
+- Derived data, such as standings, per-game stats, payroll, morale and play-by-play text, is computed on demand and never stored twice. Standings are cached per season using a results fingerprint.
+- Device-level preferences (theme, text size, Watch Live speed, recent names) live in localStorage, separate from saves.
+
+### 2.5 Persistent storage and saves
+- **IndexedDB** database `hoops-dynasty` (v1) has two stores: `dynasties` (the full save) and `summaries` (the card data). Both are written in a single transaction, and a write only resolves after the transaction commits.
+- **Fallback:** localStorage keys `hoopsDynasty.dynasty.<id>` plus the index `hoopsDynasty.dynasties`.
+- **Legacy:** a single-save `hoopsDynasty.save` is migrated on first start, then renamed to `.legacy`.
+- **Export/import:** JSON files via `HDDynasty.exportPayload/parseExport`. Import modes are new, replace and separate.
+- **Presets** are stored separately (`preset-store.js`) and only ever hold creation templates.
+- **Schema:** `SCHEMA_VERSION = 23`. `MIGRATIONS[n]` upgrades a save from version n to n+1. Unknown top-level keys are preserved. Note that the doc comment at the top of `dynasty.js` still says "schemaVersion 7"; that's stale, and the constant is the truth.
+
+### 2.6 Data model (top-level save keys)
+`id, schemaVersion, createdAt/updatedAt/lastPlayedAt, league{name, foundedYear, conferences, teamIds, rules}, gm, calendar{startYear, seasonYear, seasonLabel, phase, currentDate}, onboarding, userTeamId, teams[], owners[], players[], rosterHistory[], lineups, standings, stats{season}, finances, schedule{version, seasons{}}, gameLog{games, live}, careerStats, contracts, transactions, news, coaches, rotations, morale`, and others. Each module documents its own shape in its header comment, and those headers are reliable apart from the dynasty.js version number.
+
+Player fields come from several modules:
+- `roster.js`: id, teamId, position, age, overall, potential, archetype, jersey, height, portrait
+- `player-identity.js`: names, nationality, birthplace, college, pathway
+- `player-bio.js`: weight, birthDate, experience
+- `player-career.js`: draft, debut, relatives
+- `player-attributes.js`: `attributes` (20 keys)
+- `player-mental.js`: `mental` and `traits`
+- `player-tendencies.js`: `tendencies` (24 keys)
+- `morale.js`: `personality`
+- `energy.js`: `condition` (energy, morale, log)
+
+### 2.7 How the systems connect
+```
+New Dynasty ─▶ HDDynasty.createDynasty ─▶ roster/identity/ratings/contracts/coaches/owners/schedule ─▶ HDSaves
+Advance / Simulate / Watch Live ─▶ HDGameSim.start ─▶ HDEngine (snapshot → events)
+   └─▶ HDGameSim.finish (atomic, idempotent):
+         HDGameLog.record (box + replay snapshot) ─▶ HDSchedule.recordResult (score, standings, series)
+         ─▶ HDStats (season totals) ─▶ HDCareerStats.recordGame ─▶ HDEnergy.afterGame ─▶ HDNews.record
+Day change ─▶ HDEnergy.recover, contracts payday accrual, phase transitions (preseason→regular→playoffs→offseason)
+Season end ─▶ HDGameSim.startNextSeason (archive rosters, age, expire and re-sign contracts, reset, new schedule)
+```
+
+---
+
+## 3. Implemented Features
+
+Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinished · 📋 planned only
+
+| Feature | Status | Notes |
+|---|---|---|
+| Title screen | ✅ | Broadcast-style menu, news ticker, Continue/New/Load/Settings. **How to Play** is 🔲 (toast only). |
+| Settings (global) | ✅ | Display mode Original/Dark/Light and text size Small/Medium/Large/Extra Large via HDPrefs; applied before first paint. |
+| Dynasty creation | ✅ | Three-step wizard: League Setup → Select Franchise (conference filter, Randomize, Customize League editor) → Confirm. Owner Welcome screen is shown once. |
+| League rules | ✅ | Season games 82/72/58/41/29; playoff format 16 / 20 with play-in / 8; series 7/5/3; difficulty; roster 13–17; player gender (men, women, mixed); cap and tax; preseason on/off and count; quarter 8/10/12; shot clock 20/24/30; foul limit 5/6; schedule format; back-to-backs; calendar length; All-Star break; holiday games; travel optimization; density rules. Rules can be edited in-game (Settings), and some take effect next season (`applyPendingRules`). **Difficulty is stored but has no effect** because there's no trade AI or owner evaluation yet. |
+| League and franchise presets | ✅ | Save, export and import reusable templates for steps 1 and 2. |
+| Franchise customization | ✅ | Edit, delete or add teams, logos (data URLs/paths), colors, divisions, expansion franchises. |
+| Save management | ✅ | Multiple dynasties, load screen with cards, export/import, delete, legacy migration, quota/error reporting. |
+| GM dashboard | ✅ | Default section: record, conference rank, team stat categories with ranks, news, owner snapshot. |
+| Player generation | ✅ | Seeded; overall distribution bands; archetypes; overall computed from attributes; potential by age; identity generated independently of ratings. |
+| Attributes, ratings, tendencies | ✅ | 20 attributes, 4 mental, 4 personality traits, 24 tendencies, all 0–100. One shared rating color scale (`ratings.js`). |
+| Player profiles | ✅ | Bio (flags, birthplace, draft, debut, relatives), ratings, tendencies, morale, career stats, finances, transactions. Coach profiles too. |
+| Career stats | 🟡 | Per Game / Totals / Per 36 / Advanced by season × competition × team. Some advanced stats are marked "not yet available". The awards structure exists, but **nothing awards anything** (`addAward` is never called). |
+| Contracts and finances | 🟡 | Full contract model (guarantees, options, dead money, paydays and earnings), payroll, cap and tax display. **No negotiation, free agency or extensions UI.** At season rollover, expiring players are simply re-signed by the same team at market value. Team revenue and expense ledgers don't exist. |
+| Transactions | 🟡 | Append-only log; pre-dynasty history is reconstructed; profile section works. **Trades, waivers and signings can't be initiated** because there's no UI or AI. |
+| Rotations | ✅ | Minute matrix (5 × game length), positions, Starters/Bench/Closing units, foul aggression, garbage time, coach-recommended minutes, coverage check, feedback. An invalid rotation falls back to the coach default. |
+| Morale and energy | ✅ | Morale 0–100 from role, team success, market, locker room, and personality. Energy drains in-game (engine v3) and recovers overnight (stamina, age, durability, load, travel). Morale events from future systems aren't generated yet. |
+| Schedule generation | ✅ | NBA-style or balanced formats, back-to-back targets, density rules, travel optimization, Christmas games, All-Star break, trade deadline marker, preseason, play-in, playoffs and Finals series. Team view has list and calendar; league view shows daily matchups. |
+| Standings | ✅ | Conference and division views, full tiebreakers, mathematically certain clinch markers (z/y/x/p/e). |
+| Game simulation | ✅ | Possession engine v4, deterministic and resumable. Instant sim, sim day, advance to date. |
+| Watch Live and play-by-play | ✅ | Live playback at Real / 0.25× / 0.5× / 1× / 2× / 4× / 8×, filters, box score, team stats, possession-by-possession commentary (v4). Historical play-by-play is rebuilt by replay. |
+| All-Star Weekend | ✅ | Rising Stars and the All-Star Game (engine games) plus Skills, 3-Point and Dunk contests. Can be simulated or watched. |
+| League news | 🟡 | Event-driven templates; game results and dynasty or rule events are published. Many template categories wait for systems that don't exist yet (trades, FA, draft, injuries). |
+| Season rollover | 🟡 | "Advance to Next Season" works but is a stand-in: no draft, no free agency, no player progression or regression, no retirements. Ages increase, contracts expire and re-sign, standings and totals reset, and a new schedule is generated. |
+| Coaches and staff | 🟡 | Head coaches with attributes, game modifiers and assistants. The hiring and firing model exists in `coaching-staff.js`, but there's no Front Office UI. |
+| Ownership | 🟡 | Owners with personality, objectives and GM confidence (starts at 75). **Nothing evaluates objectives or changes confidence yet.** |
+| League section | 🔲 | Placeholder (leaders, comparisons). |
+| Front Office (trades, FA, draft, staff) | 🔲 / 📋 | Placeholder only. |
+| Injuries, progression, draft, awards | 📋 | Not implemented. |
+
+---
+
+## 4. Simulation Architecture
+
+**Single engine.** Everything uses `scripts/game-engine.js` (HDEngine, `VERSION = 4`): instant sim, Watch Live, day advancement and All-Star games. There's no second code path.
+
+**State.** Engine state is plain JSON: the snapshot of both teams, the rules, the clock and a seeded mulberry32 `st.rng`. `snapshot`/`restore` let a game resume step by step (Watch Live) or run instantly (`runUntil`), and both produce identical results.
+
+**Version gating.** Each completed game records the engine version it used. Code paths are gated by version, so older saved games replay byte-identically:
+- v1: original
+- v2: two-stage pipeline (coach system, then player tendencies)
+- v3: energy and morale effects
+- v4: commentary events on a **separate RNG stream** `st.nr`, seeded from `hashSeed('pbp:' + gameId + ':' + rng)`. v4 results are identical to v3 for the same snapshot.
+
+**Possession flow.** `possession()` works like this:
+1. `maybeTimeout`
+2. `usage` picks the handler (the ball-handler is weighted by usage and tendencies)
+3. `callPlay`/`runPlay` from `PLAYBOOK`, shaped by the coach's system (`HDCoaches.gameModifiers`) and team tendencies; `runPlay` can reset the play
+4. One outcome: `turnover`, `personalFoul`/`freeThrows`, or `shoot`
+5. Then `afterMiss` → `rebound` (offensive or defensive) or `changePossession`
+
+**Shots.** `chooseZone` picks a zone (rim, close, mid, long, corner3, three, deep3, heave) using tendencies such as threePoint, drive, midRange and postUp. `shotType` picks the shot (layup or dunk variants, floater, hook, jumpers and so on). `shotLocation` sets x, y and distance. `makeChance` uses attributes, defender, contest, fatigue-adjusted effective attributes, mental modifiers (clutch, iq) and the coach's off/def factors.
+
+**Attributes in play.** `attr()` reads *effective* attributes: stored values × the energy penalty curve (`HDEnergy.CONFIG.curve`, with per-attribute sensitivity). Stored attributes never change. `ment()` reads mental attributes, and `ten()` reads tendencies via `HDTendencies.simProfile`.
+
+**Clock.** Time is stored in tenths. `spend()` consumes the game clock and shot clock per action. Quarter length, shot clock and foul limit come from league rules. Overtime is supported, and the end of each period is handled by `startPeriod`/`endPeriod`.
+
+**Rotations and substitutions.** `substitutions()`/`subScore()` follow the team's saved rotation (minutes, units, foul aggression, garbage time) or the coach default. They also account for fouls, fatigue and score. Players foul out at the foul limit.
+
+**Fatigue and recovery.** Energy drains during the game according to time on court and stamina. `HDEnergy.afterGame` stores end-of-game energy once per game. `HDEnergy.recover` applies one night of recovery once per calendar date.
+
+**Events.** Each event has fields `{s, t, p, c, sc, pos, tm, p1, p2, st, z, d, x, y, r, pts, a, h, v, v2, k}`.
+- Core event types: gameStart, periodStart, otStart, jumpBall, shot, shotFouled, ft, reb, teamReb, tov, steal, block, foul, foulOut, sub, timeout, periodEnd, gameEnd.
+- v4 commentary types: inbound, adv, pass, drive, screen, use, post, iso, reset. They're built by `narrateStart`/`narrate` from decisions the engine already made: handler, play resets, kick-out source, assist passer and shot type. The assist always goes to the last pass. Kick-outs happen only after a drive, post-up or offensive rebound. Clocks are interpolated within the possession.
+
+**Play-by-play text.** `HDPlayByPlay.describe(e)` turns events into text. The text is **derived and never stored**. Made shots read "X makes 25' three-point jump shot (N PTS). Assist: Y (N AST).". Layups, dunks and tip shots have no distance (PR #48). Commentary phrasing picks a variant by `(e.s*7 + e.pos) % len`.
+
+**Box score and stats.** The engine accumulates the box score (`sec, pts, fg, fga, tp, tpa, ft, fta, orb, drb, ast, stl, blk, tov, pf, pm`) from the same events.
+
+**How results propagate.** `HDGameSim.finish()` is atomic and idempotent, and a final game is never re-recorded. It runs these steps in order:
+1. `HDGameLog` stores the box score and a pregame replay snapshot (about 7 KB) instead of the events. History replays the snapshot and checks it against the stored score and box. If the replay can't be reproduced, play-by-play is shown as unavailable rather than wrong. Snapshots are kept for the user's games, games the user watched or simulated, the postseason, and the last 3 league days.
+2. `HDSchedule.recordResult` updates the score, standings and series.
+3. `HDStats` adds season totals.
+4. `HDCareerStats.recordGame` records career stats.
+5. `HDEnergy.afterGame` stores energy.
+6. `HDNews` publishes news.
+
+**Balancing.** Baseline from `tools/validate-sim.js` (300 games, run 2026-12-05):
+- Scoring: 111.6 PTS, about 103.9 possessions, 48.8% FG, 38.1% 3P (30.7 3PA), 76.0% FT
+- Other: 44.0 REB (9.5 offensive), 25.3 AST, 6.3 STL, 4.1 BLK, 14.0 TOV, 19.1 PF
+- Games: 1.7% overtime, 56.3% home wins, 12.5 average margin
+
+Tunable constants live in `P`/`PLAYBOOK` (engine), `HDEnergy.CONFIG`, `HDMorale.CONFIG` and `HDCoaches.gameModifiers`. **Any rng-consuming change to v1–v3 paths breaks replay of saved games**, so new behavior needs a new VERSION gate or a separate RNG stream.
+
+**Authoritative data sources.** The engine reads only from the pregame snapshot built by HDGameSim. That snapshot includes players' stored attributes, mental attributes and tendencies, condition, the rotation, the coach and the league rules.
+
+---
+
+## 5. Established Design Decisions
+
+- **Rating scales.** Every rating is 0–100. Overall is **always computed** from attributes using a position-aware formula (`player-ratings.js` + `data/rating-config.js`) and is never assigned directly. 100 is never generated, and generation tops out at 99. One color scale for all ratings lives in `ratings.js`. Mental attributes are **not** part of overall.
+- **Overall distribution** (per 450 players, scaled to league size): 3 at 95–99, 9 at 90–94, 23 at 85–89, 45 at 80–84, 72 at 75–79, 108 at 70–74, 90 at 65–69, 63 at 60–64, 32 at 50–59, and 5 at 38–49. Talent is handed out unevenly across teams (contenders, rebuilders). Market size never biases talent. Team overall is a rotation-weighted average of the top 10 players (weights 6,5,5,4,4,3,2,2,1,1).
+- **Identity is independent of ratings** by construction. Ratings, height and age are generated first, and the identity generator then assigns names without seeing them. The American share is drawn per dynasty at about 73% (range 70–76%); which players are international is a seeded shuffle. Names are culturally appropriate to the naming background, and birthplace is shown as the state for U.S. players and the country otherwise. A women's or mixed league uses separate name pools, heights and colleges.
+- **Determinism.** Everything is seeded (HDRandom, mulberry32). Generated data is created **once** and stored, never regenerated. `addMissing`-style functions only fill fields that are missing.
+- **Season format.** A season is identified internally by its **start** year (2025 means the 2025–26 season). Players choose the inaugural year as the **end** year. Labels look like "2025–26". Phase dates are preseason Oct 1, regular season Oct 21, playoffs Apr 18 and offseason Jul 1. Phases run preseason → regular-season → playoffs → offseason. All date handling goes through `season.js`, never `Date.parse` or `Date.UTC`. Valid inaugural years run from 42 to 275000.
+- **Default rules.** 82 games, 16-team playoffs (no play-in), best-of-7 series, Pro difficulty, 15-man roster, men's league, $141M cap, $171.3M tax, preseason off (4 games when on), 12-minute quarters, 24-second shot clock, 6 fouls, NBA-style schedule, standard back-to-backs and calendar, All-Star break on, holiday games on, travel optimization on, modern density rules.
+- **Scheduling.** There's one record per game in `save.schedule`, and team views filter it rather than copying it. Team identities are snapshotted per season, so relocations never rewrite history. Scores come only from `recordResult`.
+- **Stat conventions.** Season totals are stored and everything else is derived; zero games played shows "—". Career stats follow Basketball-Reference organization and formulas, with stints per season × competition (regular, playoffs, preseason) × team. Age is measured on Feb 1 of the season's final year. Play-in games count as playoffs for career stats.
+- **No fabrication.** History, news, transactions and earnings are recorded only for events that actually happened. Pre-dynasty records are flagged `preDynasty`.
+- **UI preferences.** There are three display modes (Original, Dark and Light) via `html[data-theme]`, and four text sizes via `html[data-text-size]`, all in `styles/theme.css` tokens. New UI must use the tokens (`var(--bg)`, `var(--text)`, rem sizes), so every mode and text size works. Layout must work on desktop and phones. `HDDom.el()` sets text with `textContent`, never innerHTML. Watch Live speed persists in localStorage `hoopsDynasty.liveSpeed`.
+- **Save compatibility.** Never break existing saves. Bump `SCHEMA_VERSION` and add a `MIGRATIONS[n]` step. Unknown keys are preserved. Engine versions are gated so completed games replay identically.
+- **Play-by-play.** Text is derived, never stored, and commentary must not change game results (separate RNG stream). Distances appear on jump shots, but not on layups, dunks or tip shots. The bring-up must fit the possession: push only on a real break, settle after a live ball with no break, and "walks it up" only after dead balls.
+
+---
+
+## 6. Current Development State
+
+**6.1 Last completed update.** PR #49 (open, awaiting merge approval): the bring-up commentary follows the possession's context.
+- `adv` events now have four kinds:
+  - `push`: a real break.
+  - `settle`: a live ball with no break, or a break that fizzled.
+  - `up`: a neutral bring-up.
+  - `walk`: dead balls only.
+- There are no set plays after a push.
+- `validate-pbp.js` checks both rules.
+- Results are unchanged.
+
+Before that, PR #48 (merged as `78024a0`) removed the distance from layups, dunks and tip shots, and PR #47 added possession commentary (engine v4).
+
+**6.2 Uncommitted changes.** None. Everything, including this file and `CLAUDE.md`, is committed on `claude/hoops-dynasty-title-typography-tjg3v9` (PR #49).
+
+**6.3 In-progress work.** None. There's no experimental or half-finished code in the repo. `scripts/action-chain.js` is a finished **standalone demo** (PR #46) that isn't wired into the game, and its approach was superseded by the v4 commentary.
+
+**6.4 Known bugs.** No open bugs are known from the last sessions. Watch for:
+- Watch Live at 1× takes about 8.8 minutes per game, because v4 commentary adds about 1,300 events per game. This is by design, but it's a candidate for tuning if users find it slow.
+
+**6.5 Incomplete functionality.**
+- Placeholders: League and Front Office sections, and How to Play.
+- No trades, free agency, draft, waivers, extensions or negotiation.
+- No player progression or regression, retirements or injuries.
+- Awards are never given (`HDCareerStats.addAward` is never called).
+- Difficulty has no effect.
+- Owner objectives and GM confidence are never evaluated.
+- Morale events from roster or off-court systems aren't generated.
+- There's no team revenue or expense ledger.
+- Some advanced career stats are marked unavailable.
+
+**6.6 Technical debt.**
+- The `dynasty.js` header documents "schemaVersion 7" (the actual version is 23).
+- The Python prototype files at the root are unused.
+- `action-chain.js` is a dead demo module.
+- There's no automated CI test run. The validators are manual Node scripts, and the browser end-to-end checks used in past sessions lived in a session scratchpad, not in the repo.
+- `index.html` has a large inline router script of about 460 lines.
+
+**6.7 Recent test results** (run 2026-12-05 on `78024a0`, all exit 0; pbp, sim and condition were re-run 2026-12-06 for PR #49 and pass). Note: `validate-sim.js` creates a new randomly seeded league on every run, so its averages vary by about ±2 PPG between runs. To compare before and after a change, use a fixed saved league.
+| Tool | Result |
+|---|---|
+| `node tools/validate-sim.js` | Deterministic & resumable: yes; consistency checks pass (stats in §4) |
+| `node tools/validate-pbp.js` | Commentary coherence checks pass (ball continuity, on-floor players, assist = last pass, clocks, v4 == v3) |
+| `node tools/validate-condition.js` | All passed (save valid after two seasons) |
+| `node tools/validate-generation.js` | All targets met |
+| `node tools/validate-ratings.js` | All checks passed |
+| `node tools/validate-schedule.js` | Passes (travel and density stats printed) |
+| `node tools/check-franchises.js` | 30 franchises + 13 expansion, logos present |
+
+**6.8 Outstanding tasks.** None are assigned. The next feature needs to come from the user (see §7).
+
+---
+
+## 7. Roadmap
+
+**Implied by the existing code** (placeholders and hooks already exist, but **not yet requested** as concrete tasks; confirm with the user before starting any of them):
+- Front Office: trades (CPU trade AI scaled by difficulty), free agency, the draft (`generateDraftClass` exists), staff hiring and firing (model in `coaching-staff.js`).
+- League section: leaders and team comparisons.
+- Offseason: progression and regression (`workEthic`, `GROWTH_BY_AGE`, coach `progressionMultiplier` are ready), retirements, replacing the stand-in auto re-sign.
+- Awards (codes defined in `career-stats.js`).
+- Owner evaluation of objectives and GM confidence.
+- Morale events from roster moves.
+- How to Play screen.
+
+**Optional suggestions** (my ideas, not requested):
+- Fix the stale schema doc in `dynasty.js`.
+- Commit the browser e2e checks into `tools/`.
+- Add a CI workflow that runs the validators.
+- Optionally shorten commentary delays in Watch Live.
+
+---
+
+## 8. Development Guidelines
+
+1. **Preserve working functionality.** Run the relevant `tools/validate-*.js` files before and after a change.
+2. **No feature expansion** beyond the request. Don't add settings, stats, attributes or tendencies nobody asked for.
+3. **Make targeted modifications instead of rewrites.** Follow the existing module pattern: a UMD wrapper, a browser global, a header doc comment, and Node compatibility for model modules.
+4. **Reuse the authoritative sources:**
+   - season.js for dates
+   - schedule.js for games
+   - standings.js for records
+   - contracts.js for money
+   - transactions.js for roster history
+   - stats.js and career-stats.js for numbers
+   - rating-config.js for generation tuning
+   - HDEngine for all simulation
+5. **Keep saves backward-compatible.** Bump `SCHEMA_VERSION` with a migration, and never mutate old-version logic in migrations. **Engine changes that touch rng must be version-gated** so stored games still replay.
+6. **Preserve the Original, Dark and Light display modes.** Use the `theme.css` tokens and check all three.
+7. **Respect the global text-size preference.** Use rem units, no fixed px fonts, and test at Extra Large.
+8. **Support desktop and mobile.** Check phone widths for the drawer nav, tables and dialogs.
+9. **Never fabricate data.** Show "—" or "unavailable" instead.
+10. **Keep code modular.** Logic goes in model modules (no DOM) and rendering in `*-ui.js` or the shell. Use `HDDom.el` with `textContent`.
+11. **Test changes.** Use the Node validators plus a Playwright browser check for UI. Chromium is preinstalled in cloud sessions, and you serve `index.html` statically.
+12. **No unrelated features without approval.**
+13. **Process (user's standing preferences):**
+    - Develop on the assigned `claude/...` branch.
+    - Always open a PR after pushing.
+    - Never merge without the user's explicit OK.
+    - No model names in commits, PRs or code.
+    - GitHub access is through `gh api` REST only.
+
+---
+
+## 9. Context Recovery Notes
+
+- **Getting oriented:** read this file. Then read the header comment of whichever module you're touching; the headers are accurate specs. `index.html`'s `<script>` order is the dependency order.
+- **Running it:** serve the repo root statically (for example `python3 -m http.server`) and open `index.html`. There's no build step. Data lives in the browser's IndexedDB.
+- **Testing:** `node tools/validate-sim.js` (fast), `validate-pbp.js` (fast), then the slower ones (`validate-condition.js`, `validate-schedule.js`, `validate-generation.js`, `validate-ratings.js`, about 30–60 s each).
+- **History:** about 106 commits, all feature work merged through PRs #1–#48. Major milestones:
+  - Title screen (#1–2), settings (#3), New Dynasty (#4), saves (#5), owners and dashboard (#6), league rules (#7)
+  - Roster and profiles (#8–10), season utility (#11–12), customize league
+  - Schedule (#30–32), engine, Watch Live and Advance (#33–34), calendar, trade deadline, All-Star (#35–37)
+  - Standings (#38), engine v2 (#39), secondary logos (#40–41), Rotations (#42)
+  - Energy and morale with engine v3 and schema 23 (#43), slow live speeds (#44), Pages deploy (#45)
+  - Action-chain demo (#46), commentary with engine v4 (#47), shot distances (#48)
+- **Sensitive invariants (don't break):**
+  - v1–v4 engine replay equality.
+  - `HDGameSim.finish` idempotency.
+  - The single storage gateway (`save-manager.js`).
+  - All date handling in `season.js`.
+  - Overall computed from attributes.
+  - Identity generated independently of ratings.
+  - Play-by-play text never stored.
+- **Branch:** work branch `claude/hoops-dynasty-title-typography-tjg3v9`; default branch `main`.
