@@ -8,6 +8,9 @@
        a steal or a defensive rebound; no set play (screen, isolation, post-up,
        reset, shot-clock violation) after a transition push
      · clocks never run backwards; the shot clock never goes negative
+     · deflections (version 6): a deflected pass never arrives (the passer still
+       has it), a loose ball goes to whoever came up with it, a steal after a
+       deflection goes to the deflector, and the box score's DEFL adds up
      · version 4 plays exactly the version-3 game (same stats events and box)
        (games are played at the current version; the v4/v3 pair from the same snapshot)
      node tools/validate-pbp.js [games=200] */
@@ -27,10 +30,11 @@ function prob(g, e, m) { if (problems.length < 30) problems.push(g + ' #' + e.s 
 games.forEach(function (g) {
   var st = E.create(save, g); E.run(st, 'end'); c.games++;
   var on = [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]], hold = null, lastPasser = null, lastAct = null, pos = null, live = false, pushed = false;
+  var defl = null, deflCount = [0, 0];
   function onCourt(k) { var a = k.split(':'); return on[a[0]].indexOf(+a[1]) !== -1; }
   st.events.forEach(function (e, n) {
     c.ev++; if (NAR[e.t]) { c.nar++; c.types[e.t + (e.k ? ':' + e.k : '')] = (c.types[e.t + (e.k ? ':' + e.k : '')] || 0) + 1; }
-    if (e.pos !== pos) { pos = e.pos; c.poss++; pushed = false; }
+    if (e.pos !== pos) { pos = e.pos; c.poss++; pushed = false; defl = null; }
     if (e.t === 'adv') {
       if (e.k === 'walk' && live) prob(g.id, e, 'walks it up right after a live ball (' + lastAct + ')');
       pushed = e.k === 'push';
@@ -52,6 +56,17 @@ games.forEach(function (g) {
       hold = e.p2; lastPasser = e.p1; lastAct = 'pass';
     } else if (NAR[e.t]) { if (e.t !== 'screen') { if (!hold) hold = e.p1; lastAct = e.t; } }
     else if (e.t === 'reb') { hold = e.p1; lastPasser = null; lastAct = 'reb'; }
+    else if (e.t === 'defl') {
+      c.defl = (c.defl || 0) + 1; c['defl:' + e.k] = (c['defl:' + e.k] || 0) + 1; deflCount[e.tm]++; defl = e;
+      if (e.k === 'oob') { hold = null; lastPasser = null; }
+      if (e.k !== 'recover') lastAct = 'defl';
+    } else if (e.t === 'loose') {
+      if (!defl || defl.k !== 'scramble') prob(g.id, e, 'loose ball without a deflection');
+      if (e.k === 'offense') { hold = e.p1; lastPasser = null; lastAct = 'loose'; }
+    } else if (e.t === 'steal') {
+      if (defl && defl.k !== 'oob' && defl.k !== 'recover' && e.p1 !== defl.p1) prob(g.id, e, 'steal by ' + e.p1 + ' after ' + defl.p1 + '’s deflection');
+      if (!(defl && (defl.k === 'steal' || defl.k === 'scramble'))) deflCount[e.tm]++;   // a steal without a deflection event still counts one
+    }
     else if (e.t === 'shot' || e.t === 'shotFouled') {
       if (!/heave/.test(e.st) && hold && e.p1 !== hold) prob(g.id, e, 'shot by ' + e.p1 + ' but ' + hold + ' has the ball');
       if (e.t === 'shot' && e.p2 && e.p2 !== lastPasser) prob(g.id, e, 'assist to ' + e.p2 + ' but the last pass came from ' + lastPasser);
@@ -65,6 +80,7 @@ games.forEach(function (g) {
     if (prev && prev.p === e.p && prev.c < e.c) prob(g.id, e, 'game clock went up');
     if (e.sc < 0 || e.c < 0) prob(g.id, e, 'negative clock');
   });
+  if (st.v >= 6) E.box(st).forEach(function (b, t) { if (b.totals.defl !== deflCount[t]) problems.push(g.id + ': box DEFL ' + b.totals.defl + ' vs. ' + deflCount[t] + ' in the play-by-play (team ' + t + ')'); });
   // commentary never changes the game: the same snapshot played as version 4 (commentary)
   // and version 3 (none) gives the same stats events and box score. Version 5+ changes
   // late-game play (intentional fouls), so the comparison is made one layer down.
@@ -83,6 +99,7 @@ if (JSON.stringify(x1.events) !== JSON.stringify(x2.events)) problems.push('inst
 
 console.log('Games ' + c.games + '   events/game ' + (c.ev / c.games).toFixed(0) + ' (commentary ' + (c.nar / c.games).toFixed(0) + ', ' + (c.nar / c.poss).toFixed(1) + ' per possession; passes ' + (c.pass / c.games).toFixed(0) + ')');
 console.log('Same result as version 3: ' + c.sameAsV3 + '/' + c.games);
+if (c.defl) console.log('Deflection events per team-game (box DEFL also counts every other steal): ' + (c.defl / c.games / 2).toFixed(1) + ' (' + ['oob', 'scramble', 'steal', 'recover'].map(function (k) { return k + ' ' + Math.round((c['defl:' + k] || 0) / c.defl * 100) + '%'; }).join(', ') + ')');
 console.log('Commentary per game: ' + Object.keys(c.types).sort(function (a, b) { return c.types[b] - c.types[a]; }).map(function (k) { return k + ' ' + (c.types[k] / c.games).toFixed(1); }).join(', '));
 console.log(problems.length ? 'PROBLEMS (' + problems.length + '):\n  ' + problems.slice(0, 30).join('\n  ') : 'Play-by-play checks: all passed');
 process.exitCode = problems.length ? 1 : 0;

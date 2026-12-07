@@ -153,7 +153,7 @@
         case 'shot': return e.r ? 1 - e.tm : prev;
         case 'reb': case 'teamReb': return e.tm;
         case 'tov': return 1 - e.tm;
-        case 'steal': return e.tm;
+        case 'steal': case 'loose': return e.tm;
         case 'ft': var k = String(e.k || '').split(' ')[0].split('/'); return k[0] === k[1] && e.r ? 1 - e.tm : prev;
         case 'foul': return e.k === 'offensive' ? 1 - e.tm : 1 - e.tm;
         default: return COMMENTARY[e.t] ? e.tm : prev;
@@ -347,10 +347,10 @@
           return el('tr', null, cells);
         }))
       ])]));
-      var COLS = ['MIN', 'PTS', 'FG', 'FG%', '3P', '3P%', 'FT', 'FT%', 'ORB', 'DRB', 'REB', 'AST', 'STL', 'BLK', 'TOV', 'PF', '+/-'];
+      var COLS = ['MIN', 'PTS', 'FG', 'FG%', '3P', '3P%', 'FT', 'FT%', 'ORB', 'DRB', 'REB', 'AST', 'STL', 'DEFL', 'BLK', 'TOV', 'PF', '+/-'];
       function cells(l) {
         return [minutes(l.sec), l.pts, l.fg + '-' + l.fga, pct(l.fg, l.fga), l.tp + '-' + l.tpa, pct(l.tp, l.tpa), l.ft + '-' + l.fta, pct(l.ft, l.fta),
-          l.orb, l.drb, l.orb + l.drb, l.ast, l.stl, l.blk, l.tov, l.pf, l.pm == null ? '' : signed(l.pm)];
+          l.orb, l.drb, l.orb + l.drb, l.ast, l.stl, l.defl == null ? '—' : l.defl, l.blk, l.tov, l.pf, l.pm == null ? '' : signed(l.pm)];
       }
       b.forEach(function (side, t) {
         var rows = [];
@@ -366,7 +366,7 @@
         group('Bench', side.lines.filter(function (l) { return !l.starter; }));
         var tt = side.totals;
         rows.push(el('tr', { class: 'wl-totals' }, [el('th', { scope: 'row', text: 'Totals' })].concat(
-          cells({ sec: tt.sec, pts: tt.pts, fg: tt.fg, fga: tt.fga, tp: tt.tp, tpa: tt.tpa, ft: tt.ft, fta: tt.fta, orb: tt.orb, drb: tt.drb, ast: tt.ast, stl: tt.stl, blk: tt.blk, tov: tt.tov, pf: tt.pf, pm: null })
+          cells({ sec: tt.sec, pts: tt.pts, fg: tt.fg, fga: tt.fga, tp: tt.tp, tpa: tt.tpa, ft: tt.ft, fta: tt.fta, orb: tt.orb, drb: tt.drb, ast: tt.ast, stl: tt.stl, defl: tt.defl, blk: tt.blk, tov: tt.tov, pf: tt.pf, pm: null })
             .map(function (c) { return el('td', { text: String(c) }); }))));
         wrap.appendChild(el('section', { class: 'wl-card' }, [
           el('h3', { class: 'wl-card-title' }, [el('img', { src: ident[t].logo, alt: '', width: 24, height: 24 }), document.createTextNode(ident[t].fullName)]),
@@ -387,14 +387,14 @@
         ['Three-pointers', a.tp + '-' + a.tpa, h.tp + '-' + h.tpa], ['Three-point %', pct(a.tp, a.tpa), pct(h.tp, h.tpa)],
         ['Free throws', a.ft + '-' + a.fta, h.ft + '-' + h.fta], ['Free throw %', pct(a.ft, a.fta), pct(h.ft, h.fta)],
         ['Offensive rebounds', a.orb, h.orb], ['Defensive rebounds', a.drb, h.drb], ['Total rebounds', a.reb, h.reb],
-        ['Assists', a.ast, h.ast], ['Steals', a.stl, h.stl], ['Blocks', a.blk, h.blk], ['Turnovers', a.tov, h.tov], ['Fouls', a.pf, h.pf],
+        ['Assists', a.ast, h.ast], ['Steals', a.stl, h.stl], ['Deflections', a.defl, h.defl, '—'], ['Blocks', a.blk, h.blk], ['Turnovers', a.tov, h.tov], ['Fouls', a.pf, h.pf],
         ['Points in the paint', a.paint, h.paint], ['Fast-break points', a.fastBreak, h.fastBreak], ['Second-chance points', a.second, h.second],
         ['Bench points', a.bench, h.bench], ['Points off turnovers', a.offTO, h.offTO], ['Largest lead', a.largestLead, h.largestLead]
       ];
       return el('div', { class: 'wl-card' }, [
         el('table', { class: 'wl-table wl-team-stats' }, [
           el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: ident[0].abbreviation }), el('th', { scope: 'col', text: '' }), el('th', { scope: 'col', text: ident[1].abbreviation })])]),
-          el('tbody', null, rows.map(function (r) { return el('tr', null, [el('td', { text: String(r[1] == null ? 0 : r[1]) }), el('th', { scope: 'row', text: r[0] }), el('td', { text: String(r[2] == null ? 0 : r[2]) })]); }))
+          el('tbody', null, rows.map(function (r) { var none = r[3] || 0; return el('tr', null, [el('td', { text: String(r[1] == null ? none : r[1]) }), el('th', { scope: 'row', text: r[0] }), el('td', { text: String(r[2] == null ? none : r[2]) })]); }))
         ]),
         el('p', { class: 'wl-note', text: 'Lead changes: ' + boxSnap.leadChanges + ' · Times tied: ' + boxSnap.ties })
       ]);

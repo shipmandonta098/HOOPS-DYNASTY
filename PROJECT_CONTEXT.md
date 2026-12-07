@@ -143,7 +143,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 | Morale and energy | ✅ | Morale 0–100 from role, team success, market, locker room, and personality. Energy drains in-game (engine v3) and recovers overnight (stamina, age, durability, load, travel). Morale events from future systems aren't generated yet. |
 | Schedule generation | ✅ | NBA-style or balanced formats, back-to-back targets, density rules, travel optimization, Christmas games, All-Star break, trade deadline marker, preseason, play-in, playoffs and Finals series. Team view has list and calendar; league view shows daily matchups. |
 | Standings | ✅ | Conference and division views, full tiebreakers, mathematically certain clinch markers (z/y/x/p/e). |
-| Game simulation | ✅ | Possession engine v5, deterministic and resumable. Instant sim, sim day, advance to date. Late-game intentional fouls (v5): trailing, foul up 3, fouls to give, flagrant / clear path. |
+| Game simulation | ✅ | Possession engine v6, deterministic and resumable. Instant sim, sim day, advance to date. Late-game intentional fouls (v5): trailing, foul up 3, fouls to give, flagrant / clear path. Deflections (v6): every narrated pass, inbound, drive and dribble can be deflected (out of bounds, loose-ball scramble, steal, offense recovers); DEFL in the box score and team stats. |
 | Watch Live and play-by-play | ✅ | Live playback at Real / 0.25× / 0.5× / 1× / 2× / 4× / 8×, filters, box score, team stats, possession-by-possession commentary (v4). Historical play-by-play is rebuilt by replay. |
 | All-Star Weekend | ✅ | Rising Stars and the All-Star Game (engine games) plus Skills, 3-Point and Dunk contests. Can be simulated or watched. |
 | League news | 🟡 | Event-driven templates; game results and dynasty or rule events are published. Many template categories wait for systems that don't exist yet (trades, FA, draft, injuries). |
@@ -158,7 +158,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 
 ## 4. Simulation Architecture
 
-**Single engine.** Everything uses `scripts/game-engine.js` (HDEngine, `VERSION = 5`): instant sim, Watch Live, day advancement and All-Star games. There's no second code path.
+**Single engine.** Everything uses `scripts/game-engine.js` (HDEngine, `VERSION = 6`): instant sim, Watch Live, day advancement and All-Star games. There's no second code path.
 
 **State.** Engine state is plain JSON: the snapshot of both teams, the rules, the clock and a seeded mulberry32 `st.rng`. `snapshot`/`restore` let a game resume step by step (Watch Live) or run instantly (`runUntil`), and both produce identical results.
 
@@ -168,6 +168,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 - v3: energy and morale effects
 - v4: commentary events on a **separate RNG stream** `st.nr`, seeded from `hashSeed('pbp:' + gameId + ':' + rng)`. v4 results are identical to v3 for the same snapshot.
 - v5: late-game intentional fouls (`scripts/intentional-foul.js` holds the rules; `intentionalFoul()` in the engine carries them out), replacing the old `lateFoul` branch. It also fixes the last-two-minutes bonus: `lastTwoFouls` now counts, so a team's 2nd foul in a period's last 2:00 gives free throws. v5 results differ from v4 only in late-game play.
+- v6: deflections (`scripts/deflections.js` holds the rules: per-action base odds, defender vs. ball-handler formula, outcome weights, scramble scoring; the engine carries them out). The v4 commentary chain becomes real: `narrate()` checks each pass / inbound / drive / iso / post-up / bring-up in order on the **main** stream, for possessions ending in a shot or a non-late foul. The first deflection decides: `deflected()` rewinds the clock, energy and minutes to the possession start (`narrateStart` keeps a copy) and plays forward to the deflected action, which then resolves as out of bounds (~45%, side out, shot clock unchanged), loose-ball scramble (~30%, hustle check; a defense win is a turnover + steal), steal (~20%, transition check) or recover (~5%, +1–2 s and −4% on the shot). A play that resumes after a deflection keeps its remaining length (`ctx.resume`), so pace holds. The pre-shot turnover roll and its steal share drop for v6 (`P.v6`). `narrate()` now runs before the block/make rolls in `shoot()` for every version; it never touched `st.rng` before v6, so v1–v5 replay byte-identically.
 
 **Possession flow.** `possession()` works like this:
 0. (v5) `intentionalFoul()`. The gate (`HDIntentionalFoul.decide`) runs first, in the 4th quarter and overtime:
@@ -195,11 +196,12 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 
 **Events.** Each event has fields `{s, t, p, c, sc, pos, tm, p1, p2, st, z, d, x, y, r, pts, a, h, v, v2, k}`.
 - Core event types: gameStart, periodStart, otStart, jumpBall, shot, shotFouled, ft, reb, teamReb, tov, steal, block, foul, foulOut, sub, timeout, periodEnd, gameEnd.
+- v6 types: `defl` (tm defense, p1 deflector, p2 intended receiver / ball handler, k oob | scramble | steal | recover, v DEFL, v2 1 = a pass) and `loose` (tm the team that came up with it, k offense | defense). A deflected pass isn't emitted as a completed pass. A steal after a deflection goes to the deflector.
 - v4 commentary types: inbound, adv, pass, drive, screen, use, post, iso, reset. They're built by `narrateStart`/`narrate` from decisions the engine already made: handler, play resets, kick-out source, assist passer and shot type. The assist always goes to the last pass. Kick-outs happen only after a drive, post-up or offensive rebound. Clocks are interpolated within the possession.
 
 **Play-by-play text.** `HDPlayByPlay.describe(e)` turns events into text. The text is **derived and never stored**. Made shots read "X makes 25' three-point jump shot (N PTS). Assist: Y (N AST).". Layups, dunks and tip shots have no distance (PR #48). Commentary phrasing picks a variant by `(e.s*7 + e.pos) % len`.
 
-**Box score and stats.** The engine accumulates the box score (`sec, pts, fg, fga, tp, tpa, ft, fta, orb, drb, ast, stl, blk, tov, pf, pm`) from the same events.
+**Box score and stats.** The engine accumulates the box score (`sec, pts, fg, fga, tp, tpa, ft, fta, orb, drb, ast, stl, blk, tov, pf, pm`, plus `defl` from v6) from the same events. Every steal counts as a deflection. `HDGameLog` stores DEFL after the fouled-out flag (`row[BOX.length + 1]`); older records have none and show "—". DEFL is shown in the Watch Live / historical box score and team stats only; it isn't in season or career stats. The snapshot's player rows carry `heightIn` at index 11 (used for length in deflections).
 
 **How results propagate.** `HDGameSim.finish()` is atomic and idempotent, and a final game is never re-recorded. It runs these steps in order:
 1. `HDGameLog` stores the box score and a pregame replay snapshot (about 7 KB) instead of the events. History replays the snapshot and checks it against the stored score and box. If the replay can't be reproduced, play-by-play is shown as unavailable rather than wrong. Snapshots are kept for the user's games, games the user watched or simulated, the postseason, and the last 3 league days.
@@ -239,10 +241,13 @@ Tunable constants live in `P`/`PLAYBOOK` (engine), `HDEnergy.CONFIG`, `HDMorale.
 
 ## 6. Current Development State
 
-**6.1 Last completed update.** Late-game intentional fouls: engine v5 plus the last-two-minutes bonus fix (§4). This is on the PR #49 branch, which is open and awaiting merge approval.
-- v1–v4 replay byte-identically.
-- Over 600 games on a fixed league, v5 vs v4 moves about −0.1 FTA and −0.1 PF per team per game; PPG is unchanged.
-- There are about 0.6 intentional fouls per game.
+**6.1 Last completed update.** Deflections: engine v6 (§4), `scripts/deflections.js`, DEFL column and team-stats row in Watch Live, play-by-play lines for each outcome. Opened as a PR on `claude/hoops-dynasty-title-typography-tjg3v9`, awaiting merge approval.
+- v1–v5 replay byte-identically (checked against `main` on a fixed league, with and without heights in the snapshot).
+- Fixed league, 600 games, per team per game, v5 → v6: DEFL 0 → 14.2, STL 6.35 → 6.40, TOV 14.3 → 13.75, PTS 114.6 → 113.0, FG% .492 → .490. Fresh leagues: DEFL median 14 (p10 9, p90 20). Outcomes: 45% out of bounds, 30% scramble (defense wins ~53%), 20% steal, 5% recover.
+- Leaders run 3–3.7 DEFL per game (high-steal guards and wings); bigs are around 0.6. Correlation of steal rating with DEFL per 36 is 0.78.
+- Scoring is about 1.5 PPG lower than v5, mostly because a resumed play still spends its remaining time. Left as is; it's a candidate for tuning.
+
+Before that, PR #49 (merged) added late-game intentional fouls (engine v5) plus the last-two-minutes bonus fix. v5 vs v4: about −0.1 FTA and −0.1 PF per team per game, about 0.6 intentional fouls per game.
 
 Also in PR #49: the bring-up commentary follows the possession's context.
 - `adv` events now have four kinds:
@@ -256,7 +261,7 @@ Also in PR #49: the bring-up commentary follows the possession's context.
 
 Before that, PR #48 (merged as `78024a0`) removed the distance from layups, dunks and tip shots, and PR #47 added possession commentary (engine v4).
 
-**6.2 Uncommitted changes.** None. Everything, including this file and `CLAUDE.md`, is committed on `claude/hoops-dynasty-title-typography-tjg3v9` (PR #49).
+**6.2 Uncommitted changes.** None. Everything is committed on `claude/hoops-dynasty-title-typography-tjg3v9`.
 
 **6.3 In-progress work.** None. There's no experimental or half-finished code in the repo. `scripts/action-chain.js` is a finished **standalone demo** (PR #46) that isn't wired into the game, and its approach was superseded by the v4 commentary. `scripts/outlet-transition.js` is a standalone outlet-pass and transition model (PR #51). It isn't wired in, because the engine already decides transition itself and wiring this in would change results; doing so needs an engine version bump and rebalancing.
 
@@ -281,11 +286,11 @@ Before that, PR #48 (merged as `78024a0`) removed the distance from layups, dunk
 - There's no automated CI test run. The validators are manual Node scripts, and the browser end-to-end checks used in past sessions lived in a session scratchpad, not in the repo.
 - `index.html` has a large inline router script of about 460 lines.
 
-**6.7 Recent test results** (run 2026-12-05 on `78024a0`, all exit 0; pbp, sim and condition were re-run 2026-12-06 for PR #49 and pass). Note: `validate-sim.js` creates a new randomly seeded league on every run, so its averages vary by about ±2 PPG between runs. To compare before and after a change, use a fixed saved league.
+**6.7 Recent test results** (run 2026-12-05 on `78024a0`, all exit 0; all seven were re-run 2026-12-07 for the deflections change and pass). Note: `validate-sim.js` creates a new randomly seeded league on every run, so its averages vary by about ±2 PPG between runs. To compare before and after a change, use a fixed saved league.
 | Tool | Result |
 |---|---|
 | `node tools/validate-sim.js` | Deterministic & resumable: yes; consistency checks pass (stats in §4) |
-| `node tools/validate-pbp.js` | Commentary coherence checks pass (ball continuity, on-floor players, assist = last pass, clocks, v4 == v3) |
+| `node tools/validate-pbp.js` | Commentary coherence checks pass (ball continuity, on-floor players, assist = last pass, clocks, v4 == v3; v6: deflected passes never arrive, loose balls, steal = deflector, box DEFL = play-by-play) |
 | `node tools/validate-condition.js` | All passed (save valid after two seasons) |
 | `node tools/validate-generation.js` | All targets met |
 | `node tools/validate-ratings.js` | All checks passed |

@@ -20,6 +20,10 @@
    Version 5 intentional fouls (scripts/intentional-foul.js): foul events with
      k 'take' | 'take-up3' | 'flagrant 1' | 'clear path', r 1 = free throws follow
      (bonus) / 0 = a foul to give, d = the fouling team's margin (− trailing).
+   Version 6 deflections (scripts/deflections.js): defl { tm defense, p1 deflector, p2 intended
+     receiver / ball handler, k 'oob' | 'scramble' | 'steal' | 'recover', v DEFL, v2 1 = a pass };
+     loose { tm the team that came up with it, p1 who, k 'offense' | 'defense' } after a scramble;
+     a defense win is then a tov (bad pass / lost ball) + steal credited to the deflector.
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
@@ -35,11 +39,12 @@
     function () { return node ? require('./schedule.js') : root.HDSchedule; },
     function () { return node ? require('./rotations.js') : root.HDRotations; },
     (function () { var E; return function () { return E || (E = node ? require('./energy.js') : root.HDEnergy); }; })(),
-    function () { return node ? require('./intentional-foul.js') : root.HDIntentionalFoul; }
+    function () { return node ? require('./intentional-foul.js') : root.HDIntentionalFoul; },
+    function () { return node ? require('./deflections.js') : root.HDDeflections; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -49,7 +54,13 @@
   // 4: play-by-play commentary between the statistical events (bring-up, passes, drives,
   //    screens, post-ups, resets) narrating the possession the engine already simulates.
   //    It has its own random stream, so results are exactly those of version 3.
-  var VERSION = 5;
+  // 5: late-game intentional fouls (scripts/intentional-foul.js).
+  // 6: deflections (scripts/deflections.js): the passes, drives and dribbles the
+  //    commentary narrates are real — each can be deflected before the possession's
+  //    result stands (out of bounds, loose-ball scramble, steal, or the offense
+  //    recovers). Deflections become the main source of steals, so the base
+  //    turnover and steal rates are lower (P.v6). Versions 1–5 replay unchanged.
+  var VERSION = 6;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -64,7 +75,9 @@
     // version 3 (energy): drain per second on the floor, bench / break recovery, morale
     v3: { drain: 0.024, residual: 0.6,   // residual: share of the drain that stays until overnight recovery
        stamina: [1.4, 0.8], loadMax: 0.3, ageFrom: 30, agePerYear: 0.02, longStint: 480, longStintMult: 1.15,
-      bench: 0.012, quarterBreak: 2, halftime: 6, timeout: 1, moraleShot: 0.006 }, talent: 0.5, leadEase: 0.003, fatigueDrain: 0.022, benchRecover: 0.05, foulRate: 1
+      bench: 0.012, quarterBreak: 2, halftime: 6, timeout: 1, moraleShot: 0.006 }, talent: 0.5, leadEase: 0.003, fatigueDrain: 0.022, benchRecover: 0.05, foulRate: 1,
+    // version 6: deflections take over most steals — the pre-shot turnover roll and its steal share drop
+    v6: { turnover: 0.07, stealShare: 0.32 }
   };
 
   /* --- Possession pipeline weights (version 2) ------------------------------------
@@ -180,14 +193,19 @@
         return {
           id: p.id, name: (p.firstName + ' ' + p.lastName), short: shortName(p), pos: p.position, ovr: p.overall,
           a: p.attributes, ten: p.tendencies || (Tend() ? Tend().generate(p, 'engine') : {}), m: p.mental || {}, tr: p.traits || {},
-          starter: i < 5, target: (targets[i] || 0) * 60,
+          starter: i < 5, target: (targets[i] || 0) * 60, h: p.heightIn,
           cond: [p.condition && typeof p.condition.energy === 'number' ? p.condition.energy : 100, p.condition && typeof p.condition.morale === 'number' ? p.condition.morale : 60, p.age || 26]
         };
       })
     };
   }
 
-  function emptyStats() { return { sec: 0, pts: 0, fg: 0, fga: 0, tp: 0, tpa: 0, ft: 0, fta: 0, orb: 0, drb: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0, pm: 0 }; }
+  // version 6 adds deflections (defl); older games never counted them
+  function emptyStats(v) {
+    var s = { sec: 0, pts: 0, fg: 0, fga: 0, tp: 0, tpa: 0, ft: 0, fta: 0, orb: 0, drb: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0, pm: 0 };
+    if (v >= 6) s.defl = 0;
+    return s;
+  }
 
   /**
    * Pregame state for a scheduled game. Rosters, lineups and ratings are
@@ -218,14 +236,16 @@
         return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach, rot: t.rot || undefined,
           tired: cx && cx.backToBack === 'second' ? 1 : 0,
           players: t.players.map(function (p) {
-            return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS), p.cond];
+            return packPlayer(p);
           }) };
       })
     };
   }
 
   function packPlayer(p) {
-    return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS), p.cond];
+    // [11] height in inches (version 6: deflections; absent from older snapshots)
+    return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS), p.cond,
+      typeof p.h === 'number' ? p.h : null];
   }
 
   /**
@@ -246,7 +266,7 @@
         return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: false, coach: t.coach || { pace: 98, off: 1, def: 1, tov: 1 }, tired: 0,
           players: t.players.map(function (p, i) {
             return packPlayer({ id: p.id, name: p.firstName + ' ' + p.lastName, short: shortName(p), pos: p.position, ovr: p.overall,
-              a: p.attributes, ten: p.tendencies || (Tend() ? Tend().generate(p, 'engine') : {}), m: p.mental || {}, starter: i < 5, target: (t.minutes[i] || 0) * 60,
+              a: p.attributes, ten: p.tendencies || (Tend() ? Tend().generate(p, 'engine') : {}), m: p.mental || {}, starter: i < 5, target: (t.minutes[i] || 0) * 60, h: p.heightIn,
               cond: [p.condition && typeof p.condition.energy === 'number' ? p.condition.energy : 100, p.condition && typeof p.condition.morale === 'number' ? p.condition.morale : 60, p.age || 26] });
           }) };
       })
@@ -260,6 +280,7 @@
         players: t.players.map(function (r) {
           var o = { id: r[0], name: r[1], short: r[2], pos: r[3], ovr: r[4], starter: !!r[5], target: r[6], a: obj(r[7], ATTR_KEYS), ten: obj(r[8], TEN_KEYS), m: obj(r[9], MENT_KEYS) };
           if (snap.v >= 3) { var c = r[10] || [100, 60, 26]; o.e0 = c[0]; o.mo = c[1]; o.age = c[2]; }
+          if (typeof r[11] === 'number') o.h = r[11];
           return o;
         }) };
     });
@@ -275,7 +296,7 @@
       on: [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]],
       energy: teams.map(function (t) { return t.players.map(function (p) { return snap.v >= 3 && typeof p.e0 === 'number' ? p.e0 : 100; }); }),
       resid: snap.v >= 3 ? teams.map(function (t) { return t.players.map(function () { return 0; }); }) : undefined,
-      stats: teams.map(function (t) { return t.players.map(emptyStats); }),
+      stats: teams.map(function (t) { return t.players.map(function () { return emptyStats(snap.v); }); }),
       played: teams.map(function (t) { return t.players.map(function (p, i) { return i < 5; }); }),
       out: teams.map(function (t) { return t.players.map(function () { return false; }); }),
       stint: teams.map(function (t) { return t.players.map(function () { return 0; }); }),
@@ -641,10 +662,17 @@
     if (st.v < 4) return;
     st.pz = { t: t, H: handler, c0: st.clock, sc0: st.shotClock, entry: st.ctx.entry || { k: 'dead' }, trans: !!st.ctx.transition, resets: [] };
     st.ctx.entry = null;
+    // version 6: what the clock touches, so a deflection can rewind the possession to that moment
+    if (st.v >= 6) st.pz.save = { e: st.energy.map(function (a) { return a.slice(); }), r: st.resid.map(function (a) { return a.slice(); }),
+      sec: st.stats.map(function (side) { return side.map(function (x) { return x.sec; }); }) };
   }
 
   // o.end: 'shot' { shooter, passer, type, zone, heave } | 'tov' { who, kind } | 'violation' |
   //        'foul' { holder, late } | 'offFoul' { who }
+  // -> undefined: the possession goes on as simulated. Version 6 (a deflection):
+  //    { end: r }      the possession stops at the deflection; the caller returns r
+  //                    (null: the offense keeps the ball · 'change': the defense has it)
+  //    { penalty: x }  the offense recovered: the shot that follows is x harder
   function narrate(st, o) {
     var z = st.pz;
     if (!z || st.v < 4) return;
@@ -683,9 +711,9 @@
 
     // 1) the ball comes in
     var H = inOn(z.H) ? z.H : on[0], en = z.entry, ei = inOn(en.i) ? en.i : null;
-    if (en.k === 'orb') {                                        // offensive rebound, no putback
+    if (en.k === 'orb' || en.k === 'loose') {                    // offensive rebound (no putback) / won a loose-ball scramble
       hold = ei != null ? ei : H;
-      if (hold !== H) { kick = true; pass(H); } else if (nr() < 0.5) add('reset', H);
+      if (hold !== H) { kick = en.k === 'orb'; pass(H); } else if (nr() < 0.5) add('reset', H);
     } else if (en.k === 'side' || (o.late && !(st.v >= 5 && LIVE_ENTRY[en.k]))) {   // v5: a live ball fouled at once reads as the outlet below
       add('inbound', mate([H], function (i) { return isBig(i) ? 2 : 1; }), H, 'side'); hold = H;
     } else {
@@ -769,6 +797,17 @@
     if (!chain.length) return;
     var total = Math.max(0, z.c0 - st.clock), tail = o.end === 'shot' ? Math.min(total * 0.12, 0.4 + nr()) : Math.min(total * 0.1, 0.3);
     var w = chain.map(function (e) { return NARRATE_TIME[e.t === 'adv' && e.k === 'push' ? 'push' : e.t] || 2; });
+    // HOOK (version 6): deflections. Every pass, inbound, drive and dribble move above is
+    // checked in order before the shot (or the foul) stands; the first one deflected decides.
+    var dx = st.v >= 6 && z.save && Defl() && ((o.end === 'shot' && !o.heave) || (o.end === 'foul' && !o.late)) ? findDeflection(st, t, chain) : null;
+    if (dx && dx.outcome !== 'recover') return deflected(st, z, chain, w, total - tail, dx);
+    if (dx) {
+      // the offense recovers: a bobbled catch costs a beat (never past the shot clock) and the shot is a little worse
+      var RC = Defl().CONFIG.RECOVER;
+      run(st, Math.max(0, Math.min(between(st, RC.seconds[0], RC.seconds[1]), st.shotClock - 0.3, st.clock - 0.3)));
+      total = Math.max(0, z.c0 - st.clock);
+      chain.splice(dx.j + 1, 0, deflEvent(st, t, dx)); w.splice(dx.j + 1, 0, 1.5);
+    }
     var W = w.reduce(function (a, b) { return a + b; }, 0), acc = 0, cl = st.clock, sc = st.shotClock;
     chain.forEach(function (e, j) {
       acc += w[j];
@@ -777,6 +816,103 @@
       emit(st, e);
     });
     st.clock = cl; st.shotClock = sc;
+    if (dx) return { penalty: Defl().CONFIG.RECOVER.shotPenalty };
+  }
+
+  /* --- Deflections (version 6) -------------------------------------------------------
+     The rules (odds, who gets a hand on it, outcome weights, the scramble) live in
+     scripts/deflections.js; this runs them on the game state. narrate() has the
+     possession's actions in order; findDeflection() checks each against the defense
+     (main random stream — deflections change results). On a deflection, deflected()
+     rewinds the clocks to that action, the actions after it never happen, and the
+     outcome plays out:
+       oob       side out to the offense, shot clock as it was
+       scramble  loose ball: hustle check; the defense gets it → turnover + steal
+       steal     turnover + steal, maybe a break the other way
+       recover   (handled in narrate) the possession goes on, slower and worse */
+  function slotIdx(k) { return +String(k).split(':')[1]; }
+  function matchup(st, t, i) { var s = st.on[t].indexOf(i); return s === -1 ? null : st.on[1 - t][s]; }
+  function defView(st, d, i) {
+    var p = plr(st, d, i);
+    return { steal: attr(p, 'steal'), perimeterDefense: attr(p, 'perimeterDefense'), interiorDefense: attr(p, 'interiorDefense'), height: p.h,
+      gamble: ten(p, 'gamble'), onBallPressure: ten(p, 'onBallPressure'), helpBlock: ten(p, 'helpBlock'), energy: st.energy[d][i] };
+  }
+  function offView(st, t, a, ball) {
+    var p = plr(st, t, a);
+    return { pass: attr(p, 'pass'), ballHandling: attr(p, 'ballHandling'), iq: ment(p, 'iq'), height: plr(st, t, ball).h, energy: st.energy[t][a] };
+  }
+  function hustleView(st, t, i, off) {
+    var p = plr(st, t, i);
+    return { onBallPressure: ten(p, 'onBallPressure'), crashGlass: ten(p, 'crashGlass'), chargeDraw: ten(p, 'chargeDraw'), speed: attr(p, 'speed'),
+      rebound: attr(p, off ? 'offensiveRebounding' : 'defensiveRebounding'), height: p.h };
+  }
+  // -> null | { j (chain index), i (deflector), prim, pdef, from (passer / handler), ball (receiver / handler), pass, outcome }
+  function findDeflection(st, t, chain) {
+    var D = Defl(), d = 1 - t;
+    var scheme = { gamble: avgTen(st, d, 'gamble'), onBallPressure: avgTen(st, d, 'onBallPressure') };
+    for (var j = 0; j < chain.length; j++) {
+      var e = chain[j], rule = D.action(e);
+      if (!rule) continue;
+      var a = slotIdx(e.p1), b = e.p2 != null ? slotIdx(e.p2) : null;
+      var pass = rule.skill === 'pass' && b != null, ball = pass ? b : a;
+      var prim = matchup(st, t, ball), pdef = pass ? matchup(st, t, a) : null;     // the receiver's / ball handler's man; the passer's man
+      if (prim == null) continue;
+      if (!chance(st, D.probability(rule, defView(st, d, prim), offView(st, t, a, ball), scheme))) continue;
+      var thief = pickWeighted(st, st.on[d], function (i) { return D.defenderWeight(defView(st, d, i), i === prim ? 'receiver' : i === pdef ? 'passer' : 'help', rule); });
+      return { j: j, i: thief, prim: prim, pdef: pdef, from: a, ball: ball, pass: pass, outcome: D.pickOutcome(function () { return rand(st); }) };
+    }
+    return null;
+  }
+  // the deflection event (+1 DEFL); p2 = the intended receiver / the ball handler
+  function deflEvent(st, t, dx) {
+    var d = 1 - t, s = st.stats[d][dx.i];
+    s.defl = (s.defl || 0) + 1;
+    return { t: 'defl', tm: d, p1: key(d, dx.i), p2: key(t, dx.ball), k: dx.outcome, v: s.defl, v2: dx.pass ? 1 : 0 };
+  }
+  function deflected(st, z, chain, w, span, dx) {
+    var t = z.t, d = 1 - t, D = Defl(), endClock = st.clock;
+    // rewind to the start of the possession, then play the clock forward through the deflected action
+    st.clock = z.c0; st.shotClock = z.sc0; st.energy = z.save.e; st.resid = z.save.r;
+    st.stats.forEach(function (side, tt) { side.forEach(function (x, i) { x.sec = z.save.sec[tt][i]; }); });
+    var W = w.reduce(function (a, b) { return a + b; }, 0), acc = 0;
+    for (var k = 0; k <= dx.j; k++) {
+      acc += w[k];
+      run(st, Math.max(0, span * acc / W - (z.c0 - st.clock)));
+      if (k < dx.j || !dx.pass) emit(st, chain[k]);           // a deflected pass never arrives: the defl event tells it
+    }
+    emit(st, deflEvent(st, t, dx));
+    var left = Math.max(0, st.clock - endClock);             // what the play had left to run
+    if (dx.outcome === 'oob') {
+      // knocked out of bounds: the offense inbounds from the side; the shot clock does not reset
+      substitutions(st, t, 'dead ball'); substitutions(st, d, 'dead ball');
+      st.ctx.keepShotClock = true; st.ctx.transition = false; st.ctx.entry = { k: 'side' }; st.ctx.resume = left;
+      return { end: null };
+    }
+    if (dx.outcome === 'steal') return { end: deflectionSteal(st, t, dx, dx.i, 'steal') };
+    // loose ball: the two nearest on each side dive for it
+    var offs = [dx.ball, dx.from].filter(function (i, n, a) { return a.indexOf(i) === n; });
+    var defs = [dx.i, dx.prim, dx.pdef].filter(function (i, n, a) { return i != null && a.indexOf(i) === n; }).slice(0, 2);
+    var oS = offs.map(function (i) { return D.scrambleScore(hustleView(st, t, i, true)); });
+    var dS = defs.map(function (i) { return D.scrambleScore(hustleView(st, d, i, false)); });
+    var scr = run(st, Math.max(0, Math.min(between(st, 0.8, 2), st.shotClock - 0.3, st.clock)));
+    var dWins = chance(st, D.scrambleDefense(oS, dS));
+    var side = dWins ? d : t, cands = dWins ? defs : offs, sc = dWins ? dS : oS;
+    var who = cands[pickWeighted(st, cands.map(function (x, n) { return n; }), function (n) { return sc[n]; })];
+    emit(st, { t: 'loose', tm: side, p1: key(side, who), k: dWins ? 'defense' : 'offense' });
+    if (dWins) return { end: deflectionSteal(st, t, dx, who, 'scramble') };
+    // the offense comes up with it: same possession, shot clock running
+    st.ctx.keepShotClock = true; st.ctx.transition = false; st.ctx.entry = { k: 'loose', i: who }; st.ctx.resume = Math.max(0, left - scr);
+    return { end: null };
+  }
+  // the defense has it: turnover on the passer / ball handler, steal to the deflector (NBA scoring)
+  function deflectionSteal(st, t, dx, recoverer, kind) {
+    var d = 1 - t, D = Defl(), who = dx.from;
+    st.stats[t][who].tov++;
+    emit(st, { t: 'tov', tm: t, p1: key(t, who), k: dx.pass ? 'bad pass' : 'lost ball', v: st.stats[t][who].tov });
+    st.stats[d][dx.i].stl++;
+    emit(st, { t: 'steal', tm: d, p1: key(d, dx.i), v: st.stats[d][dx.i].stl });
+    var rp = plr(st, d, recoverer), speed = rp.a && typeof rp.a.speed === 'number' ? rp.a.speed : 50;
+    return changePossession(st, t, { live: true, offTO: true, transition: chance(st, D.transitionChance(kind, speed)), entry: { k: 'steal', i: recoverer } });
   }
 
   /* --- one possession ------------------------------------------------------------------- */
@@ -849,6 +985,7 @@
     st.possId++;
     st.shotClock = st.ctx.keepShotClock ? st.shotClock : st.rules.shotClock;
     st.ctx.keepShotClock = false;
+    var resume = st.ctx.resume; st.ctx.resume = null;   // version 6: the seconds the play had left when a deflection stopped it
     var pace = offTeam.coach.pace || 98;
     // HOOK (version 5): the defense may foul on purpose before anything else happens
     if (st.v >= 5) { var fr = intentionalFoul(st, t); if (fr !== undefined) return fr; }
@@ -867,6 +1004,7 @@
     }
     // possession length (transition is quicker), never past the shot clock or period
     var dur = st.ctx.transition ? between(st, 3, 8) : between(st, 7, 23) * (98 / pace) * (st.v >= 2 ? PLAYBOOK.durationScale : 1);
+    if (resume != null) dur = Math.max(1, resume + 0.5);   // the set picks up where it stopped (the clock stops on the dead ball), not from scratch
     var lateClock = false, heave = false;
     if (dur >= st.shotClock - 1) { dur = st.shotClock - between(st, 0.3, 1.8); lateClock = true; }
     if (st.clock <= 3) {
@@ -882,7 +1020,7 @@
     }
     // turnovers (before a shot): ball security vs. pressure
     var hp = plr(st, t, handler);
-    var tovP = P.turnover * offTeam.coach.tov * (1 + (60 - (attr(hp, 'ballHandling') + attr(hp, 'pass')) / 2) / 160) * (1 + (55 - ment(hp, 'iq')) / 300) *
+    var tovP = (st.v >= 6 ? P.v6.turnover : P.turnover) * offTeam.coach.tov * (1 + (60 - (attr(hp, 'ballHandling') + attr(hp, 'pass')) / 2) / 160) * (1 + (55 - ment(hp, 'iq')) / 300) *
       (1 + (avgTen(st, d, 'gamble') - 40) / 300 + (avgTen(st, d, 'onBallPressure') - 50) / 400);
     if (!heave && chance(st, tovP)) {
       run(st, Math.min(dur * between(st, 0.3, 0.9), st.clock));
@@ -912,7 +1050,8 @@
         return changePossession(st, t, { deadBall: true, offTO: true });
       }
       var kindNS = chance(st, 0.12) ? 'loose ball' : 'personal';
-      narrate(st, { end: 'foul', holder: handler });
+      var dfl = narrate(st, { end: 'foul', holder: handler });
+      if (dfl && 'end' in dfl) return dfl.end;              // version 6: deflected before the foul
       personalFoul(st, d, df, kindNS, key(t, handler));
       substitutions(st, d, 'foul'); substitutions(st, t, 'dead ball');
       if (inBonus(st, d)) { var m2 = freeThrows(st, t, handler, 2); return afterFreeThrows(st, t, m2); }
@@ -987,9 +1126,10 @@
     narrate(st, { end: 'tov', who: who, kind: kind });
     st.stats[t][who].tov++;
     emit(st, { t: 'tov', tm: t, p1: key(t, who), k: kind, v: st.stats[t][who].tov });
-    if (stealable && chance(st, P.stealShare)) {
+    if (stealable && chance(st, st.v >= 6 ? P.v6.stealShare : P.stealShare)) {
       var thief = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, d, st.on[d][s]); return Math.pow(attr(p, 'steal') / 50, 2) * (0.5 + ten(p, 'gamble') / 80); })];
       st.stats[d][thief].stl++;
+      if (st.v >= 6) st.stats[d][thief].defl++;            // a steal is a deflection too
       emit(st, { t: 'steal', tm: d, p1: key(d, thief), v: st.stats[d][thief].stl });
       return changePossession(st, t, { live: true, offTO: true, transition: chance(st, 0.55), entry: { k: 'steal', i: thief } });
     }
@@ -1103,6 +1243,13 @@
     var type = shotType(st, sh, loc, ctx);
     var s = st.stats[t][shIdx];
     var value = loc.value;
+    // commentary before the shot is resolved (it never reads the outcome); version 6 may
+    // end the possession here on a deflection, or make the shot harder if the offense recovered
+    if (!ctx.putback) {
+      var dfl = narrate(st, { end: 'shot', shooter: shIdx, passer: passer, type: type, zone: zone, heave: opts.heave });
+      if (dfl && 'end' in dfl) return dfl.end;
+      if (dfl) ctx.penalty = (ctx.penalty || 0) + dfl.penalty;
+    }
     // block?
     var blockP = P.block[zone] * avgBlock(st, d) * (/dunk/.test(type) ? 0.45 : 1);
     var blocked = chance(st, blockP);
@@ -1111,7 +1258,6 @@
     var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1);
     var fouled = !blocked && chance(st, foulP);
     var defIdx = st.on[d][st.on[t].indexOf(shIdx)];
-    if (!ctx.putback) narrate(st, { end: 'shot', shooter: shIdx, passer: passer, type: type, zone: zone, heave: opts.heave });
     if (fouled && !make) {
       // missed while fouled: not a field goal attempt
       personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
@@ -1254,12 +1400,14 @@
         var s = st.stats[t][i];
         return { playerId: p.id, name: p.name, short: p.short, pos: p.pos, starter: p.starter, played: st.played[t][i], dnp: !st.played[t][i],
           sec: Math.round(s.sec), min: s.sec / 60, pts: s.pts, fg: s.fg, fga: s.fga, tp: s.tp, tpa: s.tpa, ft: s.ft, fta: s.fta,
-          orb: s.orb, drb: s.drb, reb: s.orb + s.drb, ast: s.ast, stl: s.stl, blk: s.blk, tov: s.tov, pf: s.pf, pm: s.pm, out: st.out[t][i] };
+          orb: s.orb, drb: s.drb, reb: s.orb + s.drb, ast: s.ast, stl: s.stl, blk: s.blk, tov: s.tov, pf: s.pf, pm: s.pm, out: st.out[t][i],
+          defl: s.defl != null ? s.defl : null };
       });
       var tot = { pts: 0, fg: 0, fga: 0, tp: 0, tpa: 0, ft: 0, fta: 0, orb: 0, drb: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0, sec: 0 };
       lines.forEach(function (l) { Object.keys(tot).forEach(function (k) { tot[k] += l[k]; }); });
       var x = st.extra;
       tot.reb = tot.orb + tot.drb; tot.teamReb = x.teamReb[t];
+      tot.defl = st.v >= 6 ? lines.reduce(function (a, l) { return a + (l.defl || 0); }, 0) : null;   // version 6+
       tot.paint = x.paint[t]; tot.fastBreak = x.fastBreak[t]; tot.second = x.second[t]; tot.bench = x.bench[t]; tot.offTO = x.offTO[t];
       tot.largestLead = x.largest[t];
       return { teamId: team.id, abbr: team.abbr, name: team.name, lines: lines, totals: tot, periods: st.periodScores[t].map(function (v) { return v || 0; }) };

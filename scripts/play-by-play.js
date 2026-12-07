@@ -8,7 +8,8 @@
      HDPlayByPlay.clock(tenths)   -> "7:42" / "24.6"
    Commentary events (engine version 4: inbound, adv, pass, drive, screen, use,
    post, iso, reset) read from the PHRASES table; the wording is picked from the
-   event's sequence number, so a line always reads the same.
+   event's sequence number, so a line always reads the same. Version 6
+   deflections (defl, loose) read from DEFL / LOOSE the same way.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -70,6 +71,31 @@
       ' (' + e.v + ' PF, team fouls ' + e.v2 + ').';
   }
 
+  // Deflections (engine version 6). {d} = the defender who got a hand on it, {o} = the intended
+  // receiver (a pass, v2 1) or the ball handler. Keyed by outcome, then pass / dribble.
+  var DEFL = {
+    oob: { pass: ['{d} deflects the pass intended for {o} out of bounds.', '{d} tips the pass meant for {o} out of bounds — the offense keeps it.',
+        '{d} gets a fingertip on the pass to {o}; it sails out of bounds.'],
+      drib: ['{d} pokes the ball away from {o} and out of bounds.', '{d} swipes at {o}’s dribble and knocks it out of bounds.'] },
+    scramble: { pass: ['{d} tips the pass to {o} — loose ball!', '{d} deflects the pass meant for {o}, and the ball is on the floor!'],
+      drib: ['{d} pokes it away from {o} — loose ball!', '{d} gets a hand in on {o}; the ball squirts free!'] },
+    steal: { pass: ['{d} jumps the passing lane and deflects the pass to {o}.', '{d} reads it and gets a hand on the pass to {o}.'],
+      drib: ['{d} strips {o}.', '{d} rips the ball away from {o}.'] },
+    recover: { pass: ['{d} tips the pass, but {o} hangs on to it.', '{d} gets a fingertip on it; {o} bobbles the catch but recovers.'],
+      drib: ['{d} pokes at it; {o} fumbles the ball but keeps the dribble alive.', '{d} knocks it loose for a moment, but {o} gathers it back.'] }
+  };
+  var LOOSE = {
+    offense: ['{p} dives on the floor and saves the possession.', '{p} wins the scramble — the offense keeps it.', '{p} comes up with the loose ball for the offense.'],
+    defense: ['{p} wins the race to the loose ball.', '{p} dives on it and comes up with the ball.', '{p} scoops up the loose ball.']
+  };
+  function pick(list, e) { return list[((e.s || 0) * 7 + (e.pos || 0)) % list.length]; }
+  function deflection(e, n) {
+    var p = DEFL[e.k];
+    if (!p) return n(e.p1) + ' deflection (' + e.v + ' DEFL).';
+    var x = pick(p[e.v2 ? 'pass' : 'drib'], e).replace('{d}', n(e.p1)).replace('{o}', n(e.p2));
+    return /\.$/.test(x) ? x.slice(0, -1) + ' (' + e.v + ' DEFL).' : x + ' (' + e.v + ' DEFL)';
+  }
+
   function commentary(e, n) {
     var p = PHRASES[e.t];
     if (!p) return null;
@@ -102,7 +128,7 @@
       case 'shot': return (e.r ? ['scoring'] : ['missed']).concat(e.r && e.p2 ? ['assists'] : []);
       case 'ft': return e.r ? ['scoring'] : ['missed'];
       case 'reb': case 'teamReb': return ['rebounds'];
-      case 'steal': case 'block': return ['defensive'];
+      case 'steal': case 'block': case 'defl': return ['defensive'];
       case 'tov': return ['turnovers'];
       case 'foul': case 'foulOut': case 'shotFouled': return ['fouls'];
       case 'sub': return ['subs'];
@@ -146,6 +172,8 @@
         break;
       case 'steal': text = n(e.p1) + ' steal (' + e.v + ' STL).'; break;
       case 'block': text = n(e.p1) + ' block (' + e.v + ' BLK).'; break;
+      case 'defl': text = deflection(e, n); break;
+      case 'loose': text = pick(LOOSE[e.k] || LOOSE.offense, e).replace('{p}', n(e.p1)); break;
       case 'foul':
         if ((text = takeFoul(e, n, team))) break;
         text = n(e.p1) + ' ' + (e.k === 'loose ball' ? 'loose ball' : e.k) + ' foul' + (e.p2 && e.k !== 'offensive' ? ' on ' + n(e.p2) : '') +
