@@ -37,6 +37,7 @@
      standings: { teamId: { wins, losses, streak{type,count}, conferenceRank } }
      stats:     { season: { seasonYear, teams{}, players{} } }  // totals
      finances:  { seasonYear, config{ salaryCap, luxuryTax, ... }, teams{} }
+     leagueStats: { version, seasons{} }          // Stats section database (league-stats.js)
      // Future systems (rosters, contracts, schedule, standings, history...)
      // add their own top-level keys. Unknown keys are preserved by
      // storage, export and import, so nothing is dropped between versions.
@@ -52,7 +53,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 23;
+  var SCHEMA_VERSION = 24;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -85,6 +86,7 @@
       coaches: dep('HDCoaches', './coaches.js'),
       staff: dep('HDStaff', './coaching-staff.js'),
       schedule: dep('HDSchedule', './schedule.js'),
+      leagueStats: dep('HDLeagueStats', './league-stats.js'),
       tendencies: dep('HDTendencies', './player-tendencies.js'),
       rosterMod: dep('HDRoster', './roster.js')
     };
@@ -773,6 +775,8 @@
     deps().schedule.ensure(save);
     // Played games: packed box scores and play-by-play (scripts/game-log.js)
     save.gameLog = { version: 1, games: {}, live: {} };
+    // Stats section database (scripts/league-stats.js): empty until games are played
+    deps().leagueStats.ensure(save);
     // Player condition: energy (scripts/energy.js) and persistent morale
     deps().energy.ensure(save);
     deps().morale.ensureState(save);
@@ -1212,6 +1216,13 @@
       }
       s.schemaVersion = 23;
       return s;
+    },
+    // 23 -> 24: the Stats section's league database (scripts/league-stats.js),
+    // filled from the save's career stats, game log and schedule
+    23: function (s) {
+      if (s.careerStats && s.calendar && Array.isArray(s.teams) && Array.isArray(s.players)) deps().leagueStats.backfill(s);
+      s.schemaVersion = 24;
+      return s;
     }
   };
 
@@ -1276,6 +1287,7 @@
     req(deps().schedule.isValid(d), 'Invalid schedule.');
     req((d.players || []).every(function (p) { return deps().energy.isValid(p); }), 'Invalid player condition.');
     req(d.rotations === undefined || (d.rotations && typeof d.rotations === 'object' && Object.keys(d.rotations).every(function (id) { var r = d.rotations[id]; return r && r.minutes && r.units && r.positions; })), 'Invalid rotations.');
+    req(d.leagueStats === undefined || (d.leagueStats && typeof d.leagueStats.seasons === 'object'), 'Invalid league statistics.');
     req(d.gameLog === undefined || (d.gameLog && typeof d.gameLog.games === 'object' && typeof d.gameLog.live === 'object'), 'Invalid game log.');
     req(d.retiredPlayers === undefined || (Array.isArray(d.retiredPlayers) && d.retiredPlayers.every(function (p) { return p && typeof p.id === 'string'; })), 'Invalid retired players.');
     req(!Array.isArray(d.players) || deps().morale.isValid(d), 'Invalid morale data.');

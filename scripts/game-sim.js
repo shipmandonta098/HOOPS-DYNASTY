@@ -3,7 +3,7 @@
    The single path from a scheduled game to a recorded result:
      HDEngine (possessions + events) -> HDGameLog (box score + play-by-play)
      -> HDSchedule.recordResult (score, standings, series) -> career stats
-     -> news. Instant simulation, Watch Live and day advancement all finish
+     -> league stats (Stats section: on-court and lineups) -> news. Instant simulation, Watch Live and day advancement all finish
    games through finish(), which is atomic and idempotent: a game that is
    already final is never simulated or recorded again.
 
@@ -22,9 +22,9 @@
     return node ? {
       engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'),
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
-      contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js')
+      contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -92,6 +92,8 @@
       away: { teamId: g.awayId, players: d.log.statLines(rec, 0) },
       home: { teamId: g.homeId, players: d.log.statLines(rec, 1) }
     });
+    // Stats section: league box totals by season type, on-court and lineup splits (scripts/league-stats.js)
+    if (d.leagueStats) d.leagueStats.recordGame(save, rec, st);
     publishNews(save, g, rec);
     updateCondition(save, g, st);
     updatePhase(save);

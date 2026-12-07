@@ -56,7 +56,7 @@ tools/                Node validators (see §6.7) + build-logos, check-franchise
 |---|---|
 | Boot, routing, title screen | `index.html` (inline script, about lines 1159–1619) |
 | Display preferences | `scripts/preferences.js` (HDPrefs, loaded first and blocking), `scripts/settings.js`, `styles/theme.css` |
-| Save model, schema, migrations | `scripts/dynasty.js` (HDDynasty: `SCHEMA_VERSION = 23`, `MIGRATIONS`, `createDynasty`, `validateDynasty`, rules) |
+| Save model, schema, migrations | `scripts/dynasty.js` (HDDynasty: `SCHEMA_VERSION = 24`, `MIGRATIONS`, `createDynasty`, `validateDynasty`, rules) |
 | Storage | `scripts/save-manager.js` (HDSaves: the **only** code that touches dynasty storage) |
 | In-game shell and nav | `scripts/game-shell.js` (HDGameShell: `SECTIONS`, top bar, Advance menu) |
 | Calendar | `scripts/season.js` (HDSeason: the only place dates are built, parsed and formatted) |
@@ -75,7 +75,7 @@ tools/                Node validators (see §6.7) + build-logos, check-franchise
 ### 2.3 Routing and navigation
 - **Top-level screens** use `body[data-screen]` and live in `index.html`: title, settings, new-dynasty, load-dynasty, owner-welcome, and dashboard (the in-game shell).
 - The title menu's `ACTIONS` map covers Continue (the most recently played save), New Dynasty, Load Dynasty and Settings. **How to Play** only shows a "coming soon" toast.
-- The **in-game shell** (`game-shell.js` `SECTIONS`) has: Dashboard, Roster, Rotations, Schedule, Standings, League *(placeholder)*, Front Office *(placeholder)*, Finances, Owner, Team Management and Settings. To add a section, add one entry with `render(container, save, ctx)`.
+- The **in-game shell** (`game-shell.js` `SECTIONS`) has: Dashboard, Roster, Rotations, Schedule, Standings, Playoffs, Stats, League *(placeholder)*, Front Office *(placeholder)*, Finances, Owner, Team Management and Settings. To add a section, add one entry with `render(container, save, ctx)`.
 - Navigation is a sidebar on desktop and a slide-out drawer on phones. The top bar has the sim controls (Advance Day / Week / Month / to a milestone / to Next Season).
 - Player and coach profiles open as a full-screen dialog (`player-profile.js`, `coach-profile.js`) from any player name.
 - Watch Live / Game Center is its own view (`watch-live.js`).
@@ -91,7 +91,7 @@ tools/                Node validators (see §6.7) + build-logos, check-franchise
 - **Legacy:** a single-save `hoopsDynasty.save` is migrated on first start, then renamed to `.legacy`.
 - **Export/import:** JSON files via `HDDynasty.exportPayload/parseExport`. Import modes are new, replace and separate.
 - **Presets** are stored separately (`preset-store.js`) and only ever hold creation templates.
-- **Schema:** `SCHEMA_VERSION = 23`. `MIGRATIONS[n]` upgrades a save from version n to n+1. Unknown top-level keys are preserved. Note that the doc comment at the top of `dynasty.js` still says "schemaVersion 7"; that's stale, and the constant is the truth.
+- **Schema:** `SCHEMA_VERSION = 24` (24 added `leagueStats`, the Stats section database, filled once from career stats, the game log and the schedule). `MIGRATIONS[n]` upgrades a save from version n to n+1. Unknown top-level keys are preserved. Note that the doc comment at the top of `dynasty.js` still says "schemaVersion 7"; that's stale, and the constant is the truth.
 
 ### 2.6 Data model (top-level save keys)
 `id, schemaVersion, createdAt/updatedAt/lastPlayedAt, league{name, foundedYear, conferences, teamIds, rules}, gm, calendar{startYear, seasonYear, seasonLabel, phase, currentDate}, onboarding, userTeamId, teams[], owners[], players[], rosterHistory[], lineups, standings, stats{season}, finances, schedule{version, seasons{}}, gameLog{games, live}, careerStats, contracts, transactions, news, coaches, rotations, morale`, and others. Each module documents its own shape in its header comment, and those headers are reliable apart from the dynasty.js version number.
@@ -153,6 +153,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 | Season rollover | 🟡 | "Advance to Next Season" works but is a stand-in: no draft, no free agency, no player progression or regression, no retirements. Ages increase, contracts expire and re-sign, standings and totals reset, and a new schedule is generated. |
 | Coaches and staff | 🟡 | Head coaches with attributes, game modifiers and assistants. The hiring and firing model exists in `coaching-staff.js`, but there's no Front Office UI. |
 | Ownership | 🟡 | Owners with personality, objectives and GM confidence (starts at 75). **Nothing evaluates objectives or changes confidence yet.** |
+| Stats section | ✅ | League statistical database (`league-stats.js` model, `stats-ui.js`, `styles/stats.css`): Players / Teams / Lineups × Traditional / Advanced / Opponent; season, season type (Regular, Play-In, Playoffs, Preseason kept separate), Per Game / Totals / Per 36 / Per 100; team, conference, division, position and minimum filters; search, sorting with ranks, sticky header and identity columns, direction-aware percentile highlighting (toggle). Box totals reuse `career-stats.js` formulas; on-court splits and every five-man lineup come from replaying each finished game's engine events, checked against the box score (a game that doesn't reconcile records no on-court data). Win Shares, BPM and VORP show — (not calculated, as on profiles). On-court and lineup data exist only for games played since schema 24; the UI says how many games are covered. |
 | League section | 🔲 | Placeholder (leaders, comparisons). |
 | Front Office (trades, FA, draft, staff) | 🔲 / 📋 | Placeholder only. |
 | Injuries, progression, draft, awards | 📋 | Not implemented. |
@@ -259,7 +260,9 @@ Tunable constants live in `P`/`PLAYBOOK` (engine), `HDEnergy.CONFIG`, `HDMorale.
 
 ## 6. Current Development State
 
-**6.1 Last completed update.** New in-game **Team Management** section: the same Edit Team screen as Select Franchise → Customize League, inline, with a team switcher so any team can be edited mid-dynasty (`scripts/team-management.js`, manage mode in `scripts/league-editor.js`, `updateTeam` / `editableTeams` / `teamEditLocks` in `scripts/dynasty.js`). No save format change. Opened as a PR, awaiting merge approval.
+**6.1 Last completed update.** New **Stats** section (league statistical database): players, teams and five-man lineups by season and season type, Traditional / Advanced / Opponent, with filters, sorting, search and highlighting. Schema 24 adds `save.leagueStats` (`scripts/league-stats.js`), recorded in `HDGameSim.finish()` and backfilled for existing saves; UI in `scripts/stats-ui.js` and `styles/stats.css`. Opened as a PR, awaiting merge approval.
+
+Before that: New in-game **Team Management** section: the same Edit Team screen as Select Franchise → Customize League, inline, with a team switcher so any team can be edited mid-dynasty (`scripts/team-management.js`, manage mode in `scripts/league-editor.js`, `updateTeam` / `editableTeams` / `teamEditLocks` in `scripts/dynasty.js`). No save format change. Opened as a PR, awaiting merge approval.
 
 Before that: Timeout commentary is one line with no reasoning: every timeout reads "{Team} calls timeout (N remaining)." (`timeoutText` in `scripts/play-by-play.js`). The `timeout` events still record why (k), who called it on a save (p1) and the run (v2–d); the engine, rules, energy and stats are unchanged. The excessive-timeout technical is a foul line and keeps its wording. Opened as a PR, awaiting merge approval.
 
@@ -267,6 +270,7 @@ Before that, the Playoffs tab (PR #56, merged): `scripts/playoffs.js` (HDPlayoff
 - Nothing new is stored: the bracket is read from the season's own postseason records (`schedule.seasons[Y].postseason` seeds / champion, `series`, the season's team identities), which already persist for every season, so no schema change. A past season's bracket can't change with current standings, ratings, renames or rules.
 - Projected: seeds = `HDStandings.conferenceOrder` (the Standings ranking and tiebreakers); creates no series or games; empty state before the first game. Official: a series winner shows in the next round as soon as it has the needed wins (before the engine creates that round's series, which waits for the whole round). Fixed bracket, no reseeding (the league rules have no reseeding option).
 - Formats: 16 teams (1–8 / 4–5 and 3–6 / 2–7), 20 with play-in (seeds 7–10; the 7 and 8 places stay open until decided), 8 teams (1–4 / 2–3); any series length.
+- `node tools/validate-stats.js` (about 20 s) plays a short season with a mid-season trade and checks the Stats database: one record per game, box totals equal career stats, W/L equal standings, NETRTG = OFFRTG − DEFRTG, lineup minutes/points add up to team totals, a traded player's combined row equals his splits, no NaN/Infinity in any table, backfill and the 23 → 24 migration.
 - `node tools/validate-playoffs.js` (about 3 s) checks all of that for each format plus best-of-3, history after a rollover, a rule change and a rename, and a save / load round trip.
 
 Before that, defensive matchup context (engine v8, PR #55, merged): engine v8 (§4), `scripts/matchups.js`, play-by-play names the actual defender on isos, post-ups and drives, calls out switches, mismatches and elite defenders, and adds defensive reactions that match the real result. Opened as a PR on `claude/hoops-dynasty-title-typography-tjg3v9`, awaiting merge approval.

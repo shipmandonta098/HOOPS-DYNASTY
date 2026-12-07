@@ -46,6 +46,7 @@
     dashboard: '<rect x="3" y="3" width="6" height="7" rx="1"/><rect x="11" y="3" width="6" height="4" rx="1"/><rect x="11" y="9" width="6" height="8" rx="1"/><rect x="3" y="12" width="6" height="5" rx="1"/>',
     roster: '<circle cx="7.5" cy="7" r="2.6"/><path d="M2.8 16c.4-3 2.3-4.6 4.7-4.6s4.3 1.6 4.7 4.6"/><circle cx="13.6" cy="7.6" r="2.1"/><path d="M13.2 11.4c2.2 0 3.8 1.4 4.1 4"/>',
     schedule: '<rect x="3" y="4.5" width="14" height="12.5" rx="1.5"/><path d="M3 8.5h14M7 2.5v4M13 2.5v4"/>',
+    stats: '<rect x="3" y="3.5" width="14" height="13" rx="1.5"/><path d="M3 7.5h14M8 7.5v9M3 12h14"/>',
     standings: '<path d="M4 16V9M10 16V4M16 16v-5"/><path d="M2.5 16.5h15"/>',
     rotations: '<circle cx="5" cy="5" r="2"/><circle cx="5" cy="15" r="2"/><path d="M9 5h8M9 15h8M13 8l3 2-3 2M7 10h9"/>',
     league: '<circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2.2 2 3.3 4.4 3.3 7S12.2 15 10 17M10 3c-2.2 2-3.3 4.4-3.3 7S7.8 15 10 17"/>',
