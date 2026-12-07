@@ -3,6 +3,12 @@
 # "GitHub Actions" (not "Deploy from a branch").
 # Runs on every push to main; can also be started by hand (Actions → Deploy to
 # GitHub Pages → Run workflow).
+#
+# Two jobs, as GitHub's Pages starter workflow does it: `build` uploads the site,
+# `deploy` publishes it. Uploading and deploying in one job failed intermittently:
+# deploy-pages looked the artifact up a fraction of a second after the upload,
+# before GitHub listed it ("No artifacts named … were found"), and re-runs hit the
+# same race. A separate job only starts once the upload has been registered.
 name: Deploy to GitHub Pages
 
 on:
@@ -21,12 +27,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -40,14 +43,20 @@ jobs:
 
       - uses: actions/configure-pages@v5
 
-      # One artifact name per attempt: a re-run of a failed deploy otherwise finds the
-      # earlier attempt's "github-pages" artifact too, and deploy-pages refuses to pick
+      # Default artifact name ("github-pages"). "Re-run failed jobs" re-runs only
+      # `deploy`, which reuses this upload, so there's never a second artifact
+      # with the same name.
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
-          name: github-pages-${{ github.run_attempt }}
 
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
-        with:
-          artifact_name: github-pages-${{ github.run_attempt }}
