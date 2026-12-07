@@ -30,9 +30,9 @@
   var VERSION = 1;
   var RETAIN = { leagueDays: 3, seasons: 2 };
 
-  var FIELDS = ['s', 't', 'p', 'c', 'sc', 'pos', 'tm', 'p1', 'p2', 'st', 'z', 'd', 'x', 'y', 'r', 'pts', 'a', 'h', 'v', 'v2', 'k'];
+  var FIELDS = ['s', 't', 'p', 'c', 'sc', 'pos', 'tm', 'p1', 'p2', 'st', 'z', 'd', 'x', 'y', 'r', 'pts', 'a', 'h', 'v', 'v2', 'k', 'df', 'mm'];   // append only (df / mm: engine version 8)
   var TYPES = ['gameStart', 'periodStart', 'otStart', 'jumpBall', 'shot', 'shotFouled', 'ft', 'reb', 'teamReb', 'tov', 'steal', 'block',
-    'foul', 'foulOut', 'sub', 'timeout', 'periodEnd', 'gameEnd', 'defl', 'loose'];   // append only (packed as indexes)
+    'foul', 'foulOut', 'sub', 'timeout', 'periodEnd', 'gameEnd', 'defl', 'loose', 'switch', 'react'];   // append only (packed as indexes)
   var ZONES = ['rim', 'close', 'mid', 'long', 'corner3', 'three', 'deep3', 'heave'];
   var SHOTS = ['layup', 'driving layup', 'reverse layup', 'finger roll layup', 'tip shot', 'standing dunk', 'driving dunk', 'alley-oop dunk',
     'alley-oop layup', 'putback dunk', 'putback layup', 'fast-break dunk', 'fast-break layup', 'driving floater', 'hook shot', 'post hook',

@@ -143,7 +143,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 | Morale and energy | ✅ | Morale 0–100 from role, team success, market, locker room, and personality. Energy drains in-game (engine v3) and recovers overnight (stamina, age, durability, load, travel). Morale events from future systems aren't generated yet. |
 | Schedule generation | ✅ | NBA-style or balanced formats, back-to-back targets, density rules, travel optimization, Christmas games, All-Star break, trade deadline marker, preseason, play-in, playoffs and Finals series. Team view has list and calendar; league view shows daily matchups. |
 | Standings | ✅ | Conference and division views, full tiebreakers, mathematically certain clinch markers (z/y/x/p/e). |
-| Game simulation | ✅ | Possession engine v7, deterministic and resumable. Instant sim, sim day, advance to date. Late-game intentional fouls (v5): trailing, foul up 3, fouls to give, flagrant / clear path. Deflections (v6): every narrated pass, inbound, drive and dribble can be deflected (out of bounds, loose-ball scramble, steal, offense recovers); DEFL in the box score and team stats. Timeouts (v7): NBA inventory and caps, legality, AI calls to advance the ball, save a loose ball, stop a run or rest a tired five; excessive-timeout technical. |
+| Game simulation | ✅ | Possession engine v8, deterministic and resumable. Instant sim, sim day, advance to date. Late-game intentional fouls (v5): trailing, foul up 3, fouls to give, flagrant / clear path. Deflections (v6): every narrated pass, inbound, drive and dribble can be deflected (out of bounds, loose-ball scramble, steal, offense recovers); DEFL in the box score and team stats. Timeouts (v7): NBA inventory and caps, legality, AI calls to advance the ball, save a loose ball, stop a run or rest a tired five; excessive-timeout technical. Defensive matchups (v8): screens can be switched, and iso / post-up / drive lines name the real defender, mismatches and elite defenders; defensive reactions follow the real result. |
 | Watch Live and play-by-play | ✅ | Live playback at Real / 0.25× / 0.5× / 1× / 2× / 4× / 8×, filters, box score, team stats, possession-by-possession commentary (v4). Historical play-by-play is rebuilt by replay. |
 | All-Star Weekend | ✅ | Rising Stars and the All-Star Game (engine games) plus Skills, 3-Point and Dunk contests. Can be simulated or watched. |
 | League news | 🟡 | Event-driven templates; game results and dynasty or rule events are published. Many template categories wait for systems that don't exist yet (trades, FA, draft, injuries). |
@@ -158,7 +158,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 
 ## 4. Simulation Architecture
 
-**Single engine.** Everything uses `scripts/game-engine.js` (HDEngine, `VERSION = 7`): instant sim, Watch Live, day advancement and All-Star games. There's no second code path.
+**Single engine.** Everything uses `scripts/game-engine.js` (HDEngine, `VERSION = 8`): instant sim, Watch Live, day advancement and All-Star games. There's no second code path.
 
 **State.** Engine state is plain JSON: the snapshot of both teams, the rules, the clock and a seeded mulberry32 `st.rng`. `snapshot`/`restore` let a game resume step by step (Watch Live) or run instantly (`runUntil`), and both produce identical results.
 
@@ -177,6 +177,11 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
   - Effects: the opponent's run counter resets (`st.runLog` cleared), the ten on the floor gain +3–5 energy (bench +1 as before), both teams get substitution checks, a break is over, and the ball is inbounded after it.
   - Excessive timeout: an AI coach with none left almost never calls one; a rare desperate blunder (about once every three seasons league-wide, likelier for low-clutch coaches) is a technical foul (no personal or team foul), one free throw for the opponent's best shooter on the floor, and the ball to the opponent.
   - The steal share of the pre-shot turnover roll rises to `P.v7.stealShare` (0.38) because saved loose balls take some steals away.
+- v8: defensive matchups (`scripts/matchups.js` holds the rules: `switchChance()`, `assess()`, `reaction()`; the engine's `matchupPass()` runs inside `narrate()`).
+  - Who guards whom: the defender in the same lineup slot, unless a switch changed it. `st.ctx.mx` maps offensive slot → defensive slot. It lasts until the ball changes hands (new ctx), a timeout or the period ends, and survives subs (a sub takes the slot). A deflection that ends the play rolls `mx` back to before the deflected action; a recovered pass plays on with it.
+  - Switches: each screen in the chain asks `switchChance()` by the two defenders' size groups (same 55%, adjacent 30%, guard–big 12%) on the **main** stream, because the switch changes who guards the shot (`guard()` → `makeChance`, shooting fouls).
+  - Notes (`assess()`, on fatigue-adjusted ratings, never overall): elite defender (relevant defense ≥ 88), else, only if the offensive player's IQ ≥ 55 can read it: tired defender, size (post: +4 in and a strength/low-post edge), speed (quickness gap ≥ 20) or skill (scorer ≥ 82 vs. defender ≤ 52). The note only changes the words: there is no matchup hunting in shot selection.
+  - Reactions follow the real result (`reaction()` after the make/block rolls in `shoot()`, commentary stream): contest / recover / cut off only before a miss, separation / beaten only before a make, nothing on a block. "Draws help / a double" only before a kick-out from that drive / post-up; "forces … to give it up" only on a real play reset against an elite defender.
 
 **Possession flow.** `possession()` works like this:
 0. (v5) `intentionalFoul()`. The gate (`HDIntentionalFoul.decide`) runs first, in the 4th quarter and overtime:
@@ -205,6 +210,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 **Events.** Each event has fields `{s, t, p, c, sc, pos, tm, p1, p2, st, z, d, x, y, r, pts, a, h, v, v2, k}`.
 - Core event types: gameStart, periodStart, otStart, jumpBall, shot, shotFouled, ft, reb, teamReb, tov, steal, block, foul, foulOut, sub, timeout, periodEnd, gameEnd.
 - v6 types: `defl` (tm defense, p1 deflector, p2 intended receiver / ball handler, k oob | scramble | steal | recover, v DEFL, v2 1 = a pass) and `loose` (tm the team that came up with it, k offense | defense). A deflected pass isn't emitted as a completed pass. A steal after a deflection goes to the deflector.
+- v8: `switch` (tm offense, p1 the defender who picks up p2, mm set on a mismatch) and `react` (tm offense, p1 defender (or the driver / post player for help / double), p2 the offensive player, k contest | recover | walled | separation | beaten | forced | help | double); `iso` / `post` / `drive` and `shot` / `shotFouled` gain `df` (the defender) and iso / post / drive gain `mm` (elite | tired | size | speed | skill). `HDGameLog` FIELDS/TYPES are appended, never reordered. `HDPlayByPlay.side(e)` puts a switch and a defensive reaction under the defense's badge and team filter.
 - v7: `timeout` gains k (advance | save | run | fatigue), p1 (who called it, on a save) and the run being stopped (v2–d); a `foul` with k `excessive timeout` and an `ft` labeled `1/1 technical`.
 - v4 commentary types: inbound, adv, pass, drive, screen, use, post, iso, reset. They're built by `narrateStart`/`narrate` from decisions the engine already made: handler, play resets, kick-out source, assist passer and shot type. The assist always goes to the last pass. Kick-outs happen only after a drive, post-up or offensive rebound. Clocks are interpolated within the possession.
 
@@ -250,7 +256,13 @@ Tunable constants live in `P`/`PLAYBOOK` (engine), `HDEnergy.CONFIG`, `HDMorale.
 
 ## 6. Current Development State
 
-**6.1 Last completed update.** Timeouts: engine v7 (§4), `scripts/timeouts.js`, `HDCoaches.timeoutAggression`, play-by-play lines with the reason and the remaining count, Watch Live's TO count follows the caps. Opened as a PR on `claude/hoops-dynasty-title-typography-tjg3v9`, awaiting merge approval.
+**6.1 Last completed update.** Defensive matchup context: engine v8 (§4), `scripts/matchups.js`, play-by-play names the actual defender on isos, post-ups and drives, calls out switches, mismatches and elite defenders, and adds defensive reactions that match the real result. Opened as a PR on `claude/hoops-dynasty-title-typography-tjg3v9`, awaiting merge approval.
+- v1–v7 replay byte-identically (checked against `main`, fixed league, 80 games per version).
+- Fixed league, 1,200 games, per team per game, v7 → v8: PTS 114.3 → 113.7 (within run-to-run noise), FG% .492 → .490, FTA about −0.4 (consistent across samples: switched defenders change who fouls on the shot), TOV/STL/AST unchanged.
+- Per team per game: about 5.7 switches (14% read as a mismatch), 5.8 named isos, 10 named post-ups, 25 named drives (about 20% of them with a mismatch or elite note), 3.4 contests, 1.0 recoveries, 4.5 help, 0.9 cut-off drives, 0.35 beaten, 0.2 separation, 0.3 doubles, 0.1 forced give-ups.
+- `validate-pbp.js` rebuilds the matchups from the events and checks every named defender, switch and reaction against them (400 games pass).
+
+Before that, timeouts (engine v7, PR #54, merged): `scripts/timeouts.js`, `HDCoaches.timeoutAggression`, play-by-play lines with the reason and the remaining count, Watch Live's TO count follows the caps.
 - v1–v6 replay byte-identically (checked against `main`).
 - Fixed league, 600 games, per team per game, v6 → v7: timeouts 1.20 → 2.76 (run 1.82, advance 0.58, save 0.35, fatigue 0.00), PTS 113.0 → 114.3, TOV 13.75 → 13.6, STL 6.40 → 6.46.
 - The fatigue trigger as specified (< 65 average energy on the floor) practically never fires: the rotation subs tired players out first, and the five on the floor average 70+ (65–70 about 1% of the time). Left at the requested 65; raising it to about 75 would make it fire.
@@ -301,11 +313,11 @@ Before that, PR #48 (merged as `78024a0`) removed the distance from layups, dunk
 - There's no automated CI test run. The validators are manual Node scripts, and the browser end-to-end checks used in past sessions lived in a session scratchpad, not in the repo.
 - `index.html` has a large inline router script of about 460 lines.
 
-**6.7 Recent test results** (run 2026-12-05 on `78024a0`, all exit 0; all seven were re-run 2026-12-07 for the deflections and timeouts changes and pass). Note: `validate-sim.js` creates a new randomly seeded league on every run, so its averages vary by about ±2 PPG between runs. To compare before and after a change, use a fixed saved league.
+**6.7 Recent test results** (run 2026-12-05 on `78024a0`, all exit 0; all seven were re-run 2026-12-07 for the deflections, timeouts and matchup changes and pass). Note: `validate-sim.js` creates a new randomly seeded league on every run, so its averages vary by about ±2 PPG between runs. To compare before and after a change, use a fixed saved league.
 | Tool | Result |
 |---|---|
 | `node tools/validate-sim.js` | Deterministic & resumable: yes; consistency checks pass (stats in §4) |
-| `node tools/validate-pbp.js` | Commentary coherence checks pass (ball continuity, on-floor players, assist = last pass, clocks, v4 == v3; v6: deflected passes never arrive, loose balls, steal = deflector, box DEFL = play-by-play) |
+| `node tools/validate-pbp.js` | Commentary coherence checks pass (ball continuity, on-floor players, assist = last pass, clocks, v4 == v3; v6: deflected passes never arrive, loose balls, steal = deflector, box DEFL = play-by-play; v8: named defenders, switches and reactions match the rebuilt matchups and the shot) |
 | `node tools/validate-condition.js` | All passed (save valid after two seasons) |
 | `node tools/validate-generation.js` | All targets met |
 | `node tools/validate-ratings.js` | All checks passed |

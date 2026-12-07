@@ -11,6 +11,12 @@
      · deflections (version 6): a deflected pass never arrives (the passer still
        has it), a loose ball goes to whoever came up with it, a steal after a
        deflection goes to the deflector, and the box score's DEFL adds up
+     · matchups (version 8): who guards whom is rebuilt from the events (lineup slots,
+       subs, screens + switches, reset on a change of possession, a timeout or a new
+       period) and every named defender (iso / post / drive / switch) and the shot's
+       defender must match it; a reaction must fit the shot that follows (a contest,
+       a cut-off drive or a recovery before a miss; separation or a beaten defender
+       before a make) and name that shot's defender
      · version 4 plays exactly the version-3 game (same stats events and box)
        (games are played at the current version; the v4/v3 pair from the same snapshot)
      node tools/validate-pbp.js [games=200] */
@@ -31,6 +37,9 @@ games.forEach(function (g) {
   var st = E.create(save, g); E.run(st, 'end'); c.games++;
   var on = [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]], hold = null, lastPasser = null, lastAct = null, pos = null, live = false, pushed = false;
   var defl = null, deflCount = [0, 0];
+  var mx = {}, offT = null, lastScreen = null, pendingReact = null, lastFoul = null;
+  function slotOf(k) { var a = k.split(':'); return on[a[0]].indexOf(+a[1]); }
+  function guardOf(k) { var t = +k.split(':')[0], s0 = slotOf(k); return (1 - t) + ':' + on[1 - t][mx[s0] != null ? mx[s0] : s0]; }
   function onCourt(k) { var a = k.split(':'); return on[a[0]].indexOf(+a[1]) !== -1; }
   st.events.forEach(function (e, n) {
     c.ev++; if (NAR[e.t]) { c.nar++; c.types[e.t + (e.k ? ':' + e.k : '')] = (c.types[e.t + (e.k ? ':' + e.k : '')] || 0) + 1; }
@@ -44,6 +53,29 @@ games.forEach(function (g) {
     if (e.t === 'steal' || (e.t === 'reb' && e.k === 'defensive') || (e.t === 'pass' && /outlet|ahead/.test(e.k))) live = true;
     else if (e.t !== 'sub' && e.t !== 'adv' && !(e.t === 'pass' && live)) live = false;
     if (e.t === 'sub') { var a = e.p1.split(':'), b = e.p2.split(':'); on[a[0]][on[a[0]].indexOf(+b[1])] = +a[1]; return; }
+    if (st.v >= 8) {
+      if (e.t === 'timeout' || e.t === 'periodStart' || e.t === 'otStart') { mx = {}; offT = null; }
+      if ((NAR[e.t] || /^(shot|shotFouled|ft|tov|reb)$/.test(e.t)) && e.tm !== offT && e.tm >= 0) { if (offT !== null) mx = {}; offT = e.tm; }
+      if (e.t === 'screen') lastScreen = e;
+      if (e.t === 'switch') {
+        c.switches = (c.switches || 0) + 1;
+        if (!lastScreen || lastScreen.p2 !== e.p2) prob(g.id, e, 'switch without a screen for ' + e.p2);
+        else { var sB = slotOf(e.p2), sS = slotOf(lastScreen.p1), tmp = mx[sB] != null ? mx[sB] : sB; mx[sB] = mx[sS] != null ? mx[sS] : sS; mx[sS] = tmp; }
+        if (guardOf(e.p2) !== e.p1) prob(g.id, e, 'switch names ' + e.p1 + ' but ' + guardOf(e.p2) + ' picked up ' + e.p2);
+      }
+      if (e.t === 'foul') lastFoul = e;
+      if (e.t === 'shotFouled' && (!lastFoul || lastFoul.p1 !== e.df)) prob(g.id, e, 'fouled shot names ' + e.df + ' but ' + (lastFoul && lastFoul.p1) + ' fouled');
+      if (e.df && e.t !== 'switch' && e.t !== 'shotFouled' && guardOf(e.p1) !== e.df) prob(g.id, e, e.t + ' by ' + e.p1 + ' names defender ' + e.df + ' but ' + guardOf(e.p1) + ' guards him');
+      if (e.t === 'react' && /^(contest|recover|walled|beaten|separation)$/.test(e.k)) pendingReact = e;
+      if ((e.t === 'shot' || e.t === 'shotFouled') && pendingReact) {
+        var rx = pendingReact; pendingReact = null; c.reacts = (c.reacts || 0) + 1;
+        var miss = e.t === 'shot' && !e.r, made = e.t === 'shot' && e.r;
+        if (e.p1 !== rx.p2 || e.df !== rx.p1) prob(g.id, e, 'reaction ' + rx.k + ' names ' + rx.p1 + ' on ' + rx.p2 + ' but the shot is ' + e.p1 + ' guarded by ' + e.df);
+        if (/^(contest|recover|walled)$/.test(rx.k) && !miss) prob(g.id, e, rx.k + ' before a make');
+        if (/^(beaten|separation)$/.test(rx.k) && !made) prob(g.id, e, rx.k + ' before a miss');
+      }
+      if (e.t === 'tov' || e.t === 'defl') pendingReact = null;
+    }
     if (NAR[e.t]) {
       [e.p1, e.p2].forEach(function (k) { if (k && !onCourt(k)) prob(g.id, e, k + ' is not on the floor'); if (k && +k.split(':')[0] !== e.tm) prob(g.id, e, k + ' is on the other team'); });
       if (HOLDER[e.t] && hold && e.p1 !== hold) prob(g.id, e, e.p1 + ' acts without the ball (' + hold + ' has it)');
@@ -99,6 +131,7 @@ if (JSON.stringify(x1.events) !== JSON.stringify(x2.events)) problems.push('inst
 
 console.log('Games ' + c.games + '   events/game ' + (c.ev / c.games).toFixed(0) + ' (commentary ' + (c.nar / c.games).toFixed(0) + ', ' + (c.nar / c.poss).toFixed(1) + ' per possession; passes ' + (c.pass / c.games).toFixed(0) + ')');
 console.log('Same result as version 3: ' + c.sameAsV3 + '/' + c.games);
+if (c.switches != null) console.log('Matchups: ' + (c.switches / c.games / 2).toFixed(1) + ' switches and ' + ((c.reacts || 0) / c.games / 2).toFixed(1) + ' shot reactions per team-game, all checked');
 if (c.defl) console.log('Deflection events per team-game (box DEFL also counts every other steal): ' + (c.defl / c.games / 2).toFixed(1) + ' (' + ['oob', 'scramble', 'steal', 'recover'].map(function (k) { return k + ' ' + Math.round((c['defl:' + k] || 0) / c.defl * 100) + '%'; }).join(', ') + ')');
 console.log('Commentary per game: ' + Object.keys(c.types).sort(function (a, b) { return c.types[b] - c.types[a]; }).map(function (k) { return k + ' ' + (c.types[k] / c.games).toFixed(1); }).join(', '));
 console.log(problems.length ? 'PROBLEMS (' + problems.length + '):\n  ' + problems.slice(0, 30).join('\n  ') : 'Play-by-play checks: all passed');

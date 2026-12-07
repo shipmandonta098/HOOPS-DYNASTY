@@ -2,7 +2,8 @@
    HOOPS DYNASTY — play-by-play text
    Turns structured engine events into feed lines. Text is derived, never
    stored: the same events render live and in historical games.
-     HDPlayByPlay.describe(e, ctx) -> { text, scoring, team }
+     HDPlayByPlay.describe(e, ctx) -> { text, scoring, team }   (team: side(e))
+     HDPlayByPlay.side(e)         -> the team a line is about (badge, team filter)
        ctx.name(key) -> player short name, ctx.team(t) -> { abbr, name }
      HDPlayByPlay.categories(e)   -> filter categories
      HDPlayByPlay.clock(tenths)   -> "7:42" / "24.6"
@@ -10,7 +11,8 @@
    post, iso, reset) read from the PHRASES table; the wording is picked from the
    event's sequence number, so a line always reads the same. Version 6
    deflections (defl, loose) read from DEFL / LOOSE the same way, version 7
-   timeouts (k = why) from TIMEOUT.
+   timeouts (k = why) from TIMEOUT, version 8 matchups (iso / post / drive with a
+   defender, switch, react) from VERSUS / SWITCH / REACT.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -112,8 +114,48 @@
     return /\.$/.test(x) ? x.slice(0, -1) + ' (' + e.v + ' DEFL).' : x + ' (' + e.v + ' DEFL)';
   }
 
+  // Defensive matchups (engine version 8). {a} = the offensive player, {d} = the defender
+  // (e.df); keyed by the matchup note (e.mm: speed | size | skill | tired | elite, '' = an
+  // ordinary matchup). Only real mismatches read as one.
+  var VERSUS = {
+    iso: { '': ['{a} isolates against {d}.', '{a} goes one-on-one with {d}.', '{a} sizes up {d}.'],
+      speed: ['{a} attacks the mismatch against {d}.', '{a} gets the slower {d} on an island.'],
+      skill: ['{a} goes right at {d}.', '{a} targets {d} on the perimeter.'],
+      tired: ['{a} goes at a tired {d}.', '{a} isolates against a tiring {d}.'],
+      elite: ['{a} challenges {d} one-on-one.', '{a} takes on {d} one-on-one.'] },
+    post: { '': ['{a} backs down {d} in the post.', '{a} posts up {d}.'],
+      size: ['{a} backs down the smaller {d} in the post.', '{a} takes {d} into the post — a size mismatch.'],
+      skill: ['{a} goes to work on {d} in the post.'],
+      tired: ['{a} backs down a tired {d}.'],
+      elite: ['{a} posts up against {d}, a tough cover.'] },
+    drive: { '': ['{a} drives on {d}.', '{a} attacks {d} off the dribble.', '{a} drives past {d} into the lane.'],
+      baseline: ['{a} drives baseline on {d}.'],
+      speed: ['{a} attacks the slower {d} off the dribble.', '{a} uses the quickness edge on {d}.'],
+      skill: ['{a} attacks {d} off the dribble.'],
+      tired: ['{a} drives on a tired {d}.'],
+      elite: ['{a} tries to get by {d}.'] }
+  };
+  // {d} = defender, {o} = the offensive player; help / double: {a} = the player who drew it
+  var REACT = {
+    contest: ['{d} contests {o}’s jumper.', '{d} gets a hand up on {o}.'],
+    beaten: ['{d} struggles to stay in front of {o}.', '{o} gets a step on {d}.'],
+    walled: ['{d} cuts off {o}’s driving lane.', '{d} stays in front of {o}.'],
+    separation: ['{o} creates separation from {d}.', '{o} shakes {d} for the jumper.'],
+    recover: ['{d} fights through the screen and recovers.'],
+    forced: ['{d} forces {o} to give up the ball.', '{d} takes away the look; {o} gives it up.'],
+    help: ['{a} draws help defense.', '{a} draws the help.'],
+    double: ['{a} draws a double team.']
+  };
+  // the switch: {team} = the defense, {d} = the defender who picks up {o}
+  var SWITCH = { '': ['{team} switches the screen: {d} picks up {o}.', 'The defense switches — {d} now guards {o}.'],
+    mm: ['{team} switches the screen, leaving {d} on {o} — a mismatch.', '{team} switches: {d} is stuck on {o}.'] };
+
   function commentary(e, n) {
     var p = PHRASES[e.t];
+    if (e.df && VERSUS[e.t]) {
+      var vs = VERSUS[e.t], kind = e.mm || (e.t === 'drive' && e.k === 'baseline' ? 'baseline' : '');
+      return pick(vs[kind] || vs[''], e).replace('{a}', n(e.p1)).replace('{d}', n(e.df));
+    }
     if (!p) return null;
     var list = Array.isArray(p) ? p : p[e.k] || p[''] || p[Object.keys(p)[0]];
     return list[((e.s || 0) * 7 + (e.pos || 0)) % list.length].replace('{a}', n(e.p1)).replace('{b}', n(e.p2));
@@ -189,6 +231,8 @@
       case 'steal': text = n(e.p1) + ' steal (' + e.v + ' STL).'; break;
       case 'block': text = n(e.p1) + ' block (' + e.v + ' BLK).'; break;
       case 'defl': text = deflection(e, n); break;
+      case 'react': text = pick(REACT[e.k] || REACT.contest, e).replace('{a}', n(e.p1)).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)); break;
+      case 'switch': text = pick(SWITCH[e.mm ? 'mm' : ''], e).replace('{team}', team(1 - e.tm)).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)); break;
       case 'loose': text = pick(LOOSE[e.k] || LOOSE.offense, e).replace('{p}', n(e.p1)); break;
       case 'foul':
         if ((text = takeFoul(e, n, team))) break;
@@ -205,8 +249,15 @@
       case 'gameEnd': text = 'Final' + (e.k ? '/' + e.k : '') + '.'; break;
       default: text = commentary(e, n) || e.t;
     }
-    return { text: text, scoring: isScoring(e), team: e.tm };
+    return { text: text, scoring: isScoring(e), team: side(e) };
   }
 
-  return { FILTERS: FILTERS, describe: describe, categories: categories, isScoring: isScoring, clock: clock, periodName: periodName, periodShort: periodShort, ordinal: ordinal };
+  /** The team a line is about (its badge and team filter): the possession team, except a
+      switch or a defensive reaction (version 8), which is the defender's team. */
+  function side(e) {
+    if ((e.t === 'switch' || e.t === 'react') && e.p1) return +String(e.p1).split(':')[0];
+    return e.tm;
+  }
+
+  return { FILTERS: FILTERS, describe: describe, side: side, categories: categories, isScoring: isScoring, clock: clock, periodName: periodName, periodShort: periodShort, ordinal: ordinal };
 });
