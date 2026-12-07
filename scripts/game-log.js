@@ -32,7 +32,7 @@
 
   var FIELDS = ['s', 't', 'p', 'c', 'sc', 'pos', 'tm', 'p1', 'p2', 'st', 'z', 'd', 'x', 'y', 'r', 'pts', 'a', 'h', 'v', 'v2', 'k'];
   var TYPES = ['gameStart', 'periodStart', 'otStart', 'jumpBall', 'shot', 'shotFouled', 'ft', 'reb', 'teamReb', 'tov', 'steal', 'block',
-    'foul', 'foulOut', 'sub', 'timeout', 'periodEnd', 'gameEnd'];
+    'foul', 'foulOut', 'sub', 'timeout', 'periodEnd', 'gameEnd', 'defl', 'loose'];   // append only (packed as indexes)
   var ZONES = ['rim', 'close', 'mid', 'long', 'corner3', 'three', 'deep3', 'heave'];
   var SHOTS = ['layup', 'driving layup', 'reverse layup', 'finger roll layup', 'tip shot', 'standing dunk', 'driving dunk', 'alley-oop dunk',
     'alley-oop layup', 'putback dunk', 'putback layup', 'fast-break dunk', 'fast-break layup', 'driving floater', 'hook shot', 'post hook',
@@ -96,7 +96,8 @@
       }),
       box: st.stats.map(function (side, t) {
         // DNP lines are stored as null
-        return side.map(function (s, i) { return st.played[t][i] ? BOX.map(function (k) { return k === 'sec' ? Math.round(s.sec * 10) / 10 : s[k]; }).concat([st.out[t][i] ? 1 : 0]) : null; });
+        return side.map(function (s, i) { return st.played[t][i] ? BOX.map(function (k) { return k === 'sec' ? Math.round(s.sec * 10) / 10 : s[k]; }).concat([st.out[t][i] ? 1 : 0])
+          .concat(s.defl != null ? [s.defl] : []) : null; });   // [BOX.length + 1]: deflections (engine version 6+)
       }),
       extra: { paint: x.paint, fastBreak: x.fastBreak, second: x.second, bench: x.bench, offTO: x.offTO, largest: x.largest, leadChanges: x.leadChanges, ties: x.ties, teamReb: x.teamReb },
       manual: !!opts.manual,
@@ -130,6 +131,7 @@
         var row = rec.box[t][i], l = { playerId: p[0], short: p[1], pos: p[2], starter: !!p[3], name: p[4] || p[1] };
         BOX.forEach(function (k, j) { l[k] = row ? row[j] : 0; });
         l.played = !!row; l.dnp = !row; l.out = !!(row && row[BOX.length]);
+        l.defl = row && row.length > BOX.length + 1 ? row[BOX.length + 1] : null;     // older games: not counted
         l.min = l.sec / 60; l.reb = l.orb + l.drb;
         return l;
       });
@@ -140,6 +142,7 @@
     var tot = { pts: 0, fg: 0, fga: 0, tp: 0, tpa: 0, ft: 0, fta: 0, orb: 0, drb: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0, sec: 0 };
     lines.forEach(function (l) { Object.keys(tot).forEach(function (k) { tot[k] += l[k]; }); });
     tot.reb = tot.orb + tot.drb;
+    tot.defl = lines.some(function (l) { return l.defl != null; }) ? lines.reduce(function (a, l) { return a + (l.defl || 0); }, 0) : null;
     if (x) {
       tot.teamReb = x.teamReb[t]; tot.paint = x.paint[t]; tot.fastBreak = x.fastBreak[t]; tot.second = x.second[t];
       tot.bench = x.bench[t]; tot.offTO = x.offTO[t]; tot.largestLead = x.largest[t];
