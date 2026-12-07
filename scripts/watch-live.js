@@ -94,6 +94,7 @@
       return { box: b, leadChanges: st.extra.leadChanges, ties: st.extra.ties };
     }
     function regPeriods() { return st ? st.rules.periods : rec.rules.periods; }
+    var ver = st ? st.v : rec ? rec.v || (rec.seed && rec.seed.v) || 0 : 0;   // engine version of this game
     function teamsMeta(t) { return { abbr: ident[t].abbreviation, name: ident[t].fullName, logo: ident[t].logo }; }
     function shortName(key) {
       var p = key.split(':'), t = Number(p[0]), i = Number(p[1]);
@@ -134,6 +135,10 @@
         v.a = e.a; v.h = e.h; v.p = e.p; v.c = e.c; v.sc = e.sc;
         if (e.t === 'periodStart' || e.t === 'otStart') { v.fouls = [0, 0]; cur = 'live'; }
         if (e.t === 'foul' && e.k !== 'offensive' && e.k !== 'technical') v.fouls[e.tm] = e.v2;
+        if (ver >= 7 && window.HDTimeouts) {      // version 7: the same caps the engine applies (Q4: 4, then 2 under 3:00; 2 per OT)
+          if (e.t === 'periodStart' || e.t === 'otStart') v.tos = v.tos.map(function (x) { return window.HDTimeouts.atPeriodStart(e.p, regPeriods(), x); });
+          else if (e.p) v.tos = v.tos.map(function (x) { return window.HDTimeouts.allowance(e.p, regPeriods(), e.c / 10, x); });
+        }
         if (e.t === 'timeout') v.tos[e.tm] = e.v;
         if (e.t === 'periodEnd') cur = 'end';
         if (e.t === 'gameEnd') { cur = 'final'; v.final = true; v.otLabel = e.k; }

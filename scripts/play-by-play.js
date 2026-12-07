@@ -9,7 +9,8 @@
    Commentary events (engine version 4: inbound, adv, pass, drive, screen, use,
    post, iso, reset) read from the PHRASES table; the wording is picked from the
    event's sequence number, so a line always reads the same. Version 6
-   deflections (defl, loose) read from DEFL / LOOSE the same way.
+   deflections (defl, loose) read from DEFL / LOOSE the same way, version 7
+   timeouts (k = why) from TIMEOUT.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -88,6 +89,21 @@
     offense: ['{p} dives on the floor and saves the possession.', '{p} wins the scramble — the offense keeps it.', '{p} comes up with the loose ball for the offense.'],
     defense: ['{p} wins the race to the loose ball.', '{p} dives on it and comes up with the ball.', '{p} scoops up the loose ball.']
   };
+  // Timeouts (engine version 7), by why they were called. {team}, {p} = the player who called it,
+  // {run} = the run being stopped, with its article ("a 10–2", "an 8–0"); "(N remaining)" is appended.
+  var TIMEOUT = {
+    advance: ['{team} calls timeout to advance the ball', '{team} takes a timeout to move the ball into the frontcourt'],
+    save: ['{p} calls timeout before {team} loses the ball — possession saved', '{p} signals timeout while tied up; {team} keeps it'],
+    run: ['{team} calls timeout to stop {run} run', '{team} needs a timeout after {run} run'],
+    fatigue: ['{team} calls timeout to give its players a breather', '{team} takes a timeout to catch its breath']
+  };
+  function runText(a, b) { var r = a + '–' + b; return (/^(8|11|18)/.test(String(a)) ? 'an ' : 'a ') + r; }   // "an 8–0", "an 11–2", "a 10–2"
+  function timeoutText(e, n, team) {
+    var list = TIMEOUT[e.k];
+    if (!list) return team(e.tm) + ' timeout (' + e.v + ' remaining).';
+    return pick(list, e).replace('{team}', team(e.tm)).replace('{p}', n(e.p1)).replace('{run}', runText(e.v2 || 0, e.d || 0)) + ' (' + e.v + ' remaining).';
+  }
+
   function pick(list, e) { return list[((e.s || 0) * 7 + (e.pos || 0)) % list.length]; }
   function deflection(e, n) {
     var p = DEFL[e.k];
@@ -162,7 +178,7 @@
       case 'ft':
         var parts = String(e.k || '1/1').split(' ');
         var nm = parts[0].split('/');
-        text = n(e.p1) + (e.r ? ' makes' : ' misses') + ' free throw ' + nm[0] + ' of ' + nm[1] + (parts[1] === 'and-one' ? ' (and-one)' : parts[1] === 'flagrant' ? ' (flagrant)' : parts[1] === 'clear-path' ? ' (clear path)' : '') + (e.r ? ' (' + e.v + ' PTS).' : '.');
+        text = n(e.p1) + (e.r ? ' makes' : ' misses') + ' free throw ' + nm[0] + ' of ' + nm[1] + (parts[1] === 'and-one' ? ' (and-one)' : parts[1] === 'flagrant' ? ' (flagrant)' : parts[1] === 'clear-path' ? ' (clear path)' : parts[1] === 'technical' ? ' (technical)' : '') + (e.r ? ' (' + e.v + ' PTS).' : '.');
         break;
       case 'reb': text = n(e.p1) + ' ' + e.k + ' rebound (' + e.v + ' REB).'; break;
       case 'teamReb': text = team(e.tm) + ' team rebound.'; break;
@@ -176,12 +192,13 @@
       case 'loose': text = pick(LOOSE[e.k] || LOOSE.offense, e).replace('{p}', n(e.p1)); break;
       case 'foul':
         if ((text = takeFoul(e, n, team))) break;
+        if (e.k === 'excessive timeout') { text = n(e.p1) + ' calls timeout with none left: technical foul on ' + team(e.tm) + ' (excessive timeout).'; break; }
         text = n(e.p1) + ' ' + (e.k === 'loose ball' ? 'loose ball' : e.k) + ' foul' + (e.p2 && e.k !== 'offensive' ? ' on ' + n(e.p2) : '') +
           ' (' + e.v + ' PF' + (e.k !== 'offensive' && e.k !== 'technical' ? ', team fouls ' + e.v2 : '') + ').';
         break;
       case 'foulOut': text = n(e.p1) + ' has fouled out (' + e.v + ' PF).'; break;
       case 'sub': text = 'Substitution: ' + n(e.p1) + ' in for ' + n(e.p2) + '.'; break;
-      case 'timeout': text = team(e.tm) + ' timeout (' + e.v + ' remaining).'; break;
+      case 'timeout': text = timeoutText(e, n, team); break;
       case 'periodEnd':
         text = e.p >= reg && e.a === e.h ? 'End of ' + (e.p === reg ? 'Regulation' : 'the ' + periodName(e.p, reg)) + ' — tied at ' + e.a + '.' : 'End of the ' + periodName(e.p, reg) + '.';
         break;

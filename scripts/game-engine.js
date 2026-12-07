@@ -20,6 +20,9 @@
    Version 5 intentional fouls (scripts/intentional-foul.js): foul events with
      k 'take' | 'take-up3' | 'flagrant 1' | 'clear path', r 1 = free throws follow
      (bonus) / 0 = a foul to give, d = the fouling team's margin (− trailing).
+   Version 7 timeouts (scripts/timeouts.js): timeout { tm, v remaining, k 'advance' | 'save' |
+     'run' | 'fatigue', p1 the player who called it (save), v2–d the run being stopped };
+     foul k 'excessive timeout' (no personal or team foul) + ft '1/1 technical' for the opponent.
    Version 6 deflections (scripts/deflections.js): defl { tm defense, p1 deflector, p2 intended
      receiver / ball handler, k 'oob' | 'scramble' | 'steal' | 'recover', v DEFL, v2 1 = a pass };
      loose { tm the team that came up with it, p1 who, k 'offense' | 'defense' } after a scramble;
@@ -40,11 +43,12 @@
     function () { return node ? require('./rotations.js') : root.HDRotations; },
     (function () { var E; return function () { return E || (E = node ? require('./energy.js') : root.HDEnergy); }; })(),
     function () { return node ? require('./intentional-foul.js') : root.HDIntentionalFoul; },
-    function () { return node ? require('./deflections.js') : root.HDDeflections; }
+    function () { return node ? require('./deflections.js') : root.HDDeflections; },
+    function () { return node ? require('./timeouts.js') : root.HDTimeouts; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -60,7 +64,11 @@
   //    result stands (out of bounds, loose-ball scramble, steal, or the offense
   //    recovers). Deflections become the main source of steals, so the base
   //    turnover and steal rates are lower (P.v6). Versions 1–5 replay unchanged.
-  var VERSION = 6;
+  // 7: timeouts (scripts/timeouts.js): NBA inventory (7; Q4 capped at 4, then 2 under
+  //    3:00; 2 per overtime), legality, AI triggers (advance the ball, save a loose
+  //    ball, stop a run, fatigue), excessive-timeout technical; a timeout resets the
+  //    opponent's run and gives the ten on the floor +3–5 energy. Versions 1–6 replay unchanged.
+  var VERSION = 7;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -77,7 +85,9 @@
        stamina: [1.4, 0.8], loadMax: 0.3, ageFrom: 30, agePerYear: 0.02, longStint: 480, longStintMult: 1.15,
       bench: 0.012, quarterBreak: 2, halftime: 6, timeout: 1, moraleShot: 0.006 }, talent: 0.5, leadEase: 0.003, fatigueDrain: 0.022, benchRecover: 0.05, foulRate: 1,
     // version 6: deflections take over most steals — the pre-shot turnover roll and its steal share drop
-    v6: { turnover: 0.07, stealShare: 0.32 }
+    v6: { turnover: 0.07, stealShare: 0.32 },
+    // version 7: timeouts save some loose balls the defense would have stolen — a little more of the rest are steals
+    v7: { stealShare: 0.38 }
   };
 
   /* --- Possession pipeline weights (version 2) ------------------------------------
@@ -187,6 +197,7 @@
         var sys = Coaches() && Coaches().offenseSystem ? Coaches().offenseSystem(coach) : null;
         if (sys) { base.sys = sys.weights; base.move = sys.ballMovement; base.sysName = sys.name; }
         if (Coaches() && Coaches().lateGame) base.late = Coaches().lateGame(coach);   // { foul, up3 } (version 5)
+        if (Coaches() && Coaches().timeoutAggression) base.to = Coaches().timeoutAggression(coach);   // { aggr, clutch } (version 7)
         return base;
       })(),
       players: order.map(function (p, i) {
@@ -302,7 +313,7 @@
       stint: teams.map(function (t) { return t.players.map(function () { return 0; }); }),
       extra: { paint: [0, 0], fastBreak: [0, 0], second: [0, 0], bench: [0, 0], offTO: [0, 0], largest: [0, 0], leadChanges: 0, ties: 0, teamReb: [0, 0], lastLeader: null },
       ctx: { transition: false, second: false, offTO: false, run: [0, 0] },
-      events: [], seq: 0,
+      events: [], seq: 0, runLog: snap.v >= 7 ? [] : undefined,
       nr: snap.v >= 4 ? hashSeed('pbp:' + snap.gameId + ':' + snap.rng) : undefined,
       snapshot: snap
     };
@@ -341,6 +352,7 @@
     else if (x.lastLeader !== null && leader !== x.lastLeader) x.leadChanges++;
     if (leader !== null) x.lastLeader = leader;
     st.ctx.run[t] += pts; st.ctx.run[1 - t] = 0;
+    if (st.v >= 7) { st.runLog.push([t, pts]); if (st.runLog.length > 30) st.runLog.shift(); }   // runs (timeouts)
   }
 
   /* --- ratings in context ---------------------------------------------------------------- */
@@ -726,7 +738,7 @@
       // without one, the ball is pushed and then pulled back (or simply brought up) —
       // never walked up; walking it up is for dead balls (made basket, timeout...)
       var adv = brk ? 'push' : (z.trans || LIVE_ENTRY[en.k]) ? (z.trans || handed || nr() < 0.6 ? 'settle' : 'up') : en.k === 'tip' ? 'up' : 'walk';
-      if (!o.heave && !(o.end === 'foul' && o.late)) add('adv', H, null, adv);
+      if (!o.heave && !(o.end === 'foul' && o.late) && !en.front) add('adv', H, null, adv);   // v7: inbounded in the frontcourt
     }
 
     // 2) the passes the play pipeline made on the way (the "resets")
@@ -896,6 +908,20 @@
     var dS = defs.map(function (i) { return D.scrambleScore(hustleView(st, d, i, false)); });
     var scr = run(st, Math.max(0, Math.min(between(st, 0.8, 2), st.shotClock - 0.3, st.clock)));
     var dWins = chance(st, D.scrambleDefense(oS, dS));
+    // HOOK (version 7): the offense got there first but is falling out / getting tied up — a timeout saves it
+    if (dWins && st.v >= 7 && Timeouts()) {
+      timeoutCaps(st);                                         // the clock may have crossed 3:00 in the 4th during this play
+      var mine = offs[oS.indexOf(Math.max.apply(null, oS))];
+      var sv = Timeouts().decideSave(Object.assign(timeoutView(st, t), { hasBall: true, entry: 'loose' }), function () { return rand(st); });
+      if (sv) {
+        emit(st, { t: 'loose', tm: t, p1: key(t, mine), k: 'offense' });
+        if (sv.excessive) return { end: excessiveTimeout(st, t, mine) };
+        st.ctx.entry = { k: 'loose', i: mine };
+        callTimeout(st, t, sv, mine);
+        st.ctx.keepShotClock = true; st.ctx.resume = Math.max(0, left - scr);
+        return { end: null };
+      }
+    }
     var side = dWins ? d : t, cands = dWins ? defs : offs, sc = dWins ? dS : oS;
     var who = cands[pickWeighted(st, cands.map(function (x, n) { return n; }), function (n) { return sc[n]; })];
     emit(st, { t: 'loose', tm: side, p1: key(side, who), k: dWins ? 'defense' : 'offense' });
@@ -923,6 +949,10 @@
     st.clock = ot ? st.rules.otSec : st.rules.periodSec;
     st.shotClock = st.rules.shotClock;
     st.teamFouls = [0, 0]; st.lastTwoFouls = [0, 0];
+    if (st.v >= 7 && Timeouts()) {               // the period's allowance: Q4 capped at 4, overtime resets to 2
+      st.timeouts = st.timeouts.map(function (x) { return Timeouts().atPeriodStart(st.period, st.rules.periods, x); });
+      st.runLog = [];
+    }
     st.status = 'live';
     if (st.period === 1) emit(st, { t: 'gameStart', tm: -1 });
     emit(st, { t: ot ? 'otStart' : 'periodStart', tm: -1 });
@@ -985,7 +1015,8 @@
     st.possId++;
     st.shotClock = st.ctx.keepShotClock ? st.shotClock : st.rules.shotClock;
     st.ctx.keepShotClock = false;
-    var resume = st.ctx.resume; st.ctx.resume = null;   // version 6: the seconds the play had left when a deflection stopped it
+    var resume = st.ctx.resume; st.ctx.resume = null;
+    var front = st.v >= 7 && st.ctx.entry && st.ctx.entry.front;   // version 7: advanced by a timeout — no bring-up   // version 6: the seconds the play had left when a deflection stopped it
     var pace = offTeam.coach.pace || 98;
     // HOOK (version 5): the defense may foul on purpose before anything else happens
     if (st.v >= 5) { var fr = intentionalFoul(st, t); if (fr !== undefined) return fr; }
@@ -1004,7 +1035,8 @@
     }
     // possession length (transition is quicker), never past the shot clock or period
     var dur = st.ctx.transition ? between(st, 3, 8) : between(st, 7, 23) * (98 / pace) * (st.v >= 2 ? PLAYBOOK.durationScale : 1);
-    if (resume != null) dur = Math.max(1, resume + 0.5);   // the set picks up where it stopped (the clock stops on the dead ball), not from scratch
+    if (resume != null) dur = Math.max(1, resume + 0.5);
+    if (front) dur = Math.max(2, dur - 4);   // the set picks up where it stopped (the clock stops on the dead ball), not from scratch
     var lateClock = false, heave = false;
     if (dur >= st.shotClock - 1) { dur = st.shotClock - between(st, 0.3, 1.8); lateClock = true; }
     if (st.clock <= 3) {
@@ -1126,7 +1158,7 @@
     narrate(st, { end: 'tov', who: who, kind: kind });
     st.stats[t][who].tov++;
     emit(st, { t: 'tov', tm: t, p1: key(t, who), k: kind, v: st.stats[t][who].tov });
-    if (stealable && chance(st, st.v >= 6 ? P.v6.stealShare : P.stealShare)) {
+    if (stealable && chance(st, st.v >= 7 ? P.v7.stealShare : st.v >= 6 ? P.v6.stealShare : P.stealShare)) {
       var thief = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, d, st.on[d][s]); return Math.pow(attr(p, 'steal') / 50, 2) * (0.5 + ten(p, 'gamble') / 80); })];
       st.stats[d][thief].stl++;
       if (st.v >= 6) st.stats[d][thief].defl++;            // a steal is a deflection too
@@ -1348,6 +1380,66 @@
     return false;
   }
 
+  /* --- Timeouts (version 7) ---------------------------------------------------------------
+     The rules (inventory caps, legality, the AI coach's call) live in scripts/timeouts.js;
+     this carries a timeout out on the game state. */
+  function timeoutView(st, t) {
+    var ent = st.ctx.entry || { k: 'dead' }, to = (st.teams[t].coach && st.teams[t].coach.to) || {};
+    return { period: st.period, periods: st.rules.periods, clock: st.clock, margin: st.score[t] - st.score[1 - t], remaining: st.timeouts[t],
+      hasBall: st.poss === t, entry: ent.k, from: ent.from, advanced: !!st.ctx.advanced, run: Timeouts().runOf(st.runLog, t),
+      energy: st.on[t].reduce(function (a, i) { return a + st.energy[t][i]; }, 0) / 5, aggr: to.aggr, clutch: to.clutch };
+  }
+  // at a stoppage: apply the caps, then the team with the ball and then the other may call one
+  function timeoutCheck(st) {
+    var TO = Timeouts();
+    if (!TO) return;
+    timeoutCaps(st);
+    var R = function () { return rand(st); };
+    for (var k = 0; k < 2; k++) {
+      var t = k === 0 ? st.poss : 1 - st.poss, call = TO.decide(timeoutView(st, t), R);
+      if (!call) continue;
+      if (call.excessive) { var ent = st.ctx.entry || {}; excessiveTimeout(st, t, st.on[t].indexOf(ent.i) !== -1 ? ent.i : st.on[t][0]); }
+      else callTimeout(st, t, call, null);
+      return;
+    }
+  }
+  // the inventory caps for the current clock (Q4: 4, then 2 under 3:00; overtime: 2)
+  function timeoutCaps(st) {
+    if (Timeouts()) st.timeouts = st.timeouts.map(function (x) { return Timeouts().allowance(st.period, st.rules.periods, st.clock, x); });
+  }
+  // a granted timeout: -1, the opponent's run is over, +3–5 energy on the floor, subs, inbound after it
+  function callTimeout(st, t, call, p1) {
+    st.timeouts[t]--;
+    var e = { t: 'timeout', tm: t, v: st.timeouts[t], k: call.reason };
+    if (p1 != null) e.p1 = key(t, p1);
+    if (call.run) { e.v2 = call.run.opp; e.d = call.run.own; }
+    emit(st, e);
+    st.runLog = []; st.ctx.run = [0, 0];
+    var boost = Timeouts().energyBoost(function () { return rand(st); });
+    [0, 1].forEach(function (tt) {
+      st.energy[tt] = st.energy[tt].map(function (en, i) {
+        return Math.min(Math.max(en, cap3(st, tt, i)), en + (st.on[tt].indexOf(i) !== -1 ? boost : P.v3.timeout));
+      });
+    });
+    var prev = st.ctx.entry || { k: 'dead' };
+    st.ctx.entry = { k: 'timeout', from: prev.k === 'timeout' ? prev.from : prev.k };
+    if (call.reason === 'advance' || prev.front) st.ctx.entry.front = 1;          // a second timeout on the stoppage keeps the frontcourt inbound
+    if (call.reason === 'advance') st.ctx.advanced = true;
+    st.ctx.transition = false;
+    substitutions(st, t, 'timeout'); substitutions(st, 1 - t, 'timeout');
+  }
+  // excessive timeout (none left): technical foul — one free throw and the ball to the opponent
+  function excessiveTimeout(st, t, caller) {
+    var d = 1 - t;
+    emit(st, { t: 'foul', tm: t, p1: key(t, caller), k: 'excessive timeout', v2: st.teamFouls[t] });
+    var sh = st.on[d].slice().sort(function (a, b) { return attr(plr(st, d, b), 'freeThrow') - attr(plr(st, d, a), 'freeThrow') || a - b; })[0];
+    st.ctx.transition = false; st.ctx.second = false; st.ctx.offTO = false;
+    freeThrows(st, d, sh, 1, 'technical');
+    var r = changePossession(st, t, { deadBall: true });
+    st.ctx.entry = { k: 'side' };
+    return r;
+  }
+
   /* --- public stepping ------------------------------------------------------------------ */
 
   /** Advance the game by one possession (or a period boundary). -> events added */
@@ -1361,9 +1453,14 @@
       return st.events.length - before;
     }
     if (st.clock <= 0.05) { endPeriod(st); return st.events.length - before; }
-    maybeTimeout(st);
     var guard = 0, r;
-    do { r = possession(st); guard++; } while (r === null && st.clock > 0.05 && guard < 6);
+    do {
+      // HOOK: timeouts. Version 7 asks at every stoppage before a possession (the ones the
+      // same team keeps too); earlier versions once per step.
+      if (st.v >= 7) timeoutCheck(st); else if (guard === 0) maybeTimeout(st);
+      r = possession(st); guard++;
+    } while (r === null && st.clock > 0.05 && guard < 6);
+    if (st.v >= 7) timeoutCaps(st);
     if (st.clock <= 0.05) { st.clock = 0; endPeriod(st); }
     return st.events.length - before;
   }

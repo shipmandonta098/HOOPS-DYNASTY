@@ -326,6 +326,20 @@
   }
 
   /**
+   * Timeout habits (engine version 7, scripts/timeouts.js), derived like lateGame():
+   * aggression 1–100 from In-Game Adjustments and Clutch / ATO plus a fixed per-coach
+   * lean (no stored attribute, no migration); clutch also sets the rare odds of
+   * calling one with none left. -> { aggr, clutch }
+   */
+  function timeoutAggression(c) {
+    if (!c || !c.attributes) return { aggr: 50, clutch: 50 };
+    var a = c.attributes, h = 0;
+    for (var i = 0; i < c.id.length; i++) h = (h * 131 + c.id.charCodeAt(i)) >>> 0;
+    var lean = ((h >>> 9) % 31) - 15;
+    return { aggr: Math.round(Math.max(1, Math.min(100, 25 + a.adjustments * 0.35 + a.clutch * 0.15 + lean))), clutch: a.clutch };
+  }
+
+  /**
    * The coach's Offensive System: what kind of looks his play-calling hunts
    * (Stage 1 of the engine's possession pipeline). Derived from who he is —
    * specialty, pace, offensive IQ — plus a fixed per-coach lean, so every
@@ -486,7 +500,7 @@
     VERSION: VERSION, ATTRIBUTES: ATTRIBUTES, KEYS: KEYS, GROUPS: GROUPS, SPECIALTIES: SPECIALTIES,
     ensure: ensure, newCoachRecord: newCoach, get: get, forTeam: forTeam, available: available, overall: overall, fullName: fullName,
     coachingInterest: coachingInterest, considerCoaching: considerCoaching, hire: hire,
-    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, lateGame: lateGame, progressionMultiplier: progressionMultiplier,
+    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, lateGame: lateGame, timeoutAggression: timeoutAggression, progressionMultiplier: progressionMultiplier,
     scoutingError: scoutingError, minutesScore: minutesScore, moraleFactor: moraleFactor, streakBuffer: streakBuffer,
     lobbying: lobbying, styleLabel: styleLabel, summary: summary, isValid: isValid
   };
