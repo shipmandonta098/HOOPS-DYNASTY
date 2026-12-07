@@ -448,6 +448,10 @@
       c.appendChild(sectionHeader(save, 'Playoffs', 'The postseason bracket: projected from the standings during the regular season, then every series as it’s played.'));
       window.HDPlayoffsUI.render(c, save, ctx);
     } },
+    { id: 'stats', label: 'Stats', icon: 'stats', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'Stats', 'League-wide statistics for players, teams and five-man lineups, from every completed game.'));
+      window.HDStatsUI.render(c, save, ctx);
+    } },
     { id: 'league', label: 'League', icon: 'league', render: placeholder('League', 'league', 'League-wide leaders, team comparisons and transactions will appear here.') },
     { id: 'front-office', label: 'Front Office', icon: 'office', render: placeholder('Front Office', 'office', 'Trades, free agency, the draft and staff management will live here.') },
     { id: 'finances', label: 'Finances', icon: 'finances', render: renderFinances },
