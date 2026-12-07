@@ -9,6 +9,7 @@
        reset, shot-clock violation) after a transition push
      · clocks never run backwards; the shot clock never goes negative
      · version 4 plays exactly the version-3 game (same stats events and box)
+       (games are played at the current version; the v4/v3 pair from the same snapshot)
      node tools/validate-pbp.js [games=200] */
 'use strict';
 var F = require('../data/franchises.js');
@@ -64,11 +65,15 @@ games.forEach(function (g) {
     if (prev && prev.p === e.p && prev.c < e.c) prob(g.id, e, 'game clock went up');
     if (e.sc < 0 || e.c < 0) prob(g.id, e, 'negative clock');
   });
-  // the same game as version 3
+  // commentary never changes the game: the same snapshot played as version 4 (commentary)
+  // and version 3 (none) gives the same stats events and box score. Version 5+ changes
+  // late-game play (intentional fouls), so the comparison is made one layer down.
+  var s4 = JSON.parse(JSON.stringify(st.snapshot)); s4.v = 4;
   var snap = JSON.parse(JSON.stringify(st.snapshot)); snap.v = 3;
+  var v4 = E.restore(s4); E.run(v4, 'end');
   var v3 = E.restore(snap); E.run(v3, 'end');
   function stats(evs) { return JSON.stringify(evs.filter(function (e) { return !NAR[e.t]; }).map(function (e) { var x = Object.assign({}, e); delete x.s; return x; })); }
-  if (stats(v3.events) === stats(st.events) && JSON.stringify(E.box(v3)) === JSON.stringify(E.box(st))) c.sameAsV3++;
+  if (stats(v3.events) === stats(v4.events) && JSON.stringify(E.box(v3)) === JSON.stringify(E.box(v4))) c.sameAsV3++;
   else problems.push(g.id + ': version 4 result differs from version 3');
 });
 // instant vs. step by step (with JSON round trips, as Watch Live saves and resumes)

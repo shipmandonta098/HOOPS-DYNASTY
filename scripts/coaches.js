@@ -308,6 +308,24 @@
   }
 
   /**
+   * Late-game fouling style (scripts/intentional-foul.js), 0–100 each:
+   *   foul  how early and how readily he fouls when trailing late
+   *   up3   how readily he fouls when up 3 in the final seconds
+   * Derived like offenseSystem(): clutch / ATO and in-game adjustments plus a
+   * fixed per-coach lean — so every coach has one, with no save migration.
+   */
+  function lateGame(c) {
+    if (!c || !c.attributes) return { foul: 50, up3: 30 };
+    var a = c.attributes, h = 0;
+    for (var i = 0; i < c.id.length; i++) h = (h * 131 + c.id.charCodeAt(i)) >>> 0;
+    var lean1 = (h % 31) - 15, lean2 = ((h >>> 5) % 41) - 20;
+    return {
+      foul: Math.round(Math.max(5, Math.min(95, 15 + a.clutch * 0.45 + a.adjustments * 0.25 + lean1))),
+      up3: Math.round(Math.max(0, Math.min(90, -10 + a.clutch * 0.5 + a.adjustments * 0.2 + lean2)))
+    };
+  }
+
+  /**
    * The coach's Offensive System: what kind of looks his play-calling hunts
    * (Stage 1 of the engine's possession pipeline). Derived from who he is —
    * specialty, pace, offensive IQ — plus a fixed per-coach lean, so every
@@ -468,7 +486,7 @@
     VERSION: VERSION, ATTRIBUTES: ATTRIBUTES, KEYS: KEYS, GROUPS: GROUPS, SPECIALTIES: SPECIALTIES,
     ensure: ensure, newCoachRecord: newCoach, get: get, forTeam: forTeam, available: available, overall: overall, fullName: fullName,
     coachingInterest: coachingInterest, considerCoaching: considerCoaching, hire: hire,
-    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, progressionMultiplier: progressionMultiplier,
+    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, lateGame: lateGame, progressionMultiplier: progressionMultiplier,
     scoutingError: scoutingError, minutesScore: minutesScore, moraleFactor: moraleFactor, streakBuffer: streakBuffer,
     lobbying: lobbying, styleLabel: styleLabel, summary: summary, isValid: isValid
   };

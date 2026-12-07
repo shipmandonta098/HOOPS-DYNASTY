@@ -33,8 +33,8 @@
   ];
   // Exhibition feel: up-tempo, lighter defense, nobody fouls out
   var STYLE = {
-    game: { coach: { pace: 122, off: 1.1, def: 0.9, tov: 0.8 }, rules: { foulLimit: 99, quarterMinutes: 12, foulRate: 0.35 } },
-    rising: { coach: { pace: 114, off: 1.06, def: 0.93, tov: 0.9 }, rules: { foulLimit: 99, quarterMinutes: 10, foulRate: 0.5 } }
+    game: { coach: { pace: 122, off: 1.1, def: 0.9, tov: 0.8 }, rules: { foulLimit: 99, quarterMinutes: 12, foulRate: 0.35, intentionalFouls: false } },
+    rising: { coach: { pace: 114, off: 1.06, def: 0.93, tov: 0.9 }, rules: { foulLimit: 99, quarterMinutes: 10, foulRate: 0.5, intentionalFouls: false } }
   };
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }

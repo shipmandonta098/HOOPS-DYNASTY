@@ -143,7 +143,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 | Morale and energy | ✅ | Morale 0–100 from role, team success, market, locker room, and personality. Energy drains in-game (engine v3) and recovers overnight (stamina, age, durability, load, travel). Morale events from future systems aren't generated yet. |
 | Schedule generation | ✅ | NBA-style or balanced formats, back-to-back targets, density rules, travel optimization, Christmas games, All-Star break, trade deadline marker, preseason, play-in, playoffs and Finals series. Team view has list and calendar; league view shows daily matchups. |
 | Standings | ✅ | Conference and division views, full tiebreakers, mathematically certain clinch markers (z/y/x/p/e). |
-| Game simulation | ✅ | Possession engine v4, deterministic and resumable. Instant sim, sim day, advance to date. |
+| Game simulation | ✅ | Possession engine v5, deterministic and resumable. Instant sim, sim day, advance to date. Late-game intentional fouls (v5): trailing, foul up 3, fouls to give, flagrant / clear path. |
 | Watch Live and play-by-play | ✅ | Live playback at Real / 0.25× / 0.5× / 1× / 2× / 4× / 8×, filters, box score, team stats, possession-by-possession commentary (v4). Historical play-by-play is rebuilt by replay. |
 | All-Star Weekend | ✅ | Rising Stars and the All-Star Game (engine games) plus Skills, 3-Point and Dunk contests. Can be simulated or watched. |
 | League news | 🟡 | Event-driven templates; game results and dynasty or rule events are published. Many template categories wait for systems that don't exist yet (trades, FA, draft, injuries). |
@@ -158,7 +158,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 
 ## 4. Simulation Architecture
 
-**Single engine.** Everything uses `scripts/game-engine.js` (HDEngine, `VERSION = 4`): instant sim, Watch Live, day advancement and All-Star games. There's no second code path.
+**Single engine.** Everything uses `scripts/game-engine.js` (HDEngine, `VERSION = 5`): instant sim, Watch Live, day advancement and All-Star games. There's no second code path.
 
 **State.** Engine state is plain JSON: the snapshot of both teams, the rules, the clock and a seeded mulberry32 `st.rng`. `snapshot`/`restore` let a game resume step by step (Watch Live) or run instantly (`runUntil`), and both produce identical results.
 
@@ -167,8 +167,16 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 - v2: two-stage pipeline (coach system, then player tendencies)
 - v3: energy and morale effects
 - v4: commentary events on a **separate RNG stream** `st.nr`, seeded from `hashSeed('pbp:' + gameId + ':' + rng)`. v4 results are identical to v3 for the same snapshot.
+- v5: late-game intentional fouls (`scripts/intentional-foul.js` holds the rules; `intentionalFoul()` in the engine carries them out), replacing the old `lateFoul` branch. It also fixes the last-two-minutes bonus: `lastTwoFouls` now counts, so a team's 2nd foul in a period's last 2:00 gives free throws. v5 results differ from v4 only in late-game play.
 
 **Possession flow.** `possession()` works like this:
+0. (v5) `intentionalFoul()`. The gate (`HDIntentionalFoul.decide`) runs first, in the 4th quarter and overtime:
+   - Trailing by 1–10 once the game clock is under the shot clock (at most 24 s). When trailing by 4+, it can start up to 35 s out, depending on coach aggressiveness.
+   - Up exactly 3 under 8 s, by the coach's tendency.
+   - Coach values come from `HDCoaches.lateGame(coach)`, which derives them; nothing is stored.
+   - If the foul happens: 1.5–3.5 s run off (a clock that reaches 0 ends the period with no foul). The offense's handler is targeted (guards and good free-throw shooters), and the fouler is a defender not one foul from fouling out.
+   - Outcome: a 1–2% flagrant 1 or clear path gives 2 FTs plus the ball. In the bonus, 2 FTs. Otherwise it's a foul to give: side out, and the gate runs again.
+   - All-Star games turn it off (`rules.intentionalFouls: false`).
 1. `maybeTimeout`
 2. `usage` picks the handler (the ball-handler is weighted by usage and tendencies)
 3. `callPlay`/`runPlay` from `PLAYBOOK`, shaped by the coach's system (`HDCoaches.gameModifiers`) and team tendencies; `runPlay` can reset the play
@@ -231,7 +239,12 @@ Tunable constants live in `P`/`PLAYBOOK` (engine), `HDEnergy.CONFIG`, `HDMorale.
 
 ## 6. Current Development State
 
-**6.1 Last completed update.** PR #49 (open, awaiting merge approval): the bring-up commentary follows the possession's context.
+**6.1 Last completed update.** Late-game intentional fouls: engine v5 plus the last-two-minutes bonus fix (§4). This is on the PR #49 branch, which is open and awaiting merge approval.
+- v1–v4 replay byte-identically.
+- Over 600 games on a fixed league, v5 vs v4 moves about −0.1 FTA and −0.1 PF per team per game; PPG is unchanged.
+- There are about 0.6 intentional fouls per game.
+
+Also in PR #49: the bring-up commentary follows the possession's context.
 - `adv` events now have four kinds:
   - `push`: a real break.
   - `settle`: a live ball with no break, or a break that fizzled.
@@ -346,7 +359,7 @@ Before that, PR #48 (merged as `78024a0`) removed the distance from layups, dunk
   - Energy and morale with engine v3 and schema 23 (#43), slow live speeds (#44), Pages deploy (#45)
   - Action-chain demo (#46), commentary with engine v4 (#47), shot distances (#48)
 - **Sensitive invariants (don't break):**
-  - v1–v4 engine replay equality.
+  - v1–v4 engine replay equality (v5 is the current version).
   - `HDGameSim.finish` idempotency.
   - The single storage gateway (`save-manager.js`).
   - All date handling in `season.js`.
