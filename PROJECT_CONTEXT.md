@@ -69,7 +69,7 @@ tools/                Node validators (see §6.7) + build-logos, check-franchise
 | Results data | `standings.js`, `stats.js` (season totals), `career-stats.js`, `transactions.js`, `contracts.js`, `finance.js`, `news.js` |
 | Dynasty setup | `new-dynasty.js`, `league-editor.js`, `teams.js`, `presets.js`, `preset-store.js`, `preset-ui.js`, `recent-names.js`, `load-dynasty.js` |
 | All-Star | `all-star.js`, `all-star-ui.js` |
-| Not wired in | `scripts/action-chain.js` (a standalone demo of scripted action chains, used by `tools/demo-action-chain.js` only, not loaded by `index.html`) |
+| Not wired in | `scripts/action-chain.js` (a standalone demo of scripted action chains, used by `tools/demo-action-chain.js` only, not loaded by `index.html`); `scripts/outlet-transition.js` (a standalone outlet-pass and transition model after defensive rebounds, with its own mock test: `node scripts/outlet-transition.js`; it uses inputs the game doesn't have yet, such as vision, hands, crash count and transition defense focus) |
 
 ### 2.3 Routing and navigation
 - **Top-level screens** use `body[data-screen]` and live in `index.html`: title, settings, new-dynasty, load-dynasty, owner-welcome, and dashboard (the in-game shell).
@@ -258,7 +258,7 @@ Before that, PR #48 (merged as `78024a0`) removed the distance from layups, dunk
 
 **6.2 Uncommitted changes.** None. Everything, including this file and `CLAUDE.md`, is committed on `claude/hoops-dynasty-title-typography-tjg3v9` (PR #49).
 
-**6.3 In-progress work.** None. There's no experimental or half-finished code in the repo. `scripts/action-chain.js` is a finished **standalone demo** (PR #46) that isn't wired into the game, and its approach was superseded by the v4 commentary.
+**6.3 In-progress work.** None. There's no experimental or half-finished code in the repo. `scripts/action-chain.js` is a finished **standalone demo** (PR #46) that isn't wired into the game, and its approach was superseded by the v4 commentary. `scripts/outlet-transition.js` is a standalone outlet-pass and transition model (PR #51). It isn't wired in, because the engine already decides transition itself and wiring this in would change results; doing so needs an engine version bump and rebalancing.
 
 **6.4 Known bugs.** No open bugs are known from the last sessions. Watch for:
 - Watch Live at 1× takes about 8.8 minutes per game, because v4 commentary adds about 1,300 events per game. This is by design, but it's a candidate for tuning if users find it slow.
