@@ -247,3 +247,13 @@
 }
 
 .le-list-actions-start { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* --- Manage mode: inline in the game shell (scripts/team-management.js) ---- */
+
+.le-manage { max-width: 880px; margin-top: 1rem; }
+.le-manage-bar { display: grid; gap: 0.75rem; margin-bottom: 1rem; }
+.le-manage-bar .le-field { max-width: 28rem; }
+.le-manage-status:empty { display: none; }
+.le-manage-status { margin: 0; }
+.le-manage .hd-input:disabled,
+.le-manage .hd-select:disabled { opacity: 0.6; cursor: not-allowed; }

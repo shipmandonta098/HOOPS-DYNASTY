@@ -11,6 +11,16 @@
 
    HDLeagueEditor.init({ dialog, onChange }) ->
      { open(teams, { minPerConference, selectedId }), close() }
+
+   Manage mode (in-game Team Management section): the same team editor,
+   inline in a container, with a team switcher instead of the team list.
+   The caller owns saving; locked fields are shown but can't be changed.
+   HDLeagueEditor.manage({
+     container,            // element the editor renders into
+     scroller,             // () -> the element that scrolls (for scroll resets)
+     userTeamId,           // labelled "(Your Team)" in the switcher
+     onSave(team)          // -> Promise<{ ok, errors, teams, message }>
+   }) -> { open(teams, teamId, locks) }   locks: { city, population, division, unlocksIn }
    ========================================================================== */
 (function () {
   'use strict';
@@ -121,9 +131,13 @@
   }
 
   function init(options) {
-    var dialog = options.dialog;
-    var body = dialog.querySelector('[data-le-body]');
-    var title = dialog.querySelector('[data-le-title]');
+    var dialog = options.dialog || null;
+    var mg = options.manage || null;          // manage mode (see header)
+    var body = dialog ? dialog.querySelector('[data-le-body]') : mg.container;
+    var title = dialog ? dialog.querySelector('[data-le-title]') : { textContent: '', focus: function () {} };
+    var sheet = function () { return dialog ? sheet() : (mg.scroller && mg.scroller()) || { scrollTop: 0 }; };
+    var locks = {};                            // manage mode: fields that can't change right now
+    var saving = false;
     var teams = [];
     var opts = {};
     var returnFocus = null;
@@ -383,7 +397,54 @@
       ]);
     }
 
-    function renderEdit(teamId, newTeam) {
+    // Manage mode: which team is being edited, what was saved, what's locked
+    function manageBar(notice) {
+      var sel = el('select', { class: 'hd-select', id: 'le-switch', 'data-le-switch': '' });
+      F.CONFERENCES.forEach(function (c) {
+        var group = el('optgroup', { label: c.name });
+        teams.filter(function (t) { return T.normalize(t).conference === c.id; })
+          .sort(function (a, b) { return T.fullName(a).localeCompare(T.fullName(b)); })
+          .forEach(function (t) { group.appendChild(el('option', { value: t.id, text: T.fullName(t) + (t.id === mg.userTeamId ? ' (Your Team)' : ''), selected: t.id === draft.id })); });
+        if (group.children.length) sel.appendChild(group);
+      });
+      var anyLock = locks.city || locks.population || locks.division;
+      return el('div', { class: 'le-manage-bar' }, [
+        el('div', { class: 'hd-field le-field' }, [
+          el('label', { class: 'hd-label', for: 'le-switch', text: 'Team to edit' }),
+          el('div', { class: 'hd-select-wrap' }, [sel])
+        ]),
+        el('p', { class: 'le-counts le-manage-status', role: 'status', 'data-le-status': '', text: notice || '' }),
+        anyLock ? el('div', { class: 'gss-banner is-locked le-manage-lock', role: 'note' }, [
+          dom.icon('lock', 'gss-banner-icon'),
+          el('p', null, [el('strong', { text: 'The season is under way. ' }),
+            document.createTextNode('Name, abbreviation, arena, logos and colors can change now. City, relocation, population and division can change between seasons, from the ' + locks.unlocksIn + ' preseason.')])
+        ]) : null
+      ]);
+    }
+
+    // Disable the fields that are locked right now (manage mode)
+    function applyLocks() {
+      var note = 'Locked until the ' + locks.unlocksIn + ' preseason.';
+      if (locks.city) {
+        body.querySelector('#le-city').disabled = true;
+        body.querySelector('[data-le-relocate]').disabled = true;
+        body.querySelector('#le-city-hint').textContent = 'Rename or relocate between seasons. ' + note;
+      }
+      if (locks.population) body.querySelector('#le-population').disabled = true;
+      if (locks.division) {
+        body.querySelector('#le-division').disabled = true;
+        body.querySelector('#le-division-hint').textContent = 'The division sets the conference. ' + note;
+      }
+    }
+
+    function isDirty() {
+      if (!draft || !body.querySelector('[data-le-form]')) return false;
+      var was = teams.filter(function (t) { return t.id === draft.id; })[0];
+      readForm();
+      return !was || JSON.stringify(T.normalize(draft)) !== JSON.stringify(T.normalize(was));
+    }
+
+    function renderEdit(teamId, newTeam, notice) {
       var original = newTeam || teams.filter(function (t) { return t.id === teamId; })[0];
       if (!original) { renderList(); return; }
       isNew = !!newTeam;
@@ -391,7 +452,8 @@
       errors = {};
       title.textContent = isNew ? 'New Team' : 'Edit Team';
       body.textContent = '';
-      body.appendChild(el('button', { class: 'hd-btn is-quiet le-back', type: 'button', 'data-le-back': '' }, [
+      if (mg) body.appendChild(manageBar(notice));
+      else body.appendChild(el('button', { class: 'hd-btn is-quiet le-back', type: 'button', 'data-le-back': '' }, [
         el('span', { class: 'hd-icon', 'aria-hidden': 'true', html: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>' }),
         el('span', { text: 'All teams' })
       ]));
@@ -422,13 +484,14 @@
       form.appendChild(brand);
 
       form.appendChild(el('div', { class: 'le-form-actions' }, [
-        el('button', { class: 'hd-btn', type: 'button', 'data-le-back': '', text: 'Cancel' }),
+        el('button', { class: 'hd-btn', type: 'button', 'data-le-back': '', text: mg ? 'Discard changes' : 'Cancel' }),
         el('button', { class: 'hd-btn is-primary', type: 'submit', text: isNew ? 'Add team' : 'Save team' })
       ]));
       body.appendChild(form);
       updatePopulationHint();
+      if (mg) applyLocks();
       renderPreview();
-      dialog.querySelector('.le-sheet').scrollTop = 0;
+      sheet().scrollTop = 0;
       if (isNew) {
         // A clash (or a blank custom team) shows what needs fixing right away
         errors = T.validateTeam(draft, teams);
@@ -464,7 +527,8 @@
       var hint = body.querySelector('#le-population-hint');
       if (!hint) return;
       var pop = parseCount((body.querySelector('#le-population') || {}).value);
-      hint.textContent = isNaN(pop) ? 'Metro-area population. Sets the market size.' : 'Market size: ' + marketLabel(pop) + ' (Large from ' + fmt(F.MARKET_SIZES[0].minPopulation) + ', Medium from ' + fmt(F.MARKET_SIZES[1].minPopulation) + ').';
+      var lockText = mg && locks.population ? ' Locked until the ' + locks.unlocksIn + ' preseason.' : '';
+      hint.textContent = lockText ? 'Market size: ' + marketLabel(pop) + '.' + lockText : isNaN(pop) ? 'Metro-area population. Sets the market size.' : 'Market size: ' + marketLabel(pop) + ' (Large from ' + fmt(F.MARKET_SIZES[0].minPopulation) + ', Medium from ' + fmt(F.MARKET_SIZES[1].minPopulation) + ').';
     }
 
     function showErrors(only) {
@@ -502,6 +566,7 @@
         return;
       }
       var saved = T.normalize(draft);
+      if (mg) { manageSave(saved); return; }
       if (isNew) {
         commit(teams.concat([saved]));
         isNew = false;
@@ -510,6 +575,35 @@
       }
       commit(teams.map(function (t) { return t.id === saved.id ? saved : t; }));
       renderList(saved.id, T.fullName(saved) + ' saved.');
+    }
+
+    // Manage mode: the caller persists; the editor stays on the team
+    function manageSave(saved) {
+      if (saving) return;
+      saving = true;
+      var submit = body.querySelector('[data-le-form] [type="submit"]');
+      var status = body.querySelector('[data-le-status]');
+      if (submit) submit.disabled = true;
+      if (status) status.textContent = 'Saving…';
+      Promise.resolve(mg.onSave(saved)).then(function (res) {
+        saving = false;
+        if (res && res.ok) {
+          teams = res.teams.map(T.copy);
+          renderEdit(saved.id, null, res.message || T.fullName(saved) + ' saved.');
+          return;
+        }
+        if (submit) submit.disabled = false;
+        errors = (res && res.errors) || {};
+        showErrors();
+        var keys = Object.keys(errors);
+        if (status) status.textContent = keys.length ? 'Not saved: ' + errors[keys[0]] : 'Not saved.';
+        var first = keys.length && body.querySelector('#le-' + keys[0]);
+        if (first && !first.disabled) first.focus();
+      }).catch(function (err) {
+        saving = false;
+        if (submit) submit.disabled = false;
+        if (status) status.textContent = 'Your changes weren’t saved. ' + (err && err.message ? err.message : '');
+      });
     }
 
     /* --- Relocation ------------------------------------------------------- */
@@ -571,8 +665,8 @@
         body.querySelector('[data-le-done]').focus();
         return;
       }
-      if ((id = b.getAttribute('data-le-edit'))) { listScroll = dialog.querySelector('.le-sheet').scrollTop; renderEdit(id); return; }
-      if (b.hasAttribute('data-le-add')) { listScroll = dialog.querySelector('.le-sheet').scrollTop; renderAdd(); dialog.querySelector('.le-sheet').scrollTop = 0; title.focus({ preventScroll: true }); return; }
+      if ((id = b.getAttribute('data-le-edit'))) { listScroll = sheet().scrollTop; renderEdit(id); return; }
+      if (b.hasAttribute('data-le-add')) { listScroll = sheet().scrollTop; renderAdd(); sheet().scrollTop = 0; title.focus({ preventScroll: true }); return; }
       if (b.hasAttribute('data-le-custom')) {
         var firstDiv = F.DIVISIONS.slice().sort(function (a, c) {
           return teams.filter(function (t) { return t.division === a.id; }).length - teams.filter(function (t) { return t.division === c.id; }).length;
@@ -623,17 +717,23 @@
       if ((id = b.getAttribute('data-le-delete-yes'))) {
         var gone = teams.filter(function (x) { return x.id === id; })[0];
         commit(teams.filter(function (x) { return x.id !== id; }));
-        var scroll = dialog.querySelector('.le-sheet').scrollTop;
+        var scroll = sheet().scrollTop;
         renderList(null, T.fullName(gone) + ' deleted.');
-        dialog.querySelector('.le-sheet').scrollTop = scroll;
+        sheet().scrollTop = scroll;
         body.querySelector('[data-le-done]').focus({ preventScroll: true });
+        return;
+      }
+      if (b.hasAttribute('data-le-back') && mg) {
+        var keepId = draft.id;
+        renderEdit(keepId, null, 'Changes discarded.');
+        var sw = body.querySelector('[data-le-switch]'); if (sw) sw.focus({ preventScroll: true });
         return;
       }
       if (b.hasAttribute('data-le-back')) {
         var editedId = draft && !isNew && body.querySelector('[data-le-form]') && draft.id;
         isNew = false;
         renderList();
-        dialog.querySelector('.le-sheet').scrollTop = listScroll;
+        sheet().scrollTop = listScroll;
         var again = editedId && body.querySelector('[data-le-edit="' + editedId + '"]');
         if (again) again.focus({ preventScroll: true });
         return;
@@ -682,6 +782,12 @@
         return;
       }
       if (t.getAttribute('data-le-input') === 'division') { readForm(); renderPreview(); }
+      if (t.hasAttribute('data-le-switch')) {
+        var to = t.value, from = draft.id;
+        if (isDirty() && !window.confirm('Discard your unsaved changes to the ' + T.fullName(teams.filter(function (x) { return x.id === from; })[0]) + '?')) { t.value = from; return; }
+        renderEdit(to);
+        var sw2 = body.querySelector('[data-le-switch]'); if (sw2) sw2.focus({ preventScroll: true });
+      }
     });
 
     body.addEventListener('input', function (e) {
@@ -717,6 +823,18 @@
       save();
     });
 
+    if (mg) {
+      return {
+        open: function (list, teamId, l) {
+          teams = list.map(T.copy);
+          locks = l || {};
+          draft = { id: teamId };
+          renderEdit(teamId);
+        },
+        isDirty: isDirty
+      };
+    }
+
     dialog.querySelector('[data-le-close]').addEventListener('click', close);
     dialog.addEventListener('cancel', function (e) {
       // Escape inside the editor goes back to the list first
@@ -739,7 +857,7 @@
       returnFocus = document.activeElement;
       renderList();
       if (!dialog.open) dialog.showModal();
-      dialog.querySelector('.le-sheet').scrollTop = 0;
+      sheet().scrollTop = 0;
       title.focus({ preventScroll: true });
     }
 
@@ -753,5 +871,7 @@
     };
   }
 
-  window.HDLeagueEditor = { init: init, fileToLogo: fileToLogo };
+  function manage(o) { return init({ manage: o }); }
+
+  window.HDLeagueEditor = { init: init, manage: manage, fileToLogo: fileToLogo };
 })();
