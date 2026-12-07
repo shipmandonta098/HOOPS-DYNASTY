@@ -33,7 +33,7 @@
   function speedLabel(s) { return SPEED_LABEL[s] || s + '×'; }
   function parseSpeed(v) { if (v === 'real') return 'real'; var n = Number(v); return SPEEDS.indexOf(n) !== -1 ? n : 1; }
   // play-by-play commentary between the statistical events (engine version 4)
-  var COMMENTARY = { inbound: 1, adv: 1, pass: 1, drive: 1, screen: 1, use: 1, post: 1, iso: 1, reset: 1 };
+  var COMMENTARY = { inbound: 1, adv: 1, pass: 1, drive: 1, screen: 1, use: 1, post: 1, iso: 1, reset: 1, switch: 1, react: 1 };   // switch / react: version 8
   var TABS = [['pregame', 'Pregame'], ['pbp', 'Play-by-Play'], ['box', 'Box Score'], ['team', 'Team Stats']];
   var prefs = { speed: 1 };
   try { prefs.speed = parseSpeed(localStorage.getItem('hoopsDynasty.liveSpeed')); } catch (e) { /* storage blocked */ }
@@ -263,7 +263,7 @@
       var f = ui.filter;
       if (f.cat !== 'all' && T().categories(e).indexOf(f.cat) === -1) return false;
       if (f.period !== 'all' && String(e.p) !== f.period) return false;
-      if (f.team !== 'all' && String(e.tm) !== f.team) return false;
+      if (f.team !== 'all' && String(T().side(e)) !== f.team) return false;
       if (f.player !== 'all' && e.p1 !== f.player && e.p2 !== f.player && e.k !== f.player) return false;
       return true;
     }
@@ -321,7 +321,7 @@
         var row = el('li', { class: 'wl-ev' + (dsc.scoring ? ' is-scoring' : '') + (e.tm < 0 ? ' is-admin' : '') }, [
           el('span', { class: 'wl-seq', text: String(e.s) }),
           el('span', { class: 'wl-time', text: T().clock(e.c) }),
-          e.tm >= 0 ? el('span', { class: 'wl-ev-team' }, [el('img', { src: ident[e.tm].logo, alt: '', width: 20, height: 20 }), el('span', { text: ident[e.tm].abbreviation })]) : el('span', { class: 'wl-ev-team' }),
+          dsc.team >= 0 ? el('span', { class: 'wl-ev-team' }, [el('img', { src: ident[dsc.team].logo, alt: '', width: 20, height: 20 }), el('span', { text: ident[dsc.team].abbreviation })]) : el('span', { class: 'wl-ev-team' }),
           el('span', { class: 'wl-text', text: dsc.text }),
           el('span', { class: 'wl-run' }, [el('span', { class: dsc.scoring && e.tm === 0 ? 'is-up' : null, text: String(e.a) }), document.createTextNode('–'), el('span', { class: dsc.scoring && e.tm === 1 ? 'is-up' : null, text: String(e.h) })])
         ]);
