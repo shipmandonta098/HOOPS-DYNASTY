@@ -75,7 +75,7 @@ tools/                Node validators (see §6.7) + build-logos, check-franchise
 ### 2.3 Routing and navigation
 - **Top-level screens** use `body[data-screen]` and live in `index.html`: title, settings, new-dynasty, load-dynasty, owner-welcome, and dashboard (the in-game shell).
 - The title menu's `ACTIONS` map covers Continue (the most recently played save), New Dynasty, Load Dynasty and Settings. **How to Play** only shows a "coming soon" toast.
-- The **in-game shell** (`game-shell.js` `SECTIONS`) has: Dashboard, Roster, Rotations, Schedule, Standings, League *(placeholder)*, Front Office *(placeholder)*, Finances, Owner and Settings. To add a section, add one entry with `render(container, save, ctx)`.
+- The **in-game shell** (`game-shell.js` `SECTIONS`) has: Dashboard, Roster, Rotations, Schedule, Standings, League *(placeholder)*, Front Office *(placeholder)*, Finances, Owner, Team Management and Settings. To add a section, add one entry with `render(container, save, ctx)`.
 - Navigation is a sidebar on desktop and a slide-out drawer on phones. The top bar has the sim controls (Advance Day / Week / Month / to a milestone / to Next Season).
 - Player and coach profiles open as a full-screen dialog (`player-profile.js`, `coach-profile.js`) from any player name.
 - Watch Live / Game Center is its own view (`watch-live.js`).
@@ -132,6 +132,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 | League rules | ✅ | Season games 82/72/58/41/29; playoff format 16 / 20 with play-in / 8; series 7/5/3; difficulty; roster 13–17; player gender (men, women, mixed); cap and tax; preseason on/off and count; quarter 8/10/12; shot clock 20/24/30; foul limit 5/6; schedule format; back-to-backs; calendar length; All-Star break; holiday games; travel optimization; density rules. Rules can be edited in-game (Settings), and some take effect next season (`applyPendingRules`). **Difficulty is stored but has no effect** because there's no trade AI or owner evaluation yet. |
 | League and franchise presets | ✅ | Save, export and import reusable templates for steps 1 and 2. |
 | Franchise customization | ✅ | Edit, delete or add teams, logos (data URLs/paths), colors, divisions, expansion franchises. |
+| Team Management (in-game) | ✅ | Game shell → Team Management: the setup team editor (`league-editor.js` manage mode, `team-management.js`) with a switcher for any team. `HDDynasty.updateTeam` validates and saves. Name, abbreviation, arena, logos and colors change anytime and update the current season's schedule identity (past seasons keep theirs). City or relocation, population and division only change before the current season's first game, and the season's schedule is regenerated. No news item is published for in-game rebrands or relocations. |
 | Save management | ✅ | Multiple dynasties, load screen with cards, export/import, delete, legacy migration, quota/error reporting. |
 | GM dashboard | ✅ | Default section: record, conference rank, team stat categories with ranks, news, owner snapshot. |
 | Player generation | ✅ | Seeded; overall distribution bands; archetypes; overall computed from attributes; potential by age; identity generated independently of ratings. |
@@ -258,7 +259,9 @@ Tunable constants live in `P`/`PLAYBOOK` (engine), `HDEnergy.CONFIG`, `HDMorale.
 
 ## 6. Current Development State
 
-**6.1 Last completed update.** Timeout commentary is one line with no reasoning: every timeout reads "{Team} calls timeout (N remaining)." (`timeoutText` in `scripts/play-by-play.js`). The `timeout` events still record why (k), who called it on a save (p1) and the run (v2–d); the engine, rules, energy and stats are unchanged. The excessive-timeout technical is a foul line and keeps its wording. Opened as a PR, awaiting merge approval.
+**6.1 Last completed update.** New in-game **Team Management** section: the same Edit Team screen as Select Franchise → Customize League, inline, with a team switcher so any team can be edited mid-dynasty (`scripts/team-management.js`, manage mode in `scripts/league-editor.js`, `updateTeam` / `editableTeams` / `teamEditLocks` in `scripts/dynasty.js`). No save format change. Opened as a PR, awaiting merge approval.
+
+Before that: Timeout commentary is one line with no reasoning: every timeout reads "{Team} calls timeout (N remaining)." (`timeoutText` in `scripts/play-by-play.js`). The `timeout` events still record why (k), who called it on a save (p1) and the run (v2–d); the engine, rules, energy and stats are unchanged. The excessive-timeout technical is a foul line and keeps its wording. Opened as a PR, awaiting merge approval.
 
 Before that, the Playoffs tab (PR #56, merged): `scripts/playoffs.js` (HDPlayoffs) derives the bracket, `scripts/playoffs-ui.js` + `styles/playoffs.css` render it, a `--trophy` token per theme, `playoffs` / `trophy` icons, and the Schedule's game actions are shared as `HDScheduleUI.gameAction`. Opened as a PR on `claude/hoops-dynasty-title-typography-tjg3v9`, awaiting merge approval.
 - Nothing new is stored: the bracket is read from the season's own postseason records (`schedule.seasons[Y].postseason` seeds / champion, `series`, the season's team identities), which already persist for every season, so no schema change. A past season's bracket can't change with current standings, ratings, renames or rules.

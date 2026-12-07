@@ -452,6 +452,7 @@
     { id: 'front-office', label: 'Front Office', icon: 'office', render: placeholder('Front Office', 'office', 'Trades, free agency, the draft and staff management will live here.') },
     { id: 'finances', label: 'Finances', icon: 'finances', render: renderFinances },
     { id: 'owner', label: 'Owner', icon: 'owner', render: renderOwner },
+    { id: 'team-management', label: 'Team Management', icon: 'team', render: function (c, save, ctx) { window.HDTeamManagement.render(c, save, ctx); } },
     { id: 'settings', label: 'Settings', icon: 'settings', render: function (c, save, ctx) { window.HDGameSettings.render(c, save, ctx); } }
   ];
 

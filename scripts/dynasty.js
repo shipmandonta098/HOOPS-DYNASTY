@@ -794,6 +794,117 @@
     });
   }
 
+  /* --- Team Management (in-game team editing) ------------------------------
+     A dynasty team as an HDTeams editable team, so the setup editor's form and
+     validation can be reused (scripts/league-editor.js, manage mode).
+
+     Timing:
+     - Anytime: team name, abbreviation, arena name and capacity, logos, colors.
+       They also update the current season's schedule identity, so the rebrand
+       shows on this season's schedule and standings. Past seasons keep theirs.
+     - Between seasons only (no game of the current season played yet): city
+       (rename or relocation), population (market size) and division. The
+       current season's schedule is regenerated for the new alignment / travel. */
+  var TEAM_STRUCTURE_FIELDS = ['city', 'population', 'division'];
+
+  function editableTeam(t) {
+    return {
+      id: t.id, franchiseId: t.franchiseId || null, city: t.city, name: t.name, abbreviation: t.abbreviation,
+      division: t.division, conference: t.conference, population: t.population, marketSize: t.marketSize,
+      arenaName: t.arena ? t.arena.name : '', arenaCapacity: t.arena ? t.arena.capacity : 0,
+      logo: t.logo, secondaryLogo: t.secondaryLogo || null,
+      colors: { primary: t.colors.primary, secondary: t.colors.secondary, tertiary: t.colors.tertiary },
+      overall: t.overall
+    };
+  }
+  function editableTeams(save) { return save.teams.map(editableTeam); }
+
+  // Has a game of the current season been played (or a playoff series made)?
+  function currentSeasonStarted(save) {
+    var s = save.schedule && save.schedule.seasons && save.schedule.seasons[save.calendar.seasonYear];
+    if (!s) return seasonInProgress(save);
+    return s.games.some(function (g) { return g.status === 'final' || g.status === 'in-progress'; }) || (s.series && s.series.length > 0);
+  }
+  // -> { city, population, division } (true = locked) and the season they unlock in
+  function teamEditLocks(save) {
+    var locked = currentSeasonStarted(save);
+    return { city: locked, population: locked, division: locked, unlocksIn: locked ? seasonLabel(save.calendar.seasonYear + 1) : null };
+  }
+
+  /**
+   * Edit one dynasty team. Mutates `save` only when the edit is valid.
+   * @param input  an editable team (HDTeams shape) with the team's id
+   * @returns {{ ok, errors: { field: message }, changed: [field], regenerated }}
+   */
+  function updateTeam(save, input) {
+    var T = deps().teams, F = deps().franchises;
+    var team = save.teams.filter(function (t) { return t.id === input.id; })[0];
+    var result = { ok: false, errors: {}, changed: [], regenerated: false };
+    if (!team) { result.errors = { name: 'That team isn’t in this league.' }; return result; }
+    var before = editableTeam(team);
+    var next = T.normalize(Object.assign(T.copy(input), { id: team.id, franchiseId: before.franchiseId, overall: before.overall }));
+    var errors = T.validateTeam(next, editableTeams(save));
+    var locks = teamEditLocks(save);
+    TEAM_STRUCTURE_FIELDS.forEach(function (k) {
+      if (locks[k] && next[k] !== before[k]) errors[k] = 'This can only change between seasons (from the ' + locks.unlocksIn + ' preseason).';
+    });
+    if (!errors.division && next.division !== before.division) {
+      var need = Math.max(playoffTeamsPerConference(save.league.rules), playoffTeamsPerConference(nextSeasonRules(save)), T.LIMITS.minPerConference);
+      var left = save.teams.filter(function (t) { return t.conference === before.conference && t.id !== team.id; }).length;
+      if (next.conference !== before.conference && left < need) {
+        errors.division = 'The ' + conferenceName(save, before.conference) + ' needs at least ' + need + ' teams for the playoff format.';
+      }
+    }
+    if (Object.keys(errors).length) { result.errors = errors; return result; }
+
+    ['city', 'name', 'abbreviation', 'division', 'conference', 'population', 'marketSize', 'arenaName', 'arenaCapacity', 'logo', 'secondaryLogo'].forEach(function (k) {
+      if (next[k] !== before[k]) result.changed.push(k);
+    });
+    ['primary', 'secondary', 'tertiary'].forEach(function (k) { if (next.colors[k] !== before.colors[k]) result.changed.push(k + 'Color'); });
+    if (!result.changed.length) { result.ok = true; return result; }
+
+    var previous = JSON.parse(JSON.stringify(team));
+    team.city = next.city; team.name = next.name; team.fullName = T.fullName(next);
+    team.abbreviation = next.abbreviation;
+    team.logo = next.logo; team.secondaryLogo = next.secondaryLogo || null;
+    team.colors = { primary: next.colors.primary, secondary: next.colors.secondary, tertiary: next.colors.tertiary };
+    team.population = next.population; team.marketSize = next.marketSize;
+    team.conference = next.conference; team.division = next.division;
+    team.arena = { name: next.arenaName, capacity: next.arenaCapacity };
+
+    var structural = result.changed.some(function (k) { return k === 'city' || k === 'division'; });
+    if (result.changed.indexOf('division') !== -1) {
+      save.league.conferences.forEach(function (c) { c.teamIds = save.teams.filter(function (t) { return t.conference === c.id; }).map(function (t) { return t.id; }); });
+      if (save.league.divisions) save.league.divisions = divisionsFor(save.teams);
+    }
+    var Y = save.calendar.seasonYear;
+    var season = save.schedule && save.schedule.seasons && save.schedule.seasons[Y];
+    if (structural && season) {
+      var regen = deps().schedule.regenerateSeason(save, Y);
+      if (!regen.regenerated) {
+        // put the team back exactly as it was
+        Object.keys(team).forEach(function (k) { delete team[k]; });
+        Object.assign(team, previous);
+        if (result.changed.indexOf('division') !== -1) {
+          save.league.conferences.forEach(function (c) { c.teamIds = save.teams.filter(function (t) { return t.conference === c.id; }).map(function (t) { return t.id; }); });
+          if (save.league.divisions) save.league.divisions = divisionsFor(save.teams);
+        }
+        result.changed = [];
+        result.errors = { city: 'The schedule couldn’t be rebuilt for this change (' + regen.reason + ').' };
+        return result;
+      }
+      result.regenerated = true;
+    } else if (season && season.teams && season.teams[team.id]) {
+      // rebrand: this season's identity follows (geo, conference and division stay)
+      var snap = season.teams[team.id];
+      snap.fullName = team.fullName; snap.city = team.city; snap.name = team.name; snap.abbreviation = team.abbreviation;
+      snap.logo = team.logo; snap.secondaryLogo = team.secondaryLogo;
+      snap.colors = { primary: team.colors.primary, secondary: team.colors.secondary, tertiary: team.colors.tertiary };
+    }
+    result.ok = true;
+    return result;
+  }
+
   // First in-game date for a phase (ISO yyyy-mm-dd), season START year.
   function defaultDate(seasonYear, phase) {
     return deps().season.phaseStartDate(seasonYear, phase);
@@ -1523,6 +1634,9 @@
     validateRules: validateRules,
     rulesSummary: rulesSummary,
     teamOverall: teamOverall,
+    editableTeams: editableTeams,
+    teamEditLocks: teamEditLocks,
+    updateTeam: updateTeam,
     createDynasty: createDynasty,
     migrate: migrate,
     validateDynasty: validateDynasty,
