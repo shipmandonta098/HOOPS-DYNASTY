@@ -258,7 +258,9 @@ Tunable constants live in `P`/`PLAYBOOK` (engine), `HDEnergy.CONFIG`, `HDMorale.
 
 ## 6. Current Development State
 
-**6.1 Last completed update.** Playoffs tab: `scripts/playoffs.js` (HDPlayoffs) derives the bracket, `scripts/playoffs-ui.js` + `styles/playoffs.css` render it, a `--trophy` token per theme, `playoffs` / `trophy` icons, and the Schedule's game actions are shared as `HDScheduleUI.gameAction`. Opened as a PR on `claude/hoops-dynasty-title-typography-tjg3v9`, awaiting merge approval.
+**6.1 Last completed update.** Timeout commentary is one line with no reasoning: every timeout reads "{Team} calls timeout (N remaining)." (`timeoutText` in `scripts/play-by-play.js`). The `timeout` events still record why (k), who called it on a save (p1) and the run (v2–d); the engine, rules, energy and stats are unchanged. The excessive-timeout technical is a foul line and keeps its wording. Opened as a PR, awaiting merge approval.
+
+Before that, the Playoffs tab (PR #56, merged): `scripts/playoffs.js` (HDPlayoffs) derives the bracket, `scripts/playoffs-ui.js` + `styles/playoffs.css` render it, a `--trophy` token per theme, `playoffs` / `trophy` icons, and the Schedule's game actions are shared as `HDScheduleUI.gameAction`. Opened as a PR on `claude/hoops-dynasty-title-typography-tjg3v9`, awaiting merge approval.
 - Nothing new is stored: the bracket is read from the season's own postseason records (`schedule.seasons[Y].postseason` seeds / champion, `series`, the season's team identities), which already persist for every season, so no schema change. A past season's bracket can't change with current standings, ratings, renames or rules.
 - Projected: seeds = `HDStandings.conferenceOrder` (the Standings ranking and tiebreakers); creates no series or games; empty state before the first game. Official: a series winner shows in the next round as soon as it has the needed wins (before the engine creates that round's series, which waits for the whole round). Fixed bracket, no reseeding (the league rules have no reseeding option).
 - Formats: 16 teams (1–8 / 4–5 and 3–6 / 2–7), 20 with play-in (seeds 7–10; the 7 and 8 places stay open until decided), 8 teams (1–4 / 2–3); any series length.
@@ -270,7 +272,7 @@ Before that, defensive matchup context (engine v8, PR #55, merged): engine v8 (�
 - Per team per game: about 5.7 switches (14% read as a mismatch), 5.8 named isos, 10 named post-ups, 25 named drives (about 20% of them with a mismatch or elite note), 3.4 contests, 1.0 recoveries, 4.5 help, 0.9 cut-off drives, 0.35 beaten, 0.2 separation, 0.3 doubles, 0.1 forced give-ups.
 - `validate-pbp.js` rebuilds the matchups from the events and checks every named defender, switch and reaction against them (400 games pass).
 
-Before that, timeouts (engine v7, PR #54, merged): `scripts/timeouts.js`, `HDCoaches.timeoutAggression`, play-by-play lines with the reason and the remaining count, Watch Live's TO count follows the caps.
+Before that, timeouts (engine v7, PR #54, merged): `scripts/timeouts.js`, `HDCoaches.timeoutAggression`, play-by-play lines with the remaining count, Watch Live's TO count follows the caps.
 - v1–v6 replay byte-identically (checked against `main`).
 - Fixed league, 600 games, per team per game, v6 → v7: timeouts 1.20 → 2.76 (run 1.82, advance 0.58, save 0.35, fatigue 0.00), PTS 113.0 → 114.3, TOV 13.75 → 13.6, STL 6.40 → 6.46.
 - The fatigue trigger as specified (< 65 average energy on the floor) practically never fires: the rotation subs tired players out first, and the five on the floor average 70+ (65–70 about 1% of the time). Left at the requested 65; raising it to about 75 would make it fire.
