@@ -65,6 +65,7 @@
   --opt-to: #60a5fa;
   --opt-ng: #f59e0b;
   --opt-pg: #c084fc;
+  --trophy: #d9b04a;           /* championship trophy (Playoffs) */
 }
 
 /* --- Dark: softer charcoal, muted accent, easy on the eyes ---------------- */
@@ -99,6 +100,7 @@
   --opt-to: #60a5fa;
   --opt-ng: #f59e0b;
   --opt-pg: #c084fc;
+  --trophy: #cfab55;
 }
 
 /* --- Light: light gray canvas, white panels, dark type, crimson ----------- */
@@ -135,6 +137,7 @@
   --opt-to: #1d4ed8;
   --opt-ng: #b45309;
   --opt-pg: #7e22ce;
+  --trophy: #8a6a0c;           /* >= 4.5:1 on white */
 }
 
 /* --- Text size: scales every rem-based size in the app -------------------- */

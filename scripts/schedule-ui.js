@@ -492,6 +492,35 @@
 
   /* --- section ------------------------------------------------------------------------------- */
 
+  /* --- game actions, shared with the Playoffs tab ------------------------------------
+     gameAction(save, kind, gameId, persist): 'box' | 'pbp' (history) · 'live' (Watch Live) ·
+     'sim' (simulate it, then its box score) · 'until' (simulate up to it).
+     persist(copy) stores a modified copy of the save and adopts it (-> Promise). */
+  function gameAction(save, kind, gameId, persist) {
+    var g = S().get(save, gameId);
+    if (!g) return;
+    var Gs = window.HDGameSim, WL = window.HDWatchLive;
+    if (kind === 'box' || kind === 'pbp') { WL.open(save, gameId, { mode: 'history', tab: kind }); return; }
+    if (kind === 'live') { WL.open(save, gameId, { mode: 'live', persist: persist }); return; }
+    if (kind === 'sim') {
+      var copy = JSON.parse(JSON.stringify(save));
+      var res;
+      try { res = Gs.simulate(copy, gameId, { manual: true }); } catch (err) { window.alert(err.message); return; }
+      if (!res.recorded) { window.alert('The game wasn’t simulated: ' + res.reason); return; }
+      persist(copy).then(function () { WL.open(copy, gameId, { mode: 'history', tab: 'box', summary: true }); })
+        .catch(function () { window.alert('The result couldn’t be saved.'); });
+      return;
+    }
+    if (kind === 'until') {
+      var days = Sn().daysBetween(save.calendar.currentDate, g.date);
+      var a = S().identity(save, g.seasonYear, g.awayId), h = S().identity(save, g.seasonYear, g.homeId);
+      if (!window.confirm('Simulate every game until ' + dayLong(g.date) + ' (' + days + (days === 1 ? ' day' : ' days') + ')? ' + a.abbreviation + ' at ' + h.abbreviation + ' will then be ready to play. Results can’t be undone.')) return;
+      var c2 = JSON.parse(JSON.stringify(save));
+      Gs.simulateUntil(c2, gameId);
+      persist(c2).catch(function () { window.alert('The results couldn’t be saved.'); });
+    }
+  }
+
   function render(container, save, ctx) {
     if (!state || state.saveId !== save.id) state = fresh(save);
     // the in-game date moved (Advance Day / Week / to Regular Season…): views follow it to today
@@ -556,28 +585,8 @@
     }
     function act(kind, gameId) {
       if (kind.indexOf('as-') === 0) { if (ctx && ctx.replaceSave) window.HDAllStarUI.act(save, kind, gameId, persist); return; }
-      var g = S().get(save, gameId);
-      if (!g || !ctx || !ctx.replaceSave) return;
-      var Gs = window.HDGameSim, WL = window.HDWatchLive;
-      if (kind === 'box' || kind === 'pbp') { WL.open(save, gameId, { mode: 'history', tab: kind }); return; }
-      if (kind === 'live') { WL.open(save, gameId, { mode: 'live', persist: persist }); return; }
-      if (kind === 'sim') {
-        var copy = JSON.parse(JSON.stringify(save));
-        var res;
-        try { res = Gs.simulate(copy, gameId, { manual: true }); } catch (err) { window.alert(err.message); return; }
-        if (!res.recorded) { window.alert('The game wasn’t simulated: ' + res.reason); return; }
-        persist(copy).then(function () { WL.open(save, gameId, { mode: 'history', tab: 'box', summary: true }); })
-          .catch(function () { window.alert('The result couldn’t be saved.'); });
-        return;
-      }
-      if (kind === 'until') {
-        var days = Sn().daysBetween(save.calendar.currentDate, g.date);
-        var a = S().identity(save, g.seasonYear, g.awayId), h = S().identity(save, g.seasonYear, g.homeId);
-        if (!window.confirm('Simulate every game until ' + dayLong(g.date) + ' (' + days + (days === 1 ? ' day' : ' days') + ')? ' + a.abbreviation + ' at ' + h.abbreviation + ' will then be ready to play. Results can’t be undone.')) return;
-        var c2 = JSON.parse(JSON.stringify(save));
-        Gs.simulateUntil(c2, gameId);
-        persist(c2).catch(function () { window.alert('The results couldn’t be saved.'); });
-      }
+      if (!ctx || !ctx.replaceSave) return;
+      gameAction(save, kind, gameId, persist);
     }
     root.addEventListener('change', function (e) {
       var t = e.target, k, st = state.team, lg = state.league;
@@ -603,5 +612,5 @@
     draw();
   }
 
-  window.HDScheduleUI = { render: render, openGame: openGame, resultFor: resultFor };
+  window.HDScheduleUI = { render: render, openGame: openGame, resultFor: resultFor, gameAction: gameAction };
 })();

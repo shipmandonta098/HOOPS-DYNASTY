@@ -61,6 +61,7 @@ tools/                Node validators (see §6.7) + build-logos, check-franchise
 | In-game shell and nav | `scripts/game-shell.js` (HDGameShell: `SECTIONS`, top bar, Advance menu) |
 | Calendar | `scripts/season.js` (HDSeason: the only place dates are built, parsed and formatted) |
 | Schedule | `scripts/schedule.js` (HDSchedule: the single authoritative game list, postseason, `recordResult`) |
+| Playoffs | `scripts/playoffs.js` (HDPlayoffs: the bracket model, derived, no DOM), `scripts/playoffs-ui.js` (HDPlayoffsUI), `styles/playoffs.css` |
 | Simulation | `scripts/game-engine.js` (HDEngine), `scripts/game-sim.js` (HDGameSim: the integration path), `scripts/game-log.js` (HDGameLog) |
 | Play-by-play / Watch Live | `scripts/play-by-play.js` (HDPlayByPlay), `scripts/watch-live.js` (HDWatchLive) |
 | Players | `roster.js`, `player-ratings.js` + `data/rating-config.js`, `player-attributes.js`, `player-identity.js`, `player-bio.js`, `player-career.js`, `player-mental.js`, `player-tendencies.js`, `portraits.js` |
@@ -143,6 +144,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 | Morale and energy | ✅ | Morale 0–100 from role, team success, market, locker room, and personality. Energy drains in-game (engine v3) and recovers overnight (stamina, age, durability, load, travel). Morale events from future systems aren't generated yet. |
 | Schedule generation | ✅ | NBA-style or balanced formats, back-to-back targets, density rules, travel optimization, Christmas games, All-Star break, trade deadline marker, preseason, play-in, playoffs and Finals series. Team view has list and calendar; league view shows daily matchups. |
 | Standings | ✅ | Conference and division views, full tiebreakers, mathematically certain clinch markers (z/y/x/p/e). |
+| Playoffs tab | ✅ | Bracket: Western Conference left, Eastern right, League Finals and trophy in the middle. Projected from the standings during the regular season ("If the regular season ended today.", empty until a game is played), official once the postseason exists, every past season read-only. Play-in mini-bracket when the season has one. Series dialog: records, home court, season series, every game with result / line and links to box score, play-by-play, Watch Live and Simulate. Champion beside the trophy. |
 | Game simulation | ✅ | Possession engine v8, deterministic and resumable. Instant sim, sim day, advance to date. Late-game intentional fouls (v5): trailing, foul up 3, fouls to give, flagrant / clear path. Deflections (v6): every narrated pass, inbound, drive and dribble can be deflected (out of bounds, loose-ball scramble, steal, offense recovers); DEFL in the box score and team stats. Timeouts (v7): NBA inventory and caps, legality, AI calls to advance the ball, save a loose ball, stop a run or rest a tired five; excessive-timeout technical. Defensive matchups (v8): screens can be switched, and iso / post-up / drive lines name the real defender, mismatches and elite defenders; defensive reactions follow the real result. |
 | Watch Live and play-by-play | ✅ | Live playback at Real / 0.25× / 0.5× / 1× / 2× / 4× / 8×, filters, box score, team stats, possession-by-possession commentary (v4). Historical play-by-play is rebuilt by replay. |
 | All-Star Weekend | ✅ | Rising Stars and the All-Star Game (engine games) plus Skills, 3-Point and Dunk contests. Can be simulated or watched. |
@@ -256,7 +258,13 @@ Tunable constants live in `P`/`PLAYBOOK` (engine), `HDEnergy.CONFIG`, `HDMorale.
 
 ## 6. Current Development State
 
-**6.1 Last completed update.** Defensive matchup context: engine v8 (§4), `scripts/matchups.js`, play-by-play names the actual defender on isos, post-ups and drives, calls out switches, mismatches and elite defenders, and adds defensive reactions that match the real result. Opened as a PR on `claude/hoops-dynasty-title-typography-tjg3v9`, awaiting merge approval.
+**6.1 Last completed update.** Playoffs tab: `scripts/playoffs.js` (HDPlayoffs) derives the bracket, `scripts/playoffs-ui.js` + `styles/playoffs.css` render it, a `--trophy` token per theme, `playoffs` / `trophy` icons, and the Schedule's game actions are shared as `HDScheduleUI.gameAction`. Opened as a PR on `claude/hoops-dynasty-title-typography-tjg3v9`, awaiting merge approval.
+- Nothing new is stored: the bracket is read from the season's own postseason records (`schedule.seasons[Y].postseason` seeds / champion, `series`, the season's team identities), which already persist for every season, so no schema change. A past season's bracket can't change with current standings, ratings, renames or rules.
+- Projected: seeds = `HDStandings.conferenceOrder` (the Standings ranking and tiebreakers); creates no series or games; empty state before the first game. Official: a series winner shows in the next round as soon as it has the needed wins (before the engine creates that round's series, which waits for the whole round). Fixed bracket, no reseeding (the league rules have no reseeding option).
+- Formats: 16 teams (1–8 / 4–5 and 3–6 / 2–7), 20 with play-in (seeds 7–10; the 7 and 8 places stay open until decided), 8 teams (1–4 / 2–3); any series length.
+- `node tools/validate-playoffs.js` (about 3 s) checks all of that for each format plus best-of-3, history after a rollover, a rule change and a rename, and a save / load round trip.
+
+Before that, defensive matchup context (engine v8, PR #55, merged): engine v8 (§4), `scripts/matchups.js`, play-by-play names the actual defender on isos, post-ups and drives, calls out switches, mismatches and elite defenders, and adds defensive reactions that match the real result. Opened as a PR on `claude/hoops-dynasty-title-typography-tjg3v9`, awaiting merge approval.
 - v1–v7 replay byte-identically (checked against `main`, fixed league, 80 games per version).
 - Fixed league, 1,200 games, per team per game, v7 → v8: PTS 114.3 → 113.7 (within run-to-run noise), FG% .492 → .490, FTA about −0.4 (consistent across samples: switched defenders change who fouls on the shot), TOV/STL/AST unchanged.
 - Per team per game: about 5.7 switches (14% read as a mismatch), 5.8 named isos, 10 named post-ups, 25 named drives (about 20% of them with a mismatch or elite note), 3.4 contests, 1.0 recoveries, 4.5 help, 0.9 cut-off drives, 0.35 beaten, 0.2 separation, 0.3 doubles, 0.1 forced give-ups.
@@ -323,6 +331,7 @@ Before that, PR #48 (merged as `78024a0`) removed the distance from layups, dunk
 | `node tools/validate-ratings.js` | All checks passed |
 | `node tools/validate-schedule.js` | Passes (travel and density stats printed) |
 | `node tools/check-franchises.js` | 30 franchises + 13 expansion, logos present |
+| `node tools/validate-playoffs.js` | Bracket checks pass for 16 / 20 (play-in) / 8-team formats: empty state, projected seeds and pairings, play-in, progression, champion, history |
 
 **6.8 Outstanding tasks.** None are assigned. The next feature needs to come from the user (see §7).
 

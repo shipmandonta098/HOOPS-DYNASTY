@@ -7,7 +7,7 @@ A browser basketball dynasty/GM game built with vanilla JS, HTML and CSS. There'
 
 ## Run and test
 - Run: serve the repo root statically (`python3 -m http.server`) and open `index.html`.
-- Fast checks: `node tools/validate-sim.js` and `node tools/validate-pbp.js`.
+- Fast checks: `node tools/validate-sim.js`, `node tools/validate-pbp.js` and `node tools/validate-playoffs.js`.
 - Slower checks (30–60 s each): `validate-condition.js`, `validate-schedule.js`, `validate-generation.js`, `validate-ratings.js`, `check-franchises.js`.
 - For UI changes, also check in a browser (Playwright/Chromium). Check all three display modes, Extra Large text, and a phone width.
 

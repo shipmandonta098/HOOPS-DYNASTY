@@ -60,7 +60,9 @@
     calendar: '<rect x="3" y="4.5" width="14" height="12.5" rx="1.5"/><path d="M3 8.5h14M7 2.5v4M13 2.5v4"/>',
     check: '<path d="m4.5 10.5 3.5 3.5 7.5-8"/>',
     lock: '<rect x="4" y="9" width="12" height="8.5" rx="1.5"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/>',
-    chart: '<path d="M3 16.5h14M5.5 13l3.5-4 3 2.5 4-6"/>'
+    chart: '<path d="M3 16.5h14M5.5 13l3.5-4 3 2.5 4-6"/>',
+    playoffs: '<path d="M2.5 3.5h4v4.25M2.5 16.5h4v-4.25M6.5 7.75v4.5M6.5 10h3"/><path d="M11.5 5.5h5v2.4a2.5 2.5 0 0 1-5 0Z"/><path d="M14 10.4v2.6M12.2 14.5h3.6"/>',
+    trophy: '<path d="M6 3h8v4.6a4 4 0 0 1-8 0Z"/><path d="M6 4.6H3.4v1.3a2.9 2.9 0 0 0 2.9 2.9M14 4.6h2.6v1.3a2.9 2.9 0 0 1-2.9 2.9"/><path d="M10 11.6v3M7 17.5h6l-.7-2.9H7.7Z"/>'
   };
   function icon(name, className) {
     return el('span', { class: 'hd-icon' + (className ? ' ' + className : ''), 'aria-hidden': 'true',
