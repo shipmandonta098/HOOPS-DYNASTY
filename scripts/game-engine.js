@@ -17,6 +17,9 @@
        tm team (0 away / 1 home / -1), p1, p2 (player keys "t:i"), st shotType,
        z zone, d distance ft, x, y (ft from basket), r 1 make / 0 miss,
        pts, a away score, h home score, v / v2 cumulative stats, k kind }
+   Version 5 intentional fouls (scripts/intentional-foul.js): foul events with
+     k 'take' | 'take-up3' | 'flagrant 1' | 'clear path', r 1 = free throws follow
+     (bonus) / 0 = a foul to give, d = the fouling team's margin (− trailing).
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
@@ -31,11 +34,12 @@
     function () { return node ? require('./roster.js') : root.HDRoster; },
     function () { return node ? require('./schedule.js') : root.HDSchedule; },
     function () { return node ? require('./rotations.js') : root.HDRotations; },
-    (function () { var E; return function () { return E || (E = node ? require('./energy.js') : root.HDEnergy); }; })()
+    (function () { var E; return function () { return E || (E = node ? require('./energy.js') : root.HDEnergy); }; })(),
+    function () { return node ? require('./intentional-foul.js') : root.HDIntentionalFoul; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -45,7 +49,7 @@
   // 4: play-by-play commentary between the statistical events (bring-up, passes, drives,
   //    screens, post-ups, resets) narrating the possession the engine already simulates.
   //    It has its own random stream, so results are exactly those of version 3.
-  var VERSION = 4;
+  var VERSION = 5;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -169,6 +173,7 @@
         var base = mods ? { pace: mods.possessionsPer48, off: mods.offensiveEfficiency, def: mods.defensiveEfficiency, tov: mods.turnoverRate } : { pace: 98, off: 1, def: 1, tov: 1 };
         var sys = Coaches() && Coaches().offenseSystem ? Coaches().offenseSystem(coach) : null;
         if (sys) { base.sys = sys.weights; base.move = sys.ballMovement; base.sysName = sys.name; }
+        if (Coaches() && Coaches().lateGame) base.late = Coaches().lateGame(coach);   // { foul, up3 } (version 5)
         return base;
       })(),
       players: order.map(function (p, i) {
@@ -235,7 +240,8 @@
     return {
       v: VERSION, gameId: spec.id, seasonYear: spec.seasonYear, phase: spec.phase || 'exhibition', date: spec.date,
       rng: hashSeed('custom:' + spec.seed + ':' + spec.id),
-      rules: { periods: 4, periodSec: qMin * 60, otSec: Number(R.otSeconds) || 300, shotClock: Number(R.shotClock) || 24, orbReset: 14, foulLimit: Number(R.foulLimit) || 6, bonus: 5, foulRate: Number(R.foulRate) || 1 },
+      rules: { periods: 4, periodSec: qMin * 60, otSec: Number(R.otSeconds) || 300, shotClock: Number(R.shotClock) || 24, orbReset: 14, foulLimit: Number(R.foulLimit) || 6, bonus: 5, foulRate: Number(R.foulRate) || 1,
+        intentional: R.intentionalFouls === false ? 0 : 1 },
       teams: spec.teams.map(function (t) {
         return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: false, coach: t.coach || { pace: 98, off: 1, def: 1, tov: 1 }, tired: 0,
           players: t.players.map(function (p, i) {
@@ -261,7 +267,8 @@
     var R = snap.rules;
     return {
       v: snap.v, gameId: snap.gameId, seasonYear: snap.seasonYear, phase: snap.phase, date: snap.date, rng: snap.rng,
-      rules: { periods: R.periods, periodSec: R.periodSec, otSec: R.otSec, shotClock: R.shotClock, orbReset: R.orbReset, foulLimit: R.foulLimit, bonus: R.bonus, foulRate: R.foulRate || 1 },
+      rules: { periods: R.periods, periodSec: R.periodSec, otSec: R.otSec, shotClock: R.shotClock, orbReset: R.orbReset, foulLimit: R.foulLimit, bonus: R.bonus, foulRate: R.foulRate || 1,
+        intentional: R.intentional !== 0 },
       teams: teams,
       period: 0, clock: 0, shotClock: R.shotClock, poss: 0, arrow: 0, possId: 0, status: 'pregame', done: false,
       score: [0, 0], periodScores: [[], []], teamFouls: [0, 0], timeouts: [7, 7], lastTimeoutRun: [0, 0],
@@ -550,11 +557,16 @@
     return { team: side, idx: idx };
   }
 
-  function personalFoul(st, d, defIdx, kind, fouledKey) {
+  function personalFoul(st, d, defIdx, kind, fouledKey, extra) {
     var s = st.stats[d][defIdx];
     s.pf++;
-    if (kind !== 'offensive' && kind !== 'technical') st.teamFouls[d]++;
-    emit(st, { t: 'foul', tm: d, p1: key(d, defIdx), p2: fouledKey || null, k: kind, v: s.pf, v2: st.teamFouls[d] });
+    if (kind !== 'offensive' && kind !== 'technical') {
+      st.teamFouls[d]++;
+      // version 5: count the last two minutes of the period, so a team's 2nd foul in
+      // that span puts the opponent in the bonus (inBonus). Earlier versions never counted.
+      if (st.v >= 5 && st.clock <= 120) st.lastTwoFouls[d]++;
+    }
+    emit(st, Object.assign({ t: 'foul', tm: d, p1: key(d, defIdx), p2: fouledKey || null, k: kind, v: s.pf, v2: st.teamFouls[d] }, extra || {}));
     if (s.pf >= st.rules.foulLimit) {
       st.out[d][defIdx] = true;
       emit(st, { t: 'foulOut', tm: d, p1: key(d, defIdx), v: s.pf });
@@ -674,7 +686,7 @@
     if (en.k === 'orb') {                                        // offensive rebound, no putback
       hold = ei != null ? ei : H;
       if (hold !== H) { kick = true; pass(H); } else if (nr() < 0.5) add('reset', H);
-    } else if (en.k === 'side' || o.late) {
+    } else if (en.k === 'side' || (o.late && !(st.v >= 5 && LIVE_ENTRY[en.k]))) {   // v5: a live ball fouled at once reads as the outlet below
       add('inbound', mate([H], function (i) { return isBig(i) ? 2 : 1; }), H, 'side'); hold = H;
     } else {
       if (en.k === 'drb' || en.k === 'steal' || en.k === 'tip') {
@@ -838,8 +850,10 @@
     st.shotClock = st.ctx.keepShotClock ? st.shotClock : st.rules.shotClock;
     st.ctx.keepShotClock = false;
     var pace = offTeam.coach.pace || 98;
-    // late game: trailing defense fouls on purpose
-    var lateFoul = st.period >= st.rules.periods && st.clock <= 50 && st.clock > 2 && (st.score[d] - st.score[t]) <= -3 && (st.score[t] - st.score[d]) <= 9;
+    // HOOK (version 5): the defense may foul on purpose before anything else happens
+    if (st.v >= 5) { var fr = intentionalFoul(st, t); if (fr !== undefined) return fr; }
+    // late game: trailing defense fouls on purpose (versions 1–4; version 5: intentionalFoul)
+    var lateFoul = st.v < 5 && st.period >= st.rules.periods && st.clock <= 50 && st.clock > 2 && (st.score[d] - st.score[t]) <= -3 && (st.score[t] - st.score[d]) <= 9;
     var handler = st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, t, st.on[t][s]); return (ten(p, 'pnrHandler') + 20) * (p.pos === 'PG' ? 1.6 : 1); })];
     narrateStart(st, t, handler);
     if (lateFoul) {
@@ -909,6 +923,57 @@
     }
     run(st, dur);
     return shoot(st, t, { lateClock: lateClock, heave: heave });
+  }
+
+  /* --- late-game intentional fouls (version 5) -------------------------------------
+     The rules (when to foul, whom, who fouls, flagrant odds) live in
+     scripts/intentional-foul.js; this carries the foul out on the game state.
+     Called by possession() for the offense t, before a handler is chosen.
+       -> undefined  no foul: play the possession normally
+          null       the offense keeps the ball (a foul to give, a flagrant, or the
+                     clock ran out first) — step() calls possession() again, which
+                     asks the gate again (or ends the period at 0.0)
+          'change'   two free throws were taken; afterFreeThrows() moved the ball on */
+  function intentionalFoul(st, t) {
+    var d = 1 - t, F = Foul();
+    if (!F || !st.rules.intentional) return undefined;
+    var R = function () { return rand(st); };
+    var margin = st.score[d] - st.score[t];
+    var call = F.decide({ period: st.period, periods: st.rules.periods, clock: st.clock, shotClock: st.shotClock, margin: margin,
+      coach: st.teams[d].coach && st.teams[d].coach.late }, R);
+    if (!call) return undefined;
+    // the offense gets the ball to its handler (and away from poor free-throw shooters)
+    var target = F.pickTarget(st.on[t].map(function (i) {
+      var p = plr(st, t, i); return { i: i, pos: p.pos, usage: usage(st, t, i), ft: attr(p, 'freeThrow') };
+    }), R);
+    narrateStart(st, t, target);
+    run(st, between(st, F.CONFIG.wrapUp[0], F.CONFIG.wrapUp[1]));          // inbound + wrap-up
+    if (st.clock <= 0.05) { st.pz = null; return null; }                  // they ran out the clock: period over
+    narrate(st, { end: 'foul', holder: target, late: true });
+    var fouler = F.pickFouler(st.on[d].map(function (i) { return { i: i, pf: st.stats[d][i].pf, ovr: plr(st, d, i).ovr }; }), st.rules.foulLimit, R);
+    var fp = plr(st, d, fouler), tk = key(t, target);
+    // edge case: the grab is ruled flagrant (or, on a break, a clear path): two shots and the ball
+    if (chance(st, F.flagrantChance({ discipline: ment(fp, 'discipline'), iq: ment(fp, 'iq') }))) {
+      var fk = st.ctx.transition ? 'clear path' : 'flagrant 1';
+      personalFoul(st, d, fouler, fk, tk, { r: 1, d: margin });
+      substitutions(st, d, 'foul');
+      freeThrows(st, t, target, 2, fk === 'clear path' ? 'clear-path' : 'flagrant');
+      return sideOut(st, t);
+    }
+    // bonus counts THIS foul: the 5th team foul, or the 2nd in the period's last two minutes
+    var bonus = st.teamFouls[d] + 1 >= st.rules.bonus || (st.clock <= 120 && st.lastTwoFouls[d] + 1 >= 2);
+    personalFoul(st, d, fouler, call.kind === 'up3' ? 'take-up3' : 'take', tk, { r: bonus ? 1 : 0, d: margin });
+    substitutions(st, d, 'foul');
+    if (bonus) return afterFreeThrows(st, t, freeThrows(st, t, target, 2));
+    return sideOut(st, t);                                               // a foul to give
+  }
+  // same team inbounds from the side; shot clock at least 14 (as for any non-shooting foul)
+  function sideOut(st, t) {
+    substitutions(st, t, 'dead ball');
+    st.ctx.keepShotClock = true; st.shotClock = Math.max(st.shotClock, 14);
+    st.ctx.transition = false; st.ctx.second = false;
+    st.ctx.entry = { k: 'side' };
+    return null;
   }
 
   function avgTen(st, t, k) { return st.on[t].reduce(function (s, i) { return s + ten(plr(st, t, i), k); }, 0) / 5; }

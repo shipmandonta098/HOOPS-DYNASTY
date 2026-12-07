@@ -44,6 +44,32 @@
     iso: ['{a} isolates.', '{a} goes one-on-one.'],
     reset: ['{a} resets the offense.']
   };
+  // Late-game intentional fouls (engine version 5). {d} = defender who fouls, {o} = player
+  // fouled, {team} = the fouling team, {m} = how far it trails. Keyed by kind, then
+  // bonus (r 1: two shots follow) or a foul to give (r 0: side out).
+  var TAKE = {
+    take: {
+      1: ['{d} fouls {o} on purpose to stop the clock — two shots.', '{d} grabs {o} right away; {team} wants the clock stopped. Two free throws.',
+        'Down {m}, {team} has to foul: {d} wraps up {o}, who heads to the line for two.', '{d} sends {o} to the line with an intentional foul.'],
+      0: ['{d} gives a foul on {o} — {team} had one to give. Side out.', '{d} uses a foul to give on {o}; no free throws, ball out on the side.',
+        '{team} burns a foul to give: {d} reaches in on {o}. Inbound from the side.']
+    },
+    'take-up3': {
+      1: ['Up 3, {team} won’t allow a tying three: {d} fouls {o} for two shots.', '{d} fouls {o} with {team} up 3 — two free throws, no look at a three.'],
+      0: ['Up 3, {team} fouls before the shot: {d} on {o}. A foul to give, so it’s a side out.', '{d} takes the foul on {o} with {team} up 3 — not in the bonus, side out.']
+    },
+    'flagrant 1': ['{d} is called for a Flagrant 1 on {o}: two shots and the ball.', 'The officials upgrade it: Flagrant 1 on {d} for the grab on {o}. Two shots and possession.'],
+    'clear path': ['{d} commits a clear path foul on {o}: two shots and possession.', 'Clear path foul on {d} — {o} gets two shots, and the offense keeps the ball.']
+  };
+  function takeFoul(e, n, team) {
+    var p = TAKE[e.k];
+    if (!p) return null;
+    var list = Array.isArray(p) ? p : p[e.r ? 1 : 0];
+    return list[((e.s || 0) * 7 + (e.pos || 0)) % list.length].replace('{d}', n(e.p1)).replace('{o}', n(e.p2))
+      .replace('{team}', team(e.tm)).replace('{m}', e.d != null ? String(Math.abs(e.d)) : '') +
+      ' (' + e.v + ' PF, team fouls ' + e.v2 + ').';
+  }
+
   function commentary(e, n) {
     var p = PHRASES[e.t];
     if (!p) return null;
@@ -110,7 +136,7 @@
       case 'ft':
         var parts = String(e.k || '1/1').split(' ');
         var nm = parts[0].split('/');
-        text = n(e.p1) + (e.r ? ' makes' : ' misses') + ' free throw ' + nm[0] + ' of ' + nm[1] + (parts[1] === 'and-one' ? ' (and-one)' : '') + (e.r ? ' (' + e.v + ' PTS).' : '.');
+        text = n(e.p1) + (e.r ? ' makes' : ' misses') + ' free throw ' + nm[0] + ' of ' + nm[1] + (parts[1] === 'and-one' ? ' (and-one)' : parts[1] === 'flagrant' ? ' (flagrant)' : parts[1] === 'clear-path' ? ' (clear path)' : '') + (e.r ? ' (' + e.v + ' PTS).' : '.');
         break;
       case 'reb': text = n(e.p1) + ' ' + e.k + ' rebound (' + e.v + ' REB).'; break;
       case 'teamReb': text = team(e.tm) + ' team rebound.'; break;
@@ -121,6 +147,7 @@
       case 'steal': text = n(e.p1) + ' steal (' + e.v + ' STL).'; break;
       case 'block': text = n(e.p1) + ' block (' + e.v + ' BLK).'; break;
       case 'foul':
+        if ((text = takeFoul(e, n, team))) break;
         text = n(e.p1) + ' ' + (e.k === 'loose ball' ? 'loose ball' : e.k) + ' foul' + (e.p2 && e.k !== 'offensive' ? ' on ' + n(e.p2) : '') +
           ' (' + e.v + ' PF' + (e.k !== 'offensive' && e.k !== 'technical' ? ', team fouls ' + e.v2 : '') + ').';
         break;
