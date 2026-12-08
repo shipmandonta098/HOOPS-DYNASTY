@@ -10,7 +10,9 @@
                  final year), teamId, teamAbbr (as it was then), position,
                  competition: 'regular'|'playoffs'|'preseason', firstDate,
                  g, gs, mp, fg, fga, tp, tpa, ft, fta, orb, drb, ast, stl, blk, tov, pf, pts }
-     teams:    { 'season|comp|teamId': { g, mp, team{...}, opp{...} } }   advanced-stat context
+     teams:    { 'season|comp|teamId': { g, mp, team{...}, opp{...},          advanced-stat context
+                   lead?: { g, sec, sum } } }   score margin × seconds over the games that recorded it
+                                                (BPM's average-lead adjustment; see leadFromState)
      leagues:  { 'season|comp': { g, mp, poss, totals{...} } }           league context (PER)
      awards:   { playerId: [{ seasonYear, code }] }
    Records are keyed by the permanent player id and franchise id, so they
@@ -111,6 +113,12 @@
       var ts = c.teams[key] || (c.teams[key] = { g: 0, mp: 0, team: zeros(), opp: zeros() });
       ts.g += 1;
       ts.mp += side.totals.mp;
+      // average lead (BPM team adjustment): margin integrated over game time, when the game provides it
+      var ld = game.lead;
+      if (ld && ld.sec > 0 && Array.isArray(ld.margin) && isFinite(ld.margin[i === 0 ? 1 : 0])) {
+        var L0 = ts.lead || (ts.lead = { g: 0, sec: 0, sum: 0 });
+        L0.g += 1; L0.sec += ld.sec; L0.sum += ld.margin[i === 0 ? 1 : 0];     // sides are [home, away]; margin is [away, home]
+      }
       COUNT.forEach(function (k) { ts.team[k] += side.totals[k]; ts.opp[k] += other.totals[k]; lg.totals[k] += side.totals[k]; });
       lg.g += 1;
       lg.mp += side.totals.mp;
@@ -277,6 +285,246 @@
     return div(sum, mins);
   }
 
+  /* --- Win Shares, Box Plus/Minus, VORP --------------------------------------------
+     Win Shares (basketball-reference.com/about/ws.html, 1973-74 to present):
+       OWS = (PProd − 0.92 × lgPts/Poss × TotPoss) / MPPW
+       DWS = (MP / TmMP) × TmPoss × (1.08 × lgPts/Poss − DRtg / 100) / MPPW
+       MPPW (marginal points per win) = 0.32 × lgPPG × (TmPace / lgPace)
+       PProd, TotPoss and DRtg are Dean Oliver's, exactly as basketball-reference.com/about/ratings.html
+       gives them (oliverOffense / oliverDefense).
+     Box Plus/Minus 2.0 (basketball-reference.com/about/bpm2.html):
+       per 100 team possessions while on the floor: adjusted PTS, 3PM, AST, TOV, ORB, DRB, STL, BLK,
+       PF, FGA, FTA × the published coefficients, interpolated by estimated position (AST, ORB, DRB,
+       STL, BLK; OBPM also TOV) and offensive role (FGA, FTA), + position and role constants, + one
+       team constant so the team's minute-weighted BPM equals its rating (net rating + 0.175 × average
+       lead). OBPM the same way against the team's offensive rating vs. the league; DBPM = BPM − OBPM.
+       Where the page gives no exact formula, the choices are documented in bpmTeam() below.
+     VORP = (BPM + 2.0) × (MP / (TmMP / 5)) × (Tm G / 82)
+     Game length: every input is a per-possession or per-minute rate or a share of the team's own
+     minutes, so custom quarter lengths need no rescaling; WS/48 is per 48 minutes played, and
+     VORP's team-games / 82 normalisation is Basketball-Reference's (shorter seasons give less VORP,
+     as they do there for 66-game seasons). */
+
+  // Oliver's individual Points Produced and Total Possessions (ratings.html)
+  function oliverOffense(s, T, O) {
+    if (!(s.mp > 0) || !(T.fga > 0) || !(T.fg > 0) || !(T.fta > 0) || !(T.mp > 0)) return null;
+    var MP = s.mp, TMP = T.mp, FGA = s.fga, FGM = s.fg, FTA = s.fta, FTM = s.ft;
+    var tmTRBopp = O.orb + O.drb;
+    var qAST = ((MP / (TMP / 5)) * (1.14 * ((T.ast - s.ast) / T.fg))) +
+      ((((T.ast / TMP) * MP * 5 - s.ast) / ((T.fg / TMP) * MP * 5 - FGM)) * (1 - (MP / (TMP / 5))));
+    if (!isFinite(qAST)) qAST = 0;
+    var fgEff = FGA > 0 ? (s.pts - FTM) / (2 * FGA) : 0;
+    var FG_Part = FGA > 0 ? FGM * (1 - 0.5 * fgEff * qAST) : 0;
+    var astDen = 2 * (T.fga - FGA);
+    var AST_Part = astDen > 0 ? 0.5 * (((T.pts - T.ft) - (s.pts - FTM)) / astDen) * s.ast : 0;
+    var FT_Part = FTA > 0 ? (1 - Math.pow(1 - (FTM / FTA), 2)) * 0.4 * FTA : 0;
+    var Team_Scoring_Poss = T.fg + (1 - Math.pow(1 - (T.ft / T.fta), 2)) * T.fta * 0.4;
+    var orbDen = T.orb + (tmTRBopp - O.orb);
+    var Team_ORB_pct = orbDen > 0 ? T.orb / orbDen : 0;
+    var Team_Play_pct = Team_Scoring_Poss / (T.fga + T.fta * 0.4 + T.tov);
+    var wDen = (1 - Team_ORB_pct) * Team_Play_pct + Team_ORB_pct * (1 - Team_Play_pct);
+    var Team_ORB_Weight = wDen > 0 ? ((1 - Team_ORB_pct) * Team_Play_pct) / wDen : 0;
+    var ORB_Part = s.orb * Team_ORB_Weight * Team_Play_pct;
+    var orbFactor = 1 - (T.orb / Team_Scoring_Poss) * Team_ORB_Weight * Team_Play_pct;
+    var ScPoss = (FG_Part + AST_Part + FT_Part) * orbFactor + ORB_Part;
+    var FGxPoss = (FGA - FGM) * (1 - 1.07 * Team_ORB_pct);
+    var FTxPoss = FTA > 0 ? Math.pow(1 - (FTM / FTA), 2) * 0.4 * FTA : 0;
+    var TotPoss = ScPoss + FGxPoss + FTxPoss + s.tov;
+    var PProd_FG_Part = FGA > 0 ? 2 * (FGM + 0.5 * s.tp) * (1 - 0.5 * fgEff * qAST) : 0;
+    var astShotDen = T.fg - FGM;
+    var PProd_AST_Part = astShotDen > 0 && astDen > 0
+      ? 2 * ((T.fg - FGM + 0.5 * (T.tp - s.tp)) / astShotDen) * 0.5 * (((T.pts - T.ft) - (s.pts - FTM)) / astDen) * s.ast : 0;
+    var PProd_ORB_Part = s.orb * Team_ORB_Weight * Team_Play_pct * (T.pts / Team_Scoring_Poss);
+    var PProd = (PProd_FG_Part + PProd_AST_Part + FTM) * orbFactor + PProd_ORB_Part;
+    if (!isFinite(PProd) || !isFinite(TotPoss)) return null;
+    return { pprod: PProd, poss: TotPoss, ortg: TotPoss > 0 ? 100 * PProd / TotPoss : null };
+  }
+
+  // Oliver's individual Stops and Defensive Rating (ratings.html)
+  function oliverDefense(s, T, O, tmPoss) {
+    if (!(s.mp > 0) || !(T.mp > 0) || !(O.fga > 0) || !(T.pf > 0) || !(tmPoss > 0)) return null;
+    var DOR = (O.orb + T.drb) > 0 ? O.orb / (O.orb + T.drb) : 0;
+    var DFG = O.fg / O.fga;
+    var fmDen = DFG * (1 - DOR) + (1 - DFG) * DOR;
+    var FMwt = fmDen > 0 ? (DFG * (1 - DOR)) / fmDen : 0;
+    var Stops1 = s.stl + s.blk * FMwt * (1 - 1.07 * DOR) + s.drb * (1 - FMwt);
+    var oppFtMiss = O.fta > 0 ? 0.4 * O.fta * Math.pow(1 - (O.ft / O.fta), 2) : 0;
+    var Stops2 = (((O.fga - O.fg - T.blk) / T.mp) * FMwt * (1 - 1.07 * DOR) + ((O.tov - T.stl) / T.mp)) * s.mp + (s.pf / T.pf) * oppFtMiss;
+    var Stops = Stops1 + Stops2;
+    var StopPct = (Stops * T.mp) / (tmPoss * s.mp);                    // Opponent_MP = Team_MP
+    var TeamDRtg = 100 * (O.pts / tmPoss);
+    var oppScPoss = O.fg + (O.fta > 0 ? (1 - Math.pow(1 - (O.ft / O.fta), 2)) * O.fta * 0.4 : 0);
+    if (!(oppScPoss > 0)) return null;
+    var DPtsPerScPoss = O.pts / oppScPoss;
+    var DRtg = TeamDRtg + 0.2 * (100 * DPtsPerScPoss * (1 - StopPct) - TeamDRtg);
+    return isFinite(DRtg) ? { stops: Stops, stopPct: StopPct, drtg: DRtg } : null;
+  }
+
+  /**
+   * Score margin integrated over game time, from a finished engine state's events
+   * (BPM's average-lead adjustment). -> { sec, margin: [away, home] } (point-seconds) or null
+   */
+  function leadFromState(st) {
+    if (!st || !st.done || !Array.isArray(st.events) || !st.rules) return null;
+    var R = st.rules, reg = R.periods || 4;
+    function elapsed(e) {
+      var p = e.p || 1, before = Math.min(p - 1, reg) * R.periodSec + Math.max(0, p - 1 - reg) * R.otSec;
+      var len = p > reg ? R.otSec : R.periodSec;
+      return before + Math.max(0, len - (e.c || 0) / 10);
+    }
+    var t0 = 0, a = 0, h = 0, sum = 0;
+    st.events.forEach(function (e) {
+      if (typeof e.a !== 'number' || typeof e.h !== 'number' || typeof e.p !== 'number' || e.p < 1) return;
+      var t = elapsed(e);
+      if (t > t0) { sum += (a - h) * (t - t0); t0 = t; }
+      a = e.a; h = e.h;
+    });
+    var end = reg * R.periodSec + Math.max(0, st.period - reg) * R.otSec;
+    if (end > t0) sum += (a - h) * (end - t0);
+    return end > 0 ? { sec: end, margin: [sum, -sum] } : null;
+  }
+
+  // Win Shares parts from season inputs (ws.html); exported for verification against its examples
+  function marginalPointsPerWin(lgPPG, tmPace, lgPace) { return 0.32 * lgPPG * (tmPace / lgPace); }
+  function offensiveWinShares(pprod, totPoss, lgPPP, mppw) { return (pprod - 0.92 * lgPPP * totPoss) / mppw; }
+  function defensiveWinShares(mp, tmMP, tmDefPoss, lgPPP, drtg, mppw) { return (mp / tmMP) * tmDefPoss * (1.08 * lgPPP - drtg / 100) / mppw; }
+
+  // OWS / DWS of one stint, or null when the season context can't support them
+  function stintWS(c, s) {
+    var ts = c.teams[s.seasonYear + '|' + s.competition + '|' + s.teamId], lg = c.leagues[s.seasonYear + '|' + s.competition];
+    if (!ts || !lg || !(ts.mp > 0) || !(lg.poss > 0) || !(lg.g > 0) || !(s.mp > 0)) return null;
+    var T = Object.assign({ mp: ts.mp }, ts.team), O = Object.assign({ mp: ts.mp }, ts.opp);
+    var tmPoss = possessions(ts.team, ts.opp);
+    var tp = teamPace(ts), lp = leaguePace(lg);
+    if (!(tmPoss > 0) || !(tp > 0) || !(lp > 0)) return null;
+    var lgPPP = lg.totals.pts / lg.poss, lgPPG = lg.totals.pts / lg.g;
+    var mppw = marginalPointsPerWin(lgPPG, tp, lp);
+    var off = oliverOffense(s, T, O), def = oliverDefense(s, T, O, tmPoss);
+    if (!off || !def || !(mppw > 0)) return null;
+    return { ows: offensiveWinShares(off.pprod, off.poss, lgPPP, mppw), dws: defensiveWinShares(s.mp, ts.mp, tmPoss, lgPPP, def.drtg, mppw) };
+  }
+
+  /* BPM 2.0 coefficients: [position/role 1 value, position/role 5 value] (bpm2.html) */
+  var BPM_COEF = {
+    bpm:  { pts: [0.860, 0.860], tp: [0.389, 0.389], ast: [0.580, 1.034], tov: [-0.964, -0.964], orb: [0.613, 0.181], drb: [0.116, 0.181],
+            stl: [1.369, 1.008], blk: [1.327, 0.703], pf: [-0.367, -0.367], fga: [-0.560, -0.780], fta: [-0.246, -0.343], posConst: -0.818, roleConst: -2.774 },
+    obpm: { pts: [0.605, 0.605], tp: [0.477, 0.477], ast: [0.476, 0.476], tov: [-0.579, -0.882], orb: [0.606, 0.422], drb: [-0.112, 0.103],
+            stl: [0.177, 0.294], blk: [0.725, 0.097], pf: [-0.439, -0.439], fga: [-0.330, -0.472], fta: [-0.145, -0.208], posConst: -1.698, roleConst: -0.860 }
+  };
+  var ROLE_KEYS = { fga: 1, fta: 1 };          // interpolated by offensive role; the rest by position
+  var POS_NUM = { PG: 1, SG: 2, SF: 3, PF: 4, C: 5 };
+  var BPM_PRIOR_MIN = 50, ADJ_PTS_BASE = 1.0, THRESH_BELOW = 0.33, LEAD_EFFECT = 0.35 / 2;
+  function lerp(c, x) { return c[0] + (c[1] - c[0]) * (x - 1) / 4; }
+  function clamp15(x) { return Math.max(1, Math.min(5, x)); }
+  // position constant: full value at 1, linear to 0 at 3, 0 above; role constant: −v at 1, 0 at 3, +v at 5
+  function bpmPosConst(v, pos) { return pos < 3 ? v * (3 - pos) / 2 : 0; }
+  function bpmRoleConst(v, role) { return v * (3 - role) / 2; }
+  // the team-average shift to 3.0, repeated because of the [1, 5] clamp
+  function centre(vals, w) {
+    for (var it = 0; it < 20; it++) {
+      var sw = 0, sv = 0;
+      vals.forEach(function (v, i) { sw += w[i]; sv += v * w[i]; });
+      var shift = sw > 0 ? 3 - sv / sw : 0;
+      if (Math.abs(shift) < 1e-9) break;
+      vals = vals.map(function (v) { return clamp15(v + shift); });
+    }
+    return vals;
+  }
+  // Raw BPM / OBPM of one player line (per-100 stats, position, role)
+  function rawBPM(kind, x, pos, role) {
+    var C = BPM_COEF[kind], sum = 0;
+    ['pts', 'tp', 'ast', 'tov', 'orb', 'drb', 'stl', 'blk', 'pf', 'fga', 'fta'].forEach(function (k) { sum += lerp(C[k], ROLE_KEYS[k] ? role : pos) * x[k]; });
+    return sum + bpmPosConst(C.posConst, pos) + bpmRoleConst(C.roleConst, role);
+  }
+  function vorpOf(bpm, mpShare, teamGames) { return (bpm + 2.0) * mpShare * (teamGames / 82); }
+
+  /**
+   * BPM / OBPM for every player of one team-season (cached per league state).
+   * Choices where bpm2.html gives no exact formula (documented):
+   *  · "%" inputs = the player's share of the team stat while on the floor: x / (Tm x × MP / (Tm MP / 5)).
+   *  · %ThresholdPts = threshold points / the team's threshold points while on the floor, with
+   *    threshold points = PTS − TSA × (Tm PTS/TSA − 0.33) and TSA = FGA + 0.44 × FTA.
+   *  · Adjusted points: PTS + TSA × (1.00 − Tm PTS/TSA), the "constant points per adjusted shot attempt"
+   *    that brings the team to a 1.00 points/TSA baseline (fits the page's LeBron 2017 34.9 → 30.4).
+   *  · Team rating = net points per 100 possessions (not schedule-adjusted: the game has no SRS)
+   *    + 0.175 × average lead. OBPM's rating = offensive points per 100 vs. the league + half the lead term.
+   *  · Average lead is measured from the play-by-play of games that recorded it (0 when none did).
+   */
+  var bpmCache = {};
+  function bpmTeam(c, year, comp, teamId) {
+    var key = year + '|' + comp + '|' + teamId, ts = c.teams[key], lg = c.leagues[year + '|' + comp];
+    if (!ts || !lg) return null;
+    var stamp = ts.g + ':' + ts.mp + ':' + lg.g;
+    var hit = bpmCache[key];
+    if (hit && hit.stamp === stamp && hit.c === c) return hit.out;
+    var T = ts.team, O = ts.opp, tmPoss = possessions(T, O), f5 = ts.mp / 5;
+    var tmTSA = T.fga + 0.44 * T.fta;
+    var out = null;
+    if (tmPoss > 0 && f5 > 0 && tmTSA > 0 && lg.poss > 0) {
+      var tmPPTSA = T.pts / tmTSA, thrLevel = tmPPTSA - THRESH_BELOW, tmThresh = T.pts - tmTSA * thrLevel;
+      var tmTRB = T.orb + T.drb;
+      var list = [];
+      Object.keys(c.players).forEach(function (pid) {
+        c.players[pid].forEach(function (s) { if (s.seasonYear === year && s.competition === comp && s.teamId === teamId && s.mp > 0) list.push(s); });
+      });
+      var w = list.map(function (s) { return s.mp / f5; });                 // share of the team's minutes (sums to 5)
+      function share(x, tx, i) { return tx > 0 ? x / (tx * w[i]) : 0; }
+      var pos = list.map(function (s, i) {
+        var est = 2.130 + 8.668 * share(s.orb + s.drb, tmTRB, i) - 2.486 * share(s.stl, T.stl, i) + 0.992 * share(s.pf, T.pf, i)
+          - 3.536 * share(s.ast, T.ast, i) + 1.667 * share(s.blk, T.blk, i);
+        var listed = POS_NUM[s.position] || 3;
+        return clamp15((est * s.mp + listed * BPM_PRIOR_MIN) / (s.mp + BPM_PRIOR_MIN));
+      });
+      var role = list.map(function (s, i) {
+        var tsa = s.fga + 0.44 * s.fta, thresh = s.pts - tsa * thrLevel;
+        var est = 6.00 - 6.642 * share(s.ast, T.ast, i) - 8.544 * share(thresh, tmThresh, i);
+        return clamp15((est * s.mp + 4.0 * BPM_PRIOR_MIN) / (s.mp + BPM_PRIOR_MIN));
+      });
+      pos = centre(pos, list.map(function (s) { return s.mp; }));
+      role = centre(role, list.map(function (s) { return s.mp; }));
+      var per100 = list.map(function (s, i) {
+        var k = 100 / (tmPoss * w[i]), tsa = s.fga + 0.44 * s.fta;
+        return { pts: (s.pts + tsa * (ADJ_PTS_BASE - tmPPTSA)) * k, tp: s.tp * k, ast: s.ast * k, tov: s.tov * k, orb: s.orb * k, drb: s.drb * k,
+          stl: s.stl * k, blk: s.blk * k, pf: s.pf * k, fga: s.fga * k, fta: s.fta * k };
+      });
+      var rawB = per100.map(function (x, i) { return rawBPM('bpm', x, pos[i], role[i]); });
+      var rawO = per100.map(function (x, i) { return rawBPM('obpm', x, pos[i], role[i]); });
+      var lead = ts.lead && ts.lead.sec > 0 ? ts.lead.sum / ts.lead.sec : 0;      // average lead (points)
+      var rating = 100 * (T.pts - O.pts) / tmPoss + LEAD_EFFECT * lead;
+      var oRating = 100 * T.pts / tmPoss - 100 * lg.totals.pts / lg.poss + LEAD_EFFECT * lead / 2;
+      var sw = w.reduce(function (a, b) { return a + b; }, 0);
+      var adjB = sw > 0 ? (rating - rawB.reduce(function (a, v, i) { return a + v * w[i]; }, 0)) / sw : 0;
+      var adjO = sw > 0 ? (oRating - rawO.reduce(function (a, v, i) { return a + v * w[i]; }, 0)) / sw : 0;
+      out = { players: {}, rating: rating, oRating: oRating, adj: adjB, adjO: adjO, lead: lead, games: ts.g };
+      list.forEach(function (s, i) {
+        var b = rawB[i] + adjB, o = rawO[i] + adjO;
+        // VORP's "% of team possessions played" = share of the team's minutes (bpm2.html's own example)
+        out.players[s.playerId] = { bpm: b, obpm: o, dbpm: b - o, pos: pos[i], role: role[i], raw: rawB[i], vorp: vorpOf(b, s.mp / f5, ts.g) };
+      });
+    }
+    bpmCache[key] = { stamp: stamp, c: c, out: out };
+    return out;
+  }
+  function stintBPM(c, s) {
+    var t = bpmTeam(c, s.seasonYear, s.competition, s.teamId);
+    return t && t.players[s.playerId] ? t.players[s.playerId] : null;
+  }
+
+  // Over several stints: WS and VORP add up; BPM, OBPM, DBPM are minutes-weighted (per-possession ratings)
+  function aggregateValue(c, stints) {
+    var ows = 0, dws = 0, vorp = 0, b = 0, o = 0, mins = 0, wsOk = true, bpmOk = true;
+    stints.forEach(function (s) {
+      var ws = stintWS(c, s), bp = stintBPM(c, s);
+      if (ws) { ows += ws.ows; dws += ws.dws; } else wsOk = false;
+      if (bp) { b += bp.bpm * s.mp; o += bp.obpm * s.mp; vorp += bp.vorp; mins += s.mp; } else bpmOk = false;
+    });
+    var mp = stints.reduce(function (a, s) { return a + s.mp; }, 0);
+    var out = { ows: null, dws: null, ws: null, ws48: null, obpm: null, dbpm: null, bpm: null, vorp: null };
+    if (wsOk && stints.length) { out.ows = ows; out.dws = dws; out.ws = ows + dws; out.ws48 = mp > 0 ? (ows + dws) / mp * 48 : null; }
+    if (bpmOk && mins > 0) { out.bpm = b / mins; out.obpm = o / mins; out.dbpm = out.bpm - out.obpm; out.vorp = vorp; }
+    return out;
+  }
+
   /* --- lines & tables -------------------------------------------------------- */
 
   function sum(stints) {
@@ -291,6 +539,7 @@
     var t = sum(stints);
     var d = derive(t);
     var ctx = contextRates(stints, c);
+    var val = aggregateValue(c, stints);
     return {
       totals: t, derived: d,
       perGame: perScale(t, t.g, 1), per36: perScale(t, t.mp, 36),
@@ -300,8 +549,8 @@
         orbPct: ctx && ctx.orb, drbPct: ctx && ctx.drb, trbPct: ctx && ctx.trb,
         astPct: ctx && ctx.ast, stlPct: ctx && ctx.stl, blkPct: ctx && ctx.blk,
         tovPct: d.tovPct, usgPct: ctx && ctx.usg,
-        // Not yet calculable to Basketball-Reference's definitions (see UNAVAILABLE)
-        ows: null, dws: null, ws: null, ws48: null, obpm: null, dbpm: null, bpm: null, vorp: null
+        // Win Shares, Box Plus/Minus, VORP (see the section above); null only when the season context can't support them
+        ows: val.ows, dws: val.dws, ws: val.ws, ws48: val.ws48, obpm: val.obpm, dbpm: val.dbpm, bpm: val.bpm, vorp: val.vorp
       }
     };
   }
@@ -402,6 +651,8 @@
       c2('pct.twoP', d.twoPct, t.fg >= QUALIFY.fg * scale);
       var mpOk = t.mp >= QUALIFY.mp * scale;
       ['per', 'ts', 'orbPct', 'drbPct', 'trbPct', 'astPct', 'stlPct', 'blkPct', 'usgPct'].forEach(function (k) { c2('adv.' + k, a[k], mpOk); });
+      ['ows', 'dws', 'ws', 'vorp'].forEach(function (k) { c2('adv.' + k, a[k], true); });                 // totals: no minimum
+      ['ws48', 'obpm', 'dbpm', 'bpm'].forEach(function (k) { c2('adv.' + k, a[k], mpOk); });          // rates: the minutes minimum
     });
     var out = {};
     Object.keys(best).forEach(function (k) { out[k] = best[k].pids; });
@@ -428,6 +679,9 @@
   }
 
   return {
+    oliverOffense: oliverOffense, oliverDefense: oliverDefense, marginalPointsPerWin: marginalPointsPerWin,
+    offensiveWinShares: offensiveWinShares, defensiveWinShares: defensiveWinShares, rawBPM: rawBPM, bpmPosConst: bpmPosConst,
+    bpmRoleConst: bpmRoleConst, vorpOf: vorpOf, bpmTeam: bpmTeam, stintWS: stintWS, leadFromState: leadFromState, BPM_COEF: BPM_COEF,
     COUNT: COUNT, COMPETITIONS: COMPETITIONS, COMP_LABELS: COMP_LABELS, AWARDS: AWARDS, UNAVAILABLE: UNAVAILABLE, QUALIFY: QUALIFY,
     ensure: ensure, recordGame: recordGame, addAward: addAward, seasonAge: seasonAge,
     derive: derive, possessions: possessions, contextRates: contextRates, uPER: uPER,
