@@ -194,16 +194,18 @@
     segmented('difficulty', 'nd-difficulty', Object.keys(O.difficulty).map(function (k) { return { value: k, label: O.difficulty[k].label }; }));
     segmented('playerGender', 'nd-gender', Object.keys(O.playerGender).map(function (k) { return { value: k, label: O.playerGender[k].label }; }));
     // Schedule rules (preseason games, opponent format, back-to-backs, calendar, events, travel, density)
-    var SCHED = [['enablePreseason', 'Enable Preseason'], ['preseasonGames', 'Preseason Games'], ['quarterMinutes', 'Quarter Length'], ['shotClock', 'Shot Clock'], ['foulLimit', 'Foul Limit'], ['scheduleFormat', 'Opponent Format'], ['backToBacks', 'Back-to-Backs'],
+    // Game Length rules go in their own panel (third item: 'game'); the rest in Schedule & Games
+    var SCHED = [['quarterMinutes', 'Quarter Length', 'game'], ['overtimeMinutes', 'Overtime Length', 'game'],
+      ['enablePreseason', 'Enable Preseason'], ['preseasonGames', 'Preseason Games'], ['shotClock', 'Shot Clock'], ['foulLimit', 'Foul Limit'], ['scheduleFormat', 'Opponent Format'], ['backToBacks', 'Back-to-Backs'],
       ['seasonCalendar', 'Season Calendar'], ['allStarBreak', 'All-Star Break'], ['holidayGames', 'Christmas Day Games'],
       ['travelOptimization', 'Travel Optimization'], ['densityRules', 'Schedule Density']];
-    var schedBox = $('[data-schedule-rules]');
+    var schedBox = $('[data-schedule-rules]'), gameBox = $('[data-game-length-rules]');
     SCHED.forEach(function (x) {
       var k = x[0], id = 'nd-sched-' + k;
-      var UNIT = { preseasonGames: ' games', quarterMinutes: ' minutes', shotClock: ' seconds', foulLimit: ' fouls' };
+      var UNIT = { preseasonGames: ' games', quarterMinutes: ' minutes', overtimeMinutes: ' minutes', shotClock: ' seconds', foulLimit: ' fouls' };
       var opts = Array.isArray(O[k]) ? O[k].filter(function (n) { return k !== 'preseasonGames' || n > 0; }).map(function (n) { return el('option', { value: String(n), text: n + UNIT[k] + (n === D.DEFAULT_RULES[k] ? ' (standard)' : '') }); })
         : Object.keys(O[k]).map(function (v) { return el('option', { value: v, text: O[k][v].label + (v === D.DEFAULT_RULES[k] ? ' (standard)' : '') }); });
-      schedBox.appendChild(el('div', { class: 'hd-field', 'data-rule-field': k }, [
+      (x[2] === 'game' ? gameBox : schedBox).appendChild(el('div', { class: 'hd-field', 'data-rule-field': k }, [
         el('label', { class: 'hd-label', for: id, text: x[1] }),
         el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: id, 'data-rule': k, 'aria-describedby': id + '-detail' }, opts)]),
         el('p', { class: 'hd-hint', id: id + '-detail', 'data-rule-detail': k })
@@ -227,7 +229,7 @@
         salaryCapM: ruleEls.salaryCapM.value,
         luxuryTaxM: ruleEls.luxuryTaxM.value,
         enablePreseason: ruleEls.enablePreseason.value, preseasonGames: ruleEls.preseasonGames.value,
-        quarterMinutes: ruleEls.quarterMinutes.value, shotClock: ruleEls.shotClock.value, foulLimit: ruleEls.foulLimit.value,
+        quarterMinutes: ruleEls.quarterMinutes.value, overtimeMinutes: ruleEls.overtimeMinutes.value, shotClock: ruleEls.shotClock.value, foulLimit: ruleEls.foulLimit.value,
         scheduleFormat: ruleEls.scheduleFormat.value, backToBacks: ruleEls.backToBacks.value, seasonCalendar: ruleEls.seasonCalendar.value,
         allStarBreak: ruleEls.allStarBreak.value, holidayGames: ruleEls.holidayGames.value,
         travelOptimization: ruleEls.travelOptimization.value, densityRules: ruleEls.densityRules.value
@@ -260,7 +262,8 @@
       $('[data-rule-detail="difficulty"]').textContent = (O.difficulty[v.difficulty] || {}).detail || '';
       SCHED.forEach(function (x) {
         var GAME_DETAIL = { preseasonGames: 'Exhibition games per team before opening night; they never count toward records or regular-season stats.',
-          quarterMinutes: 'Four quarters of this length; overtime periods are 5 minutes.', shotClock: 'Resets to 14 seconds after an offensive rebound.', foulLimit: 'Personal fouls before a player fouls out.' };
+          quarterMinutes: (function () { var g = D.gameLength(v); return 'Regulation: ' + g.regulation + '-minute games (4 × ' + g.quarter + '). Rotations share ' + g.pool + ' minutes.'; })(),
+          overtimeMinutes: 'Each overtime period, if the game is tied after regulation.', shotClock: 'Resets to 14 seconds after an offensive rebound.', foulLimit: 'Personal fouls before a player fouls out.' };
         if (Array.isArray(O[x[0]])) { $('[data-rule-detail="' + x[0] + '"]').textContent = GAME_DETAIL[x[0]] || ''; return; }
         $('[data-rule-detail="' + x[0] + '"]').textContent = (O[x[0]][v[x[0]]] || {}).detail || '';
       });
@@ -661,6 +664,7 @@
         ['Season & Playoffs', rs.season + ' · ' + rs.playoffs],
         ['Players', rs.players + ' · ' + rs.roster],
         ['Difficulty', rs.difficulty],
+        ['Game Length', rs.gameLength],
         ['Salary Cap / Tax Line', rs.salaryCap + ' / ' + rs.luxuryTax]
       ];
       var dl = el('dl', { class: 'nd-details' });

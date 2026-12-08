@@ -104,6 +104,8 @@
       var fbText = fb.map(function (n) { return n.text; });
       var warns = v.warnings.filter(function (t) { return fbText.indexOf(t) === -1; });   // shown once: in the coach's notes
       var using = !saved ? 'Using the coach’s default rotation.' : Ro().forEngine(save, teamId) ? 'Using your rotation (saved ' + (saved.savedOn ? dom.gameDate(saved.savedOn) : '') + ').' : 'Your saved rotation no longer fits the roster, so the coach’s default is in use until you update it.';
+      // a game-length change rescaled the saved minutes: say so until they're saved again
+      if (saved && saved.review && Ro().forEngine(save, teamId)) using = 'Game length changed: your minutes were scaled from ' + 5 * saved.review.from + ' to ' + 5 * saved.review.to + '. Review them and save to confirm.';
       // validation bar
       var cls = v.delta === 0 ? (v.valid ? 'is-ok' : 'is-warn') : 'is-error';
       root.appendChild(el('div', { class: 'ro-bar ' + cls }, [

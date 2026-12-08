@@ -177,7 +177,8 @@
     var rotation = coach ? Coaches().rotationSize(coach) : 9;
     var raw = [36, 34, 33, 32, 31, 26, 22, 18, 13, 9, 6].map(function (m, i) { return i < rotation ? m : i < rotation + 1 ? 4 : 0; });
     var rawSum = raw.reduce(function (x, y) { return x + y; }, 0);
-    var targets = raw.map(function (m) { return m * 240 / rawSum; });
+    // the minute pool is 5 × the league's regulation length (240 for 12-minute quarters)
+    var targets = raw.map(function (m) { return m * 5 * 4 * quarterMinutes(save.league.rules) / rawSum; });
     // A saved rotation (Rotations tab) replaces the coach's default: its minutes,
     // units, foul-trouble and garbage-time settings travel in the game snapshot
     var R = Rotations() ? Rotations().forEngine(save, teamId) : null, rot = null;
@@ -244,14 +245,20 @@
   function vals(o, keys) { return keys.map(function (k) { return o && typeof o[k] === 'number' ? o[k] : null; }); }
   function obj(arr, keys) { var o = {}; keys.forEach(function (k, i) { if (arr[i] != null) o[k] = arr[i]; }); return o; }
 
+  // League game length (HDDynasty.gameLength is the authority: same ranges and defaults).
+  // Every game snapshots its own periodSec / otSec, so a change never touches a game
+  // already in progress or finished.
+  function quarterMinutes(rules) { var q = Number(rules && rules.quarterMinutes); return q >= 1 && q <= 12 && q === Math.floor(q) ? q : 12; }
+  function overtimeMinutes(rules) { var m = Number(rules && rules.overtimeMinutes); return m >= 1 && m <= 5 && m === Math.floor(m) ? m : 5; }
+
   function snapshot(save, game, opts) {
     opts = opts || {};
     var rules = save.league.rules || {};
-    var qMin = Number(rules.quarterMinutes) || 12;
+    var qMin = quarterMinutes(rules);
     return {
       v: VERSION, gameId: game.id, seasonYear: game.seasonYear, phase: game.phase, date: game.date,
       rng: hashSeed('game:' + save.id + ':' + game.id + ':' + (opts.seedSalt || '')),
-      rules: { periods: 4, periodSec: qMin * 60, otSec: 300, shotClock: Number(rules.shotClock) || 24, orbReset: 14, foulLimit: Number(rules.foulLimit) || 6, bonus: 5 },
+      rules: { periods: 4, periodSec: qMin * 60, otSec: overtimeMinutes(rules) * 60, shotClock: Number(rules.shotClock) || 24, orbReset: 14, foulLimit: Number(rules.foulLimit) || 6, bonus: 5 },
       teams: [teamSide(save, game.awayId, false), teamSide(save, game.homeId, true)].map(function (t) {
         // second night of a back-to-back (no rest): the team starts a little tired
         var cx = Sched() && Sched().context && game.phase !== 'play-in' ? Sched().context(save, game, t.id) : null;
