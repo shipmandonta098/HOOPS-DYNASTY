@@ -98,7 +98,9 @@
     }
     function regPeriods() { return st ? st.rules.periods : rec.rules.periods; }
     var ver = st ? st.v : rec ? rec.v || (rec.seed && rec.seed.v) || 0 : 0;   // engine version of this game
-    function teamsMeta(t) { return { abbr: ident[t].abbreviation, name: ident[t].fullName, logo: ident[t].logo }; }
+    // Team badges in the game view: the secondary logo when the team has one, else the primary
+    function badge(t) { return ident[t].secondaryLogo || ident[t].logo; }
+    function teamsMeta(t) { return { abbr: ident[t].abbreviation, name: ident[t].fullName, logo: badge(t) }; }
     function shortName(key) {
       var p = key.split(':'), t = Number(p[0]), i = Number(p[1]);
       if (st) return st.teams[t].players[i].short;
@@ -177,7 +179,7 @@
       function side(t) {
         var score = t === 0 ? v.a : v.h, other = t === 0 ? v.h : v.a;
         return el('div', { class: 'wl-side' + (v.final && score > other ? ' is-winner' : '') + (v.poss === t ? ' has-ball' : '') }, [
-          el('img', { class: 'wl-logo', src: ident[t].logo, alt: '', width: 56, height: 56 }),
+          el('img', { class: 'wl-logo', src: badge(t), alt: '', width: 56, height: 56 }),
           el('div', { class: 'wl-team' }, [
             el('span', { class: 'wl-abbr', text: ident[t].abbreviation }),
             el('span', { class: 'wl-name', text: ident[t].fullName }),
@@ -246,7 +248,7 @@
         : rec.teams.map(function (t) { return t.players.map(function (p) { return { short: p[1], pos: p[2], starter: !!p[3], name: fullName({ playerId: p[0], short: p[1] }) }; }); });
       wrap.appendChild(el('div', { class: 'wl-pre-grid' }, teams.map(function (list, t) {
         return el('section', { class: 'wl-card' }, [
-          el('h3', { class: 'wl-card-title' }, [el('img', { src: ident[t].logo, alt: '', width: 24, height: 24 }), document.createTextNode(ident[t].fullName + ' starters')]),
+          el('h3', { class: 'wl-card-title' }, [el('img', { src: badge(t), alt: '', width: 24, height: 24 }), document.createTextNode(ident[t].fullName + ' starters')]),
           el('ol', { class: 'wl-starters' }, list.filter(function (p) { return p.starter; }).map(function (p) {
             return el('li', null, [el('span', { class: 'wl-pos', text: p.pos }), el('span', { class: 'wl-pname', text: p.name || p.short }), p.ovr ? el('span', { class: 'wl-ovr', text: String(p.ovr) }) : null]);
           })),
@@ -327,7 +329,7 @@
         var row = el('li', { class: 'wl-ev' + (dsc.scoring ? ' is-scoring' : '') + (e.tm < 0 ? ' is-admin' : '') }, [
           el('span', { class: 'wl-seq', text: String(e.s) }),
           el('span', { class: 'wl-time', text: T().clock(e.c) }),
-          dsc.team >= 0 ? el('span', { class: 'wl-ev-team' }, [el('img', { src: ident[dsc.team].secondaryLogo || ident[dsc.team].logo, alt: '', width: 20, height: 20 }), el('span', { text: ident[dsc.team].abbreviation })]) : el('span', { class: 'wl-ev-team' }),
+          dsc.team >= 0 ? el('span', { class: 'wl-ev-team' }, [el('img', { src: badge(dsc.team), alt: '', width: 20, height: 20 }), el('span', { text: ident[dsc.team].abbreviation })]) : el('span', { class: 'wl-ev-team' }),
           el('span', { class: 'wl-text', text: dsc.text }),
           el('span', { class: 'wl-run' }, [el('span', { class: dsc.scoring && e.tm === 0 ? 'is-up' : null, text: String(e.a) }), document.createTextNode('–'), el('span', { class: dsc.scoring && e.tm === 1 ? 'is-up' : null, text: String(e.h) })])
         ]);
@@ -380,7 +382,7 @@
           cells({ sec: tt.sec, pts: tt.pts, fg: tt.fg, fga: tt.fga, tp: tt.tp, tpa: tt.tpa, ft: tt.ft, fta: tt.fta, orb: tt.orb, drb: tt.drb, ast: tt.ast, stl: tt.stl, defl: tt.defl, blk: tt.blk, tov: tt.tov, pf: tt.pf, pm: null })
             .map(function (c) { return el('td', { text: String(c) }); }))));
         wrap.appendChild(el('section', { class: 'wl-card' }, [
-          el('h3', { class: 'wl-card-title' }, [el('img', { src: ident[t].logo, alt: '', width: 24, height: 24 }), document.createTextNode(ident[t].fullName)]),
+          el('h3', { class: 'wl-card-title' }, [el('img', { src: badge(t), alt: '', width: 24, height: 24 }), document.createTextNode(ident[t].fullName)]),
           el('div', { class: 'wl-scroll' }, [el('table', { class: 'wl-table wl-box' }, [
             el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: 'Player' })].concat(COLS.map(function (c) { return el('th', { scope: 'col', text: c }); })))]),
             el('tbody', null, rows)
@@ -422,7 +424,7 @@
         extra: rec ? rec.extra : null, name: shortName, abbr: function (t) { return ident[t].abbreviation; } });
       var started = revealed > 0 || mode === 'history';
       function dash(v) { return v == null ? '—' : String(v); }
-      function teamCell(t) { return el('span', { class: 'wl-sum-team' }, [el('img', { src: ident[t].logo, alt: '', width: 22, height: 22 }), el('span', { text: ident[t].abbreviation })]); }
+      function teamCell(t) { return el('span', { class: 'wl-sum-team' }, [el('img', { src: badge(t), alt: '', width: 22, height: 22 }), el('span', { text: ident[t].abbreviation })]); }
 
       // score by period: a dash until a period starts; overtime columns once played
       var line = el('section', { class: 'wl-card wl-sum-line', 'aria-label': 'Score by period' }, [
@@ -485,7 +487,7 @@
           : el('ol', { class: 'wl-sum-events' }, sum.notable.map(function (n) {
             return el('li', null, [
               el('span', { class: 'wl-sum-when', text: n.label + ' · ' + n.clock }),
-              el('img', { src: ident[n.team].logo, alt: '', width: 18, height: 18 }),
+              el('img', { src: badge(n.team), alt: '', width: 18, height: 18 }),
               el('span', { class: 'wl-sum-ev' }, [el('span', { class: 'wl-sum-type', text: n.type }), document.createTextNode(n.text)])
             ]);
           }))
@@ -502,7 +504,7 @@
     function leaderCard(ld, t, cat) {
       var card = el('article', { class: 'wl-lead', style: { '--wl-tc': teamColor(t) } });
       if (!ld) {
-        card.appendChild(el('div', { class: 'wl-lead-top' }, [el('img', { class: 'wl-lead-logo', src: ident[t].logo, alt: '', width: 22, height: 22 }), el('span', { class: 'wl-lead-abbr', text: ident[t].abbreviation })]));
+        card.appendChild(el('div', { class: 'wl-lead-top' }, [el('img', { class: 'wl-lead-logo', src: badge(t), alt: '', width: 22, height: 22 }), el('span', { class: 'wl-lead-abbr', text: ident[t].abbreviation })]));
         card.appendChild(el('p', { class: 'wl-note', text: 'No ' + cat[2].toLowerCase() + (ui.finished || mode === 'history' ? ' recorded.' : ' yet.') }));
         card.classList.add('is-empty');
         return card;
@@ -511,7 +513,7 @@
       var jersey = { primary: dom.hex((ident[t].colors || {}).primary, '#808080'), secondary: dom.hex((ident[t].colors || {}).secondary, '#dddddd') };
       card.appendChild(el('div', { class: 'wl-lead-pic' }, [p && p.portrait ? dom.portrait(p.portrait, { className: 'wl-lead-portrait', jersey: jersey }) : el('span', { class: 'wl-lead-portrait is-blank', 'aria-hidden': 'true' })]));
       card.appendChild(el('div', { class: 'wl-lead-info' }, [
-        el('div', { class: 'wl-lead-top' }, [el('img', { class: 'wl-lead-logo', src: ident[t].logo, alt: '', width: 22, height: 22 }), el('span', { class: 'wl-lead-abbr', text: ident[t].abbreviation })]),
+        el('div', { class: 'wl-lead-top' }, [el('img', { class: 'wl-lead-logo', src: badge(t), alt: '', width: 22, height: 22 }), el('span', { class: 'wl-lead-abbr', text: ident[t].abbreviation })]),
         l.playerId ? el('button', { class: 'wl-lead-name pp-trigger', type: 'button', 'data-player-id': l.playerId, 'data-season': String(game.seasonYear), 'aria-haspopup': 'dialog', text: fullName(l) })
           : el('span', { class: 'wl-lead-name', text: fullName(l) }),
         el('span', { class: 'wl-lead-meta', text: (p && p.jerseyNumber != null ? '#' + p.jerseyNumber + ' · ' : '') + (l.pos || '—') }),
