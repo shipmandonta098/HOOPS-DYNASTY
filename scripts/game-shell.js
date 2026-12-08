@@ -510,6 +510,13 @@
         returnFocus: trigger
       });
     });
+    // ...and inside the game view (Watch Live / Game Center), which opens over the page
+    document.addEventListener('click', function (e) {
+      var trigger = e.target.closest && e.target.closest('dialog.wl [data-player-id]');
+      if (!trigger || !save) return;
+      var season = trigger.getAttribute('data-season');
+      profile.open(save, trigger.getAttribute('data-player-id'), { seasonYear: season ? Number(season) : null, returnFocus: trigger });
+    });
     var mobile = window.matchMedia('(max-width: 1023px)');
 
     // Nav items (built once)

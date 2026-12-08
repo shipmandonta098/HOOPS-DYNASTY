@@ -203,3 +203,80 @@
   .wl-speed { flex-basis: 100%; overflow-x: auto; }   /* seven speeds: their own row on phones */
 }
 .wl-tech { margin-top: 0.5rem; }
+
+/* Summary tab: period scores, leaders, team comparison, game information, notable events */
+.wl-sum { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; align-items: start; }
+.wl-sum-col { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+.wl-sum-wait { grid-column: 1 / -1; }
+@media (min-width: 56rem) { .wl-sum { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
+@media (max-width: 55.99rem) {     /* one column in reading order: scoring, leaders, stats, information, events */
+  .wl-sum-col { display: contents; }
+  .wl-sum-line { order: 1; } .wl-sum-leaders { order: 2; } .wl-sum-cmp { order: 3; } .wl-sum-info { order: 4; } .wl-sum-notes { order: 5; } .wl-sum-wait { order: 6; }
+  .wl-sum-wait:first-child { order: 0; }
+}
+.wl-sum-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
+.wl-sum-head .wl-card-title { margin: 0; }
+.wl-sum-team { display: inline-flex; align-items: center; gap: 0.375rem; font-weight: 800; }
+.wl-sum-team img { width: 1.375rem; height: 1.375rem; object-fit: contain; }
+.wl-sum-qtr td, .wl-sum-qtr th { text-align: center; }
+.wl-sum-qtr th[scope="row"], .wl-sum-qtr thead th:first-child { text-align: left; }
+.wl-sum-qtr .wl-total { font-weight: 800; }
+
+.wl-sum-cats span { padding: 0.25rem 0.6rem; min-height: 2rem; font-size: 0.6875rem; }
+.wl-sum-lead-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.625rem; }
+.wl-lead {
+  display: flex; align-items: center; gap: 0.625rem; min-width: 0; padding: 0.5rem; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--surface-raised);
+}
+.wl-lead.is-empty { flex-direction: column; align-items: flex-start; justify-content: center; min-height: 5.5rem; }
+.wl-lead-pic {
+  flex: 0 0 auto; display: grid; place-items: end center; width: 4.25rem; height: 4.25rem; overflow: hidden; border-radius: var(--radius);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--wl-tc) 38%, transparent), color-mix(in srgb, var(--wl-tc) 10%, transparent));
+}
+.wl-lead-portrait { width: 4rem; height: 4rem; }
+.wl-lead-portrait.is-blank { display: block; }
+.wl-lead-info { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; }
+.wl-lead-top { display: flex; align-items: center; gap: 0.375rem; }
+.wl-lead-logo { width: 1.25rem; height: 1.25rem; object-fit: contain; }
+.wl-lead-abbr { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.08em; color: var(--text-muted); }
+.wl-lead-name { justify-self: start; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: 0.875rem; font-weight: 700; color: var(--text);
+  text-align: left; overflow-wrap: anywhere; cursor: pointer; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
+.wl-lead-name:hover { text-decoration-color: currentColor; }
+.wl-lead-name:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wl-lead-meta, .wl-lead-tie { font-size: 0.6875rem; color: var(--text-muted); }
+.wl-lead-stat { font-size: 0.75rem; font-weight: 700; color: var(--text-soft); }
+.wl-lead-stat strong { font-size: 1.375rem; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+
+.wl-sum-key { display: flex; gap: 0.75rem; font-size: 0.75rem; }
+.wl-sum-rows { margin: 0; padding: 0; list-style: none; }
+.wl-sum-row {
+  display: grid; grid-template-columns: minmax(3.5rem, auto) minmax(0, 1fr) minmax(0, 1fr) minmax(3.5rem, auto); align-items: center; gap: 0.25rem 0.5rem;
+  padding: 0.375rem 0; border-bottom: 1px solid var(--border); font-size: 0.8125rem;
+}
+.wl-sum-row:last-child { border-bottom: 0; }
+.wl-sum-val { grid-row: 1; grid-column: 1; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-soft); }
+.wl-sum-val.is-right { grid-column: 4; text-align: right; }
+.wl-sum-val.is-up { font-weight: 800; color: var(--text); }
+.wl-sum-label { grid-row: 1; grid-column: 2 / 4; text-align: center; font-size: 0.75rem; color: var(--text-muted); }
+.wl-sum-track { grid-row: 2; display: flex; height: 0.5rem; border-radius: 999px; background: var(--surface-raised); overflow: hidden; }
+.wl-sum-track.is-t0 { grid-column: 1 / 3; justify-content: flex-end; }
+.wl-sum-track.is-t1 { grid-column: 3 / 5; }
+.wl-sum-fill { display: block; height: 100%; border-radius: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 30%, transparent); }
+.wl-sum-track.is-t0 .wl-sum-fill { background: var(--wl-c0); }
+.wl-sum-track.is-t1 .wl-sum-fill { background: var(--wl-c1); }
+
+.wl-sum-facts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); }
+.wl-sum-events { margin: 0; padding: 0; list-style: none; }
+.wl-sum-events li { display: grid; grid-template-columns: 5.5rem auto minmax(0, 1fr); align-items: baseline; gap: 0.5rem; padding: 0.375rem 0; border-bottom: 1px solid var(--border); font-size: 0.8125rem; }
+.wl-sum-events li:last-child { border-bottom: 0; }
+.wl-sum-events img { width: 1.125rem; height: 1.125rem; object-fit: contain; align-self: center; }
+.wl-sum-when { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-soft); white-space: nowrap; }
+.wl-sum-ev { min-width: 0; overflow-wrap: anywhere; }
+.wl-sum-type { display: inline-block; margin-right: 0.375rem; padding: 0 0.375rem; border: 1px solid var(--border-strong); border-radius: var(--radius);
+  font-size: 0.625rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-soft); }
+
+@media (max-width: 640px) {
+  .wl-sum-lead-grid { grid-template-columns: minmax(0, 1fr); }
+  .wl-sum-events li { grid-template-columns: auto minmax(0, 1fr); }
+  .wl-sum-events img { display: none; }
+}
