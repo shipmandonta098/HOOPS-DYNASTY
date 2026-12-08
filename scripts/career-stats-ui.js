@@ -20,6 +20,7 @@
   function ok(v) { return typeof v === 'number' && isFinite(v); }
   function pct3(v) { if (!ok(v)) return DASH; var s = v.toFixed(3); return s.charAt(0) === '0' ? s.slice(1) : s; }   // .485 / 1.000
   function dec1(v) { return ok(v) ? v.toFixed(1) : DASH; }
+  function dec3(v) { if (!ok(v)) return DASH; return v.toFixed(3).replace(/^(-?)0\./, '$1.'); }         // WS/48: .123 / -.045
   function int(v) { return ok(v) ? Math.round(v).toLocaleString('en-US') : DASH; }
   function intMin(v) { return ok(v) ? Math.round(v).toLocaleString('en-US') : DASH; }
 
@@ -70,7 +71,6 @@
     { id: 'totals', title: 'Totals', cols: function () { return GGS.concat([mpCol(false)], shootingCols('totals')); } },
     { id: 'per-36', title: 'Per 36 Minutes', cols: function () { return GGS.concat([mpCol(false)], shootingCols('per36')); } },
     { id: 'advanced', title: 'Advanced', cols: function () {
-      var U = CS().UNAVAILABLE;
       return GGS.concat([mpCol(false)], [
         adv('per', 'PER', 'Player Efficiency Rating (league average 15.0)', dec1),
         adv('ts', 'TS%', 'True Shooting Percentage: PTS / (2 × (FGA + 0.44 × FTA))', pct3),
@@ -84,10 +84,16 @@
         adv('blkPct', 'BLK%', 'Block Percentage', dec1),
         adv('tovPct', 'TOV%', 'Turnover Percentage: 100 × TOV / (FGA + 0.44 × FTA + TOV)', dec1, false),
         adv('usgPct', 'USG%', 'Usage Percentage', dec1)
-      ], ['ows', 'dws', 'ws', 'ws48', 'obpm', 'dbpm', 'bpm', 'vorp'].map(function (k) {
-        var lbl = { ows: 'OWS', dws: 'DWS', ws: 'WS', ws48: 'WS/48', obpm: 'OBPM', dbpm: 'DBPM', bpm: 'BPM', vorp: 'VORP' }[k];
-        return [k, lbl, U[k] + ' — not yet available: requires the full Basketball-Reference method, which the game does not calculate yet', function () { return null; }, dec1, null];
-      }));
+      ], [
+        adv('ows', 'OWS', 'Offensive Win Shares (Basketball-Reference method)', dec1),
+        adv('dws', 'DWS', 'Defensive Win Shares (Basketball-Reference method)', dec1),
+        adv('ws', 'WS', 'Win Shares: OWS + DWS', dec1),
+        adv('ws48', 'WS/48', 'Win Shares per 48 minutes: WS / MP × 48', dec3),
+        adv('obpm', 'OBPM', 'Offensive Box Plus/Minus (BPM 2.0)', dec1),
+        adv('dbpm', 'DBPM', 'Defensive Box Plus/Minus: BPM − OBPM', dec1),
+        adv('bpm', 'BPM', 'Box Plus/Minus (BPM 2.0): points per 100 possessions above an average player', dec1),
+        adv('vorp', 'VORP', 'Value Over Replacement Player: (BPM + 2.0) × % of team minutes × team games / 82', dec1)
+      ]);
     } }
   ];
 

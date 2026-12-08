@@ -199,7 +199,7 @@
         notes.push((state.view === 'lineups' ? 'Lineup' : 'On-court') + ' numbers cover ' + Math.round(cov.tracked) + ' of ' + cov.games +
           ' games. Games played before lineup tracking was added aren’t included.');
       }
-      if (state.view === 'players' && state.category === 'advanced') notes.push('Win Shares, Box Plus/Minus and VORP aren’t calculated yet (—), as on player profiles.');
+      if (state.view === 'players' && state.category === 'advanced') notes.push('Win Shares and Box Plus/Minus follow Basketball-Reference’s methods (BPM 2.0); VORP = (BPM + 2.0) × share of team minutes × team games / 82.');
       if (state.view === 'players' && state.category === 'opponent') notes.push('Opponent production while the player was on the court, not individual matchups.');
       if (state.view === 'players' && !state.team) notes.push('A player who played for more than one team shows one combined row (e.g. 2TM). Pick a team to see his stats with that team.');
 

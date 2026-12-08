@@ -206,7 +206,7 @@
     var fake = { careerStats: b.c, teams: save.teams, players: save.players, calendar: save.calendar };
     var sides = [sideLines(rec, 0), sideLines(rec, 1)];
     var res = CS.recordGame(fake, {
-      id: rec.id, seasonYear: rec.seasonYear, competition: csType(type), date: rec.date,
+      id: rec.id, seasonYear: rec.seasonYear, competition: csType(type), date: rec.date, lead: opts && opts.lead,
       away: { teamId: rec.teams[0].id, players: sides[0] }, home: { teamId: rec.teams[1].id, players: sides[1] }
     });
     if (!res.recorded) return false;
@@ -261,7 +261,7 @@
     if (!type || !rec || !rec.teams) return { recorded: false, reason: 'not a league game' };
     var b = bucket(save, rec.seasonYear, type, true);
     if (b.c.games[rec.id]) return { recorded: false, reason: 'already recorded' };
-    if (!recordBox(save, b, rec, type)) return { recorded: false, reason: 'invalid box score' };
+    if (!recordBox(save, b, rec, type, { lead: st ? CSmod().leadFromState(st) : null })) return { recorded: false, reason: 'invalid box score' };
     var tr = st ? trackEvents(st) : { ok: false, reason: 'no events' };
     var bad = tr.ok ? reconcile(st, tr) : tr.reason;
     if (!bad) recordOnCourt(b, st, tr);
@@ -484,7 +484,10 @@
       opponent: [GP, C('min', 'MIN', 'Minutes the five played together', 'min')].concat(oppCols('lineup'))
     }
   };
-  var UNAVAILABLE = { ows: 1, dws: 1, ws: 1, ws48: 1, obpm: 1, dbpm: 1, bpm: 1, vorp: 1 };
+  // Win Shares, Box Plus/Minus and VORP come from career-stats' line() like every other advanced value
+  var ADVANCED_VALUE = ['ows', 'dws', 'ws', 'ws48', 'obpm', 'dbpm', 'bpm', 'vorp'];
+  var UNAVAILABLE = {};
+  function CSmod() { return deps().cs; }
 
   function dv(a, b) { return b > 0 && isFinite(a) ? a / b : null; }
   function onTotals(r) { var tm = {}, op = {}; ON_COUNT.forEach(function (f, j) { tm[f] = r[4 + j]; op[f] = r[4 + N + j]; }); return { g: r[0], sec: r[1], poss: r[2], oppPoss: r[3], tm: tm, op: op }; }
@@ -571,7 +574,7 @@
         v.per = a.per; ratings(v, on.tm.pts, on.poss, on.op.pts, on.oppPoss);
         v.ts = a.ts; v.efg = d.efg; v.usg = a.usgPct; v.astPct = a.astPct; v.astTo = dv(t.ast, t.tov);
         v.orebPct = a.orbPct; v.drebPct = a.drbPct; v.rebPct = a.trbPct; v.stlPct = a.stlPct; v.blkPct = a.blkPct; v.tovPct = a.tovPct;
-        Object.keys(UNAVAILABLE).forEach(function (k) { v[k] = null; });
+        ADVANCED_VALUE.forEach(function (k) { v[k] = a[k]; });
       } else {
         if (!on.g) return;
         v.gp = on.g; v.min = mode === 'perGame' ? on.sec / 60 / on.g : on.sec / 60;

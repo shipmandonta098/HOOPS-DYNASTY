@@ -22,9 +22,10 @@
     return node ? {
       engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'),
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
-      contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js')
+      contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js'),
+      careerStats: require('./career-stats.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -89,6 +90,7 @@
     d.log.store(save, rec);
     d.dynasty.recordGame(save, {
       id: g.id, seasonYear: g.seasonYear, competition: COMPETITION[g.phase] || 'regular', date: g.date,
+      lead: d.careerStats && d.careerStats.leadFromState ? d.careerStats.leadFromState(st) : null,   // BPM's average lead
       away: { teamId: g.awayId, players: d.log.statLines(rec, 0) },
       home: { teamId: g.homeId, players: d.log.statLines(rec, 1) }
     });
