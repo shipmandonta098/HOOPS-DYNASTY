@@ -11,9 +11,12 @@
    playback position) is saved at period breaks and on "Resume Later".
 
      HDWatchLive.open(save, gameId, {
-       mode: 'live' | 'history', tab: 'pregame' | 'pbp' | 'box' | 'team', summary: bool,
+       mode: 'live' | 'history', tab: 'pregame' | 'summary' | 'pbp' | 'box' | 'team', summary: bool,
        persist(save) -> Promise   // store the updated dynasty
      })
+   The Summary tab (period scores, leaders, stat comparison, game information,
+   notable events) is built by HDGameSummary from the same revealed events and
+   box score as the other tabs, so it never shows a play before it happens.
    Styles: styles/watch-live.css
    ========================================================================== */
 (function () {
@@ -34,7 +37,7 @@
   function parseSpeed(v) { if (v === 'real') return 'real'; var n = Number(v); return SPEEDS.indexOf(n) !== -1 ? n : 1; }
   // play-by-play commentary between the statistical events (engine version 4)
   var COMMENTARY = { inbound: 1, adv: 1, pass: 1, drive: 1, screen: 1, use: 1, post: 1, iso: 1, reset: 1, switch: 1, react: 1 };   // switch / react: version 8
-  var TABS = [['pregame', 'Pregame'], ['pbp', 'Play-by-Play'], ['box', 'Box Score'], ['team', 'Team Stats']];
+  var TABS = [['pregame', 'Pregame'], ['summary', 'Summary'], ['pbp', 'Play-by-Play'], ['box', 'Box Score'], ['team', 'Team Stats']];
   var prefs = { speed: 1 };
   try { prefs.speed = parseSpeed(localStorage.getItem('hoopsDynasty.liveSpeed')); } catch (e) { /* storage blocked */ }
 
@@ -87,7 +90,7 @@
       boxSnap = { box: Log().box(rec), leadChanges: rec.extra.leadChanges, ties: rec.extra.ties };
     }
     var ui = { tab: opts.tab || (mode === 'live' ? (revealed ? 'pbp' : 'pregame') : 'box'), playing: false, speed: prefs.speed, follow: true,
-      filter: { cat: 'all', period: 'all', team: 'all', player: 'all' }, timer: null, finished: mode === 'history', busy: false };
+      filter: { cat: 'all', period: 'all', team: 'all', player: 'all' }, leaderCat: 'pts', timer: null, finished: mode === 'history', busy: false };
 
     function snapshot() {
       var b = E().box(st);
@@ -230,6 +233,7 @@
       body.textContent = '';
       body.setAttribute('role', 'tabpanel');
       if (ui.tab === 'pregame') body.appendChild(pregame());
+      else if (ui.tab === 'summary') body.appendChild(summarySection());
       else if (ui.tab === 'pbp') body.appendChild(feedSection());
       else if (ui.tab === 'box') body.appendChild(boxSection());
       else body.appendChild(teamStats());
@@ -395,6 +399,128 @@
       return parts.length ? el('p', { class: 'wl-note wl-tech', text: 'Technical fouls: ' + parts.join(', ') }) : null;
     }
 
+    // Summary: a compact read of the game so far (scripts/game-summary.js)
+    function playerRecord(id) {
+      return (work.players || []).concat(work.retiredPlayers || []).filter(function (x) { return x.id === id; })[0] || null;
+    }
+    // The team's color for bars and accents: its primary, unless that nearly vanishes on this
+    // theme's panels (a black primary on a dark theme): then its most visible other color
+    function lum(hex) {
+      var v = [1, 3, 5].map(function (i) { var c = parseInt(hex.substr(i, 2), 16) / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+      return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    }
+    function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+    function teamColor(t) {
+      var c = ident[t].colors || {}, primary = dom.hex(c.primary, '#808080');
+      var m = /#[0-9a-f]{6}/i.exec(getComputedStyle(d).getPropertyValue('--surface') || ''), bg = m ? m[0] : null;
+      if (!bg || contrast(primary, bg) >= 2) return primary;
+      return [primary, c.secondary, c.tertiary].map(function (x) { return dom.hex(x, primary); })
+        .sort(function (a, b) { return contrast(b, bg) - contrast(a, bg); })[0];
+    }
+    function summarySection() {
+      var sum = window.HDGameSummary.build({ events: events, upto: revealed, box: boxSnap.box, regPeriods: regPeriods(), version: ver,
+        extra: rec ? rec.extra : null, name: shortName, abbr: function (t) { return ident[t].abbreviation; } });
+      var started = revealed > 0 || mode === 'history';
+      function dash(v) { return v == null ? '—' : String(v); }
+      function teamCell(t) { return el('span', { class: 'wl-sum-team' }, [el('img', { src: ident[t].logo, alt: '', width: 22, height: 22 }), el('span', { text: ident[t].abbreviation })]); }
+
+      // score by period: a dash until a period starts; overtime columns once played
+      var line = el('section', { class: 'wl-card wl-sum-line', 'aria-label': 'Score by period' }, [
+        el('h3', { class: 'wl-card-title', text: 'Scoring' }),
+        el('div', { class: 'wl-scroll' }, [el('table', { class: 'wl-table wl-sum-qtr' }, [
+          el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: 'Team' })].concat(sum.labels.map(function (l) { return el('th', { scope: 'col', text: l }); }))
+            .concat([el('th', { scope: 'col', text: 'Total' })]))]),
+          el('tbody', null, [0, 1].map(function (t) {
+            return el('tr', null, [el('th', { scope: 'row' }, [teamCell(t)])].concat(sum.periods[t].map(function (v) { return el('td', { text: dash(v) }); }))
+              .concat([el('td', { class: 'wl-total', text: String(sum.score[t]) })]));
+          }))
+        ])])
+      ]);
+
+      // game leaders
+      var cat = window.HDGameSummary.CATS.filter(function (c) { return c[0] === ui.leaderCat; })[0] || window.HDGameSummary.CATS[0];
+      var leaders = el('section', { class: 'wl-card wl-sum-leaders', 'aria-label': 'Game leaders' }, [
+        el('div', { class: 'wl-sum-head' }, [
+          el('h3', { class: 'wl-card-title', text: 'Game Leaders' }),
+          el('fieldset', { class: 'hd-segmented wl-sum-cats', 'aria-label': 'Leader category' }, window.HDGameSummary.CATS.map(function (c) {
+            return el('label', null, [el('input', { type: 'radio', name: 'wl-lead-' + gameId, value: c[0], checked: c[0] === cat[0], 'data-wl-leader': '', 'aria-label': c[2] }), el('span', { text: c[1] })]);
+          }))
+        ]),
+        el('div', { class: 'wl-sum-lead-grid' }, sum.leaders[cat[0]].map(function (ld, t) { return leaderCard(ld, t, cat); }))
+      ]);
+
+      // team comparison
+      var cmp = el('section', { class: 'wl-card wl-sum-cmp', 'aria-label': 'Game stats comparison', style: { '--wl-c0': teamColor(0), '--wl-c1': teamColor(1) } }, [
+        el('div', { class: 'wl-sum-head' }, [el('h3', { class: 'wl-card-title', text: 'Game Stats' }),
+          el('div', { class: 'wl-sum-key' }, [teamCell(0), teamCell(1)])]),
+        el('ul', { class: 'wl-sum-rows' }, sum.compare.map(function (r) {
+          function bar(v, t) { return el('span', { class: 'wl-sum-track is-t' + t }, [el('span', { class: 'wl-sum-fill', style: { width: (v.bar * 100).toFixed(1) + '%' } })]); }
+          var better = r.values[0].value != null && r.values[1].value != null && r.values[0].text !== r.values[1].text
+            ? ((r.values[0].value > r.values[1].value) !== (r.key === 'tov' || r.key === 'pf') ? 0 : 1) : -1;
+          return el('li', { class: 'wl-sum-row' }, [
+            el('span', { class: 'wl-sum-val' + (better === 0 ? ' is-up' : ''), text: r.values[0].text, title: r.values[0].detail || null }),
+            el('span', { class: 'wl-sum-label', text: r.label }),
+            el('span', { class: 'wl-sum-val is-right' + (better === 1 ? ' is-up' : ''), text: r.values[1].text, title: r.values[1].detail || null }),
+            bar(r.values[0], 0), bar(r.values[1], 1)
+          ]);
+        }))
+      ]);
+
+      // game information
+      var i = sum.info;
+      var facts = [['Lead changes', dash(i.leadChanges)], ['Times tied', dash(i.ties)],
+        ['Largest lead · ' + ident[0].abbreviation, dash(i.largest[0])], ['Largest lead · ' + ident[1].abbreviation, dash(i.largest[1])],
+        ['Technical fouls', dash(i.technicals)], ['Flagrant fouls', dash(i.flagrants)], ['Ejections', dash(i.ejections)]];
+      if (i.ot) facts.push(['Overtime periods', String(i.ot)]);
+      var info = el('section', { class: 'wl-card wl-sum-info', 'aria-label': 'Game information' }, [
+        el('h3', { class: 'wl-card-title', text: 'Game Information' }),
+        el('dl', { class: 'wl-facts wl-sum-facts' }, facts.map(function (f) { return el('div', null, [el('dt', { text: f[0] }), el('dd', { text: f[1] })]); }))
+      ]);
+
+      // notable (disciplinary) events
+      var notable = el('section', { class: 'wl-card wl-sum-notes', 'aria-label': 'Notable game events' }, [
+        el('h3', { class: 'wl-card-title', text: 'Notable Events' }),
+        !events ? el('p', { class: 'wl-note', text: 'Unavailable: this game kept its box score only, without play-by-play.' })
+          : !sum.notable.length ? el('p', { class: 'wl-note', text: 'No notable disciplinary events.' })
+          : el('ol', { class: 'wl-sum-events' }, sum.notable.map(function (n) {
+            return el('li', null, [
+              el('span', { class: 'wl-sum-when', text: n.label + ' · ' + n.clock }),
+              el('img', { src: ident[n.team].logo, alt: '', width: 18, height: 18 }),
+              el('span', { class: 'wl-sum-ev' }, [el('span', { class: 'wl-sum-type', text: n.type }), document.createTextNode(n.text)])
+            ]);
+          }))
+      ]);
+
+      var wrap = el('div', { class: 'wl-sum' }, [
+        el('div', { class: 'wl-sum-col' }, [line, leaders, info, notable]),
+        el('div', { class: 'wl-sum-col' }, [cmp])
+      ]);
+      if (!started) wrap.insertBefore(el('p', { class: 'wl-note wl-sum-wait', text: 'The summary fills in once the game tips off.' }), wrap.firstChild);
+      else if (mode === 'live' && !ui.finished) wrap.appendChild(el('p', { class: 'wl-note wl-sum-wait', text: 'Through the play shown. Leaders and team stats update after each possession.' }));
+      return wrap;
+    }
+    function leaderCard(ld, t, cat) {
+      var card = el('article', { class: 'wl-lead', style: { '--wl-tc': teamColor(t) } });
+      if (!ld) {
+        card.appendChild(el('div', { class: 'wl-lead-top' }, [el('img', { class: 'wl-lead-logo', src: ident[t].logo, alt: '', width: 22, height: 22 }), el('span', { class: 'wl-lead-abbr', text: ident[t].abbreviation })]));
+        card.appendChild(el('p', { class: 'wl-note', text: 'No ' + cat[2].toLowerCase() + (ui.finished || mode === 'history' ? ' recorded.' : ' yet.') }));
+        card.classList.add('is-empty');
+        return card;
+      }
+      var l = ld.line, p = playerRecord(l.playerId);
+      var jersey = { primary: dom.hex((ident[t].colors || {}).primary, '#808080'), secondary: dom.hex((ident[t].colors || {}).secondary, '#dddddd') };
+      card.appendChild(el('div', { class: 'wl-lead-pic' }, [p && p.portrait ? dom.portrait(p.portrait, { className: 'wl-lead-portrait', jersey: jersey }) : el('span', { class: 'wl-lead-portrait is-blank', 'aria-hidden': 'true' })]));
+      card.appendChild(el('div', { class: 'wl-lead-info' }, [
+        el('div', { class: 'wl-lead-top' }, [el('img', { class: 'wl-lead-logo', src: ident[t].logo, alt: '', width: 22, height: 22 }), el('span', { class: 'wl-lead-abbr', text: ident[t].abbreviation })]),
+        l.playerId ? el('button', { class: 'wl-lead-name pp-trigger', type: 'button', 'data-player-id': l.playerId, 'data-season': String(game.seasonYear), 'aria-haspopup': 'dialog', text: fullName(l) })
+          : el('span', { class: 'wl-lead-name', text: fullName(l) }),
+        el('span', { class: 'wl-lead-meta', text: (p && p.jerseyNumber != null ? '#' + p.jerseyNumber + ' · ' : '') + (l.pos || '—') }),
+        el('span', { class: 'wl-lead-stat' }, [el('strong', { text: String(ld.value) }), el('span', { text: ' ' + cat[1] })]),
+        ld.tied ? el('span', { class: 'wl-lead-tie', text: 'Tied with ' + ld.tied + (ld.tied === 1 ? ' teammate' : ' teammates') }) : null
+      ]));
+      return card;
+    }
+
     function teamStats() {
       var b = boxSnap.box, a = b[0].totals, h = b[1].totals;
       var rows = [
@@ -473,7 +599,7 @@
     function refreshLive() {
       drawBoard();
       if (ui.tab === 'pbp') appendFeed();
-      else if (ui.tab === 'box' || ui.tab === 'team') { var y = body.scrollTop; drawBody(); body.scrollTop = y; }
+      else if (ui.tab === 'box' || ui.tab === 'team' || ui.tab === 'summary') { var y = body.scrollTop; drawBody(); body.scrollTop = y; }
     }
     function play() { if (ui.finished) return; ui.playing = true; if (ui.tab === 'pregame') { ui.tab = 'pbp'; drawTabs(); drawBody(); } drawControls(); if (!ui.timer) tick(); }
     function pause() { ui.playing = false; stopClock(); if (ui.timer) { clearTimeout(ui.timer); ui.timer = null; } drawControls(); persistLive(); }
@@ -572,6 +698,7 @@
     d.addEventListener('change', function (e) {
       var t = e.target;
       if (t.hasAttribute('data-wl-speed')) { stopClock(); ui.speed = parseSpeed(t.value); prefs.speed = ui.speed; try { localStorage.setItem('hoopsDynasty.liveSpeed', String(ui.speed)); } catch (err) { /* ignore */ } if (ui.timer && ui.playing) { clearTimeout(ui.timer); ui.timer = setTimeout(tick, 100); } return; }
+      if (t.hasAttribute('data-wl-leader')) { ui.leaderCat = t.value; drawBody(); var lf = body.querySelector('[data-wl-leader][value="' + ui.leaderCat + '"]'); if (lf) lf.focus(); return; }
       var k = t.getAttribute('data-wl-filter');
       if (k) { ui.filter[k] = t.value; ui.follow = true; drawBody(); var f = body.querySelector('[data-wl-filter="' + k + '"]'); if (f) f.focus(); }
     });
