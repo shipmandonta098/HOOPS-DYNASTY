@@ -89,7 +89,7 @@
   function notableText(e, name, abbr) {
     var who = function (k, t) { return name(k) + ' (' + abbr(t) + ')'; };
     switch (e.t) {
-      case 'tech': return e.k === 'coach' ? abbr(e.tm) + ' head coach receives a technical foul.' : who(e.p1, e.tm) + ' receives a technical foul.';
+      case 'tech': return e.k === 'coach' ? abbr(e.tm) + ' head coach receives a technical foul.' : who(e.p1, e.tm) + (e.k === 'double' ? ' receives a double technical foul.' : ' receives a technical foul.');
       case 'eject': return e.k === 'coach' ? abbr(e.tm) + ' head coach is ejected (2 T).' : who(e.p1, e.tm) + ' is ejected (2 T).';
       case 'foulOut': return who(e.p1, e.tm) + ' fouls out (' + e.v + ' PF).';
       case 'foul':

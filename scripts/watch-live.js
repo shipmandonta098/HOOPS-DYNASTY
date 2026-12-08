@@ -112,7 +112,13 @@
       var p = (work.players || []).concat(work.retiredPlayers || []).filter(function (x) { return x.id === line.playerId; })[0];
       return p ? p.firstName + ' ' + p.lastName : line.short;
     }
-    var ctx = { name: shortName, team: teamsMeta, regPeriods: 4 };
+    function fullByKey(key) {
+      var p = key.split(':'), t = Number(p[0]), i = Number(p[1]);
+      if (st) { var sp = st.teams[t].players[i]; return sp.name || sp.short; }
+      var r = rec.teams[t].players[i];
+      return r ? fullName({ playerId: r[0], short: r[1] }) : '';
+    }
+    var ctx = { name: shortName, full: fullByKey, team: teamsMeta, regPeriods: 4 };
     ctx.regPeriods = regPeriods();
 
     /* --- dialog skeleton --- */
