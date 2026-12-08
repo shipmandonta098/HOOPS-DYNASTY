@@ -32,7 +32,7 @@
 
   var FIELDS = ['s', 't', 'p', 'c', 'sc', 'pos', 'tm', 'p1', 'p2', 'st', 'z', 'd', 'x', 'y', 'r', 'pts', 'a', 'h', 'v', 'v2', 'k', 'df', 'mm'];   // append only (df / mm: engine version 8)
   var TYPES = ['gameStart', 'periodStart', 'otStart', 'jumpBall', 'shot', 'shotFouled', 'ft', 'reb', 'teamReb', 'tov', 'steal', 'block',
-    'foul', 'foulOut', 'sub', 'timeout', 'periodEnd', 'gameEnd', 'defl', 'loose', 'switch', 'react'];   // append only (packed as indexes)
+    'foul', 'foulOut', 'sub', 'timeout', 'periodEnd', 'gameEnd', 'defl', 'loose', 'switch', 'react', 'tech', 'eject'];   // append only (packed as indexes; tech / eject: engine version 10)
   var ZONES = ['rim', 'close', 'mid', 'long', 'corner3', 'three', 'deep3', 'heave'];
   var SHOTS = ['layup', 'driving layup', 'reverse layup', 'finger roll layup', 'tip shot', 'standing dunk', 'driving dunk', 'alley-oop dunk',
     'alley-oop layup', 'putback dunk', 'putback layup', 'fast-break dunk', 'fast-break layup', 'driving floater', 'hook shot', 'post hook',
@@ -97,9 +97,10 @@
       box: st.stats.map(function (side, t) {
         // DNP lines are stored as null
         return side.map(function (s, i) { return st.played[t][i] ? BOX.map(function (k) { return k === 'sec' ? Math.round(s.sec * 10) / 10 : s[k]; }).concat([st.out[t][i] ? 1 : 0])
-          .concat(s.defl != null ? [s.defl] : []) : null; });   // [BOX.length + 1]: deflections (engine version 6+)
+          .concat(s.defl != null ? [s.defl] : []).concat(s.tf != null ? [s.tf] : []) : null; });   // [BOX.length + 1]: deflections (engine version 6+), [BOX.length + 2]: technicals (version 10+)
       }),
-      extra: { paint: x.paint, fastBreak: x.fastBreak, second: x.second, bench: x.bench, offTO: x.offTO, largest: x.largest, leadChanges: x.leadChanges, ties: x.ties, teamReb: x.teamReb },
+      extra: Object.assign({ paint: x.paint, fastBreak: x.fastBreak, second: x.second, bench: x.bench, offTO: x.offTO, largest: x.largest, leadChanges: x.leadChanges, ties: x.ties, teamReb: x.teamReb },
+        st.coachTech ? { coachTech: st.coachTech.slice() } : {}),        // coach technicals: engine version 10+
       manual: !!opts.manual,
       seed: st.snapshot || null
     };
@@ -132,6 +133,7 @@
         BOX.forEach(function (k, j) { l[k] = row ? row[j] : 0; });
         l.played = !!row; l.dnp = !row; l.out = !!(row && row[BOX.length]);
         l.defl = row && row.length > BOX.length + 1 ? row[BOX.length + 1] : null;     // older games: not counted
+        l.tf = row && row.length > BOX.length + 2 ? row[BOX.length + 2] : null;       // technicals (engine version 10+); older games: not tracked
         l.min = l.sec / 60; l.reb = l.orb + l.drb;
         return l;
       });
@@ -146,6 +148,7 @@
     if (x) {
       tot.teamReb = x.teamReb[t]; tot.paint = x.paint[t]; tot.fastBreak = x.fastBreak[t]; tot.second = x.second[t];
       tot.bench = x.bench[t]; tot.offTO = x.offTO[t]; tot.largestLead = x.largest[t];
+      tot.coachTech = x.coachTech ? x.coachTech[t] : null;
     }
     return tot;
   }
@@ -154,7 +157,7 @@
   function statLines(rec, t) {
     return box(rec)[t].lines.map(function (l) {
       return { playerId: l.playerId, started: l.starter && l.played, mp: Math.round(l.sec / 6) / 10, fg: l.fg, fga: l.fga, tp: l.tp, tpa: l.tpa,
-        ft: l.ft, fta: l.fta, orb: l.orb, drb: l.drb, ast: l.ast, stl: l.stl, blk: l.blk, tov: l.tov, pf: l.pf };
+        ft: l.ft, fta: l.fta, orb: l.orb, drb: l.drb, ast: l.ast, stl: l.stl, blk: l.blk, tov: l.tov, pf: l.pf, tf: l.tf };
     });
   }
 

@@ -159,7 +159,9 @@
         case 'reb': case 'teamReb': return e.tm;
         case 'tov': return 1 - e.tm;
         case 'steal': case 'loose': return e.tm;
-        case 'ft': var k = String(e.k || '').split(' ')[0].split('/'); return k[0] === k[1] && e.r ? 1 - e.tm : prev;
+        case 'ft':
+          if (/ technical$/.test(String(e.k || ''))) return prev;           // a technical free throw never changes possession
+          var k = String(e.k || '').split(' ')[0].split('/'); return k[0] === k[1] && e.r ? 1 - e.tm : prev;
         case 'foul': return e.k === 'offensive' ? 1 - e.tm : 1 - e.tm;
         default: return COMMENTARY[e.t] ? e.tm : prev;
       }
@@ -362,7 +364,7 @@
         function group(label, list) {
           rows.push(el('tr', { class: 'wl-group' }, [el('th', { scope: 'colgroup', colspan: String(COLS.length + 1), text: label })]));
           list.forEach(function (l) {
-            var nameCell = el('th', { scope: 'row', class: 'wl-pcell' }, [el('span', { class: 'wl-pname', text: fullName(l) }), el('span', { class: 'wl-pos', text: l.pos }), l.out ? el('span', { class: 'wl-fo', text: 'Fouled out' }) : null]);
+            var nameCell = el('th', { scope: 'row', class: 'wl-pcell' }, [el('span', { class: 'wl-pname', text: fullName(l) }), el('span', { class: 'wl-pos', text: l.pos }), l.out ? el('span', { class: 'wl-fo', text: l.tf >= 2 ? 'Ejected' : 'Fouled out' }) : null]);
             if (l.dnp) rows.push(el('tr', { class: 'is-dnp' }, [nameCell, el('td', { colspan: String(COLS.length), class: 'wl-dnp', text: 'DNP — Coach’s Decision' })]));
             else rows.push(el('tr', null, [nameCell].concat(cells(l).map(function (c) { return el('td', { text: String(c) }); }))));
           });
@@ -378,11 +380,19 @@
           el('div', { class: 'wl-scroll' }, [el('table', { class: 'wl-table wl-box' }, [
             el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: 'Player' })].concat(COLS.map(function (c) { return el('th', { scope: 'col', text: c }); })))]),
             el('tbody', null, rows)
-          ])])
+          ])]),
+          techNote(side)
         ]));
       });
       if (mode === 'live' && !ui.finished) wrap.appendChild(el('p', { class: 'wl-note', text: 'Updates after each possession is shown.' }));
       return wrap;
+    }
+
+    // "Technical fouls: L. Dončić 2, Head coach 1" (engine version 10+; nothing when none were called)
+    function techNote(side) {
+      var parts = side.lines.filter(function (l) { return l.tf > 0; }).map(function (l) { return fullName(l) + ' ' + l.tf; });
+      if (side.totals.coachTech > 0) parts.push('Head coach ' + side.totals.coachTech);
+      return parts.length ? el('p', { class: 'wl-note wl-tech', text: 'Technical fouls: ' + parts.join(', ') }) : null;
     }
 
     function teamStats() {

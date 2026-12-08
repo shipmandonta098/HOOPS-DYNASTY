@@ -202,3 +202,4 @@
   .wl-speed span { padding-left: 0.4rem; padding-right: 0.4rem; min-height: 32px; }
   .wl-speed { flex-basis: 100%; overflow-x: auto; }   /* seven speeds: their own row on phones */
 }
+.wl-tech { margin-top: 0.5rem; }

@@ -180,7 +180,7 @@
       case 'reb': case 'teamReb': return ['rebounds'];
       case 'steal': case 'block': case 'defl': return ['defensive'];
       case 'tov': return ['turnovers'];
-      case 'foul': case 'foulOut': case 'shotFouled': return ['fouls'];
+      case 'foul': case 'foulOut': case 'shotFouled': case 'tech': case 'eject': return ['fouls'];
       case 'sub': return ['subs'];
       case 'timeout': return ['timeouts'];
       default: return [];
@@ -233,6 +233,14 @@
           ' (' + e.v + ' PF' + (e.k !== 'offensive' && e.k !== 'technical' ? ', team fouls ' + e.v2 : '') + ').';
         break;
       case 'foulOut': text = n(e.p1) + ' has fouled out (' + e.v + ' PF).'; break;
+      // engine version 10: a player or head coach argues the call
+      case 'tech':
+        text = e.k === 'coach' ? 'Technical foul on the ' + team(e.tm) + ' head coach' + (e.v > 1 ? ' (' + e.v + ' T).' : '.')
+          : 'Technical foul on ' + n(e.p1) + ' for arguing the call (' + e.v + ' T).';
+        break;
+      case 'eject':
+        text = e.k === 'coach' ? 'The ' + team(e.tm) + ' head coach has been ejected (2 technical fouls).' : n(e.p1) + ' has been ejected (2 technical fouls).';
+        break;
       case 'sub': text = 'Substitution: ' + n(e.p1) + ' in for ' + n(e.p2) + '.'; break;
       case 'timeout': text = timeoutText(e, n, team); break;
       case 'periodEnd':

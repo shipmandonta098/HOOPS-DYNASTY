@@ -91,7 +91,14 @@
   //    post-up after the entry is often his own work). Commentary for an assisted drive
   //    shows the pass creating it, never the scorer beating his man first. Versions 1–8
   //    replay unchanged (see creditedPasser).
-  var VERSION = 9;
+  // 10: player and coach technical fouls. After a called personal foul the player
+  //    whistled (or his coach) can draw a technical for arguing: likelier for a
+  //    volatile temperament, low Discipline and an undisciplined head coach, and
+  //    in close late games, blowouts the team is losing and the playoffs. A
+  //    technical is one free throw for the opponent (best shooter on the floor),
+  //    no personal or team foul; a second technical ejects the player (or coach).
+  //    Versions 1–9 replay unchanged (see technicalCheck).
+  var VERSION = 10;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -109,6 +116,13 @@
       bench: 0.012, quarterBreak: 2, halftime: 6, timeout: 1, moraleShot: 0.006 }, talent: 0.5, leadEase: 0.003, fatigueDrain: 0.022, benchRecover: 0.05, foulRate: 1,
     // version 6: deflections take over most steals — the pre-shot turnover roll and its steal share drop
     v6: { turnover: 0.07, stealShare: 0.32 },
+    // version 10: technical fouls, rolled after a called personal foul (per foul).
+    // Tuned with tools/validate-technicals.js to about 0.3 technicals per team per game
+    // (NBA 2024-25: 0.1–0.7 by team, mean ~0.3), about a fifth of them on coaches, and
+    // rare two-technical ejections.
+    // second: a player already holding one technical is more careful (and given more rope).
+    v10: { tech: 0.0075, coachTech: 0.003, volCenter: 40, volSpan: 30, discSpan: 40, second: 0.6,
+      close: 1.7, blowout: 1.5, offensive: 1.4, playoffs: 1.25 },
     // version 7: timeouts save some loose balls the defense would have stolen — a little more of the rest are steals
     v7: { stealShare: 0.38 }
   };
@@ -222,13 +236,14 @@
         if (sys) { base.sys = sys.weights; base.move = sys.ballMovement; base.sysName = sys.name; }
         if (Coaches() && Coaches().lateGame) base.late = Coaches().lateGame(coach);   // { foul, up3 } (version 5)
         if (Coaches() && Coaches().timeoutAggression) base.to = Coaches().timeoutAggression(coach);   // { aggr, clutch } (version 7)
+        if (mods && typeof mods.technicalFouls === 'number') base.tech = mods.technicalFouls;          // Discipline: 0.5..1.5 (version 10)
         return base;
       })(),
       players: order.map(function (p, i) {
         return {
           id: p.id, name: (p.firstName + ' ' + p.lastName), short: shortName(p), pos: p.position, ovr: p.overall,
           a: p.attributes, ten: p.tendencies || (Tend() ? Tend().generate(p, 'engine') : {}), m: p.mental || {}, tr: p.traits || {},
-          starter: i < 5, target: (targets[i] || 0) * 60, h: p.heightIn,
+          starter: i < 5, target: (targets[i] || 0) * 60, h: p.heightIn, vol: p.traits && typeof p.traits.volatility === 'number' ? p.traits.volatility : null,
           cond: [p.condition && typeof p.condition.energy === 'number' ? p.condition.energy : 100, p.condition && typeof p.condition.morale === 'number' ? p.condition.morale : 60, p.age || 26]
         };
       })
@@ -239,6 +254,7 @@
   function emptyStats(v) {
     var s = { sec: 0, pts: 0, fg: 0, fga: 0, tp: 0, tpa: 0, ft: 0, fta: 0, orb: 0, drb: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0, pm: 0 };
     if (v >= 6) s.defl = 0;
+    if (v >= 10) s.tf = 0;        // technical fouls (not personal fouls)
     return s;
   }
 
@@ -285,8 +301,9 @@
 
   function packPlayer(p) {
     // [11] height in inches (version 6: deflections; absent from older snapshots)
+    // [12] temperament (traits.volatility, version 10: technical fouls; absent from older snapshots)
     return [p.id, p.name, p.short, p.pos, p.ovr, p.starter ? 1 : 0, Math.round(p.target), vals(p.a, ATTR_KEYS), vals(p.ten, TEN_KEYS), vals(p.m, MENT_KEYS), p.cond,
-      typeof p.h === 'number' ? p.h : null];
+      typeof p.h === 'number' ? p.h : null, typeof p.vol === 'number' ? p.vol : null];
   }
 
   /**
@@ -308,6 +325,7 @@
           players: t.players.map(function (p, i) {
             return packPlayer({ id: p.id, name: p.firstName + ' ' + p.lastName, short: shortName(p), pos: p.position, ovr: p.overall,
               a: p.attributes, ten: p.tendencies || (Tend() ? Tend().generate(p, 'engine') : {}), m: p.mental || {}, starter: i < 5, target: (t.minutes[i] || 0) * 60, h: p.heightIn,
+              vol: p.traits && typeof p.traits.volatility === 'number' ? p.traits.volatility : null,
               cond: [p.condition && typeof p.condition.energy === 'number' ? p.condition.energy : 100, p.condition && typeof p.condition.morale === 'number' ? p.condition.morale : 60, p.age || 26] });
           }) };
       })
@@ -322,6 +340,7 @@
           var o = { id: r[0], name: r[1], short: r[2], pos: r[3], ovr: r[4], starter: !!r[5], target: r[6], a: obj(r[7], ATTR_KEYS), ten: obj(r[8], TEN_KEYS), m: obj(r[9], MENT_KEYS) };
           if (snap.v >= 3) { var c = r[10] || [100, 60, 26]; o.e0 = c[0]; o.mo = c[1]; o.age = c[2]; }
           if (typeof r[11] === 'number') o.h = r[11];
+          if (typeof r[12] === 'number') o.vol = r[12];
           return o;
         }) };
     });
@@ -340,6 +359,7 @@
       stats: teams.map(function (t) { return t.players.map(function () { return emptyStats(snap.v); }); }),
       played: teams.map(function (t) { return t.players.map(function (p, i) { return i < 5; }); }),
       out: teams.map(function (t) { return t.players.map(function () { return false; }); }),
+      coachTech: snap.v >= 10 ? [0, 0] : undefined,
       stint: teams.map(function (t) { return t.players.map(function () { return 0; }); }),
       extra: { paint: [0, 0], fastBreak: [0, 0], second: [0, 0], bench: [0, 0], offTO: [0, 0], largest: [0, 0], leadChanges: 0, ties: 0, teamReb: [0, 0], lastLeader: null },
       ctx: { transition: false, second: false, offTO: false, run: [0, 0] },
@@ -634,6 +654,58 @@
       st.out[d][defIdx] = true;
       emit(st, { t: 'foulOut', tm: d, p1: key(d, defIdx), v: s.pf });
     }
+    // version 10: arguing the call can draw a technical. A missed shot that was fouled
+    // describes the shot first (shotFouled), so that caller resolves it afterwards.
+    if (st.v >= 10) {
+      var tq = technicalCheck(st, d, defIdx, kind);
+      if (tq && st.ctx.deferTech) st.ctx.pendTech = tq; else if (tq) technical(st, tq);
+    }
+  }
+
+  /* --- technical fouls (version 10) ----------------------------------------------------- */
+  // Only fouls a player argues: the routine whistles. Intentional / take fouls, flagrant
+  // and clear-path fouls (and technicals themselves) never roll.
+  var TECH_KINDS = { shooting: 1, personal: 1, 'loose ball': 1, offensive: 1 };
+  function techSituation(st, d, kind) {
+    var V = P.v10, m = 1, margin = st.score[d] - st.score[1 - d];
+    if (st.period >= st.rules.periods && st.clock <= 300 && Math.abs(margin) <= 6) m *= V.close;   // close and late (incl. overtime)
+    else if (margin <= -15) m *= V.blowout;                                                          // frustration
+    if (kind === 'offensive') m *= V.offensive;                                                      // a charge call gets argued
+    if (st.phase === 'playoffs' || st.phase === 'finals' || st.phase === 'play-in') m *= V.playoffs;
+    return m;
+  }
+  // -> { tm, idx } (player), { tm, coach: true } or null. One roll for the player, one for the coach.
+  function technicalCheck(st, d, idx, kind) {
+    if (!TECH_KINDS[kind] || st.phase === 'all-star') return null;     // nobody argues in the All-Star games
+    var V = P.v10, sit = techSituation(st, d, kind), p = plr(st, d, idx);
+    if (!st.out[d][idx]) {
+      var vol = typeof p.vol === 'number' ? p.vol : V.volCenter;
+      var pr = V.tech * Math.exp((vol - V.volCenter) / V.volSpan) * Math.exp((55 - ment(p, 'discipline')) / V.discSpan) * sit;
+      if (st.stats[d][idx].tf) pr *= V.second;
+      if (chance(st, Math.min(0.35, pr))) return { tm: d, idx: idx };
+    }
+    var c = st.teams[d].coach || {}, cm = typeof c.tech === 'number' ? c.tech : 1;
+    if (st.coachTech[d] < 2 && chance(st, V.coachTech * cm * sit)) return { tm: d, coach: true };
+    return null;
+  }
+  // The technical: count it, eject on the second, then one free throw for the opponent.
+  function technical(st, tq) {
+    var d = tq.tm, o = 1 - d, n;
+    if (tq.coach) {
+      n = ++st.coachTech[d];
+      emit(st, { t: 'tech', tm: d, k: 'coach', v: n });
+      if (n >= 2) emit(st, { t: 'eject', tm: d, k: 'coach', v: n });
+    } else {
+      var s = st.stats[d][tq.idx];
+      n = ++s.tf;
+      emit(st, { t: 'tech', tm: d, p1: key(d, tq.idx), k: 'player', v: n });
+      if (n >= 2 && !st.out[d][tq.idx]) {
+        st.out[d][tq.idx] = true;
+        emit(st, { t: 'eject', tm: d, p1: key(d, tq.idx), k: 'player', v: n });
+      }
+    }
+    var sh = st.on[o].slice().sort(function (a, b) { return attr(plr(st, o, b), 'freeThrow') - attr(plr(st, o, a), 'freeThrow') || a - b; })[0];
+    freeThrows(st, o, sh, 1, 'technical');
   }
   function inBonus(st, d) { return st.teamFouls[d] >= st.rules.bonus || (st.clock <= 120 && st.teamFouls[d] >= 2 && st.lastTwoFouls && st.lastTwoFouls[d] >= 2); }
 
@@ -1469,9 +1541,12 @@
     }
     if (fouled && !make) {
       // missed while fouled: not a field goal attempt
+      st.ctx.deferTech = true;
       personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
+      st.ctx.deferTech = false;
       substitutions(st, d, 'foul');
       emit(st, { t: 'shotFouled', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, df: st.v >= 8 ? key(d, defIdx) : undefined });
+      if (st.ctx.pendTech) { var ptq = st.ctx.pendTech; st.ctx.pendTech = null; technical(st, ptq); }
       var lastMiss = freeThrows(st, t, shIdx, value);
       return afterFreeThrows(st, t, lastMiss);
     }
@@ -1676,7 +1751,7 @@
         return { playerId: p.id, name: p.name, short: p.short, pos: p.pos, starter: p.starter, played: st.played[t][i], dnp: !st.played[t][i],
           sec: Math.round(s.sec), min: s.sec / 60, pts: s.pts, fg: s.fg, fga: s.fga, tp: s.tp, tpa: s.tpa, ft: s.ft, fta: s.fta,
           orb: s.orb, drb: s.drb, reb: s.orb + s.drb, ast: s.ast, stl: s.stl, blk: s.blk, tov: s.tov, pf: s.pf, pm: s.pm, out: st.out[t][i],
-          defl: s.defl != null ? s.defl : null };
+          defl: s.defl != null ? s.defl : null, tf: s.tf != null ? s.tf : null };
       });
       var tot = { pts: 0, fg: 0, fga: 0, tp: 0, tpa: 0, ft: 0, fta: 0, orb: 0, drb: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0, sec: 0 };
       lines.forEach(function (l) { Object.keys(tot).forEach(function (k) { tot[k] += l[k]; }); });
@@ -1685,6 +1760,7 @@
       tot.defl = st.v >= 6 ? lines.reduce(function (a, l) { return a + (l.defl || 0); }, 0) : null;   // version 6+
       tot.paint = x.paint[t]; tot.fastBreak = x.fastBreak[t]; tot.second = x.second[t]; tot.bench = x.bench[t]; tot.offTO = x.offTO[t];
       tot.largestLead = x.largest[t];
+      tot.coachTech = st.coachTech ? st.coachTech[t] : null;     // version 10+
       return { teamId: team.id, abbr: team.abbr, name: team.name, lines: lines, totals: tot, periods: st.periodScores[t].map(function (v) { return v || 0; }) };
     });
   }
