@@ -282,6 +282,51 @@
     ]);
   }
 
+  // Strength of Schedule (scripts/sos.js) for the selected team and season: Played / Remaining /
+  // Overall with league rank and difficulty tier, then the opponents by record
+  function sosBlock(save, st) {
+    if (!window.HDSOS) return null;
+    var X = window.HDSOS, all = X.compute(save, st.season), me = all.teams[st.teamId];
+    if (!me) return null;
+    var past = st.season < save.calendar.seasonYear;
+    function row(kind, label) {
+      var m = me[kind], tier = m.tier ? X.tierLabel(m.tier) : null;
+      var none = m.value == null;
+      var text = none ? (m.matchups ? 'No opponent records yet' : kind === 'played' ? 'No games played yet' : 'No games left') :
+        X.ordinal(m.rank) + ' hardest of ' + m.of;
+      var share = none ? 0 : (m.of - m.rank + 1) / m.of;     // bar: hardest = full
+      return el('div', { class: 'sc-sos-row' + (m.tier ? ' is-' + m.tier : '') }, [
+        el('dt', { class: 'sc-sos-label', text: label }),
+        el('dd', { class: 'sc-sos-val' }, [
+          el('span', { class: 'sc-sos-num', text: X.fmt(m.value) + (m.value != null && (all.provisional || m.incomplete) ? '*' : '') }),
+          el('span', { class: 'sc-sos-rank', text: text }),
+          tier ? el('span', { class: 'sc-sos-tier', text: tier }) : null,
+          el('span', { class: 'sc-sos-bar', 'aria-hidden': 'true' }, [el('span', { style: { width: Math.round(share * 100) + '%' } })])
+        ])
+      ]);
+    }
+    var b = me.breakdown, notes = [];
+    if (all.provisional && (me.played.value != null || me.remaining.value != null)) notes.push('* Provisional: fewer than ' + Math.round(X.PROVISIONAL_SHARE * 100) + '% of the regular season has been played, so opponent records are still settling.');
+    var inc = X.KINDS.filter(function (k) { return me[k].incomplete && me[k].value != null; });
+    if (inc.length) notes.push((all.provisional ? '' : '* ') + 'Opponents with no games yet (apart from games against this team) are left out of the average: ' +
+      inc.map(function (k) { return me[k].omitted + ' of ' + me[k].matchups + ' ' + k + ' matchups'; }).join(', ') + '.');
+    var cats = [['above', 'Above .500'], ['even', 'Exactly .500'], ['below', 'Below .500'], ['none', 'No games played']];
+    return el('section', { class: 'sc-sos', 'aria-labelledby': 'sc-sos-h' }, [
+      el('h3', { class: 'sc-sos-h', id: 'sc-sos-h', text: 'Strength of Schedule' }),
+      el('p', { class: 'sc-note sc-sos-how', text: 'Opponents’ regular-season winning percentage, not counting their games against this team; every matchup counts. ' +
+        (past ? 'Final records for this season.' : 'Current records.') + ' Rank 1 is the hardest schedule.' }),
+      el('dl', { class: 'sc-sos-list' }, [row('played', 'Played'), row('remaining', 'Remaining'), row('overall', 'Overall')]),
+      el('table', { class: 'sc-sos-table' }, [
+        el('caption', { class: 'sc-sos-cap', text: 'Matchups by opponent record' }),
+        el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: 'Opponent' }), el('th', { scope: 'col', text: 'Completed' }), el('th', { scope: 'col', text: 'Remaining' })])]),
+        el('tbody', null, cats.map(function (c) {
+          return el('tr', null, [el('th', { scope: 'row', text: c[1] }), el('td', { text: String(b.completed[c[0]]) }), el('td', { text: String(b.remaining[c[0]]) })]);
+        }))
+      ]),
+      notes.length ? el('p', { class: 'sc-note sc-sos-note', text: notes.join(' ') }) : null
+    ]);
+  }
+
   // Schedule Overview (expandable): totals from the generated games
   function overviewPanel(save, st, ctx) {
     if (!S().overview) return null;
@@ -296,6 +341,7 @@
       !s.games.some(function (g) { return g.status === 'final' || g.status === 'in-progress'; }) && !s.series.length;
     return el('details', { class: 'sc-overview' }, [
       el('summary', { text: 'Schedule Overview' }),
+      sosBlock(save, st),
       el('dl', { class: 'sc-ov-grid' }, rows.map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: String(r[1]) })]); })),
       el('p', { class: 'sc-note', text: s.calendar ? 'Season: ' + Sn().formatDate(s.calendar.opening, 'medium') + ' – ' + Sn().formatDate(s.calendar.finale, 'medium') +
         (s.calendar.allStar ? ' · All-Star break ' + Sn().formatDate(s.calendar.allStar.start, 'medium') + ' – ' + Sn().formatDate(s.calendar.allStar.end, 'medium') : '') : '' }),
