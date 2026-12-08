@@ -96,7 +96,8 @@
   //    volatile temperament, low Discipline and an undisciplined head coach, and
   //    in close late games, blowouts the team is losing and the playoffs. A
   //    technical is one free throw for the opponent (best shooter on the floor),
-  //    no personal or team foul; a second technical ejects the player (or coach).
+  //    no personal or team foul; a second technical ejects the player (or coach). Some
+  //    are double technicals with the opposing player: both charged, no free throws.
   //    Versions 1–9 replay unchanged (see technicalCheck).
   var VERSION = 10;
 
@@ -121,7 +122,9 @@
     // (NBA 2024-25: 0.1–0.7 by team, mean ~0.3), about a fifth of them on coaches, and
     // rare two-technical ejections.
     // second: a player already holding one technical is more careful (and given more rope).
-    v10: { tech: 0.0075, coachTech: 0.003, volCenter: 40, volSpan: 30, discSpan: 40, second: 0.6,
+    // double: share of player technicals that are a double technical with the player he
+    // fouled (or who drew the charge): both are charged, no free throws.
+    v10: { tech: 0.0075, coachTech: 0.003, volCenter: 40, volSpan: 30, discSpan: 40, second: 0.6, double: 0.15,
       close: 1.7, blowout: 1.5, offensive: 1.4, playoffs: 1.25 },
     // version 7: timeouts save some loose balls the defense would have stolen — a little more of the rest are steals
     v7: { stealShare: 0.38 }
@@ -657,7 +660,7 @@
     // version 10: arguing the call can draw a technical. A missed shot that was fouled
     // describes the shot first (shotFouled), so that caller resolves it afterwards.
     if (st.v >= 10) {
-      var tq = technicalCheck(st, d, defIdx, kind);
+      var tq = technicalCheck(st, d, defIdx, kind, fouledKey);
       if (tq && st.ctx.deferTech) st.ctx.pendTech = tq; else if (tq) technical(st, tq);
     }
   }
@@ -674,36 +677,43 @@
     if (st.phase === 'playoffs' || st.phase === 'finals' || st.phase === 'play-in') m *= V.playoffs;
     return m;
   }
-  // -> { tm, idx } (player), { tm, coach: true } or null. One roll for the player, one for the coach.
-  function technicalCheck(st, d, idx, kind) {
+  // -> { tm, idx [, dbl: idx of the other team's player] } (player), { tm, coach: true } or null.
+  //    One roll for the player (then one for a double technical), one for the coach.
+  function technicalCheck(st, d, idx, kind, fouledKey) {
     if (!TECH_KINDS[kind] || st.phase === 'all-star') return null;     // nobody argues in the All-Star games
     var V = P.v10, sit = techSituation(st, d, kind), p = plr(st, d, idx);
     if (!st.out[d][idx]) {
       var vol = typeof p.vol === 'number' ? p.vol : V.volCenter;
       var pr = V.tech * Math.exp((vol - V.volCenter) / V.volSpan) * Math.exp((55 - ment(p, 'discipline')) / V.discSpan) * sit;
       if (st.stats[d][idx].tf) pr *= V.second;
-      if (chance(st, Math.min(0.35, pr))) return { tm: d, idx: idx };
+      if (chance(st, Math.min(0.35, pr))) {
+        var fk = fouledKey ? String(fouledKey).split(':') : null, fi = fk && +fk[0] === 1 - d ? +fk[1] : null;
+        if (fi != null && !st.out[1 - d][fi] && chance(st, V.double)) return { tm: d, idx: idx, dbl: fi };
+        return { tm: d, idx: idx };
+      }
     }
     var c = st.teams[d].coach || {}, cm = typeof c.tech === 'number' ? c.tech : 1;
     if (st.coachTech[d] < 2 && chance(st, V.coachTech * cm * sit)) return { tm: d, coach: true };
     return null;
   }
-  // The technical: count it, eject on the second, then one free throw for the opponent.
+  // The technical: count it, eject on the second, then one free throw for the opponent
+  // (a double technical charges both players and nobody shoots).
+  function playerTech(st, t, i, k) {
+    var n = ++st.stats[t][i].tf;
+    emit(st, { t: 'tech', tm: t, p1: key(t, i), k: k, v: n });
+    if (n >= 2 && !st.out[t][i]) {
+      st.out[t][i] = true;
+      emit(st, { t: 'eject', tm: t, p1: key(t, i), k: 'player', v: n });
+    }
+  }
   function technical(st, tq) {
     var d = tq.tm, o = 1 - d, n;
+    if (tq.dbl != null) { playerTech(st, d, tq.idx, 'double'); playerTech(st, o, tq.dbl, 'double'); return; }
     if (tq.coach) {
       n = ++st.coachTech[d];
       emit(st, { t: 'tech', tm: d, k: 'coach', v: n });
       if (n >= 2) emit(st, { t: 'eject', tm: d, k: 'coach', v: n });
-    } else {
-      var s = st.stats[d][tq.idx];
-      n = ++s.tf;
-      emit(st, { t: 'tech', tm: d, p1: key(d, tq.idx), k: 'player', v: n });
-      if (n >= 2 && !st.out[d][tq.idx]) {
-        st.out[d][tq.idx] = true;
-        emit(st, { t: 'eject', tm: d, p1: key(d, tq.idx), k: 'player', v: n });
-      }
-    }
+    } else playerTech(st, d, tq.idx, 'player');
     var sh = st.on[o].slice().sort(function (a, b) { return attr(plr(st, o, b), 'freeThrow') - attr(plr(st, o, a), 'freeThrow') || a - b; })[0];
     freeThrows(st, o, sh, 1, 'technical');
   }
