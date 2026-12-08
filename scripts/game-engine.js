@@ -79,7 +79,19 @@
   //    the shot (make chance, shooting fouls, deflections). Iso / post / drive commentary
   //    names the defender and notes real mismatches; one defensive reaction may follow
   //    from the shot's actual result. Versions 1–7 replay unchanged.
-  var VERSION = 8;
+  //  9 — assist attribution: an assist goes to a pass that created the shot, decided
+  //    AFTER the shot type is known (it used to be a per-zone coin flip made before the
+  //    shot type existed, so pull-ups and stepbacks could be assisted and catch-and-shoot
+  //    shots unassisted). Self-created shots (pull-ups, stepbacks, fadeaways, contested
+  //    late-clock shots, a forced play, putbacks, heaves, and a basket off the scorer's
+  //    own steal or offensive rebound with no pass after it) are never assisted;
+  //    catch-and-shoot, off-screen and alley-oop baskets always are; for everything else
+  //    (drives, post shots, standard jumpers) whether the pass created the look depends on
+  //    the play and the scorer (players who isolate create more of their own drives; a
+  //    post-up after the entry is often his own work). Commentary for an assisted drive
+  //    shows the pass creating it, never the scorer beating his man first. Versions 1–8
+  //    replay unchanged (see creditedPasser).
+  var VERSION = 9;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -776,7 +788,14 @@
         else if (isRim && !isDrive) {
           if (isBig(S) && nr() < 0.55) { add('screen', S, A); add('use', A); kick = false; pass(S, 'roll'); }
           else { kick = false; pass(S, 'cut'); }
-        } else if (isPost) { kick = false; pass(S, 'entry'); add('post', S); }
+        } else if (isPost && st.v >= 9) { kick = false; pass(S, 'entry'); }    // version 9: the entry, then the quick finish (no back-down: that's his own work)
+        else if (isPost) { kick = false; pass(S, 'entry'); add('post', S); }
+        else if (isDrive && st.v >= 9) {
+          // version 9: the pass made the drive. At the rim he catches it cutting (no drive of his own);
+          // otherwise the passer collapses the defense and kicks it to him on the move
+          if (isRim) { kick = false; pass(S, 'cut'); }
+          else { if (hold === A && !kick) drive(A); pass(S); }
+        }
         else if (isDrive) { pass(S); add('drive', S, null, ''); }
         else {
           var r = nr(), dk = ten(P_(A), 'driveKick') / 100;
@@ -1347,6 +1366,39 @@
       return { shooter: target, zone: zone, style: style, penalty: penalty, foulBoost: boost, kickFrom: kickFrom === target ? null : kickFrom, forced: forced };
     }
   }
+  /* --- Assist attribution (version 9) --------------------------------------------------
+     NBA scoring: an assist is a pass that leads directly to a made field goal, so the
+     shot's own creation decides it, not who passed last. Shot types created off the
+     dribble or by the scorer alone never take an assist; a catch-and-shoot / off-screen
+     / alley-oop finish always came from a pass; other looks may come either way. */
+  var ASSIST = {
+    selfMade: /pull-up|stepback|fadeaway|contested|running jumper|putback|tip shot|heave/,
+    fromPass: /catch-and-shoot|off-screen|alley-oop/,
+    isoDrive: 0.6,      // drives: the share of a pure isolation scorer's (iso 100) drives he creates himself
+    postUp: 0.6,        // a called post-up: how often the entry leads to the finish (vs. working his man over)
+    lob: 0.08           // a lob is the play on this share of potentially assisted rim looks
+  };
+  // version 9: the teammate whose pass created this made shot, or null (self-created)
+  function creditedPasser(st, t, shIdx, sh, zone, type, plan, ctx) {
+    if (ctx.putback || ctx.heave || zone === 'heave' || ASSIST.selfMade.test(type)) return null;
+    var mates = st.on[t].filter(function (i) { return i !== shIdx; });
+    var kick = plan && plan.kickFrom != null && mates.indexOf(plan.kickFrom) !== -1 ? plan.kickFrom : null;
+    function pick() {
+      if (kick != null) return kick;                         // the reset / kick-out pass found him
+      return mates[pickWeighted(st, [0, 1, 2, 3], function (s) { var p = plr(st, t, mates[s]); return Math.pow(attr(p, 'pass') / 55, 2.2) * (0.4 + ten(p, 'passFirst') / 70); })];
+    }
+    if (ASSIST.fromPass.test(type)) return pick();          // he caught it and finished: the pass made the shot
+    if (plan && plan.forced) return null;                    // forced his own play (isolation, spacing broken)
+    // a basket off his own steal or his own offensive rebound, no pass after it
+    var en = st.pz && st.pz.entry;
+    if (en && en.i === shIdx && (en.k === 'steal' || en.k === 'orb' || en.k === 'loose') && kick == null) return null;
+    var pc = kick != null ? PLAYBOOK.kickAssist : P.assisted[zone] * (0.75 + avgTen(st, t, 'passFirst') / 200);
+    var drive = /driving|floater/.test(type) || (zone === 'rim' && !ctx.transition && !/standing|alley/.test(type));
+    if (drive) pc *= 1 - ASSIST.isoDrive * ten(sh, 'iso') / 100;            // beat his man himself vs. the pass opened the lane
+    else if (ctx.style === 'post') pc *= ASSIST.postUp;                     // extended post-up vs. a quick finish off the entry
+    return chance(st, pc) ? pick() : null;
+  }
+
   // time passes while the ball moves (never past the shot clock or the period)
   function spend(st, sec) { run(st, Math.max(0, Math.min(sec, st.shotClock - 1, st.clock - 0.5))); }
 
@@ -1360,8 +1412,14 @@
     if (plan) { ctx.style = plan.style; ctx.penalty = plan.penalty; ctx.foulBoost = plan.foulBoost; ctx.forced = plan.forced; }
     var zone = plan ? plan.zone : chooseZone(st, t, sh, ctx);
     var loc = shotLocation(st, zone);
+    var passer = null, type;
+    if (st.v >= 9) {
+      // version 9: the look first (a lob is a designed play), then whether a pass created it
+      ctx.alley = zone === 'rim' && !ctx.putback && !ctx.heave && !ctx.transition && !(plan && plan.forced) && chance(st, P.assisted.rim * ASSIST.lob);
+      type = shotType(st, sh, loc, ctx);
+      passer = creditedPasser(st, t, shIdx, sh, zone, type, plan, ctx);
+    } else {
     // potential assist decided before the shot (passer exists)
-    var passer = null;
     if (plan && plan.kickFrom != null && st.on[t].indexOf(plan.kickFrom) !== -1 && chance(st, PLAYBOOK.kickAssist)) {
       passer = plan.kickFrom;                                // the reset pass found him
     } else if (!ctx.putback && !ctx.heave && chance(st, P.assisted[zone] * (0.75 + avgTen(st, t, 'passFirst') / 200) * (plan && plan.forced ? 0.4 : 1))) {
@@ -1369,9 +1427,13 @@
       passer = mates[pickWeighted(st, [0, 1, 2, 3], function (s) { var p = plr(st, t, mates[s]); return Math.pow(attr(p, 'pass') / 55, 2.2) * (0.4 + ten(p, 'passFirst') / 70); })];
       ctx.alley = zone === 'rim' && chance(st, 0.08);
     }
-    var type = shotType(st, sh, loc, ctx);
+    type = shotType(st, sh, loc, ctx);
+    }
     var s = st.stats[t][shIdx];
     var value = loc.value;
+    // version 9: what the play-by-play calls it. A jumper right off his own offensive rebound caught no
+    // pass, so it isn't a catch-and-shoot / off-screen shot (the make chance still uses the engine's type)
+    var shown = st.v >= 9 && ctx.putback && ASSIST.fromPass.test(type) ? (value === 3 ? 'three-point jump shot' : 'jump shot') : type;
     // commentary before the shot is resolved (it never reads the outcome); version 6 may
     // end the possession here on a deflection, or make the shot harder if the offense recovered
     if (!ctx.putback) {
@@ -1394,13 +1456,15 @@
       var note = Match().assess(om, dm, jump ? 'jumper' : drv ? 'drive' : 'post');
       var rk = Match().reaction({ made: make, blocked: blocked, jumper: jump, drive: drv, offScreen: nx.scr[shIdx] != null, switched: nx.scr[shIdx] === 1,
         iso: !!nx.iso[shIdx], type: type }, note, dm, function () { return nrand(st); });
+      // version 9: a pass made this look, so no "he beat his man" / "he created separation" line
+      if (st.v >= 9 && passer != null && make && (rk === 'beaten' || rk === 'separation')) rk = null;
       if (rk) emit(st, { t: 'react', tm: t, p1: key(d, defIdx), p2: key(t, shIdx), k: rk });
     }
     if (fouled && !make) {
       // missed while fouled: not a field goal attempt
       personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
       substitutions(st, d, 'foul');
-      emit(st, { t: 'shotFouled', tm: t, p1: key(t, shIdx), st: type, z: zone, d: loc.d, x: loc.x, y: loc.y, df: st.v >= 8 ? key(d, defIdx) : undefined });
+      emit(st, { t: 'shotFouled', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, df: st.v >= 8 ? key(d, defIdx) : undefined });
       var lastMiss = freeThrows(st, t, shIdx, value);
       return afterFreeThrows(st, t, lastMiss);
     }
@@ -1410,7 +1474,7 @@
       var assistKey = null, astVal = null;
       if (passer != null) { st.stats[t][passer].ast++; assistKey = key(t, passer); astVal = st.stats[t][passer].ast; }
       addPoints(st, t, value, shIdx, { paint: loc.d <= 8 });
-      emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), p2: assistKey, st: type, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 1, pts: value, v: s.pts, v2: astVal, k: fouled ? 'and-one' : '', df: st.v >= 8 ? key(d, defIdx) : undefined });
+      emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), p2: assistKey, st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 1, pts: value, v: s.pts, v2: astVal, k: fouled ? 'and-one' : '', df: st.v >= 8 ? key(d, defIdx) : undefined });
       if (fouled) {
         personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
         substitutions(st, d, 'foul');
@@ -1419,7 +1483,7 @@
       }
       return changePossession(st, t, { made: true });
     }
-    emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), st: type, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 0, pts: 0, v: s.pts, k: blocked ? 'blocked' : '', df: st.v >= 8 ? key(d, defIdx) : undefined });
+    emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 0, pts: 0, v: s.pts, k: blocked ? 'blocked' : '', df: st.v >= 8 ? key(d, defIdx) : undefined });
     if (blocked) {
       var blk = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { var p = plr(st, d, st.on[d][sl]); return Math.pow(attr(p, 'blocks') / 50, 2.4) * (0.4 + ten(p, 'helpBlock') / 70); })];
       st.stats[d][blk].blk++;
