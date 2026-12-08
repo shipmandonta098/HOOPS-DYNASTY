@@ -187,3 +187,33 @@
 .sc-event-text { font-size: 0.8125rem; color: var(--text-soft); min-width: 0; overflow-wrap: anywhere; }
 .sc-cal-event { display: block; margin-top: 2px; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sc-strip-n.is-event { color: var(--accent-text); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+/* --- Strength of Schedule (Schedule Overview; scripts/sos.js) ----------------- */
+.sc-sos { margin: 0.25rem 0 0.875rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--border); }
+.sc-sos-h { margin: 0 0 0.25rem; font-size: 0.8125rem; font-weight: 800; color: var(--text); }
+.sc-sos-how { margin: 0 0 0.5rem; }
+.sc-sos-list { display: grid; gap: 0.375rem; margin: 0 0 0.625rem; }
+.sc-sos-row { --tier: var(--border-strong); display: grid; grid-template-columns: 6.5rem 1fr; align-items: center; gap: 0.5rem; }
+.sc-sos-row.is-very-difficult { --tier: var(--rating-poor); }
+.sc-sos-row.is-difficult { --tier: var(--rating-below); }
+.sc-sos-row.is-average { --tier: var(--rating-average); }
+.sc-sos-row.is-easy { --tier: var(--rating-great); }
+.sc-sos-row.is-very-easy { --tier: var(--rating-elite); }
+.sc-sos-label { font-size: 0.75rem; font-weight: 700; color: var(--text-soft); }
+.sc-sos-val { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.625rem; margin: 0; }
+.sc-sos-num { min-width: 3.4rem; font-size: 1rem; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); }
+.sc-sos-rank { font-size: 0.75rem; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.sc-sos-tier { padding: 1px 0.5rem; border-radius: 999px; border: 1px solid var(--tier); background: color-mix(in srgb, var(--tier) 14%, transparent);
+  font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.02em; color: var(--text); }
+.sc-sos-bar { flex: 1 1 6rem; max-width: 10rem; height: 0.375rem; border-radius: 0.1875rem; background: color-mix(in srgb, var(--text) 10%, transparent); overflow: hidden; }
+.sc-sos-bar > span { display: block; height: 100%; border-radius: 0.1875rem; background: var(--tier); }
+.sc-sos-table { width: 100%; max-width: 22rem; border-collapse: collapse; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.sc-sos-cap { caption-side: top; text-align: left; padding-bottom: 0.25rem; font-weight: 700; color: var(--text-soft); }
+.sc-sos-table th, .sc-sos-table td { padding: 0.25rem 0.375rem; border-bottom: 1px solid var(--border); }
+.sc-sos-table thead th { font-size: 0.625rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); text-align: right; }
+.sc-sos-table thead th:first-child, .sc-sos-table tbody th { text-align: left; font-weight: 600; color: var(--text-soft); }
+.sc-sos-table td { text-align: right; color: var(--text); }
+.sc-sos-note { margin: 0.5rem 0 0; }
+@media (max-width: 480px) {
+  .sc-sos-row { grid-template-columns: 1fr; gap: 0.125rem; }
+}
