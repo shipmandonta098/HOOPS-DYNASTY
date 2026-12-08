@@ -146,7 +146,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 | Schedule generation | ✅ | NBA-style or balanced formats, back-to-back targets, density rules, travel optimization, Christmas games, All-Star break, trade deadline marker, preseason, play-in, playoffs and Finals series. Team view has list and calendar; league view shows daily matchups. |
 | Standings | ✅ | Conference and division views, full tiebreakers, mathematically certain clinch markers (z/y/x/p/e). |
 | Playoffs tab | ✅ | Bracket: Western Conference left, Eastern right, League Finals and trophy in the middle. Projected from the standings during the regular season ("If the regular season ended today.", empty until a game is played), official once the postseason exists, every past season read-only. Play-in mini-bracket when the season has one. Series dialog: records, home court, season series, every game with result / line and links to box score, play-by-play, Watch Live and Simulate. Champion beside the trophy. |
-| Game simulation | ✅ | Possession engine v8, deterministic and resumable. Instant sim, sim day, advance to date. Late-game intentional fouls (v5): trailing, foul up 3, fouls to give, flagrant / clear path. Deflections (v6): every narrated pass, inbound, drive and dribble can be deflected (out of bounds, loose-ball scramble, steal, offense recovers); DEFL in the box score and team stats. Timeouts (v7): NBA inventory and caps, legality, AI calls to advance the ball, save a loose ball, stop a run or rest a tired five; excessive-timeout technical. Defensive matchups (v8): screens can be switched, and iso / post-up / drive lines name the real defender, mismatches and elite defenders; defensive reactions follow the real result. |
+| Game simulation | ✅ | Possession engine v9, deterministic and resumable. Instant sim, sim day, advance to date. Late-game intentional fouls (v5): trailing, foul up 3, fouls to give, flagrant / clear path. Deflections (v6): every narrated pass, inbound, drive and dribble can be deflected (out of bounds, loose-ball scramble, steal, offense recovers); DEFL in the box score and team stats. Timeouts (v7): NBA inventory and caps, legality, AI calls to advance the ball, save a loose ball, stop a run or rest a tired five; excessive-timeout technical. Defensive matchups (v8): screens can be switched, and iso / post-up / drive lines name the real defender, mismatches and elite defenders; defensive reactions follow the real result. Assist attribution (v9): an assist goes to the pass that created the basket, decided from the shot type (pull-ups, stepbacks, fadeaways, putbacks never; catch-and-shoot, off-screen, alley-oops always; drives and post shots by play and scorer) and the scorer's own steal or offensive rebound; commentary shows the pass creating an assisted drive or post finish. |
 | Watch Live and play-by-play | ✅ | Live playback at Real / 0.25× / 0.5× / 1× / 2× / 4× / 8×, filters, box score, team stats, possession-by-possession commentary (v4). Historical play-by-play is rebuilt by replay. |
 | All-Star Weekend | ✅ | Rising Stars and the All-Star Game (engine games) plus Skills, 3-Point and Dunk contests. Can be simulated or watched. |
 | League news | 🟡 | Event-driven templates; game results and dynasty or rule events are published. Many template categories wait for systems that don't exist yet (trades, FA, draft, injuries). |
@@ -162,7 +162,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 
 ## 4. Simulation Architecture
 
-**Single engine.** Everything uses `scripts/game-engine.js` (HDEngine, `VERSION = 8`): instant sim, Watch Live, day advancement and All-Star games. There's no second code path.
+**Single engine.** Everything uses `scripts/game-engine.js` (HDEngine, `VERSION = 9`): instant sim, Watch Live, day advancement and All-Star games. There's no second code path.
 
 **State.** Engine state is plain JSON: the snapshot of both teams, the rules, the clock and a seeded mulberry32 `st.rng`. `snapshot`/`restore` let a game resume step by step (Watch Live) or run instantly (`runUntil`), and both produce identical results.
 
@@ -260,7 +260,9 @@ Tunable constants live in `P`/`PLAYBOOK` (engine), `HDEnergy.CONFIG`, `HDMorale.
 
 ## 6. Current Development State
 
-**6.1 Last completed update.** New **Stats** section (league statistical database): players, teams and five-man lineups by season and season type, Traditional / Advanced / Opponent, with filters, sorting, search and highlighting. Schema 24 adds `save.leagueStats` (`scripts/league-stats.js`), recorded in `HDGameSim.finish()` and backfilled for existing saves; UI in `scripts/stats-ui.js` and `styles/stats.css`. Opened as a PR, awaiting merge approval.
+**6.1 Last completed update.** Engine **v9: assist attribution**. Assists go to a pass that created the basket instead of a per-zone coin flip made before the shot type existed (`creditedPasser` in `game-engine.js`); commentary for assisted drives and post finishes shows the pass creating them; `tools/validate-assists.js`. League assisted share went from about 60% (v8) to about 46%, with about 0.3 fewer turnovers and steals per team game (fewer narrated passes to deflect). Scoring and shooting are unchanged. Opened as a PR, awaiting merge approval.
+
+Before that: New **Stats** section (league statistical database): players, teams and five-man lineups by season and season type, Traditional / Advanced / Opponent, with filters, sorting, search and highlighting. Schema 24 adds `save.leagueStats` (`scripts/league-stats.js`), recorded in `HDGameSim.finish()` and backfilled for existing saves; UI in `scripts/stats-ui.js` and `styles/stats.css`. Opened as a PR, awaiting merge approval.
 
 Before that: New in-game **Team Management** section: the same Edit Team screen as Select Franchise → Customize League, inline, with a team switcher so any team can be edited mid-dynasty (`scripts/team-management.js`, manage mode in `scripts/league-editor.js`, `updateTeam` / `editableTeams` / `teamEditLocks` in `scripts/dynasty.js`). No save format change. Opened as a PR, awaiting merge approval.
 
@@ -334,6 +336,7 @@ Before that, PR #48 (merged as `78024a0`) removed the distance from layups, dunk
 | Tool | Result |
 |---|---|
 | `node tools/validate-sim.js` | Deterministic & resumable: yes; consistency checks pass (stats in §4) |
+| `node tools/validate-assists.js` | Assist rules hold on every made basket (self-created shots never assisted, pass-created always, own steal / offensive rebound, none on misses or free throws), the credited player threw the last pass and the scorer didn't create the shot himself after it, box assists equal assisted baskets; prints v8 vs v9 assist rates by shot type |
 | `node tools/validate-pbp.js` | Commentary coherence checks pass (ball continuity, on-floor players, assist = last pass, clocks, v4 == v3; v6: deflected passes never arrive, loose balls, steal = deflector, box DEFL = play-by-play; v8: named defenders, switches and reactions match the rebuilt matchups and the shot) |
 | `node tools/validate-condition.js` | All passed (save valid after two seasons) |
 | `node tools/validate-generation.js` | All targets met |
