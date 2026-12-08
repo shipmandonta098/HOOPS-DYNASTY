@@ -564,7 +564,7 @@
         counts(v, t, scaler(den));
         v.min = mode === 'perGame' ? dv(t.mp, t.g) : t.mp;
         var pmFull = pmG === t.g;
-        v.pm = mode === 'per100' ? (onFull ? 100 * (on.tm.pts - on.op.pts) / on.poss : null)
+        v.pm = mode === 'per100' ? (onFull && on.poss > 0 ? 100 * (on.tm.pts - on.op.pts) / on.poss : null)   // (a few seconds, no full possession: —)
           : !pmFull ? null : mode === 'perGame' ? pmV / t.g : mode === 'totals' ? pmV : dv(pmV * 36, t.mp);
       } else if (q.category === 'advanced') {
         v.min = mode === 'perGame' ? dv(t.mp, t.g) : t.mp;

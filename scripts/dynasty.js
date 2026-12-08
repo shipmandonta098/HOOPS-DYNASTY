@@ -53,7 +53,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 24;
+  var SCHEMA_VERSION = 25;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -81,6 +81,7 @@
       morale: dep('HDMorale', './morale.js'),
       mental: dep('HDPlayerMental', './player-mental.js'),
       careerStats: dep('HDCareerStats', './career-stats.js'),
+      rotations: dep('HDRotations', './rotations.js'),
       contracts: dep('HDContracts', './contracts.js'),
       transactions: dep('HDTransactions', './transactions.js'),
       coaches: dep('HDCoaches', './coaches.js'),
@@ -134,8 +135,10 @@
     // Schedule (scripts/schedule.js) — used when a season's schedule is generated
     enablePreseason: { 'off': { label: 'Off', detail: 'No exhibition games: the season opens on opening night.' }, 'on': { label: 'On', detail: 'Exhibition games before opening night; they never count toward records or regular-season stats.' } },
     preseasonGames: [0, 2, 3, 4, 5, 6],
-    // Game rules (scripts/game-engine.js)
-    quarterMinutes: [8, 10, 12],
+    // Game rules (scripts/game-engine.js). Game length: four quarters of quarterMinutes,
+    // overtime periods of overtimeMinutes (see gameLength)
+    quarterMinutes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    overtimeMinutes: [1, 2, 3, 4, 5],
     shotClock: [20, 24, 30],
     foulLimit: [5, 6],
     scheduleFormat: {
@@ -175,6 +178,7 @@
     enablePreseason: 'off',
     preseasonGames: 4,
     quarterMinutes: 12,
+    overtimeMinutes: 5,
     shotClock: 24,
     foulLimit: 6,
     scheduleFormat: 'nba',
@@ -208,10 +212,12 @@
       luxuryTax: money('luxuryTax'),
       preseasonGames: input.preseasonGames != null ? num(input.preseasonGames) : DEFAULT_RULES.preseasonGames
     };
-    ['quarterMinutes', 'shotClock', 'foulLimit'].forEach(function (k) {
+    ['quarterMinutes', 'overtimeMinutes', 'shotClock', 'foulLimit'].forEach(function (k) {
       v[k] = input[k] != null && input[k] !== '' ? num(input[k]) : DEFAULT_RULES[k];
       if (o[k].indexOf(v[k]) === -1) errors[k] = 'Choose an option for ' + k + '.';
     });
+    if (errors.quarterMinutes) errors.quarterMinutes = 'Quarter length must be a whole number of minutes, 1–12.';
+    if (errors.overtimeMinutes) errors.overtimeMinutes = 'Overtime length must be a whole number of minutes, 1–5.';
     SCHEDULE_CHOICES.forEach(function (k) {
       v[k] = input[k] || DEFAULT_RULES[k];
       if (!Object.prototype.hasOwnProperty.call(o[k], v[k])) errors[k] = 'Choose an option for ' + k + '.';
@@ -236,9 +242,25 @@
     return { valid: Object.keys(errors).length === 0, errors: errors, values: v };
   }
 
+  /**
+   * Game length — the one authority for how long games are (engine snapshot,
+   * rotations' minute pool, Settings and New Dynasty labels all read it).
+   * A missing or invalid value means the standard length (12 / 5).
+   * -> { quarter, overtime, regulation (minutes), pool (5 × regulation rotation minutes) }
+   */
+  function gameLength(rules) {
+    var r = rules || {};
+    var q = Number(r.quarterMinutes), ot = Number(r.overtimeMinutes);
+    if (RULE_OPTIONS.quarterMinutes.indexOf(q) === -1) q = DEFAULT_RULES.quarterMinutes;
+    if (RULE_OPTIONS.overtimeMinutes.indexOf(ot) === -1) ot = DEFAULT_RULES.overtimeMinutes;
+    return { quarter: q, overtime: ot, regulation: 4 * q, pool: 20 * q };
+  }
+
   function rulesSummary(rules) {
     var r = rules || DEFAULT_RULES;
+    var gl = gameLength(r);
     return {
+      gameLength: gl.quarter + '-minute quarters (' + gl.regulation + '-minute games), ' + gl.overtime + '-minute overtime',
       season: r.seasonGames + ' games',
       playoffs: (RULE_OPTIONS.playoffFormat[r.playoffFormat] || {}).label + ', best of ' + r.seriesLength,
       difficulty: (RULE_OPTIONS.difficulty[r.difficulty] || {}).label,
@@ -256,7 +278,7 @@
    * league.pendingRules and take effect when the next season begins.
    *   league.pendingRules = { seasonYear: <start year it applies to>, values: { key: value } }
    */
-  var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax'];
+  var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes'];
   var RULE_TIMING = Object.freeze({
     seasonGames: 'next-season',     // the schedule is set when the regular season starts
     playoffFormat: 'next-season',   // seeding races depend on it
@@ -264,11 +286,17 @@
     difficulty: 'anytime',
     rosterSize: 'next-season',      // roster limits hold for the whole season
     salaryCap: 'next-season',       // a season's cap and tax line are fixed
-    luxuryTax: 'next-season'
+    luxuryTax: 'next-season',
+    // Game length applies to games not yet played (every game snapshots its own length,
+    // so finished and in-progress games keep theirs). In season it needs confirming:
+    // changeRules(save, input, { confirmGameLength: true })
+    quarterMinutes: 'next-game',
+    overtimeMinutes: 'next-game'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffFormat: 'Playoff format', seriesLength: 'Playoff series',
-    difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax line'
+    difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax line',
+    quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length'
   });
 
   // True while the regular season or playoffs are under way
@@ -278,7 +306,7 @@
   }
 
   function ruleLocked(save, key) {
-    return seasonInProgress(save) && RULE_TIMING[key] !== 'anytime';
+    return seasonInProgress(save) && RULE_TIMING[key] !== 'anytime' && RULE_TIMING[key] !== 'next-game';
   }
 
   // Rules that will be in force next season (current + scheduled changes)
@@ -297,6 +325,8 @@
       case 'seriesLength': return 'Best of ' + value;
       case 'difficulty': return (o.difficulty[value] || {}).label || String(value);
       case 'rosterSize': return value + ' players';
+      case 'quarterMinutes': return value + '-minute quarters (' + 4 * value + '-minute games)';
+      case 'overtimeMinutes': return value + '-minute overtime';
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
   }
@@ -316,6 +346,13 @@
     if (key === 'seasonGames' && Array.isArray(save.owners) && x.ownership.rescaleWinTargets) {
       save.owners.forEach(function (o) { x.ownership.rescaleWinTargets(o, value); });
     }
+    // Game length: saved rotations keep their shape on the new minute pool, flagged for review
+    if (key === 'quarterMinutes' && save.rotations && x.rotations && x.rotations.rescale) {
+      Object.keys(save.rotations).forEach(function (teamId) {
+        var rot = save.rotations[teamId];
+        if (rot && rot.minutes) save.rotations[teamId] = x.rotations.rescale(rot, 4 * oldValue, 4 * value);
+      });
+    }
     void oldValue;
   }
 
@@ -326,12 +363,20 @@
    *               unlocked, or for NEXT season when a rule is locked
    * @returns {{ ok, errors, applied: [{key, from, to}], scheduled: [{key, to}], cancelled: [{key}] }}
    */
-  function changeRules(save, input) {
+  function changeRules(save, input, opts) {
+    opts = opts || {};
     applyPendingRules(save);
     var check = validateRules(input);
     var result = { ok: false, errors: check.errors, applied: [], scheduled: [], cancelled: [] };
     if (!check.valid) return result;
     var want = check.values;
+    // a game-length change during the season needs an explicit OK (it applies from the next game)
+    var lengthKeys = ['quarterMinutes', 'overtimeMinutes'].filter(function (k) { return want[k] !== gameLength(save.league.rules)[k === 'quarterMinutes' ? 'quarter' : 'overtime']; });
+    if (lengthKeys.length && seasonInProgress(save) && !opts.confirmGameLength) {
+      result.needsConfirmation = lengthKeys;
+      result.errors = { quarterMinutes: 'Confirm the game length change: it applies to every game from the next one on.' };
+      return result;
+    }
     var fmt = RULE_OPTIONS.playoffFormat[want.playoffFormat];
     var sizes = conferenceSizes(save);
     var short = Object.keys(sizes).filter(function (c) { return sizes[c] < fmt.teamsPerConference; });
@@ -518,7 +563,9 @@
     seriesLength: function (v) { return 'best-of-' + v + ' playoff series'; },
     rosterSize: function (v) { return v + '-player rosters'; },
     salaryCap: function (v) { return 'a $' + (v / 1e6).toFixed(1) + 'M salary cap'; },
-    luxuryTax: function (v) { return 'a $' + (v / 1e6).toFixed(1) + 'M luxury tax line'; }
+    luxuryTax: function (v) { return 'a $' + (v / 1e6).toFixed(1) + 'M luxury tax line'; },
+    quarterMinutes: function (v) { return v + '-minute quarters (' + 4 * v + '-minute games)'; },
+    overtimeMinutes: function (v) { return v + '-minute overtime periods'; }
   };
   function joinAnd(list) { return list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1]; }
   function publishRuleNews(save, result) {
@@ -1223,6 +1270,19 @@
       if (s.careerStats && s.calendar && Array.isArray(s.teams) && Array.isArray(s.players)) deps().leagueStats.backfill(s);
       s.schemaVersion = 24;
       return s;
+    },
+    // 24 -> 25: game length. A save with no (or no valid) quarter length plays the standard
+    // 12-minute quarter; an explicitly chosen length is kept. Overtime becomes a rule (5 minutes,
+    // what every earlier game used).
+    24: function (s) {
+      if (s.league && s.league.rules) {
+        var r = s.league.rules;
+        if (RULE_OPTIONS.quarterMinutes.indexOf(Number(r.quarterMinutes)) === -1) r.quarterMinutes = DEFAULT_RULES.quarterMinutes;
+        else r.quarterMinutes = Number(r.quarterMinutes);
+        if (RULE_OPTIONS.overtimeMinutes.indexOf(Number(r.overtimeMinutes)) === -1) r.overtimeMinutes = DEFAULT_RULES.overtimeMinutes;
+      }
+      s.schemaVersion = 25;
+      return s;
     }
   };
 
@@ -1645,6 +1705,7 @@
     DEFAULT_RULES: DEFAULT_RULES,
     validateRules: validateRules,
     rulesSummary: rulesSummary,
+    gameLength: gameLength,
     teamOverall: teamOverall,
     editableTeams: editableTeams,
     teamEditLocks: teamEditLocks,

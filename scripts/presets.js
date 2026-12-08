@@ -224,6 +224,8 @@
       if (c.setup.gmName) out.push('GM ' + c.setup.gmName);
       if (c.setup.inauguralYear) out.push(window_season().fromInauguralYear(c.setup.inauguralYear).label + ' start');
       out.push(rs.season, rs.playoffs, rs.players, rs.salaryCap + ' cap');
+      var gl = D().gameLength(c.rules);
+      if (gl.quarter !== D().DEFAULT_RULES.quarterMinutes || gl.overtime !== D().DEFAULT_RULES.overtimeMinutes) out.push(gl.quarter + '-min quarters');
       return out.join(' · ');
     }
     var confs = {};

@@ -9,7 +9,8 @@
      foulAggression: 0–100                     // 0 conservative … 100 aggressive
      garbage: { enabled, margin (pts), minutes (left in the 4th) }
      savedOn: ISO date
-   }
+     review: { from, to }                     // set when a game-length change rescaled the minutes
+   }                                          //   (regulation minutes before / after); cleared on save
    A team without a saved rotation plays the coach's default (the engine's
    built-in rotation). A saved rotation is used only while it's valid for
    the current roster (exactly 5 × G minutes, full units of rostered players);
@@ -39,6 +40,30 @@
   /** Regulation game length in minutes (custom quarter lengths: 4 × 10 = 40 → 200-minute pool). */
   function gameMinutes(save) { var q = save && save.league && save.league.rules ? Number(save.league.rules.quarterMinutes) : 12; return 4 * (q > 0 ? q : 12); }
   function totals(save) { var g = gameMinutes(save); return { game: g, total: 5 * g, max: g }; }
+
+  /**
+   * A saved rotation on a new game length (HDDynasty.changeRules, quarter length):
+   * every player's minutes scale by to/from, each capped at the new game length,
+   * whole minutes summing to exactly 5 × to. Units, positions and tactics stay.
+   * Marked for review; returns a new rotation.
+   */
+  function rescale(rot, from, to) {
+    if (!rot || !rot.minutes || !(from > 0) || !(to > 0) || from === to) return rot;
+    var out = JSON.parse(JSON.stringify(rot)), ids = Object.keys(out.minutes), TOTAL = 5 * to, MAX = to;
+    var want = {}, total = 0;
+    ids.forEach(function (id) { want[id] = Math.min(MAX, (Number(out.minutes[id]) || 0) * to / from); });
+    // whole minutes: round down, then hand the remainder to the largest fractions (never past MAX)
+    ids.forEach(function (id) { out.minutes[id] = Math.floor(want[id]); total += out.minutes[id]; });
+    var byFrac = ids.slice().sort(function (a, b) { return (want[b] - Math.floor(want[b])) - (want[a] - Math.floor(want[a])) || want[b] - want[a]; });
+    for (var k = 0; total < TOTAL && k < byFrac.length * 2; k++) {
+      var id = byFrac[k % byFrac.length];
+      if (out.minutes[id] < MAX && (want[id] > 0 || k >= byFrac.length)) { out.minutes[id]++; total++; }
+    }
+    for (var j = ids.length - 1; total > TOTAL && j >= 0; j--) { var id2 = byFrac[j]; if (out.minutes[id2] > 0) { out.minutes[id2]--; total--; } }
+    if (out.garbage && out.garbage.minutes > to / 4) out.garbage.minutes = Math.max(1, Math.round(to / 4));
+    out.review = { from: rot.review ? rot.review.from : from, to: to };
+    return out;
+  }
   // A player with a secondary position spends this share of his minutes there
   var SPLIT = { primary: 0.7, secondary: 0.3 };
   var UNITS = [
@@ -166,6 +191,7 @@
     if (!check.valid) return check;
     if (!save.rotations) save.rotations = {};
     rot.savedOn = save.calendar.currentDate;
+    delete rot.review;                                   // reviewed: saved on the current game length
     save.rotations[teamId] = JSON.parse(JSON.stringify(rot));
     save.lineups[teamId] = Object.assign({}, rot.units.starters);
     return check;
@@ -458,6 +484,6 @@
   }
 
   return { POSITIONS: POSITIONS, TOTAL: TOTAL, MAX: MAX, SPLIT: SPLIT, UNITS: UNITS, REC: REC, foulShift: foulShift, foulRule: foulRule,
-    gameMinutes: gameMinutes, totals: totals, coverage: coverage, recommend: recommend, applyRecommendation: applyRecommendation, feedback: feedback, nextGameContext: nextGameContext,
+    gameMinutes: gameMinutes, totals: totals, rescale: rescale, coverage: coverage, recommend: recommend, applyRecommendation: applyRecommendation, feedback: feedback, nextGameContext: nextGameContext,
     defaults: defaults, get: get, validate: validate, spill: spill, store: store, reset: reset, forEngine: forEngine, isValid: isValid };
 });

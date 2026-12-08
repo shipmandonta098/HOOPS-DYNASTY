@@ -5,8 +5,9 @@
 
    Timing (scripts/dynasty.js changeRules):
    - Preseason / offseason: every rule can change and applies immediately.
-   - Regular season / playoffs: Difficulty still applies immediately; every
-     other rule change is scheduled and takes effect next season.
+   - Regular season / playoffs: Difficulty still applies immediately; Game
+     Length (quarter and overtime length) applies from the next game after a
+     confirmation; every other rule change is scheduled for next season.
 
    HDGameSettings.render(container, save, ctx)
      ctx.replaceSave(save)   adopt the saved copy in the shell
@@ -43,9 +44,9 @@
       dom.icon(inSeason ? 'lock' : 'calendar', 'gss-banner-icon'),
       el('p', null, inSeason
         ? [el('strong', { text: 'The ' + save.calendar.seasonLabel + ' ' + phase.toLowerCase() + ' is under way. ' }),
-           document.createTextNode('Difficulty changes apply now. Other rule changes are saved and take effect in the ' + nextLabel + ' season.')]
+           document.createTextNode('Difficulty changes apply now, and Game Length from the next game. Other rule changes are saved and take effect in the ' + nextLabel + ' season.')]
         : [el('strong', { text: phase + ': rule changes take effect immediately. ' }),
-           document.createTextNode('Once the regular season starts, only Difficulty can change until the next season.')])
+           document.createTextNode('Once the regular season starts, only Difficulty and Game Length can change until the next season.')])
     ]));
 
     /* --- form ---------------------------------------------------------- */
@@ -55,6 +56,8 @@
       var wrap = el('div', { class: 'gss-rule-note', 'data-note': key });
       if (Dy.RULE_TIMING[key] === 'anytime') {
         wrap.appendChild(el('span', { class: 'gss-tag is-open', text: 'Changes apply immediately' }));
+      } else if (Dy.RULE_TIMING[key] === 'next-game') {
+        wrap.appendChild(el('span', { class: 'gss-tag is-open', text: inSeason ? 'Applies from the next game (asks first)' : 'Changes apply immediately' }));
       } else if (inSeason) {
         wrap.appendChild(el('span', { class: 'gss-tag is-locked' }, [dom.icon('lock'), el('span', { text: 'Locked until ' + nextLabel })]));
       }
@@ -137,6 +140,11 @@
         segField('difficulty', 'Difficulty', Object.keys(O.difficulty).map(function (k) { return { value: k, label: O.difficulty[k].label }; })),
         rosterField
       ]),
+      el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-length' }, [
+        el('h2', { class: 'hd-eyebrow', id: id + '-h-length', text: 'Game Length' }),
+        selectField('quarterMinutes', 'Quarter Length', O.quarterMinutes.map(function (n) { return { value: n, label: n + ' minutes' + (n === Dy.DEFAULT_RULES.quarterMinutes ? ' (standard)' : '') }; })),
+        selectField('overtimeMinutes', 'Overtime Length', O.overtimeMinutes.map(function (n) { return { value: n, label: n + ' minutes' + (n === Dy.DEFAULT_RULES.overtimeMinutes ? ' (standard)' : '') }; }))
+      ]),
       el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-fin' }, [
         el('h2', { class: 'hd-eyebrow', id: id + '-h-fin', text: 'Finances' }),
         moneyField('salaryCap', 'Salary Cap'),
@@ -180,6 +188,9 @@
       var v = check.values;
       form.querySelector('[data-detail="playoffFormat"]').textContent = (O.playoffFormat[v.playoffFormat] || {}).detail || '';
       form.querySelector('[data-detail="difficulty"]').textContent = (O.difficulty[v.difficulty] || {}).detail || '';
+      var gl = Dy.gameLength(v);
+      form.querySelector('[data-detail="quarterMinutes"]').textContent = 'Regulation: ' + gl.regulation + '-minute games (4 × ' + gl.quarter + '). Rotations share ' + gl.pool + ' minutes.';
+      form.querySelector('[data-detail="overtimeMinutes"]').textContent = 'Each overtime period, if the game is tied after regulation.';
       var dirty = JSON.stringify(v) !== initial;
       saveBtn.disabled = !dirty;
       form.querySelector('[data-discard]').disabled = !dirty;
@@ -207,6 +218,9 @@
       res.applied.forEach(function (a) { parts.push(Dy.RULE_LABELS[a.key] + ' is now ' + Dy.ruleValueLabel(a.key, a.to) + '.'); });
       res.scheduled.forEach(function (a) { parts.push(Dy.RULE_LABELS[a.key] + ' changes to ' + Dy.ruleValueLabel(a.key, a.to) + ' in ' + nextLabel + '.'); });
       res.cancelled.forEach(function (a) { parts.push('Scheduled ' + Dy.RULE_LABELS[a.key].toLowerCase() + ' change cancelled.'); });
+      if (res.applied.some(function (a) { return a.key === 'quarterMinutes'; }) && save.rotations && Object.keys(save.rotations).length) {
+        parts.push('Saved rotations were scaled to the new game length: review them in Rotations.');
+      }
       return parts.join(' ') || 'No changes.';
     }
 
@@ -248,6 +262,8 @@
         rosterInput.value = String(d.rosterSize);
         form.querySelector('[data-rule="salaryCapM"]').value = (d.salaryCap / 1e6).toFixed(1);
         form.querySelector('[data-rule="luxuryTaxM"]').value = (d.luxuryTax / 1e6).toFixed(1);
+        form.querySelector('[data-rule="quarterMinutes"]').value = String(d.quarterMinutes);
+        form.querySelector('[data-rule="overtimeMinutes"]').value = String(d.overtimeMinutes);
         showErrors({});
         refresh();
         status.textContent = 'Defaults filled in. Save to apply them.';
@@ -272,6 +288,16 @@
       }
       var copy = JSON.parse(JSON.stringify(save));
       var res = Dy.changeRules(copy, values());
+      if (!res.ok && res.needsConfirmation) {
+        // in season: a game-length change asks first, then applies from the next game
+        var gl = Dy.gameLength(check.values), was = Dy.gameLength(save.league.rules);
+        var ok = window.confirm('Change the game length from ' + was.quarter + '-minute to ' + gl.quarter + '-minute quarters (' + gl.regulation + '-minute games) with ' +
+          gl.overtime + '-minute overtime?\n\nIt applies from the next game. Games already played or in progress keep their length and stats. ' +
+          (gl.quarter !== was.quarter ? 'Saved rotations are scaled to the new ' + gl.pool + '-minute pool for you to review.' : ''));
+        if (!ok) { status.textContent = 'Game length not changed.'; return; }
+        copy = JSON.parse(JSON.stringify(save));
+        res = Dy.changeRules(copy, values(), { confirmGameLength: true });
+      }
       if (!res.ok) {
         showErrors(res.errors);
         var bad = form.querySelector('#' + id + '-' + Object.keys(res.errors)[0]);

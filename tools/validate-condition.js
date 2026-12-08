@@ -154,7 +154,7 @@ const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
   const d = mk(); const old = clone(d); old.schemaVersion = 22; old.players.forEach(p => delete p.condition);
   const keep = JSON.stringify(old.players.map(p => [p.id, p.overall, p.attributes, p.personality, p.traits]));
   const m = D.migrate(clone(old));
-  ok(m.schemaVersion === 23 && D.validateDynasty(m).valid && m.players.every(p => p.condition.energy === 100 && (!p.teamId || typeof p.condition.morale === 'number')), 'v22 save → v23: energy 100, a starting morale for every rostered player, valid');
+  ok(m.schemaVersion === D.SCHEMA_VERSION && D.validateDynasty(m).valid && m.players.every(p => p.condition.energy === 100 && (!p.teamId || typeof p.condition.morale === 'number')), 'v22 save → current: energy 100, a starting morale for every rostered player, valid');
   ok(JSON.stringify(m.players.map(p => [p.id, p.overall, p.attributes, p.personality, p.traits])) === keep, 'migration changes nothing else (ratings, personality, traits)');
   const ms = m.players.filter(p => p.teamId).map(p => p.condition.morale);
   ok(new Set(ms).size > 20 && Math.min(...ms) < 60 && Math.max(...ms) > 75, 'initial morale varies by situation (' + Math.min(...ms) + '–' + Math.max(...ms) + ')');
