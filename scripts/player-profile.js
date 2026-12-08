@@ -282,7 +282,10 @@
     { id: 'stats', label: 'Career Statistics', render: function (ctx) {     // full width, below everything else
       return window.HDCareerStatsUI && ctx.save.careerStats ? window.HDCareerStatsUI.section(ctx) : null;
     } },
-    { id: 'finances', label: 'Finances', render: function (ctx) {    // full width, below Career Statistics
+    { id: 'highs', label: 'Game Highs', render: function (ctx) {      // full width, below the Advanced table
+      return window.HDGameHighsUI ? window.HDGameHighsUI.section(ctx) : null;
+    } },
+    { id: 'finances', label: 'Finances', render: function (ctx) {    // full width, below Game Highs
       return window.HDFinancesUI && ctx.save.contracts ? window.HDFinancesUI.section(ctx) : null;
     } },
     { id: 'transactions', label: 'Transactions', render: function (ctx) {    // full width, below Finances

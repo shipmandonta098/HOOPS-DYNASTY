@@ -1,0 +1,74 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Game Highs table (scripts/game-highs-ui.js)
+   Builds on the Career Statistics table (styles/career-stats.css).
+   ========================================================================== */
+
+.pp-highs { grid-column: 1 / -1; }
+@media (min-width: 1280px) {
+  .pp-sections .pp-highs { border-top: 1px solid var(--border); }
+}
+.gh-toggle { min-height: 2.25rem; padding: 0.3rem 0.9rem; font-size: 0.8125rem; }
+/* Competition selector: scrolls sideways on a phone instead of clipping */
+.gh-modes { display: flex; width: max-content; max-width: 100%; margin-top: 0.75rem; overflow-x: auto; scrollbar-width: none; }
+.gh-modes::-webkit-scrollbar { display: none; }
+.gh-modes label { flex: 0 0 auto; }
+
+/* Season and Team stay visible while scrolling sideways */
+.gh-table .gh-season { min-width: 4.75rem; max-width: 4.75rem; box-sizing: border-box; }
+.gh-table .gh-sticky2 {
+  position: sticky;
+  left: 4.75rem;
+  z-index: 1;
+  background: var(--bg);
+  box-shadow: 1px 0 0 var(--border);
+}
+.gh-table thead .gh-sticky2 { z-index: 3; background: var(--surface-raised); }
+.gh-table tbody tr:nth-child(even) .gh-sticky2 { background: color-mix(in srgb, var(--surface) 70%, var(--bg)); }
+.gh-table tbody tr:hover .gh-sticky2 { background: var(--surface-raised); }
+.gh-table tfoot .gh-sticky2 { background: var(--surface); }
+.gh-table .cs-row.is-current .gh-sticky2 { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--accent) 7%, transparent), 1px 0 0 var(--border); }
+
+/* A value opens the game it came from: accent, never the rating color scale */
+.gh-val {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent-text);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, var(--accent-text) 40%, transparent);
+  text-underline-offset: 0.15rem;
+}
+.gh-val:hover { text-decoration-color: currentColor; }
+.gh-val:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: 2px; }
+.gh-lead, .gh-lead .gh-val { font-weight: 800; }
+
+/* Games behind a high reached more than once */
+.gh-picker {
+  margin-top: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 0.8125rem;
+}
+.gh-picker-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 0.75rem; }
+.gh-picker-list { margin: 0.4rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.15rem; }
+.gh-game {
+  display: block;
+  width: 100%;
+  padding: 0.4rem 0.5rem;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.gh-game:hover { background: var(--surface-raised); }
+.gh-game:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.gh-game.is-off { color: var(--text-muted); cursor: default; }
+.gh-game.is-off:hover { background: none; }
