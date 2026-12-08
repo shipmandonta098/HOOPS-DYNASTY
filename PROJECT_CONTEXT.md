@@ -264,7 +264,7 @@ Tunable constants live in `P`/`PLAYBOOK` (engine), `HDEnergy.CONFIG`, `HDMorale.
 
 ## 6. Current Development State
 
-**6.1 Last completed update.** The play-by-play feed's team badge uses the team's secondary logo, falling back to the primary (same rule as Schedule, Standings and Playoffs). The built-in franchises have no secondary logo, so they keep their primary until one is uploaded in the League Editor. Opened as a PR, awaiting merge approval.
+**6.1 Last completed update.** Every team badge in Watch Live / Game Center (scoreboard, Pregame, Summary, play-by-play feed, Box Score, Team Stats) uses the team's secondary logo, falling back to the primary: one `badge(t)` helper in `watch-live.js`, the same rule as Schedule, Standings and Playoffs. The built-in franchises have no secondary logo, so they keep their primary until one is uploaded in the League Editor. Opened as a PR, awaiting merge approval (the feed alone was PR #68, merged).
 
 Before that, the Game Summary tab in Watch Live / Game Center (PR #67, merged): `scripts/game-summary.js` (HDGameSummary, model), `summarySection` in `scripts/watch-live.js`, styles in `styles/watch-live.css`, `tools/validate-summary.js`.
 - Nothing new is stored and the engine is untouched. Period scores, lead changes, ties, largest leads, technicals, flagrants, ejections and the notable events are read from the revealed events (the same ones the scoreboard reads); leaders and the comparison from the box score shown with them (live: updated after each possession, like the Box Score tab). A finished game gives the same summary from the live state and from its stored record, so Simulate and Watch Live agree.
