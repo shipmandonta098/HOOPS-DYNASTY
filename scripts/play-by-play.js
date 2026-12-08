@@ -4,7 +4,7 @@
    stored: the same events render live and in historical games.
      HDPlayByPlay.describe(e, ctx) -> { text, scoring, team }   (team: side(e))
      HDPlayByPlay.side(e)         -> the team a line is about (badge, team filter)
-       ctx.name(key) -> player short name, ctx.team(t) -> { abbr, name }
+       ctx.name(key) -> player short name, ctx.full(key) -> full name (optional; technicals), ctx.team(t) -> { abbr, name }
      HDPlayByPlay.categories(e)   -> filter categories
      HDPlayByPlay.clock(tenths)   -> "7:42" / "24.6"
    Commentary events (engine version 4: inbound, adv, pass, drive, screen, use,
@@ -195,6 +195,7 @@
 
   function describe(e, ctx) {
     var n = function (k) { return k ? ctx.name(k) : ''; };
+    var full = function (k) { return k ? (ctx.full || ctx.name)(k) : ''; };      // full player name where the view provides it
     var team = function (t) { var x = ctx.team(t); return x ? x.name : ''; };
     var reg = ctx.regPeriods || 4;
     var text;
@@ -233,13 +234,14 @@
           ' (' + e.v + ' PF' + (e.k !== 'offensive' && e.k !== 'technical' ? ', team fouls ' + e.v2 : '') + ').';
         break;
       case 'foulOut': text = n(e.p1) + ' has fouled out (' + e.v + ' PF).'; break;
-      // engine version 10: a player or head coach argues the call
+      // engine version 10: a player or head coach argues the call; a double technical charges a player on each side
       case 'tech':
-        text = e.k === 'coach' ? 'Technical foul on the ' + team(e.tm) + ' head coach' + (e.v > 1 ? ' (' + e.v + ' T).' : '.')
-          : 'Technical foul on ' + n(e.p1) + ' for arguing the call (' + e.v + ' T).';
+        var tc = ' (' + e.v + (e.v === 1 ? ' Tech)' : ' Techs)');
+        text = e.k === 'coach' ? team(e.tm) + ' Head Coach Technical Foul' + tc
+          : full(e.p1) + (e.k === 'double' ? ' Double Technical Foul' + tc : ' Technical Foul' + tc + ' (Unsportsmanlike Conduct)');
         break;
       case 'eject':
-        text = e.k === 'coach' ? 'The ' + team(e.tm) + ' head coach has been ejected (2 technical fouls).' : n(e.p1) + ' has been ejected (2 technical fouls).';
+        text = e.k === 'coach' ? team(e.tm) + ' Head Coach Ejected (2 Techs)' : full(e.p1) + ' Ejected (2 Techs)';
         break;
       case 'sub': text = 'Substitution: ' + n(e.p1) + ' in for ' + n(e.p2) + '.'; break;
       case 'timeout': text = timeoutText(e, n, team); break;
