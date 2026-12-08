@@ -353,6 +353,23 @@
     mixAhead: 0.25, mixBehind: 0.1      // division / conference / interconference pacing per team
   };
   var B2B_TARGET = { fewer: 9, standard: 14.5, more: 19 };
+  /* Back-to-back plans (placeRegular): each team draws its own season total around the
+     target and its own random target dates, so first back-to-backs, monthly counts and
+     spacing differ from team to team instead of following one league-wide pace line. */
+  var B2B_PLAN = {
+    totalJitter: 1.25,       // each team's planned total: target + carry ± this (uniform)
+    carry: 1.25,             // planned dates that the placement can't honor (a constraint wins) don't happen,
+                             // so plans run this much above the target to land on it on average
+    bumps: [1, 3],           // busy stretches per team (random centre, width and weight) over a lighter baseline
+    baseline: 0.2,
+    minGapDays: 4,           // planned dates at least this far apart (two within ten days still happen)
+    window: [14, 2],         // at most 2 in any 14 days, planned and played (two within ten days happen;
+                             // a third only when a team is out of choices)
+    expireGames: 3,          // a planned date not used within about this many of the team's games is
+                             // dropped (no backlog, so missed dates never bunch up later)
+    behind: 1,               // safety net: a team this far behind its target's even pace may take one anyway
+    attempts: 400            // redraws per date before relaxing
+  };
 
   /* --- tip-off times (home team's local time) ------------------------------------------- */
 
@@ -365,6 +382,48 @@
   }
 
   /* --- placement -------------------------------------------------------------------------- */
+
+  /**
+   * One team's back-to-back plan: sorted day indexes (second nights) spread at random over
+   * the regular season, denser in this team's own random busy stretches: a planned total of
+   * target + carry ± jitter, at least minGapDays apart and no more than window[1] inside
+   * window[0] days. Off days and opening night never hold one.
+   */
+  function planBackToBacks(r, D, off, target) {
+    var P = B2B_PLAN, total = Math.max(0, Math.round(target + P.carry + (r.next() * 2 - 1) * P.totalJitter));
+    var days = [];
+    // this team's intensity over the season: a baseline plus a few random busy stretches
+    var bumps = [], nb = P.bumps[0] + Math.floor(r.next() * (P.bumps[1] - P.bumps[0] + 1));
+    for (var bi = 0; bi < nb; bi++) bumps.push({ c: r.next(), w: 0.05 + r.next() * 0.12, a: 0.5 + r.next() });
+    function intensity(x) {
+      var f = x / D, v = P.baseline;
+      bumps.forEach(function (bp) { v += bp.a * Math.exp(-Math.pow((f - bp.c) / bp.w, 2)); });
+      return v;
+    }
+    var peak = P.baseline + bumps.reduce(function (s0, bp) { return s0 + bp.a; }, 0);
+    function draw() { for (;;) { var x = 1 + Math.floor(r.next() * (D - 2)); if (r.next() * peak <= intensity(x)) return x; } }
+    function fits(x, gap) {
+      if (x < 1 || x >= D - 1 || off[x] || off[x - 1]) return false;
+      var inWin = 0;
+      for (var i = 0; i < days.length; i++) {
+        if (Math.abs(days[i] - x) < gap) return false;
+        if (Math.abs(days[i] - x) < P.window[0]) inWin++;
+      }
+      return inWin < P.window[1];
+    }
+    for (var k = 0; k < total; k++) {
+      var placed = false;
+      for (var a = 0; a < P.attempts && !placed; a++) {
+        var x = draw();
+        if (fits(x, P.minGapDays)) { days.push(x); placed = true; }
+      }
+      for (var b = 0; b < P.attempts && !placed; b++) {        // crowded: keep the gap, drop the window cap
+        var y = 1 + Math.floor(r.next() * (D - 2));
+        if (y >= 1 && y < D - 1 && !off[y] && days.every(function (z) { return Math.abs(z - y) >= P.minGapDays; })) { days.push(y); placed = true; }
+      }
+    }
+    return days.sort(function (p, q) { return p - q; });
+  }
 
   /**
    * Places a season's regular-season games on dates. Mandatory: one game per
@@ -389,6 +448,25 @@
     var geo = teams.map(function (t) { return Geo.forTeam(t); });
     var dist = geo.map(function (a) { return geo.map(function (b) { return Geo.miles(a, b); }); });
     var b2bTarget = (B2B_TARGET[rules.backToBacks] || 14.5) * G / 82 * (174 / (CAL_DAYS[rules.seasonCalendar] || 174));
+
+    // Each team's own back-to-back plan: a total around the target and random target dates
+    // (day indexes) across the season. A team may only play a back-to-back while it is behind
+    // its own plan (or when its remaining games leave no choice), so first back-to-backs,
+    // months and spacing differ by team. Constraints (density, travel, 3-in-3) are unchanged.
+    var expireDays = Math.max(5, Math.round(B2B_PLAN.expireGames * D / Math.max(1, G)));   // ~3 games, in days
+    function behindPace(t2, d) { return b2b[t2] < b2bTarget * d / D - B2B_PLAN.behind; }
+    var b2bPlan = [], b2bNext = [], b2bDays = [];
+    for (var tp = 0; tp < n; tp++) { b2bPlan.push(planBackToBacks(r, D, off, b2bTarget)); b2bNext.push(0); b2bDays.push([]); }
+    // realized back-to-backs (second nights) inside the window ending on day d
+    function recentB2B(t2, d) { var c = 0, L = b2bDays[t2]; for (var q = L.length - 1; q >= 0 && L[q] > d - B2B_PLAN.window[0]; q--) c++; return c; }
+    function roomFor(t2, d) { return recentB2B(t2, d) < B2B_PLAN.window[1]; }
+    // the planned date this team may use on day d (null: none pending); expired dates are dropped
+    function pendingPlan(t2, d) {
+      var p = b2bPlan[t2];
+      while (b2bNext[t2] < p.length && p[b2bNext[t2]] < d - expireDays) b2bNext[t2]++;
+      return b2bNext[t2] < p.length && p[b2bNext[t2]] <= d ? p[b2bNext[t2]] : null;
+    }
+    function plannedBy(t2, d) { return pendingPlan(t2, d) != null ? b2b[t2] + 1 : b2b[t2]; }   // one pending date at most
 
     var played = [], pre = [], rem = [], loc = [], streak = [], plan = [], b2b = [], count = [], homes = [], restNet = [];
     for (var t = 0; t < n; t++) {
@@ -457,7 +535,7 @@
     }
     function finishPut(g, d) {
       [g.h, g.a].forEach(function (t2) {
-        if (on(t2, d - 1)) b2b[t2]++;
+        if (on(t2, d - 1)) { b2b[t2]++; b2bDays[t2].push(d); if (pendingPlan(t2, d) != null) b2bNext[t2]++; }    // uses up its planned date
         played[t2][d] = 1; rebuild(t2); rem[t2]--; count[t2]++;
         if (t2 === g.h) homes[t2]++;
         var type = t2 === g.h ? 'H' : 'A';
@@ -564,10 +642,11 @@
       for (t = 0; t < n; t++) {
         if (rem[t] <= 0 || !densityOk(t, d)) { ok.push(false); continue; }
         var urgent = rem[t] / daysLeft > 0.55;
-        if (on(t, d - 1)) {
-          var pace = b2bTarget * (count[t] + 1) / G;
-          ok.push(urgent || b2b[t] < pace - 0.3);
-        } else ok.push(true);
+        // a planned date is pending and no third back-to-back inside two weeks (unless out of choices)
+        if (on(t, d - 1)) ok.push(urgent || behindPace(t, d) || (b2b[t] < plannedBy(t, d) && roomFor(t, d)));
+        // the night before a fixed game (Christmas, the final day) makes a back-to-back too
+        else if (on(t, d + 1)) ok.push(urgent || behindPace(t, d + 1) || (pendingPlan(t, d + 1) != null && roomFor(t, d + 1)));
+        else ok.push(true);
       }
       var scored = [];
       left.forEach(function (g) {
@@ -600,8 +679,7 @@
         // back-to-backs: pace and travel between the two nights
         [g.h, g.a].forEach(function (t2) {
           if (!on(t2, d - 1)) return;
-          var pace2 = b2bTarget * (count[t2] + 1) / G;
-          s += (pace2 - b2b[t2]) * 0.35;
+          s += (plannedBy(t2, d) - b2b[t2]) * 0.35 + (behindPace(t2, d) ? 0.35 : 0);
           if (travel) { var miles = dist[loc[t2]][g.h]; s -= miles / 700 + (miles > 1200 ? 2 : 0) + (miles > 1700 ? 5 : 0); }
         });
         if (on(g.h, d - 1) !== on(g.a, d - 1)) {                                          // rest fairness
@@ -1376,7 +1454,7 @@
   return {
     VERSION: VERSION, CONFIG: CONFIG, SPREAD: SPREAD, ROUND_NAMES: ROUND_NAMES,
     validateConfig: validateConfig, generateSeason: generateSeason, ensure: ensure, regenerateSeason: regenerateSeason,
-    buildCalendar: buildCalendar, standardStructure: standardStructure, standardGames: standardGames, DENSITY: DENSITY, B2B_TARGET: B2B_TARGET, VARIETY: VARIETY, eventsFor: eventsFor, keyDates: keyDates,
+    buildCalendar: buildCalendar, standardStructure: standardStructure, standardGames: standardGames, DENSITY: DENSITY, B2B_TARGET: B2B_TARGET, B2B_PLAN: B2B_PLAN, planBackToBacks: planBackToBacks, VARIETY: VARIETY, eventsFor: eventsFor, keyDates: keyDates,
     context: context, overview: overview, absoluteTime: absoluteTime,
     season: season, seasons: seasons, games: games, get: get, teamGames: teamGames, gamesOn: gamesOn, seasonOfDate: seasonOfDate,
     identity: identity, record: record, isFinal: isFinal, statusLabel: statusLabel,
