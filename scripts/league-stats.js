@@ -451,7 +451,8 @@
   var COLUMNS = {
     players: {
       traditional: [C('pos', 'POS', 'Position', 'text'), C('age', 'AGE', 'Age on February 1 of the season', 'int'), GP, C('gs', 'GS', 'Games started', 'int'), MIN,
-        C('pts', 'PTS', 'Points', 'n', 'high')].concat(T_SHOOT, tBoard(null)),
+        C('pts', 'PTS', 'Points', 'n', 'high')].concat(T_SHOOT, tBoard(null).slice(0, -1),
+        [C('tf', 'TF', 'Technical fouls (counted since technical fouls were added to the game engine)', 'n')], tBoard(null).slice(-1)),
       advanced: [GP, MIN, C('per', 'PER', 'Player Efficiency Rating (league average 15)', 'd1', 'high')].concat(
         RTG.map(function (c) { return Object.assign({}, c, { title: c.title + ' while the player is on the court' }); }),
         [C('ts', 'TS%', 'True shooting percentage: PTS ÷ (2 × (FGA + 0.44 × FTA))', 'pct', 'high'), C('efg', 'eFG%', 'Effective field goal percentage: (FGM + 0.5 × 3PM) ÷ FGA', 'pct', 'high'),
@@ -565,6 +566,7 @@
       if (q.category === 'traditional') {
         var den = mode === 'perGame' ? t.g : mode === 'totals' ? 1 : mode === 'per36' ? t.mp / 36 : onFull ? on.poss / 100 : 0;
         counts(v, t, scaler(den));
+        var sc = scaler(den); v.tf = sc ? sc(t.tf || 0) : null;
         v.min = mode === 'perGame' ? dv(t.mp, t.g) : t.mp;
         var pmFull = pmG === t.g;
         v.pm = mode === 'per100' ? (onFull && on.poss > 0 ? 100 * (on.tm.pts - on.op.pts) / on.poss : null)   // (a few seconds, no full possession: —)

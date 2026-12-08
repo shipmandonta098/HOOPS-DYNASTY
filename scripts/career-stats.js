@@ -66,6 +66,7 @@
     COUNT.forEach(function (k) { if (k !== 'pts') o[k] = Math.max(0, Math.round(num(l[k]))); });
     if (o.fg > o.fga || o.tp > o.tpa || o.tp > o.fg || o.tpa > o.fga || o.ft > o.fta) return null;
     o.pts = 2 * (o.fg - o.tp) + 3 * o.tp + o.ft;           // points always follow the shots
+    if (l.tf != null && isFinite(l.tf)) o.tf = Math.max(0, Math.round(num(l.tf)));   // technical fouls (engine version 10+): optional, not in COUNT
     return o;
   }
 
@@ -140,6 +141,7 @@
         if (l.started) st.gs += 1;
         st.mp += l.mp;
         COUNT.forEach(function (k) { st[k] += l[k]; });
+        if (l.tf > 0) st.tf = (st.tf || 0) + l.tf;          // stints from before technicals were tracked have none
       });
     });
     c.games[game.id] = true;
@@ -531,6 +533,7 @@
     var t = { g: 0, gs: 0, mp: 0 };
     COUNT.forEach(function (k) { t[k] = 0; });
     stints.forEach(function (s) { t.g += s.g; t.gs += s.gs; t.mp += s.mp; COUNT.forEach(function (k) { t[k] += s[k]; }); });
+    t.tf = stints.reduce(function (a, s) { return a + (s.tf || 0); }, 0);   // technical fouls (no stint field = none called)
     return t;
   }
 
@@ -669,7 +672,7 @@
       return Array.isArray(c.players[pid]) && c.players[pid].every(function (s) {
         return s && s.playerId === pid && Number.isInteger(s.seasonYear) && COMPETITIONS.indexOf(s.competition) !== -1 &&
           Number.isInteger(s.g) && s.g >= 0 && Number.isInteger(s.gs) && s.gs <= s.g && s.mp >= 0 &&
-          COUNT.every(function (k) { return Number.isInteger(s[k]) && s[k] >= 0; }) &&
+          COUNT.every(function (k) { return Number.isInteger(s[k]) && s[k] >= 0; }) && (s.tf === undefined || (Number.isInteger(s.tf) && s.tf >= 0)) &&
           s.fg <= s.fga && s.tp <= s.tpa && s.tp <= s.fg && s.ft <= s.fta &&
           s.pts === 2 * (s.fg - s.tp) + 3 * s.tp + s.ft;
       });
