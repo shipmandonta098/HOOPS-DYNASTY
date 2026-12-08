@@ -101,7 +101,12 @@
   // 11: double technicals. Some player technicals become a double technical with the
   //    opposing player in the play: both charged, no free throws. Version 10 never
   //    rolls for one, so its games replay unchanged.
-  var VERSION = 11;
+  // 12: shot blocking by who is actually there (see blockers). Inside (rim / close) the
+  //    shooter's defender and the help, led by the best rim protector on the floor, each
+  //    contribute by their Blocks rating (steeply: an elite shot blocker dominates) and
+  //    the block is credited by that contribution; on a jumper only the shooter's own
+  //    defender can block it. Rates in P.v12. Versions 1–11 replay unchanged.
+  var VERSION = 12;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -126,6 +131,14 @@
     // second: a player already holding one technical is more careful (and given more rope).
     // double (version 11): share of player technicals that are a double technical with the
     // player he fouled (or who drew the charge): both are charged, no free throws.
+    // version 12: shot blocking. base: block chance for a league-average set of defenders
+    // (norm = their contribution); rp: rim-protector curve (Blocks / 60) ^ exp, which decides
+    // who gets the block; def: the shooter's own defender counts this much more than the help
+    // inside; team: how far the block chance follows the group (strength ^ team), so an
+    // elite blocker lifts a team's total without the swings his share of the credit has.
+    v12: { base: { rim: 0.109, close: 0.083, mid: 0.029, long: 0.019, corner3: 0.014, three: 0.014, deep3: 0.01, heave: 0 },
+      exp: 4.6, def: 1.6, insideNorm: 6.6, jumperNorm: 1.0, team: 0.25, dunk: 0.45, cap: 0.3,
+      make: { rim: 1.035, close: 1.035 } },     // more blocks inside: unblocked shots there keep the same FG%
     v10: { tech: 0.0075, coachTech: 0.003, volCenter: 40, volSpan: 30, discSpan: 40, second: 0.6, double: 0.15,
       close: 1.7, blowout: 1.5, offensive: 1.4, playoffs: 1.25 },
     // version 7: timeouts save some loose balls the defense would have stolen — a little more of the rest are steals
@@ -1533,9 +1546,11 @@
       if (dfl) ctx.penalty = (ctx.penalty || 0) + dfl.penalty;
     }
     // block?
-    var blockP = P.block[zone] * avgBlock(st, d) * (/dunk/.test(type) ? 0.45 : 1);
+    var bk = st.v >= 12 ? blockers(st, t, d, shIdx, zone) : null;
+    var blockP = bk ? Math.min(P.v12.cap, P.v12.base[zone] * bk.strength * (/dunk/.test(type) ? P.v12.dunk : 1))
+      : P.block[zone] * avgBlock(st, d) * (/dunk/.test(type) ? 0.45 : 1);
     var blocked = chance(st, blockP);
-    var make = !blocked && chance(st, makeChance(st, t, sh, shIdx, loc, type, ctx));
+    var make = !blocked && chance(st, makeChance(st, t, sh, shIdx, loc, type, ctx) * (bk && P.v12.make[zone] ? P.v12.make[zone] : 1));
     // shooting foul (draw: strength, attacking style; fouler: discipline)
     var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1);
     var fouled = !blocked && chance(st, foulP);
@@ -1579,11 +1594,27 @@
     }
     emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 0, pts: 0, v: s.pts, k: blocked ? 'blocked' : '', df: st.v >= 8 ? key(d, defIdx) : undefined });
     if (blocked) {
-      var blk = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { var p = plr(st, d, st.on[d][sl]); return Math.pow(attr(p, 'blocks') / 50, 2.4) * (0.4 + ten(p, 'helpBlock') / 70); })];
+      var blk = bk ? st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { return bk.c[sl]; })]
+        : st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { var p = plr(st, d, st.on[d][sl]); return Math.pow(attr(p, 'blocks') / 50, 2.4) * (0.4 + ten(p, 'helpBlock') / 70); })];
       st.stats[d][blk].blk++;
       emit(st, { t: 'block', tm: d, p1: key(d, blk), v: st.stats[d][blk].blk });
     }
     return afterMiss(st, t);
+  }
+
+  // version 12: each defender's share of a block on this shot -> { c: [per on-floor slot], strength }.
+  // Rim protector value: (Blocks / 60) ^ exp (fatigue-adjusted), helped by the help-block tendency.
+  // Inside: everyone, the shooter's defender counting def times as much; jumpers: his defender only.
+  // strength is 1 for a league-average group, so P.v12.base sets the league rate.
+  function blockers(st, t, d, shIdx, zone) {
+    var V = P.v12, own = guard(st, t, shIdx), inside = zone === 'rim' || zone === 'close';
+    var c = st.on[d].map(function (i) {
+      var p = plr(st, d, i), rp = Math.pow(eff(st, d, i, 'blocks') / 60, V.exp);
+      if (inside) return rp * (0.5 + ten(p, 'helpBlock') / 100) * (i === own ? V.def : 1);
+      return i === own ? rp : 0;
+    });
+    var sum = c.reduce(function (a, b) { return a + b; }, 0);
+    return { c: c, strength: Math.pow(sum / (inside ? V.insideNorm : V.jumperNorm), V.team) };
   }
 
   function avgBlock(st, d) { return st.on[d].reduce(function (s, i) { var p = plr(st, d, i); return s + Math.pow(attr(p, 'blocks') / 55, 1.5) * (0.5 + ten(p, 'helpBlock') / 100); }, 0) / 5; }
