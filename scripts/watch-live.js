@@ -327,7 +327,7 @@
         var row = el('li', { class: 'wl-ev' + (dsc.scoring ? ' is-scoring' : '') + (e.tm < 0 ? ' is-admin' : '') }, [
           el('span', { class: 'wl-seq', text: String(e.s) }),
           el('span', { class: 'wl-time', text: T().clock(e.c) }),
-          dsc.team >= 0 ? el('span', { class: 'wl-ev-team' }, [el('img', { src: ident[dsc.team].logo, alt: '', width: 20, height: 20 }), el('span', { text: ident[dsc.team].abbreviation })]) : el('span', { class: 'wl-ev-team' }),
+          dsc.team >= 0 ? el('span', { class: 'wl-ev-team' }, [el('img', { src: ident[dsc.team].secondaryLogo || ident[dsc.team].logo, alt: '', width: 20, height: 20 }), el('span', { text: ident[dsc.team].abbreviation })]) : el('span', { class: 'wl-ev-team' }),
           el('span', { class: 'wl-text', text: dsc.text }),
           el('span', { class: 'wl-run' }, [el('span', { class: dsc.scoring && e.tm === 0 ? 'is-up' : null, text: String(e.a) }), document.createTextNode('–'), el('span', { class: dsc.scoring && e.tm === 1 ? 'is-up' : null, text: String(e.h) })])
         ]);
