@@ -24,7 +24,7 @@ Compiled 2026-12-05 from the code on `main` at `78024a0` (the PR #48 merge). It 
 
 **Status.**
 - Playable through full seasons: create a dynasty, play or simulate every game, go through the postseason, then roll over to the next season.
-- Front-office systems (trades, free agency, draft, staff management) are **not built**. Their nav sections are placeholders.
+- Free agency is built (Free Agents section: pool, negotiation, signings, offseason market). Trades, the draft and staff management are **not built**; Front Office is still a placeholder.
 
 **Design philosophy.**
 - Authoritative sources: one module owns each dataset, and everything else reads from it.
@@ -56,7 +56,7 @@ tools/                Node validators (see §6.7) + build-logos, check-franchise
 |---|---|
 | Boot, routing, title screen | `index.html` (inline script, about lines 1159–1619) |
 | Display preferences | `scripts/preferences.js` (HDPrefs, loaded first and blocking), `scripts/settings.js`, `styles/theme.css` |
-| Save model, schema, migrations | `scripts/dynasty.js` (HDDynasty: `SCHEMA_VERSION = 25`, `MIGRATIONS`, `createDynasty`, `validateDynasty`, rules) |
+| Save model, schema, migrations | `scripts/dynasty.js` (HDDynasty: `SCHEMA_VERSION = 27`, `MIGRATIONS`, `createDynasty`, `validateDynasty`, rules) |
 | Storage | `scripts/save-manager.js` (HDSaves: the **only** code that touches dynasty storage) |
 | In-game shell and nav | `scripts/game-shell.js` (HDGameShell: `SECTIONS`, top bar, Advance menu) |
 | Calendar | `scripts/season.js` (HDSeason: the only place dates are built, parsed and formatted) |
@@ -68,6 +68,7 @@ tools/                Node validators (see §6.7) + build-logos, check-franchise
 | Condition | `energy.js` (HDEnergy), `morale.js` (HDMorale), `morale-ui.js` |
 | Teams and staff | `coaches.js`, `coaching-staff.js`, `rotations.js`, `rotations-ui.js`, `ownership.js`, `owner-welcome.js` |
 | Results data | `standings.js`, `stats.js` (season totals), `career-stats.js`, `transactions.js`, `contracts.js`, `finance.js`, `news.js` |
+| Free agency | `scripts/free-agency.js` (HDFreeAgency: pool, status, demands, signing rules, offers, offseason market; no DOM), `scripts/free-agents-ui.js` (HDFreeAgentsUI), `styles/free-agents.css` |
 | Dynasty setup | `new-dynasty.js`, `league-editor.js`, `teams.js`, `presets.js`, `preset-store.js`, `preset-ui.js`, `recent-names.js`, `load-dynasty.js` |
 | All-Star | `all-star.js`, `all-star-ui.js` |
 | Not wired in | `scripts/action-chain.js` (a standalone demo of scripted action chains, used by `tools/demo-action-chain.js` only, not loaded by `index.html`); `scripts/outlet-transition.js` (a standalone outlet-pass and transition model after defensive rebounds, with its own mock test: `node scripts/outlet-transition.js`; it uses inputs the game doesn't have yet, such as vision, hands, crash count and transition defense focus) |
@@ -94,7 +95,7 @@ tools/                Node validators (see §6.7) + build-logos, check-franchise
 - **Schema:** `SCHEMA_VERSION = 26` (26: `gameHighs`, the profile's Game Highs, filled once from the box scores the save still keeps; 25: game length, a missing or invalid quarter length becomes 12 and overtime 5, explicit lengths kept; 24 added `leagueStats`, the Stats section database, filled once from career stats, the game log and the schedule). `MIGRATIONS[n]` upgrades a save from version n to n+1. Unknown top-level keys are preserved. Note that the doc comment at the top of `dynasty.js` still says "schemaVersion 7"; that's stale, and the constant is the truth.
 
 ### 2.6 Data model (top-level save keys)
-`id, schemaVersion, createdAt/updatedAt/lastPlayedAt, league{name, foundedYear, conferences, teamIds, rules}, gm, calendar{startYear, seasonYear, seasonLabel, phase, currentDate}, onboarding, userTeamId, teams[], owners[], players[], rosterHistory[], lineups, standings, stats{season}, finances, schedule{version, seasons{}}, gameLog{games, live}, careerStats, gameHighs, contracts, transactions, news, coaches, rotations, morale`, and others. Each module documents its own shape in its header comment, and those headers are reliable apart from the dynasty.js version number.
+`id, schemaVersion, createdAt/updatedAt/lastPlayedAt, league{name, foundedYear, conferences, teamIds, rules}, gm, calendar{startYear, seasonYear, seasonLabel, phase, currentDate}, onboarding, userTeamId, teams[], owners[], players[], rosterHistory[], lineups, standings, stats{season}, finances, schedule{version, seasons{}}, gameLog{games, live}, careerStats, gameHighs, contracts, transactions, news, coaches, rotations, morale, freeAgents[], freeAgency{version, seed, initialized, talks}`, and others. Free agents are ordinary player records (teamId null) kept in `freeAgents`, like `retiredPlayers`, so roster code never sees them. Each module documents its own shape in its header comment, and those headers are reliable apart from the dynasty.js version number.
 
 Player fields come from several modules:
 - `roster.js`: id, teamId, position, age, overall, potential, archetype, jersey, height, portrait
@@ -139,7 +140,8 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 | Attributes, ratings, tendencies | ✅ | 20 attributes, 4 mental, 4 personality traits, 24 tendencies, all 0–100. One shared rating color scale (`ratings.js`). |
 | Player profiles | ✅ | Bio (flags, birthplace, draft, debut, relatives), ratings, tendencies, morale, career stats, Game Highs, finances, transactions. Coach profiles too. Game Highs (`game-highs.js` model, `game-highs-ui.js`): best single game per category by season and a Career row (best single game, never a sum), for Regular Season / Playoffs / Play-In / Preseason separately; values open the game's Summary (a list when the high was reached in several games); bold = the league's best single game ("so far" while the season is open); notes when pruned box scores make highs incomplete. |
 | Career stats | 🟡 | Per Game / Totals / Per 36 / Advanced by season × competition × team. Advanced includes Win Shares (OWS / DWS / WS / WS/48, Basketball-Reference method with Oliver's points produced, possessions and DRtg), BPM 2.0 (OBPM / DBPM / BPM) and VORP, all in `career-stats.js` (documented choices where bpm2.html gives no formula; average lead recorded per game via `leadFromState`). The awards structure exists, but **nothing awards anything** (`addAward` is never called). |
-| Contracts and finances | 🟡 | Full contract model (guarantees, options, dead money, paydays and earnings), payroll, cap and tax display. **No negotiation, free agency or extensions UI.** At season rollover, expiring players are simply re-signed by the same team at market value. Team revenue and expense ledgers don't exist. |
+| Contracts and finances | 🟡 | Full contract model (guarantees, options, dead money, paydays and earnings), payroll, cap and tax display. Free-agent negotiation exists (see Free agency); **no extensions UI**, and the user's own expiring players still re-sign automatically at rollover. Team revenue and expense ledgers don't exist. |
+| Free agency | ✅ | Free Agents section (`free-agency.js` model, `free-agents-ui.js`, `styles/free-agents.css`, schema 27). Initial pool of about 2 per team built with the normal player pipeline, overall bands 76–80 1% / 70–75 9% / 65–69 20% / 60–64 30% / 50–59 30% / 40–49 10% (generated players only, never above 80). Available tab: team overview (roster, payroll, cap, cap space, tax, min / max), filters, sort, paging, stats from this or the most recent season. Upcoming tab: expiring deals and pending player / team options with projected UFA / RFA. UFA / RFA from the contracts (RFA = expired rookie-scale deal; only the rights team can sign: no offer sheets). Signing needs a roster spot (or a release in the dialog), cap room, the minimum exception (minimum, ≤2 years) or Bird rights; the player can refuse, and after 3 refusals stops talking for 7 days. Signings write the contract, transaction log and news. At rollover: options decided, CPU teams re-sign or let players go, old free agents may retire, CPU rosters refill from the pool. Not built: offer sheets, waiver claims, buyouts, the draft (so no undrafted class), user negotiation with their own expiring players, in-season CPU signings. |
 | Transactions | 🟡 | Append-only log; pre-dynasty history is reconstructed; profile section works. **Trades, waivers and signings can't be initiated** because there's no UI or AI. |
 | Rotations | ✅ | Minute matrix (5 × game length), positions, Starters/Bench/Closing units, foul aggression, garbage time, coach-recommended minutes, coverage check, feedback. An invalid rotation falls back to the coach default. |
 | Morale and energy | ✅ | Morale 0–100 from role, team success, market, locker room, and personality. Energy drains in-game (engine v3) and recovers overnight (stamina, age, durability, load, travel). Morale events from future systems aren't generated yet. |
@@ -152,7 +154,7 @@ Status key: ✅ fully functional · 🟡 partial · 🔲 placeholder or unfinish
 | Game Summary tab | ✅ | In Watch Live / Game Center (Pregame · Summary · Play-by-Play · Box Score · Team Stats): score by period with overtime columns, game leaders (PTS / REB / AST / STL / BLK, portrait, number, position, profile link), a 16-row team comparison with bars in team colors, game information (lead changes, ties, largest leads, technicals, flagrants, ejections, overtimes) and notable disciplinary events. Live: only what has been shown. |
 | All-Star Weekend | ✅ | Rising Stars and the All-Star Game (engine games) plus Skills, 3-Point and Dunk contests. Can be simulated or watched. |
 | League news | 🟡 | Event-driven templates; game results and dynasty or rule events are published. Many template categories wait for systems that don't exist yet (trades, FA, draft, injuries). |
-| Season rollover | 🟡 | "Advance to Next Season" works but is a stand-in: no draft, no free agency, no player progression or regression, no retirements. Ages increase, contracts expire and re-sign, standings and totals reset, and a new schedule is generated. |
+| Season rollover | 🟡 | "Advance to Next Season" works but is partly a stand-in: no draft, no player progression or regression, no retirements of rostered players. Ages increase, options are decided, contracts expire, CPU teams re-sign or release and refill from the free-agent pool (`HDFreeAgency.offseason`), standings and totals reset, and a new schedule is generated. |
 | Coaches and staff | 🟡 | Head coaches with attributes, game modifiers and assistants. The hiring and firing model exists in `coaching-staff.js`, but there's no Front Office UI. |
 | Ownership | 🟡 | Owners with personality, objectives and GM confidence (starts at 75). **Nothing evaluates objectives or changes confidence yet.** |
 | Stats section | ✅ | League statistical database (`league-stats.js` model, `stats-ui.js`, `styles/stats.css`): Players / Teams / Lineups × Traditional / Advanced / Opponent; season, season type (Regular, Play-In, Playoffs, Preseason kept separate), Per Game / Totals / Per 36 / Per 100; team, conference, division, position and minimum filters; search, sorting with ranks, sticky header and identity columns, direction-aware percentile highlighting (toggle). Box totals reuse `career-stats.js` formulas; on-court splits and every five-man lineup come from replaying each finished game's engine events, checked against the box score (a game that doesn't reconcile records no on-court data). Win Shares, BPM and VORP come from the same `career-stats.js` line as profiles. On-court and lineup data exist only for games played since schema 24; the UI says how many games are covered. |
@@ -267,7 +269,9 @@ Tunable constants live in `P`/`PLAYBOOK` (engine), `HDEnergy.CONFIG`, `HDMorale.
 
 ## 6. Current Development State
 
-**6.1 Last completed update.** Engine **v13: turnover types** (`game-engine.js` `turnover()` / `bigWeight()` / `afterFreeThrows()`, `tools/validate-turnovers.js`). Adds step out of bounds, 3-second violations, carrying, offensive goaltending, 8-second, 5-second inbound, 5-second closely guarded and lane violations, taking a share of the existing violations so total turnovers stay the same. Opened as a PR, awaiting merge approval.
+**6.1 Last completed update.** **Free agency** (schema 27): `scripts/free-agency.js` (HDFreeAgency), `scripts/free-agents-ui.js`, `styles/free-agents.css`, the Free Agents nav section, `tools/validate-free-agency.js`. Hooks: `HDGameSim.startNextSeason` runs `HDFreeAgency.offseason` in place of the old auto re-sign block (the user's expiring players are still re-signed the old way); `HDContracts.sign` takes `opts.txType` ('signed-free-agent'); `HDTransactions` names players in the pool or retired (`anyPlayer`) and publishes news for the user's free-agent signings; profiles, transaction links, league stats and coach bios find free agents; the morale section is skipped for unsigned players. Opened as a PR, awaiting merge approval.
+
+Before that: engine **v13: turnover types** (`game-engine.js` `turnover()` / `bigWeight()` / `afterFreeThrows()`, `tools/validate-turnovers.js`). Adds step out of bounds, 3-second violations, carrying, offensive goaltending, 8-second, 5-second inbound, 5-second closely guarded and lane violations, taking a share of the existing violations so total turnovers stay the same. Opened as a PR, awaiting merge approval.
 
 Before that: engine **v12: shot blocking** (`game-engine.js` `blockers()` / `P.v12`, `tools/validate-blocks.js`).
 - Before: blocks were rolled against the average of all five defenders and credited by a lottery across them. The result was about 3.9 blocks per team game, a leader at ~1.3 a game, and the top blocker with ~21% of his team's blocks.
@@ -358,7 +362,7 @@ Before that, PR #48 (merged as `78024a0`) removed the distance from layups, dunk
 
 **6.5 Incomplete functionality.**
 - Placeholders: League and Front Office sections, and How to Play.
-- No trades, free agency, draft, waivers, extensions or negotiation.
+- No trades, draft, waiver claims, buyouts, offer sheets or extensions. Free agency covers the pool, signings, releases and the CPU offseason market only.
 - No player progression or regression, retirements or injuries.
 - Awards are never given (`HDCareerStats.addAward` is never called).
 - Difficulty has no effect.
@@ -394,6 +398,7 @@ Before that, PR #48 (merged as `78024a0`) removed the distance from layups, dunk
 | `node tools/validate-schedule.js` | Passes (travel and density stats printed) |
 | `node tools/check-franchises.js` | 30 franchises + 13 expansion, logos present |
 | `node tools/validate-summary.js` | Summary tab for 300 games: period scores = engine, OT columns, lead changes / ties / largest leads = engine, leaders, bar scales, discipline counts, live positions never ahead, record = live state, box-only fallback |
+| `node tools/validate-free-agency.js [n]` | (~35 s; simulates a season) Initial pool over n dynasties: size, overall bands and caps, varied pools; UFA / RFA from contracts, demands within min / max and varied; roster / cap / minimum-exception / RFA rules; rejections and the cool-off; a signing (roster, contract, payroll, waived + signed log, news, valid save, export / import, 26 → 27 migration, no regeneration on load); upcoming list; a full season and offseason (valid save, CPU rosters refilled, no player in two places) |
 | `node tools/validate-playoffs.js` | Bracket checks pass for 16 / 20 (play-in) / 8-team formats: empty state, projected seeds and pairings, play-in, progression, champion, history |
 
 **6.8 Outstanding tasks.** None are assigned. The next feature needs to come from the user (see §7).
@@ -403,7 +408,7 @@ Before that, PR #48 (merged as `78024a0`) removed the distance from layups, dunk
 ## 7. Roadmap
 
 **Implied by the existing code** (placeholders and hooks already exist, but **not yet requested** as concrete tasks; confirm with the user before starting any of them):
-- Front Office: trades (CPU trade AI scaled by difficulty), free agency, the draft (`generateDraftClass` exists), staff hiring and firing (model in `coaching-staff.js`).
+- Front Office: trades (CPU trade AI scaled by difficulty), free-agency extras (offer sheets, waiver claims, buyouts, in-season CPU signings, negotiating with your own expiring players), the draft (`generateDraftClass` exists), staff hiring and firing (model in `coaching-staff.js`).
 - League section: leaders and team comparisons.
 - Offseason: progression and regression (`workEthic`, `GROWTH_BY_AGE`, coach `progressionMultiplier` are ready), retirements, replacing the stand-in auto re-sign.
 - Awards (codes defined in `career-stats.js`).

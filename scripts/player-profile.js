@@ -270,7 +270,7 @@
 
   // Future: game log...
   function moraleSection(ctx) {
-    if (!ctx.current || !window.HDMorale || !ctx.save.morale) return null;   // morale is about now
+    if (!ctx.current || !window.HDMorale || !ctx.save.morale || !ctx.player.teamId) return null;   // morale is about now, on a team
     return window.HDMoraleUI.profileSection(ctx.save, ctx.player);
   }
 
@@ -312,7 +312,7 @@
       }
       var seasonYear = state.seasonYear == null ? save.calendar.seasonYear : state.seasonYear;
       var current = seasonYear === save.calendar.seasonYear;
-      var pool = current ? save.players.concat(save.retiredPlayers || [])
+      var pool = current ? save.players.concat(save.freeAgents || [], save.retiredPlayers || [])
         : ((save.rosterHistory || []).filter(function (h) { return h.seasonYear === seasonYear; })[0] || { players: [] }).players;
       var player = pool.filter(function (p) { return p.id === state.playerId; })[0];
       var teamById = {};

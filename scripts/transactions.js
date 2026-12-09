@@ -106,6 +106,10 @@
 
   function teamById(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
   function playerById(save, id) { return (save.players || []).filter(function (p) { return p.id === id; })[0] || null; }
+  // Any player record (rostered, free agent or retired): names, pronouns, career dates
+  function anyPlayer(save, id) {
+    return playerById(save, id) || (save.freeAgents || []).concat(save.retiredPlayers || []).filter(function (p) { return p.id === id; })[0] || null;
+  }
   function fullName(p) {
     if (!p) return null;
     var base = p.nameOrder === 'surname-first' ? p.lastName + ' ' + p.firstName : p.firstName + ' ' + p.lastName;
@@ -172,7 +176,7 @@
     fromIds.concat(toIds).concat(assets ? assets.filter(function (a) { return a.originalTeamId; }).map(function (a) { return a.originalTeamId; }) : [])
       .forEach(function (id) { if (!teamNames[id]) { var t = teamById(save, id); if (t) teamNames[id] = t.fullName; } });
     var playerNames = Object.assign({}, input.playerNames || {});
-    playerIds.forEach(function (id) { if (!playerNames[id]) { var p = playerById(save, id); if (p) playerNames[id] = fullName(p); } });
+    playerIds.forEach(function (id) { if (!playerNames[id]) { var p = anyPlayer(save, id); if (p) playerNames[id] = fullName(p); } });
     var seq = store.items.reduce(function (m, t) { return Math.max(m, t.seq || 0); }, 0) + 1;
     var tx = {
       id: idFor(input.key, store.items),
@@ -209,7 +213,7 @@
     var item = null;
     if (tx.type === 'trade') {
       item = News.record(save, { type: 'trade', key: tx.key, date: tx.date, data: { teamIds: uniq(tx.fromTeamIds.concat(tx.toTeamIds)), playerIds: tx.playerIds, summary: textOf(describe(save, tx, pid)) } });
-    } else if ((tx.type === 'signed-free-agent' || tx.type === 're-signed' || tx.type === 'signed') && big && playerById(save, pid)) {
+    } else if ((tx.type === 'signed-free-agent' || tx.type === 're-signed' || tx.type === 'signed') && (big || (tx.type === 'signed-free-agent' && team === save.userTeamId)) && playerById(save, pid)) {
       item = News.record(save, { type: 'signing', key: tx.key, date: tx.date, data: { playerId: pid, teamId: team, terms: textOf(describe(save, tx, pid)) } });
     } else if (tx.type === 'extension' && big && playerById(save, pid)) {
       item = News.record(save, { type: 'extension', key: tx.key, date: tx.date, data: { playerId: pid, teamId: team, terms: textOf(describe(save, tx, pid)) } });
@@ -238,7 +242,7 @@
   function article(word) { return /^(one|uni|eu)/i.test(word) ? 'a' : /^[aeiou]/i.test(word) ? 'an' : 'a'; }
 
   function pronoun(save, pid) {
-    var p = playerById(save, pid);
+    var p = anyPlayer(save, pid);
     return p && p.gender === 'F' ? 'her' : 'his';
   }
 
@@ -485,7 +489,7 @@
    * records began (so missing entries are unknown, not absent).
    */
   function incomplete(save, pid) {
-    var p = playerById(save, pid);
+    var p = anyPlayer(save, pid);
     var start = save.calendar.startYear;
     if (p && p.draft && Number.isInteger(p.draft.year)) return p.draft.year < start;
     return !!(p && p.experience > 0);

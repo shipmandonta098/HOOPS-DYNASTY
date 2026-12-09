@@ -21,7 +21,7 @@
   function bio(save, c) {
     var Bio = window.HDPlayerBio;
     var known = {};
-    (save.players || []).concat(save.retiredPlayers || []).forEach(function (p) { known[p.id] = true; });
+    (save.players || []).concat(save.freeAgents || [], save.retiredPlayers || []).forEach(function (p) { known[p.id] = true; });
     var relatives = c.relatives.length ? el('ul', { class: 'pp-relatives' }, c.relatives.map(function (r) {
       return el('li', null, [el('span', { text: r.relation + ' of ' }),
         r.playerId && known[r.playerId] ? el('button', { class: 'pp-link', type: 'button', 'data-player-id': r.playerId, text: r.name }) : el('span', { text: r.name })]);
@@ -76,7 +76,7 @@
 
   function history(save, c) {
     var ap = c.asPlayer;
-    var player = ap ? (save.players || []).concat(save.retiredPlayers || []).filter(function (p) { return p.id === ap.playerId; })[0] : null;
+    var player = ap ? (save.players || []).concat(save.freeAgents || [], save.retiredPlayers || []).filter(function (p) { return p.id === ap.playerId; })[0] : null;
     var careerList = c.career.length ? el('ul', { class: 'cp-list' }, c.career.slice().reverse().map(function (s) {
       var span = (s.from ? dateLabel(s.from) : 'Before the league began') + ' – ' + (s.to ? dateLabel(s.to) : 'present');
       return el('li', null, [el('strong', { text: s.role + ', ' + s.teamName }), el('span', { class: 'pp-muted', text: ' · ' + span })]);
