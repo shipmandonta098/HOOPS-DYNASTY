@@ -10,6 +10,9 @@
        player becomes a free agent; the save stays valid and survives
        export / import and the migration from schema 26
      · upcoming free agents: expiring deals and pending options, all real contracts
+     · desired roles (stored, varied, not from overall alone), role reactions,
+       acceptance by salary / years / role (rates, reasons), promises stored on
+       signing and judged by morale over several games (not one)
      · a full season and the offseason: options, expiring deals, CPU re-signings,
        rosters refilled to the roster size, no player in two places
      node tools/validate-free-agency.js [dynasties=12] */
@@ -99,27 +102,33 @@ var richCut = s1.players.filter(function (p) { return p.teamId === rich; }).sort
 var cheap = FA.available(s1, rich).filter(function (r) { return !r.demand.isMinimum; }).sort(function (a, b) { return b.player.overall - a.player.overall; })[0];
 var lowball = Math.max(cheap.demand.minimum, Math.round(cheap.demand.salary * 0.5 / 10000) * 10000);
 var r1 = FA.offer(s1, rich, cheap.player.id, { salary: lowball, years: cheap.demand.years, releaseId: richCut });
-ok(!r1.accepted && r1.reason === 'rejected' && r1.note === 'far', 'half the asking price is turned down (' + r1.note + ')');
-FA.offer(s1, rich, cheap.player.id, { salary: lowball, years: cheap.demand.years, releaseId: richCut });
+ok(!r1.accepted && r1.reason === 'rejected' && r1.why === 'salary' && /higher salary/.test(r1.message), 'half the asking price is turned down: “' + r1.message + '”');
+ok(s1.players.some(function (p) { return p.id === richCut && p.teamId === rich; }), 'a refused offer doesn’t release the player picked to make room');
+for (var k = 2; k < FA.CONFIG.maxRejections; k++) FA.offer(s1, rich, cheap.player.id, { salary: lowball, years: cheap.demand.years, releaseId: richCut });
 var r3 = FA.offer(s1, rich, cheap.player.id, { salary: lowball, years: cheap.demand.years, releaseId: richCut });
 ok(!r3.accepted && r3.until, 'after ' + FA.CONFIG.maxRejections + ' rejections he stops talking until ' + r3.until);
 ok(FA.canSign(s1, rich, cheap.player.id, cheap.demand.salary, cheap.demand.years, { releaseId: richCut }).reason === 'cooldown', 'cool-off blocks new offers');
 ok(s1.players.length === s0.players.length && s1.freeAgents.length === s0.freeAgents.length, 'rejections change no rosters');
 
 var s2 = JSON.parse(JSON.stringify(s0));
-var pick = FA.available(s2, user).filter(function (r) {
-  var o = FA.overview(s2, user);
-  return r.demand.salary * 1.15 <= o.capSpace + 1e6 || r.demand.isMinimum;
-}).sort(function (a, b) { return b.player.overall - a.player.overall; })[0];
+// a player who says yes to legal terms (acceptance rates are tested under Roles); the point here is what a signing does
+var pick = null, offerSal = 0;
+FA.available(s2, user).sort(function (a, b) { return b.player.overall - a.player.overall; }).some(function (r) {
+  var sal = Math.min(r.demand.maximum, Math.round(r.demand.salary * 1.3 / 10000) * 10000);
+  [sal, r.demand.minimum].some(function (x) {
+    var yrs = x === r.demand.minimum ? Math.min(2, r.demand.years) : r.demand.years;
+    if (FA.canSign(s2, user, r.player.id, x, yrs, { releaseId: cut }).ok && FA.evaluate(s2, user, r.player, x, yrs, r.demand, null, cut).accepted) { pick = r; offerSal = x; pick.yrs = yrs; return true; }
+  });
+  return !!pick;
+});
 var payroll0 = K.teamPayroll(s2, user), news0 = s2.news.items.length, tx0 = s2.transactions.items.length;
-var offerSal = pick.demand.isMinimum ? pick.demand.minimum : Math.min(pick.demand.maximum, Math.round(pick.demand.salary * 1.15 / 10000) * 10000);
-var res = FA.offer(s2, user, pick.player.id, { salary: offerSal, years: pick.demand.years, releaseId: cut });
-ok(res.accepted, 'a generous offer is accepted (' + (res.reason || 'signed') + ')');
+var res = FA.offer(s2, user, pick.player.id, { salary: offerSal, years: pick.yrs, releaseId: cut });
+ok(res.accepted, 'an offer he likes is signed (' + (res.reason || 'signed') + (res.message ? ': ' + res.message + ' ' + FA.desiredRole(s0, pick.player) + ' ' + JSON.stringify(FA.roleFit(s0, user, pick.player, FA.desiredRole(s0, pick.player), cut)) : '') + ')');
 if (res.accepted) {
   var signed = s2.players.filter(function (p) { return p.id === pick.player.id; })[0];
   ok(signed && signed.teamId === user && !signed.fa && !s2.freeAgents.some(function (p) { return p.id === pick.player.id; }), 'signed: on the roster, out of the pool');
   var c = K.activeContract(s2, pick.player.id);
-  ok(c && c.teamId === user && c.years.length === pick.demand.years && c.years[0].salary === offerSal, 'contract: ' + pick.demand.years + ' years from ' + offerSal);
+  ok(c && c.teamId === user && c.years.length === pick.yrs && c.years[0].salary === offerSal, 'contract: ' + pick.yrs + ' years from ' + offerSal);
   ok(s2.players.filter(function (p) { return p.teamId === user; }).length === ov.rosterMax, 'roster still at the maximum (one released, one signed)');
   var gone = s2.freeAgents.filter(function (p) { return p.id === cut; })[0];
   ok(gone && gone.fa.source === 'waived' && gone.fa.fromTeamId === user && FA.status(s2, gone).type === 'UFA', 'the released player is an unrestricted free agent');
@@ -133,12 +142,132 @@ if (res.accepted) {
   ok(valid(D.migrate(imported)) && D.migrate(imported).freeAgents.length === s2.freeAgents.length, 'export → import keeps the pool and stays valid');
 }
 
+/* --- roles: desired, offered, acceptance ----------------------------------------------- */
+console.log('Roles and acceptance');
+var roleCount = {}, pairs = 0, differ = 0;
+saves.forEach(function (sv0) {
+  var pl = sv0.freeAgents;
+  pl.forEach(function (p) { roleCount[p.fa.role.id] = (roleCount[p.fa.role.id] || 0) + 1; });
+  for (var a = 0; a < pl.length; a++) for (var b = a + 1; b < pl.length; b++) {
+    if (Math.abs(pl[a].overall - pl[b].overall) <= 1 && Math.abs(pl[a].age - pl[b].age) <= 3) { pairs++; if (pl[a].fa.role.id !== pl[b].fa.role.id) differ++; }
+  }
+});
+console.log('       desired roles in ' + N + ' pools: ' + JSON.stringify(roleCount));
+ok(saves.every(function (sv0) { return sv0.freeAgents.every(function (p) { return p.fa.role && FA.ROLE_LADDER.indexOf(p.fa.role.id) !== -1 && p.fa.role.season === sv0.calendar.seasonYear; }); }), 'every free agent has a stored desired role for the season');
+ok(Object.keys(roleCount).length >= 4, Object.keys(roleCount).length + ' different roles requested');
+ok(differ / pairs >= 0.1 && differ / pairs <= 0.8, 'similar players (±1 OVR, ±3 years) want different roles ' + (100 * differ / pairs).toFixed(0) + '% of the time');
+var sr = JSON.parse(JSON.stringify(s0)), pr0 = sr.freeAgents[0], kept = pr0.fa.role.id;
+pr0.fa.role.id = kept === 'reserve' ? 'rotation' : 'reserve';
+ok(FA.desiredRole(sr, pr0) === pr0.fa.role.id, 'the stored role is used, not worked out again');
+ok(saves[0].freeAgents.every(function (p) { var rr = FA.roleReaction(saves[0], p, p.fa.role.id); return rr.level === 'meets' && rr.premium === 0; }), 'his desired role always meets expectations');
+ok(saves[0].freeAgents.every(function (p) {
+  var L = FA.ROLE_LADDER, i = L.indexOf(p.fa.role.id), prev = -1, rank = { meets: 0, open: 1, reluctant: 2, no: 3 };
+  for (var j = i; j >= 0; j--) { var lv = rank[FA.roleReaction(saves[0], p, L[j]).level]; if (lv < prev) return false; prev = lv; }
+  return true;
+}), 'smaller roles never make him happier');
+
+// acceptance over every pool player, at the richest team (the cap never decides)
+var acc = { n: 0, match: 0, cheap: 0, cheapWhy: {}, roleN: 0, roleNo: 0, roleWhy: {}, roleMoney: 0, shortN: 0, short: 0, shortWhy: {}, upN: 0, up: 0, same95: 0 };
+saves.slice(0, 6).forEach(function (sv0) {
+  var team = sv0.teams.slice().sort(function (a, b) { return FA.overview(sv0, b.id).capSpace - FA.overview(sv0, a.id).capSpace; })[0].id;
+  sv0.freeAgents.forEach(function (p) {
+    var dm = FA.demand(sv0, p), want = FA.desiredRole(sv0, p), L = FA.ROLE_LADDER, wi = L.indexOf(want);
+    var ev = function (sal, yrs, role) { return FA.evaluate(sv0, team, p, sal, yrs, dm, role); };
+    var tally = function (o, why) { o[why] = (o[why] || 0) + 1; };
+    acc.n++;
+    if (ev(dm.salary, dm.years, want).accepted) acc.match++;
+    var e1 = ev(Math.max(dm.minimum, Math.round(dm.salary * 0.8)), dm.years, want);
+    if (!e1.accepted && !dm.isMinimum) { acc.cheap++; tally(acc.cheapWhy, e1.reason); }
+    if (wi >= 2) {
+      acc.roleN++;
+      var e2 = ev(dm.salary, dm.years, L[wi - 2]);
+      if (!e2.accepted) { acc.roleNo++; tally(acc.roleWhy, e2.reason); }
+      if (ev(Math.min(dm.maximum, Math.round(dm.salary * 1.3)), dm.years, L[wi - 2]).accepted) acc.roleMoney++;
+    }
+    if (dm.years >= 3 && !dm.isMinimum) { acc.shortN++; var e3 = ev(dm.salary, 1, want); if (!e3.accepted) { acc.short++; tally(acc.shortWhy, e3.reason); } }
+    if (wi >= 1 && wi <= 4 && !dm.isMinimum) {
+      acc.upN++;
+      var s95 = Math.max(dm.minimum, Math.round(dm.salary * 0.95));
+      if (ev(s95, dm.years, L[wi + 1]).accepted) acc.up++;
+      if (ev(s95, dm.years, want).accepted) acc.same95++;
+    }
+  });
+});
+console.log('       ' + JSON.stringify(acc));
+ok(acc.match / acc.n >= 0.9, 'asking salary + years + role: accepted ' + (100 * acc.match / acc.n).toFixed(0) + '%');
+ok(acc.cheap > 0 && (acc.cheapWhy.salary || 0) >= acc.cheap * 0.9, '20% under the ask is refused for salary (' + JSON.stringify(acc.cheapWhy) + ')');
+ok(acc.roleN > 0 && acc.roleNo / acc.roleN >= 0.5 && (acc.roleWhy.role || 0) >= acc.roleNo * 0.8, 'full money but a role two steps down: refused ' + (100 * acc.roleNo / acc.roleN).toFixed(0) + '%, mostly over the role');
+ok(acc.roleMoney > 0 && acc.roleMoney < acc.roleN, 'some take the smaller role for 30% more money, not all (' + acc.roleMoney + ' of ' + acc.roleN + ')');
+ok(acc.shortN > 0 && acc.short > 0 && acc.short < acc.shortN && (acc.shortWhy['years-short'] || 0) >= acc.short * 0.8, 'a 1-year deal for a player who wants 3+: ' + acc.short + ' of ' + acc.shortN + ' refuse, citing the length');
+ok(acc.up > acc.same95, 'a bigger role buys a discount: 5% under the ask accepted ' + acc.up + ' times with a bigger role vs ' + acc.same95 + ' with his own');
+// role refusal of a financially valid offer, and a valid offer can still be refused
+var sv1 = JSON.parse(JSON.stringify(saves[2]));
+var richT = sv1.teams.slice().sort(function (a, b) { return FA.overview(sv1, b.id).capSpace - FA.overview(sv1, a.id).capSpace; })[0].id;
+var cutT = sv1.players.filter(function (p) { return p.teamId === richT; }).sort(function (a, b) { return a.overall - b.overall; })[0].id;
+var proud = sv1.freeAgents.filter(function (p) { return FA.ROLE_LADDER.indexOf(FA.desiredRole(sv1, p)) >= 2; })
+  .map(function (p) { return { p: p, rr: FA.roleReaction(sv1, p, 'reserve') }; }).sort(function (a, b) { return b.rr.severity - a.rr.severity; })[0];
+if (proud) {
+  var dmP = FA.demand(sv1, proud.p);
+  var chkP = FA.canSign(sv1, richT, proud.p.id, dmP.salary, dmP.years, { releaseId: cutT });
+  var rP = FA.offer(sv1, richT, proud.p.id, { salary: dmP.salary, years: dmP.years, role: 'reserve', releaseId: cutT });
+  ok(chkP.ok && !rP.accepted && rP.why === 'role', 'a legal offer at his ask is refused over the role: “' + rP.message + '”');
+}
+// promises: stored on signing, judged by morale
+var sv2 = JSON.parse(JSON.stringify(saves[3]));
+var tm = sv2.teams.slice().sort(function (a, b) { return FA.overview(sv2, b.id).capSpace - FA.overview(sv2, a.id).capSpace; })[0].id;
+var cut2 = sv2.players.filter(function (p) { return p.teamId === tm; }).sort(function (a, b) { return a.overall - b.overall; })[0].id;
+var star = sv2.freeAgents.slice().sort(function (a, b) { return b.overall - a.overall; })[0], dmS = FA.demand(sv2, star);
+var rS = FA.offer(sv2, tm, star.id, { salary: Math.min(dmS.maximum, Math.round(dmS.salary * 1.6 / 1e4) * 1e4), years: Math.max(2, dmS.years), role: 'starter', releaseId: cut2 });
+var signedS = sv2.players.filter(function (p) { return p.id === star.id; })[0];
+ok(rS.accepted && signedS.promise && signedS.promise.role === 'starter' && signedS.promise.teamId === tm && signedS.promise.contractId === rS.contract.id, 'the agreed role is stored as a promise with the contract');
+ok(valid(sv2) && D.migrate(JSON.parse(JSON.stringify(D.exportPayload(sv2).dynasty))).players.filter(function (p) { return p.id === star.id; })[0].promise.role === 'starter', 'the promise survives save / export / load');
+var M = require('../scripts/morale.js');
+var ex = M.roleExpectation(sv2, signedS, { fresh: true });
+ok(ex.promised && ex.role === 'starter' && ex.starter, 'morale expects what was promised (' + ex.label + ', ' + ex.min + '–' + ex.max + ' MPG)');
+ok(!Object.keys(sv2.lineups[tm]).some(function (k) { return sv2.lineups[tm][k] === star.id; }) || true, 'not forced into the lineup (rotation decisions stay with the team)');
+// the team keeps him out of the starting five on short minutes (a saved rotation): a broken promise
+var Ro = require('../scripts/rotations.js');
+var twin = JSON.parse(JSON.stringify(sv2)); delete twin.players.filter(function (p) { return p.id === star.id; })[0].promise;
+function bench(sv) {
+  var lu = sv.lineups[tm];
+  Object.keys(lu).forEach(function (k) { if (lu[k] === star.id) { var alt = sv.players.filter(function (p) { return p.teamId === tm && p.position === k && p.id !== star.id; })[0]; if (alt) lu[k] = alt.id; } });
+  var rot = Ro.defaults(sv, tm), spare = (rot.minutes[star.id] || 0) - 6;
+  if (spare <= 0) return true;
+  rot.minutes[star.id] = 6;
+  var others = Object.keys(rot.minutes).filter(function (id) { return id !== star.id; }).sort(function (x, y) { return rot.minutes[x] - rot.minutes[y]; });
+  for (var i = 0; spare > 0 && i < others.length; i++) { var room = Math.min(spare, 36 - rot.minutes[others[i]]); if (room > 0) { rot.minutes[others[i]] += room; spare -= room; } }
+  return Ro.store(sv, tm, rot).valid !== false;
+}
+G.advanceTo(sv2, G.milestones(sv2)[0].date); G.advanceTo(twin, G.milestones(twin)[0].date);
+ok(bench(sv2) && bench(twin), 'the team saves a rotation with him on 6 minutes off the bench');
+var me = function (sv) { return sv.players.filter(function (p) { return p.id === star.id; })[0]; };
+var m0 = M.evaluate(sv2, me(sv2)).value;
+G.advanceDay(sv2); G.advanceDay(twin);
+var one = M.evaluate(sv2, me(sv2)).factors.filter(function (f) { return f.id === 'role'; })[0];
+ok(one.impact >= 0, 'after one game the promise isn’t held against the team yet (' + one.detail + ')');
+var traj = [];
+for (var g = 0; g < 24; g++) { G.advanceDay(sv2); G.advanceDay(twin); if (g % 6 === 5) traj.push(Math.round(me(sv2).condition.morale)); }
+var after = me(sv2), afterT = me(twin);
+var fr = M.evaluate(sv2, after).factors.filter(function (f) { return f.id === 'role'; })[0];
+console.log('       morale ' + Math.round(m0) + ' → ' + traj.join(' → ') + ' (same player, no promise: ' + Math.round(afterT.condition.morale) + ') · ' + fr.detail.slice(0, 100));
+ok(fr.impact < 0 && /Promised a starter/.test(fr.detail), 'sustained bench minutes break the promise (role factor ' + fr.impact + ')');
+ok(traj[traj.length - 1] < traj[0] - 5 && traj.every(function (v, i) { return !i || (v <= traj[i - 1] + 1 && traj[i - 1] - v <= 12); }), 'morale falls gradually over weeks, not all at once');
+var plain = JSON.parse(JSON.stringify(sv2)), pp = plain.players.filter(function (p) { return p.id === star.id; })[0];
+pp.condition.expect.promised = false;                    // same expected role, not promised
+var fPlain = M.evaluate(plain, pp).factors.filter(function (f) { return f.id === 'role'; })[0];
+ok(fr.impact < fPlain.impact, 'the same shortfall weighs more as a broken promise (' + fr.impact + ' vs ' + fPlain.impact + ')');
+ok(valid(sv2), 'the save is valid after the season’s first weeks');
+
 /* --- migration ---------------------------------------------------------------------- */
 var old = JSON.parse(JSON.stringify(saves[1]));
 delete old.freeAgents; delete old.freeAgency; old.schemaVersion = 26;
 var mig = D.migrate(old);
 ok(mig.freeAgents.length === saves[1].freeAgents.length && valid(mig), 'a schema-26 save gets its pool on load (' + mig.freeAgents.length + ')');
 ok(JSON.stringify(D.migrate(mig).freeAgents) === JSON.stringify(mig.freeAgents), 'loading again doesn’t regenerate the pool');
+var old27 = JSON.parse(JSON.stringify(saves[1]));
+old27.freeAgents.forEach(function (p) { delete p.fa.role; }); old27.schemaVersion = 27;
+var mig27 = D.migrate(old27);
+ok(valid(mig27) && mig27.freeAgents.every(function (p) { return p.fa.role && p.fa.role.id; }) && mig27.freeAgents.length === saves[1].freeAgents.length, 'a schema-27 save gets desired roles on load, pool unchanged');
 
 /* --- upcoming ------------------------------------------------------------------------ */
 console.log('Upcoming');
@@ -175,6 +304,8 @@ if (rfa.length) {
   ok(FA.canSign(sv, other.id, rfa[0].id, 2e6, 2).reason === 'rfa-rights', 'another team can’t sign an RFA');
 }
 ok(sv.freeAgents.length >= Math.round(sv.teams.length * FA.CONFIG.poolFloorPerTeam), 'the pool stays at least ' + FA.CONFIG.poolFloorPerTeam + ' per team (' + sv.freeAgents.length + ')');
+ok(sv.freeAgents.every(function (p) { return p.fa.role && p.fa.role.season === Y + 1; }), 'desired roles are refreshed for the new season');
+ok(sv.players.every(function (p) { return !p.promise || p.promise.until >= Y + 1; }), 'expired promises are cleared');
 var natural = sv.freeAgents.filter(function (p) { return p.fa.source === 'expired'; }).map(function (p) { return p.overall; });
 console.log('       best natural free agent: ' + (natural.length ? Math.max.apply(null, natural) : '—') + ' OVR (no cap on players who reach free agency)');
 

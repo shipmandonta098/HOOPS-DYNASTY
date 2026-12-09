@@ -29,13 +29,22 @@
    clamped to the rule minimum / maximum for the player's experience.
    Stable for a player within a season (seeded), different between players.
 
+   Roles (desiredRole / roleReaction / roleFit): each free agent wants one of
+   ROLE_LADDER (the morale ROLE_CATALOG ids), stored as p.fa.role for the
+   season, from his league standing, last season's minutes and starts, age,
+   potential, experience, personality and loyalty (seeded variation).
+
    Signing (canSign / evaluate / offer): a team needs a roster spot and either
    cap room, the minimum-salary exception (up to 2 years at the minimum) or
    Bird rights (re-signing its own player whose contract expired). The player
-   accepts when the offer clears a private floor near his asking price, moved
-   by the team's record, his personality, the staff's recruiting and how far
-   the years are from his request; each rejection raises it, and after
-   CONFIG.maxRejections he stops talking to that team for a week.
+   weighs salary, years and the offered role together: a private floor near
+   his asking price (team record, personality, staff recruiting, Bird rights,
+   earlier refusals), raised by a years mismatch and a smaller role, lowered by
+   a bigger one; a role far below his wish is refused at any price. A refusal
+   comes with its main reason; after CONFIG.maxRejections he stops talking to
+   that team for a week. The agreed role is stored as player.promise
+   { role, teamId, contractId, date, until } and scripts/morale.js holds the
+   team to it through the playing-time factor.
 
    Offseason (offseason, from HDGameSim.startNextSeason): player and team
    options for the new season are decided, contracts expire, CPU teams
@@ -74,7 +83,7 @@
     poolFloorPerTeam: 1,            // offseason top-up only below this (30 for 30 teams)
     maxYears: 5,
     minimumMaxYears: 2,             // minimum-salary exception
-    maxRejections: 3,
+    maxRejections: 4,
     cooldownDays: 7,
     // [min, max, weight %]; the 70–75 band leans low (75 is uncommon)
     bands: [[76, 80, 1], [70, 75, 9], [65, 69, 20], [60, 64, 30], [50, 59, 30], [40, 49, 10]],
@@ -178,13 +187,15 @@
     d.Mental.addMissing(list, sd);
     d.Tendencies.addMissing(list, sd);
     d.Tx.addDraftHistory(Object.assign({}, save, { players: list }));     // same log (shared object), these players only
-    list.forEach(function (p) { p.fa = { since: save.calendar.currentDate, fromTeamId: null, fromTeamName: null, source: tag }; });
+    list.forEach(function (p) { p.fa = { since: save.calendar.currentDate, fromTeamId: null, fromTeamName: null, source: tag }; storeRole(save, p); });
     return list;
   }
 
   /** Initial pool, once per dynasty (new dynasties and the migration). Existing players and contracts are never touched. */
   function ensure(save) {
     var fa = store(save);
+    // desired roles for a pool made before roles existed (schema 27)
+    save.freeAgents.forEach(function (p) { if (p.fa && !(p.fa.role && p.fa.role.season === save.calendar.seasonYear)) storeRole(save, p); });
     if (fa.initialized) return save;
     var count = Math.round((save.teams || []).length * CONFIG.poolPerTeam);
     save.freeAgents = save.freeAgents.concat(generate(save, count, 'initial'));
@@ -215,7 +226,7 @@
     var row = cur || rows.reduce(function (a, r) { return r.seasonYear > a.seasonYear ? r : a; });
     var l = row.line;
     if (!l.totals.g) return null;
-    return { seasonYear: row.seasonYear, label: row.label, current: !!cur, g: l.totals.g, mpg: l.perGame.mp, ppg: l.perGame.pts, rpg: l.perGame.trb, apg: l.perGame.ast, per: l.advanced.per };
+    return { seasonYear: row.seasonYear, label: row.label, current: !!cur, g: l.totals.g, gs: l.totals.gs || 0, mpg: l.perGame.mp, ppg: l.perGame.pts, rpg: l.perGame.trb, apg: l.perGame.ast, per: l.advanced.per };
   }
 
   // Unsigned players lower their price as the season goes on (preseason 100% -> 80% by the trade deadline)
@@ -254,6 +265,116 @@
     var isMinimum = salary <= min;
     var years = isMinimum ? r.int(1, 2) : p.age <= 24 ? r.int(2, 4) : p.age <= 29 ? r.int(3, 4) : p.age <= 32 ? r.int(2, 3) : r.int(1, 2);
     return { salary: salary, years: years, minimum: min, maximum: max, isMinimum: isMinimum };
+  }
+
+  /* --- roles (desired, offered, promised) -------------------------------------------------- */
+  // Ids and minutes ranges are the morale system's ROLE_CATALOG (scripts/morale.js);
+  // the ladder orders the six roles a free agent can ask for or be offered.
+  var ROLE_LADDER = ['reserve', 'prospect', 'rotation', 'sixth', 'starter', 'franchise'];
+  function roleInfo(id) { var r = deps().Morale.ROLE_CATALOG.filter(function (x) { return x.id === id; })[0]; return r || null; }
+  function roleLabel(id) { var r = roleInfo(id); return r ? r.label : id; }
+
+  /**
+   * The role he wants, from his standing in the league (how many rostered players
+   * are better, per team), last season's minutes and starts, age, potential,
+   * experience, personality and loyalty, with a little seeded variation so
+   * similar players don't all want the same thing. Not stored (see desiredRole).
+   */
+  function computeRole(save, p) {
+    var d = deps(), Y = save.calendar.seasonYear;
+    var r = d.R.rng('fa-role:' + seed(save) + ':' + p.id + ':' + Y);
+    var teams = Math.max(1, (save.teams || []).length);
+    var slot = (save.players || []).filter(function (q) { return q.overall > p.overall; }).length / teams;   // ~ depth-chart spot on an average team
+    var line = statLine(save, p), exp = Number.isInteger(p.experience) ? p.experience : 0, tr = p.traits || {};
+    if (line && line.g >= 10) {
+      slot -= line.mpg >= 30 ? 1.5 : line.mpg >= 24 ? 0.7 : line.mpg < 12 ? -0.8 : 0;
+      if (line.gs / line.g >= 0.6) slot -= 1;
+    }
+    var per = p.personality;
+    slot -= per === 'spotlight' ? 1.2 : per === 'volatile' ? 0.5 : 0;
+    if ((per === 'professional' || per === 'easygoing') && p.age >= 31) slot += 1.2;
+    if (typeof tr.loyalty === 'number') slot -= (50 - tr.loyalty) / 100;         // less loyal: thinks he's owed more
+    if (p.age >= 34) slot += 1;                                                  // late career: knows where he stands
+    if (exp >= 8 && p.age < 34) slot -= 0.3;
+    slot += r.normal() * 0.9;
+    if (slot < 0.7 && p.overall >= 78) return 'franchise';
+    if (slot < 5) return 'starter';
+    if (p.age <= 22 && (p.potential || p.overall) - p.overall >= 8 && p.overall < 72) return 'prospect';
+    if (slot < 6.5) return 'sixth';
+    if (slot < 10) return 'rotation';
+    return 'reserve';
+  }
+  /** Desired role id, stored on p.fa.role for the season (set when he enters the pool and each summer). */
+  function desiredRole(save, p) {
+    var f = p.fa && p.fa.role;
+    return f && f.season === save.calendar.seasonYear && ROLE_LADDER.indexOf(f.id) !== -1 ? f.id : computeRole(save, p);
+  }
+  function storeRole(save, p) { if (p.fa) p.fa.role = { id: computeRole(save, p), season: save.calendar.seasonYear }; }
+
+  // How much a smaller role bothers him (personality, age, a seeded personal streak): ~0.4 easy .. ~1.6 proud
+  function roleFlex(save, p) {
+    var d = deps(), P = d.Morale.PERSONALITIES[p.personality] || d.Morale.PERSONALITIES.professional;
+    var r = d.R.rng('fa-flex:' + seed(save) + ':' + p.id);
+    return P.role * (p.age >= 31 ? 0.75 : p.age <= 23 ? 1.1 : 1) * (0.8 + r.next() * 0.4);
+  }
+
+  /**
+   * How he feels about the offered role. -> { desired, offered, gap, severity,
+   * level: 'meets'|'open'|'reluctant'|'no', label, text, premium }
+   * premium: the share added to (negative: taken off) the salary he needs.
+   */
+  function roleReaction(save, p, offered) {
+    var want = desiredRole(save, p), D = ROLE_LADDER.indexOf(want), O = ROLE_LADDER.indexOf(offered);
+    if (O === -1) O = D;
+    var gap = D - O, sev = gap > 0 ? gap * roleFlex(save, p) : 0;
+    var starterish = want === 'starter' || want === 'franchise', he = p.gender === 'F' ? 'she' : 'he';
+    var out = { desired: want, offered: ROLE_LADDER[O], gap: gap, severity: sev };
+    if (gap <= 0) return Object.assign(out, { level: 'meets', label: 'Meets expectations', premium: -0.025 * Math.min(2, -gap),
+      text: gap < 0 ? 'A bigger role than I expected. I like that.' : 'This role meets my expectations.' });
+    if (p.age >= 31 && sev <= 1.1) return Object.assign(out, { level: 'open', label: 'Open to negotiation', premium: 0.03 * sev,
+      text: 'I’m comfortable taking a smaller role at this stage of my career.' });
+    if (sev < 0.9) return Object.assign(out, { level: 'open', label: 'Open to negotiation', premium: 0.04 * sev,
+      text: 'I’d prefer to be ' + (want === 'franchise' ? 'the franchise player' : 'a ' + roleLabel(want).toLowerCase()) + ', but I’m willing to consider this role.' });
+    if (sev < 1.9) return Object.assign(out, { level: 'reluctant', label: 'Reluctant', premium: 0.07 * sev,
+      text: starterish ? 'I’m looking for a starting role.' : want === 'prospect' ? 'I need real minutes to develop.' : 'I’m looking for more consistent playing time.' });
+    return Object.assign(out, { level: 'no', label: 'Not interested', premium: 0.12 * sev,
+      text: offered === 'reserve' || offered === 'prospect' ? 'I’m not interested in a limited bench role.' : 'I don’t believe I’ll receive enough playing time here.' });
+  }
+
+  // Active promises on a team (players signed with a role)
+  function promises(save, teamId, exceptId) {
+    var Y = save.calendar.seasonYear;
+    return roster(save, teamId).filter(function (q) { return q.id !== exceptId && q.promise && q.promise.teamId === teamId && q.promise.until >= Y; });
+  }
+
+  /**
+   * Can the team honor this role? -> { warnings: [text], blocked } (advice only;
+   * nothing is prohibited). blocked: an established starter or a crowded rotation
+   * makes the promise hard to believe, which the player weighs too.
+   */
+  function roleFit(save, teamId, p, offered, releaseId) {
+    var list = roster(save, teamId).filter(function (q) { return q.id !== releaseId; });
+    var lineup = (save.lineups || {})[teamId] || {};
+    var out = { warnings: [], blocked: false };
+    var ahead = list.filter(function (q) { return q.overall > p.overall; }).length;
+    var who = function (q) { return q.firstName + ' ' + q.lastName + ' (' + q.overall + ' OVR)'; };
+    if (offered === 'starter' || offered === 'franchise') {
+      var cur = list.filter(function (q) { return q.id === lineup[p.position]; })[0];
+      if (cur && cur.overall >= p.overall) { out.warnings.push('You already have an established starting ' + p.position + ': ' + who(cur) + '.'); out.blocked = cur.overall >= p.overall + 3; }
+      else if (cur) out.warnings.push('This signing may require adjustments to your starting lineup.');
+      var promised = promises(save, teamId, releaseId).filter(function (q) { return q.promise.role === 'starter' || q.promise.role === 'franchise'; });
+      if (promised.length >= 5) { out.warnings.push('You’ve already promised starting roles to ' + promised.length + ' players.'); out.blocked = true; }
+    }
+    if (offered === 'franchise') {
+      var star = list.filter(function (q) { return q.overall >= p.overall + 2 || (q.promise && q.promise.role === 'franchise' && q.promise.until >= save.calendar.seasonYear); })[0];
+      if (star) { out.warnings.push(who(star) + ' is already the face of your franchise.'); out.blocked = true; }
+    }
+    if (offered === 'sixth' && ahead >= 7 || offered === 'rotation' && ahead >= 9) {
+      out.warnings.push('Your current rotation has limited available minutes: ' + ahead + ' players rate higher.');
+      out.blocked = ahead >= (offered === 'sixth' ? 9 : 11);
+    }
+    if (offered === 'prospect' && ahead >= 13) out.warnings.push('There are few development minutes left on this roster.');
+    return out;
   }
 
   /* --- team context --------------------------------------------------------------------- */
@@ -328,14 +449,23 @@
   }
 
   /**
-   * Would the player accept? Deterministic for the same offer on the same
-   * day; never shown to the user. -> { accepted, floor, note }
+   * Would the player accept? Salary, years and role together, deterministic for
+   * the same offer on the same day; the floor is never shown to the user.
+   * -> { accepted, floor, reason: 'salary'|'years-short'|'years-long'|'role'|'fit'|'terms', message, role }
+   *
+   * floor = his private price (0.88–1.00 of the ask, moved by the team's record,
+   * personality, staff recruiting, Bird rights and earlier refusals)
+   *   × (1 + years mismatch, weighted per player: shorter than he wants hurts more)
+   *   × (1 + role premium: a smaller role costs more, a bigger one a little less)
+   *   × (1 + 4% when the promise looks hard to keep on this roster)
+   * A role far below what he wants ('no' with a large gap) is refused at any price.
    */
-  function evaluate(save, teamId, p, salary, years, dm) {
+  function evaluate(save, teamId, p, salary, years, dm, role, releaseId) {
     var d = deps(), Y = save.calendar.seasonYear;
     dm = dm || demand(save, p);
     var r = d.R.rng('fa-will:' + seed(save) + ':' + p.id + ':' + Y);
     var f = 0.88 + r.next() * 0.12;                                       // how hard he holds out (0.88–1.00 of his ask)
+    var yw = 0.02 + r.next() * 0.05;                                      // how much the length matters to him
     var lean = (0.5 - appeal(save, teamId)) * 0.12;                       // a losing team must pay more, a winner less
     var per = p.personality;
     if (per === 'competitor') lean *= 2;
@@ -344,12 +474,34 @@
     if (birdRights(save, teamId, p)) adj -= 0.03;                          // familiarity with his old team
     var talk = store(save).talks[p.id + '|' + teamId];
     if (talk && talk.seasonYear === Y) adj += 0.02 * talk.rejections;
-    var gap = Math.abs(years - dm.years);
-    var floor = dm.salary * (f + adj) * (1 + (dm.isMinimum ? 0.01 : 0.03) * gap);
-    floor = Math.max(dm.minimum, floor);
-    var accepted = salary >= floor - 1;
-    var note = accepted ? null : salary < dm.salary * 0.9 ? 'far' : gap >= 2 ? 'years' : 'close';
-    return { accepted: accepted, floor: floor, note: note };
+    var base = Math.max(dm.minimum, dm.salary * (f + adj));
+    var diff = years - dm.years;
+    var yp = dm.isMinimum ? 0.01 * Math.abs(diff) : diff < 0 ? yw * 1.3 * -diff : yw * 0.6 * diff;
+    var rr = roleReaction(save, p, role || desiredRole(save, p));
+    var fit = roleFit(save, teamId, p, rr.offered, releaseId);
+    var fp = fit.blocked && rr.gap >= 0 && rr.offered !== 'reserve' ? 0.04 : 0;
+    var floor = Math.max(dm.minimum, base * (1 + yp) * (1 + rr.premium) * (1 + fp));
+    var refuse = rr.level === 'no' && rr.severity >= 2.6;
+    var accepted = !refuse && salary >= floor - 1;
+    var out = { accepted: accepted, floor: floor, role: rr, reason: null, message: null };
+    if (accepted) return out;
+    // the factor that weighed most on the decision
+    var parts = [
+      { k: 'salary', v: Math.max(0, base - salary) },
+      { k: diff < 0 ? 'years-short' : 'years-long', v: base * yp },
+      { k: 'role', v: refuse ? Infinity : base * Math.max(0, rr.premium) },
+      { k: 'fit', v: base * fp }
+    ].sort(function (x, y) { return y.v - x.v; });
+    var top = parts[0].v > 0 ? parts[0].k : 'terms';
+    if (top !== 'role' && parts[1].v > 0 && parts[1].v >= parts[0].v * 0.85) top = 'terms';   // no single reason stands out
+    out.reason = top;
+    out.message = top === 'salary' ? 'I’m looking for a higher salary.'
+      : top === 'years-short' ? 'I’d prefer a longer contract.'
+      : top === 'years-long' ? 'I’d prefer a shorter contract.'
+      : top === 'role' ? rr.text
+      : top === 'fit' ? 'I don’t believe I’ll receive enough playing time here.'
+      : 'The contract terms aren’t what I’m looking for.';
+    return out;
   }
 
   /* --- moving players --------------------------------------------------------------------- */
@@ -382,6 +534,8 @@
     // morale events are about a rostered player's situation; they go with the roster spot
     if (save.morale && Array.isArray(save.morale.events)) save.morale.events = save.morale.events.filter(function (e) { return e.playerId !== p.id; });
     p.fa = { since: date, fromTeamId: from || null, fromTeamName: team ? team.fullName : null, source: source };
+    delete p.promise;
+    storeRole(save, p);
     store(save);
     save.freeAgents.push(p);
     if (from && save.lineups && save.lineups[from] && Object.keys(save.lineups[from]).some(function (k) { return save.lineups[from][k] === p.id; })) fixLineup(save, from, true);
@@ -411,6 +565,11 @@
       return null;
     }
     ensureSeasonStats(save, p);
+    // The agreed role is a promise for the life of the deal: morale holds the team to it (scripts/morale.js)
+    if (opts.role && ROLE_LADDER.indexOf(opts.role) !== -1) {
+      p.promise = { role: opts.role, teamId: teamId, contractId: c.id, date: date, until: c.years[c.years.length - 1].seasonYear };
+    } else delete p.promise;
+    if (p.condition) delete p.condition.expect;             // a new team and role: expectations are worked out again
     delete store(save).talks[playerId + '|' + teamId];
     if (!opts.batch) { fixLineup(save, teamId, false); if (save.morale) d.Morale.ensure(save); }
     return c;
@@ -443,8 +602,9 @@
   }
 
   /**
-   * The user's offer. -> { accepted, reason?, note?, contract?, until? }
-   * offer: { salary, years, releaseId? }
+   * The user's offer. -> { accepted, reason?, why?, message?, contract?, role?, until? }
+   * offer: { salary, years, role?, releaseId? } (role: offered role id, default his desired one).
+   * Checked first (roster, cap, limits); the release only happens once he has said yes.
    */
   function offer(save, teamId, playerId, terms) {
     var d = deps(), Y = save.calendar.seasonYear;
@@ -452,21 +612,22 @@
     var chk = canSign(save, teamId, playerId, terms.salary, terms.years, { releaseId: terms.releaseId });
     if (!chk.ok) return { accepted: false, reason: chk.reason, until: chk.until, minimum: chk.minimum, maximum: chk.maximum };
     var dm = demand(save, p);
-    var ev = evaluate(save, teamId, p, terms.salary, terms.years, dm);
+    var role = ROLE_LADDER.indexOf(terms.role) !== -1 ? terms.role : desiredRole(save, p);
+    var ev = evaluate(save, teamId, p, terms.salary, terms.years, dm, role, terms.releaseId);
     var key = playerId + '|' + teamId, talks = store(save).talks;
     if (!ev.accepted) {
       var t = talks[key] && talks[key].seasonYear === Y ? talks[key] : { seasonYear: Y, rejections: 0, until: null };
       t.rejections++;
       if (t.rejections >= CONFIG.maxRejections) { t.until = d.Season.addDays(save.calendar.currentDate, CONFIG.cooldownDays); t.rejections = 0; }
       talks[key] = t;
-      return { accepted: false, reason: 'rejected', note: ev.note, until: t.until };
+      return { accepted: false, reason: 'rejected', why: ev.reason, message: ev.message, until: t.until };
     }
     if (terms.releaseId && roster(save, teamId).length >= rosterMax(save)) {
       var rel = release(save, teamId, terms.releaseId);
       if (!rel.released) return { accepted: false, reason: rel.reason };
     }
-    var c = sign(save, teamId, playerId, terms.salary, terms.years);
-    return c ? { accepted: true, contract: c } : { accepted: false, reason: 'not-available' };
+    var c = sign(save, teamId, playerId, terms.salary, terms.years, { role: role });
+    return c ? { accepted: true, contract: c, role: role } : { accepted: false, reason: 'not-available' };
   }
 
   /* --- lists for the tab -------------------------------------------------------------------- */
@@ -477,7 +638,7 @@
       var line = statLine(save, p), dm = demand(save, p, line), st = status(save, p);
       var chk = canSign(save, teamId, p.id, dm.salary, dm.years, { line: line });
       var money = chk.reason === 'roster-full' ? canSign(save, teamId, p.id, dm.salary, dm.years, { line: line, ignoreRoster: true }) : chk;
-      return { player: p, status: st, line: line, demand: dm, affordable: money.ok, check: chk,
+      return { player: p, status: st, line: line, demand: dm, role: desiredRole(save, p), affordable: money.ok, check: chk,
         fromTeamId: p.fa && p.fa.fromTeamId || null, fromTeamName: p.fa && p.fa.fromTeamName || null };
     });
   }
@@ -616,14 +777,18 @@
     });
     save.teams.forEach(function (t) { fixLineup(save, t.id, t.id !== save.userTeamId && !!changed[t.id]); });
     if (save.morale) d.Morale.ensure(save);
-    // RFA rights and talks from last season are over
+    // RFA rights and talks from last season are over; promises end with the deal they came with
     store(save).talks = {};
+    save.players.forEach(function (p) { if (p.promise && (p.promise.until < Y || p.promise.teamId !== p.teamId)) delete p.promise; });
+    // what each unsigned player wants this season (rosters are set now)
+    pool(save).forEach(function (p) { storeRole(save, p); });
     return out;
   }
 
   return {
     VERSION: VERSION, CONFIG: CONFIG, ensure: ensure, generate: generate, status: status, statLine: statLine, demand: demand,
     overview: overview, canSign: canSign, affordable: affordable, evaluate: evaluate, offer: offer, salaries: salaries, sign: sign, release: release,
-    available: available, upcoming: upcoming, decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
+    available: available, upcoming: upcoming, ROLE_LADDER: ROLE_LADDER, roleLabel: roleLabel, desiredRole: desiredRole,
+    roleReaction: roleReaction, roleFit: roleFit, decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
   };
 });

@@ -4,7 +4,10 @@
    the league as it stands:
 
      playing time & role     actual role (lineup / depth) vs the role the
-                             player believes he has earned
+                             player believes he has earned, or the role
+                             promised when he signed (player.promise, set by
+                             scripts/free-agency.js; a shortfall against a
+                             promise weighs PROMISE_BROKEN times as much)
      team success & hype     record once games are played; until then the
                              roster's strength relative to the league
      roster & trade moves    morale events recorded by future transactions
@@ -56,7 +59,8 @@
     TRADE_REQUEST: { below: 30, games: 12, risk: 0.35, minRole: 22 },  // sustained, and only players who expect a real role
     TEMPERAMENT_SD: 7,
     ROTATION_SLOTS: 9,            // 5 starters + 4 regular rotation players
-    VETERAN_AGE: 31
+    VETERAN_AGE: 31,
+    PROMISE_BROKEN: 1.3           // playing-time shortfall against a role promised at signing
   });
 
   // sens: multipliers on factor groups; buffer < 1 calms swings, > 1 amplifies
@@ -133,8 +137,18 @@
 
   /* --- roles -------------------------------------------------------------- */
 
+  // A role promised when he signed (scripts/free-agency.js): { role, teamId, contractId, date, until }.
+  // It's what the player expects from that team for the life of the deal.
+  function promisedRole(p, seasonYear) {
+    var pr = p && p.promise;
+    return pr && pr.teamId === p.teamId && (seasonYear == null || pr.until >= seasonYear) && roleById(pr.role) ? pr.role : null;
+  }
+  var PROMISE_TIER = { franchise: 3, star: 3, starter: 3, sixth: 2, key: 2, rotation: 2, prospect: 1, deep: 1, reserve: 0 };
+
   // What the player believes he has earned
   function expectedRole(p) {
+    var promised = promisedRole(p);
+    if (promised) return ROLES[PROMISE_TIER[promised]];
     var i = p.overall >= 79 ? 3 : p.overall >= 72 ? 2 : p.overall >= 62 ? 1 : 0;
     if (p.age <= 23 && p.potential - p.overall >= 8 && i < 2) i = 2;            // wants development minutes
     if (p.personality === 'spotlight' && i < 3 && p.overall >= 74) i++;          // overrates his role
@@ -223,8 +237,11 @@
     else id = 'reserve';
     // an established veteran expects to keep playing (unless he's a team-first professional)
     if (last && p.age >= CONFIG.VETERAN_AGE && last.mpg >= 28 && ['sixth', 'key', 'rotation', 'deep', 'reserve'].indexOf(id) !== -1 && p.personality !== 'professional') id = 'sixth';
+    // the role the team promised him replaces his own estimate
+    var promised = promisedRole(p, save.calendar.seasonYear);
+    if (promised) id = promised;
     var r = roleById(id);
-    var out = { season: save.calendar.seasonYear, teamId: p.teamId, role: id, label: r.label, min: r.min, max: r.max, starter: !!r.starter };
+    var out = { season: save.calendar.seasonYear, teamId: p.teamId, role: id, label: r.label, min: r.min, max: r.max, starter: !!r.starter, promised: !!promised };
     if (c) c.expect = out;
     return out;
   }
@@ -248,7 +265,8 @@
     if (mpg < exp.min) {
       impact = -Math.min(PT.maxPenalty, (exp.min - mpg) / Math.max(exp.min, 6) * PT.short * P.role * accept);
       if (exp.starter && starts / season.length < 0.5) impact -= PT.notStarting * P.role;   // same issue (a demotion): folded into one factor
-      detail = 'Expects ' + exp.min + '–' + exp.max + ' MPG as a ' + exp.label.toLowerCase() + '; averaging ' + mpg.toFixed(1) + ' over the last ' + season.length + ' games.';
+      if (exp.promised) impact *= CONFIG.PROMISE_BROKEN;                    // a broken promise stings more than a missed hope
+      detail = (exp.promised ? 'Promised a ' + exp.label.toLowerCase() + ' role when ' + (p.gender === 'F' ? 'she' : 'he') + ' signed. ' : '') + 'Expects ' + exp.min + '–' + exp.max + ' MPG as a ' + exp.label.toLowerCase() + '; averaging ' + mpg.toFixed(1) + ' over the last ' + season.length + ' games.';
     } else if (mpg > exp.max) {
       impact = Math.min(PT.overMax, (mpg - exp.max) / Math.max(exp.max, 6) * PT.over);
       detail = 'An expanded role: ' + mpg.toFixed(1) + ' MPG (expected ' + exp.min + '–' + exp.max + ').';
@@ -308,7 +326,11 @@
     // Player relations on the staff soften limited-minutes frustration
     var fx = staffEffects(save, player.teamId);
     if (roleImpact < 0 && fx.benchBuffer > 0) roleImpact *= 1 - fx.benchBuffer;
+    // a promise made at signing is judged on games played, not on the depth chart the day he arrives
+    var promised = promisedRole(player, save.calendar.seasonYear);
     if (ptf) add('role', 'Playing time & role', ptf.impact, ptf.detail);
+    else if (promised && diff < 0) add('role', 'Playing time & role', 0,
+      'Signed with the promise of a ' + roleById(promised).label.toLowerCase() + ' role; waiting to see it honored.');
     else add('role', 'Playing time & role', roleImpact,
       diff < 0 ? 'Expects a ' + ROLE_LABELS[exp].toLowerCase() + ' role; currently ' + ROLE_LABELS[act].toLowerCase() + '.'
         : diff > 0 ? 'Getting more than expected: ' + ROLE_LABELS[act].toLowerCase() + '.'
@@ -606,7 +628,7 @@
     ensure: ensure,
     pickCaptain: pickCaptain,
     setCaptain: setCaptain,
-    expectedRole: expectedRole,
+    expectedRole: expectedRole, promisedRole: promisedRole,
     ROLE_CATALOG: ROLE_CATALOG, roleExpectation: roleExpectation, ensureState: ensureState, afterGame: afterGame, breakdown: breakdown,
     actualRoles: actualRoles,
     moodFor: moodFor,

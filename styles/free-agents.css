@@ -62,3 +62,43 @@
   .fa-table .st-player { max-width: 7.5rem; }
   .fa-terms, .fa-offer { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* negotiation: sections, salary slider, role reaction */
+.fa-dialog { width: min(38rem, calc(100vw - 2 * var(--gutter))); }
+.fa-sec { display: flex; flex-direction: column; gap: 0.625rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+.fa-sec-title { margin: 0; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-text); }
+.fa-demands { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fa-want { color: var(--text); }
+.fa-salary-field { display: flex; flex-direction: column; gap: 0.35rem; }
+.fa-salary-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
+.fa-salary-head .hd-label { margin: 0; }
+.fa-match { min-height: 2rem; padding: 0.2rem 0.6rem; font-size: 0.6875rem; }
+.fa-salary { font-size: 1.375rem; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); }
+.fa-slider { -webkit-appearance: none; appearance: none; width: 100%; height: var(--tap); margin: 0; background: transparent; cursor: pointer; touch-action: pan-y; --fill: 0%; }
+.fa-slider::-webkit-slider-runnable-track { height: 0.4rem; border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--border-strong) var(--fill)); }
+.fa-slider::-moz-range-track { height: 0.4rem; border-radius: 999px; background: var(--border-strong); }
+.fa-slider::-moz-range-progress { height: 0.4rem; border-radius: 999px; background: var(--accent); }
+.fa-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 1.4rem; height: 1.4rem; margin-top: -0.5rem; border-radius: 50%;
+  background: var(--surface); border: 3px solid var(--accent); box-shadow: var(--shadow); }
+.fa-slider::-moz-range-thumb { width: 1.1rem; height: 1.1rem; border-radius: 50%; background: var(--surface); border: 3px solid var(--accent); }
+.fa-slider:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius); }
+.fa-range-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.fa-sat { grid-template-columns: minmax(0, 1fr); }
+.fa-sat-label.is-meets { color: var(--rating-elite); }
+.fa-sat-label.is-open { color: var(--text); }
+.fa-sat-label.is-reluctant { color: var(--rating-below); }
+.fa-sat-label.is-no { color: var(--rating-poor); }
+.fa-sat-text { margin: 0; font-size: 0.875rem; font-style: italic; color: var(--text-soft); }
+.fa-warnings { display: flex; flex-direction: column; gap: 0.3rem; margin: 0; padding: 0; list-style: none; font-size: 0.8125rem; line-height: 1.45; }
+.fa-warnings:empty { display: none; }
+.fa-warnings li { padding-left: 1.1rem; position: relative; }
+.fa-warnings li::before { content: '!'; position: absolute; left: 0.2rem; font-weight: 900; color: var(--rating-below); }
+.fa-warnings li.is-note::before { content: '•'; color: var(--text-muted); }
+.fa-years { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); gap: 0.25rem 1rem; margin: 0; padding: 0; list-style: none; font-size: 0.8125rem; }
+.fa-years li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0; border-bottom: 1px dashed var(--border); font-variant-numeric: tabular-nums; }
+.fa-years li span:first-child { color: var(--text-muted); }
+
+@media (max-width: 640px) {
+  .fa-demands { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
