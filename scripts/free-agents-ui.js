@@ -12,13 +12,17 @@
    - Available: search, position, type, age, OVR, POT, asking salary, years
      and "players you can afford"; sortable headers (default OVR, high
      first); pages of PAGE rows.
-   - Negotiate: Player / Demands (ask, years, desired role) / Your offer
-     (salary slider over the legal range in $100K stops plus the exact limits
-     and his ask, length, offered role, his reaction, roster-fit warnings) /
-     Financial summary (year-by-year from HDFreeAgency.salaries, total, cap
-     space now and after, roster spots, tax and release notes). A release is
-     confirmed with a second click and happens only if he accepts. The player
-     can say no, with his main reason. Every offer persists a copy of the save
+   - Negotiate: Player / Demands (his agent, the agent's opening position,
+     ask, years, desired role) / Your offer (salary slider over the legal range
+     in $100K stops plus the exact limits and his ask, length, option on the
+     final season (none / player / team; invalid choices disabled with the
+     reason), offered role, the agent's reaction to role and option, roster-fit
+     warnings) / Financial summary (year-by-year from HDFreeAgency.salaries with
+     the option year marked PO green / TO blue, structure, guaranteed, optional
+     and maximum money, free-agency year, cap space now and after, roster spots,
+     tax and release notes). A release is confirmed with a second click and
+     happens only if he accepts. The agent answers every offer, in the third
+     person: the main reason and, when one exists, what would get it done. Every offer persists a copy of the save
      (HDSaves.update, ctx.replaceSave).
    - Names open profiles (delegated [data-player-id] in the shell).
 
@@ -46,7 +50,10 @@
     'above-maximum': 'The offer is above the league maximum for his experience.',
     'years': 'Contracts run 1 to 5 years.',
     'over-cap': 'Not enough cap space. Over the cap you can only offer the minimum (up to 2 years).',
-    'roster-size': 'You can’t release a player below the roster minimum.'
+    'roster-size': 'You can’t release a player below the roster minimum.',
+    'option-length': 'Options need a contract of at least 2 years.',
+    'option-minimum': 'Options aren’t available on minimum contracts.',
+    'option-invalid': 'That option isn’t available.'
   };
   var EXCEPTIONS = { 'cap-space': 'Fits under the cap', 'bird-rights': 'Bird rights (your own free agent): the cap doesn’t apply', 'minimum': 'Minimum exception: allowed over the cap' };
 
@@ -415,7 +422,14 @@
         var c = K.activeContract(save, q.id), y = c && K.yearFor(c, Y);
         return el('option', { value: q.id, text: name(q) + ' · ' + q.position + ' · ' + q.overall + ' OVR' + (y ? ' · ' + money(y.salary) : '') });
       }))) : null;
+      var optIn = el('select', { class: 'hd-select', id: 'fa-offer-option', 'aria-describedby': 'fa-opt-note' }, [['', 'No option'], ['player', 'Player option (PO)'], ['team', 'Team option (TO)']].map(function (o) {
+        return el('option', { value: o[0], text: o[1] });
+      }));
+      var optNote = el('p', { class: 'fa-opt-note', id: 'fa-opt-note' });
+      var agent = FA().agentFor(save, p);
       var satLabel = el('dd', { class: 'fa-sat-label' }), satText = el('p', { class: 'fa-sat-text' }), fitList = el('ul', { class: 'fa-warnings' });
+      var optLabel = el('dd', { class: 'fa-sat-label' }), optText = el('p', { class: 'fa-sat-text' }), optRow = el('div', null, [el('dt', { text: 'Option' }), optLabel]);
+      var structure = el('dd'), guaranteed = el('dd'), optional = el('dd'), faWhen = el('dd'), optionalRow = el('div', null, [el('dt', { text: 'Optional (final season)' }), optional]);
       var breakdown = el('ol', { class: 'fa-years' }), total = el('dd', { class: 'fa-total' }), after = el('dd'), via = el('p', { class: 'fa-via' }), warnList = el('ul', { class: 'fa-warnings' });
       var reply = el('p', { class: 'fa-reply', role: 'status', 'aria-live': 'polite' });
       var submit = el('button', { class: 'hd-btn is-primary', type: 'submit', value: 'offer', text: 'Make offer' });
@@ -424,10 +438,17 @@
       var armed = false;                                     // a release needs a second, confirming click
 
       function terms() {
-        return { salary: stops[+slider.value], years: +yearsIn.value, role: roleIn.value, releaseId: releaseIn ? releaseIn.value || null : null };
+        return { salary: stops[+slider.value], years: +yearsIn.value, role: roleIn.value, option: optIn.value || null, releaseId: releaseIn ? releaseIn.value || null : null };
       }
       function li(text, cls) { return el('li', { class: cls || null, text: text }); }
+      var OPT_WHY = { 'option-length': 'Options need a contract of at least 2 years.', 'option-minimum': 'Options aren’t available on minimum contracts.' };
+      var OPT_SAYS = { likes: ['Appealing', 'meets'], tolerates: ['Acceptable', 'open'], hesitant: ['Hesitant', 'reluctant'], opposed: ['Opposed', 'reluctant'], refuses: ['Won’t accept', 'no'] };
       function update() {
+        // an option must fit the length and salary: invalid choices are disabled, with the reason
+        var why = FA().optionProblem(save, p, stops[+slider.value], +yearsIn.value, 'team');
+        Array.prototype.forEach.call(optIn.options, function (o) { if (o.value) o.disabled = !!why; });
+        if (why && optIn.value) optIn.value = '';
+        optNote.textContent = why ? OPT_WHY[why] || '' : '';
         var t = terms();
         armed = false; submit.textContent = 'Make offer';
         salaryOut.textContent = '$' + (t.salary / 1e6).toFixed(2) + 'M per season' + (t.salary === dm.salary ? ' · asking' : t.salary === dm.minimum ? ' · minimum' : t.salary === dm.maximum ? ' · maximum' : '');
@@ -437,17 +458,34 @@
         var rr = FA().roleReaction(save, p, t.role);
         satLabel.textContent = rr.label;
         satLabel.className = 'fa-sat-label is-' + rr.level;
-        satText.textContent = '“' + rr.text + '”';
+        satText.textContent = '“' + FA().agentRoleLine(save, p, rr) + '”';
+        // option: the agent's view of it
+        var orx = FA().optionReaction(save, p, t.option, dm), says = OPT_SAYS[orx.level];
+        optRow.hidden = !t.option; optText.hidden = !t.option;
+        optLabel.textContent = says ? says[0] : '';
+        optLabel.className = 'fa-sat-label is-' + (says ? says[1] : 'open');
+        optText.textContent = t.option ? '“' + FA().agentOptionLine(save, p, orx) + '”' : '';
         var fit = FA().roleFit(save, user, p, t.role, t.releaseId);
         fitList.textContent = '';
         fit.warnings.forEach(function (w) { fitList.appendChild(li(w, 'is-warn')); });
         // money (the contract module's own schedule and the cap check)
-        var sch = FA().salaries(save, p, t.salary, t.years);
+        var sch = FA().salaries(save, p, t.salary, t.years, t.option);
         breakdown.textContent = '';
-        sch.salaries.forEach(function (x, i) { breakdown.appendChild(el('li', null, [el('span', { text: seasonLabel(Y + i) }), el('span', { text: money(x) })])); });
+        sch.salaries.forEach(function (x, i) {
+          var opt = sch.option && i === sch.salaries.length - 1 ? (sch.option === 'player' ? 'PO' : 'TO') : null;
+          breakdown.appendChild(el('li', { class: opt ? 'is-' + opt.toLowerCase() : null }, [
+            el('span', null, [document.createTextNode(seasonLabel(Y + i)), opt ? el('span', { class: 'fa-opt-tag is-' + opt.toLowerCase(), text: opt, title: opt === 'PO' ? 'Player option' : 'Team option' }) : null]),
+            el('span', { text: money(x) })
+          ]));
+        });
+        structure.textContent = sch.structure + (sch.option === 'player' ? ' (player option)' : sch.option === 'team' ? ' (team option)' : '');
         total.textContent = money(sch.total) + (sch.type === 'minimum' ? ' (minimum scale)' : t.years > 1 ? ' (' + Math.round(window.HDContractRules.RAISE * 100) + '% annual raises)' : '');
-        var chk = FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line });
-        var room = chk.room != null ? chk.room : FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line, ignoreRoster: true }).room;
+        guaranteed.textContent = money(sch.guaranteed) + (sch.option === 'team' ? ' (final season at your option)' : '');
+        optionalRow.hidden = !sch.option;
+        optional.textContent = sch.option ? money(sch.optional) + (sch.option === 'player' ? ' · ' + (p.gender === 'F' ? 'her' : 'his') + ' call' : ' · your call') : '';
+        faWhen.textContent = sch.option ? 'Summer ' + sch.faYearIfDeclined + ' if declined, else ' + sch.faYear : 'Summer ' + sch.faYear;
+        var chk = FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line, option: t.option });
+        var room = chk.room != null ? chk.room : FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line, ignoreRoster: true, option: t.option }).room;
         after.textContent = room != null ? money(room - t.salary) : '—';
         after.className = room != null && room - t.salary < 0 ? 'is-bad' : 'is-good';
         warnList.textContent = '';
@@ -479,7 +517,11 @@
               (row.line ? ' · ' + d1(row.line.ppg) + ' PPG, ' + d1(row.line.mpg) + ' MPG' + (row.line.current ? '' : ' in ' + (row.line.label || seasonLabel(row.line.seasonYear))) : ' · no stats') })
           ])
         ])]),
-        section('Demands', [el('dl', { class: 'fa-terms fa-demands' }, [
+        section('Demands', [el('div', { class: 'fa-agent' }, [
+          el('p', { class: 'fa-agent-name', text: agent.name }),
+          el('p', { class: 'fa-agent-title', text: 'Player Agent — Representing ' + name(p) }),
+          el('p', { class: 'fa-sat-text', text: '“' + FA().agentOpening(save, p) + '”' })
+        ]), el('dl', { class: 'fa-terms fa-demands' }, [
           el('div', null, [el('dt', { text: 'Asking salary' }), el('dd', { text: money(dm.salary) })]),
           el('div', null, [el('dt', { text: 'Contract length' }), el('dd', { text: yrs(dm.years) })]),
           el('div', null, [el('dt', { text: 'Desired role' }), el('dd', { class: 'fa-want', text: FA().roleLabel(want) })])
@@ -492,16 +534,22 @@
           ]),
           el('div', { class: 'fa-offer' }, [
             el('div', { class: 'hd-field' }, [el('label', { class: 'hd-label', for: 'fa-offer-years', text: 'Contract length' }), el('div', { class: 'hd-select-wrap' }, [yearsIn])]),
+            el('div', { class: 'hd-field' }, [el('label', { class: 'hd-label', for: 'fa-offer-option', text: 'Final-season option' }), el('div', { class: 'hd-select-wrap' }, [optIn]), optNote]),
             el('div', { class: 'hd-field' }, [el('label', { class: 'hd-label', for: 'fa-offer-role', text: 'Offered role' }), el('div', { class: 'hd-select-wrap' }, [roleIn])]),
             releaseIn ? el('div', { class: 'hd-field fa-release' }, [el('label', { class: 'hd-label', for: 'fa-offer-release', text: 'Release to make room' }), el('div', { class: 'hd-select-wrap' }, [releaseIn])]) : null
           ]),
           el('dl', { class: 'fa-terms fa-sat' }, [el('div', null, [el('dt', { text: 'Role satisfaction' }), satLabel])]),
-          satText, fitList
+          satText, fitList,
+          el('dl', { class: 'fa-terms fa-sat' }, [optRow]), optText
         ]),
         section('Financial summary', [
           breakdown,
           el('dl', { class: 'fa-terms' }, [
-            el('div', null, [el('dt', { text: 'Total value' }), total]),
+            el('div', null, [el('dt', { text: 'Structure' }), structure]),
+            el('div', null, [el('dt', { text: 'Maximum total' }), total]),
+            el('div', null, [el('dt', { text: 'Guaranteed' }), guaranteed]),
+            optionalRow,
+            el('div', null, [el('dt', { text: 'Free agent' }), faWhen]),
             el('div', null, [el('dt', { text: 'Roster spots' }), el('dd', { text: ov.spots + ' open (' + ov.rosterCount + ' / ' + ov.rosterMax + ')' })]),
             el('div', null, [el('dt', { text: 'Cap space now' }), el('dd', { class: ov.capSpace >= 0 ? 'is-good' : 'is-bad', text: money(ov.capSpace) })]),
             el('div', null, [el('dt', { text: 'Cap space after' }), after])
@@ -516,7 +564,7 @@
       ]);
       var dlg = el('dialog', { class: 'hd-dialog fa-dialog', 'aria-label': 'Negotiate with ' + name(p) }, [form]);
       document.body.appendChild(dlg);
-      [slider, yearsIn, roleIn, releaseIn].forEach(function (n) { if (n) { n.addEventListener('input', update); n.addEventListener('change', update); } });
+      [slider, yearsIn, roleIn, optIn, releaseIn].forEach(function (n) { if (n) { n.addEventListener('input', update); n.addEventListener('change', update); } });
       matchBtn.addEventListener('click', function () { slider.value = String(askAt); update(); });
       dlg.addEventListener('close', function () { setTimeout(function () { dlg.remove(); }, 0); });
       form.querySelector('[data-fa-close]').addEventListener('click', function () { dlg.close(); });
@@ -526,7 +574,7 @@
         if (t.releaseId && !armed) {                         // confirm the release before the offer goes out
           armed = true;
           var rq = mine.filter(function (q) { return q.id === t.releaseId; })[0];
-          submit.textContent = 'Confirm: release ' + rq.lastName + ' if he signs';
+          submit.textContent = 'Confirm: release ' + rq.lastName + ' if the deal is signed';
           reply.textContent = 'If ' + name(p) + ' accepts, ' + name(rq) + ' will be waived. Click again to send the offer.';
           return;
         }
@@ -540,14 +588,14 @@
           if (res.accepted) {
             dlg.close();
             draw();
-            msgHost.textContent = name(p) + ' signed: ' + money(t.salary) + ' for ' + yrs(t.years) + ' as a ' + FA().roleLabel(res.role).toLowerCase() + '.';
+            var sc = FA().salaries(copy, p, t.salary, t.years, t.option);
+            msgHost.textContent = name(p) + ' signed: ' + money(t.salary) + ', ' + sc.structure + ', as a ' + FA().roleLabel(res.role).toLowerCase() + '. ' + agent.name + ': “' + res.message + '”';
             return;
           }
-          reply.textContent = res.until ? '“' + res.message + '” He’s done talking to your team until ' + window.HDSeason.formatDate(res.until, 'long') + '.'
-            : '“' + res.message + '” Revise the offer and try again.';
-          if (res.until) { submit.disabled = true; return; }
+          var said = agent.name + ': “' + res.message + '”';
+          if (res.until) { reply.textContent = said + ' Talks with your team are off until ' + window.HDSeason.formatDate(res.until, 'long') + '.'; submit.disabled = true; return; }
           update();
-          reply.textContent = '“' + res.message + '” Revise the offer and try again.';
+          reply.textContent = said + ' Revise the offer and try again.';
         }).catch(function () { reply.textContent = 'The offer couldn’t be saved.'; submit.disabled = false; });
       });
       update();

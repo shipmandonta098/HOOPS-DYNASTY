@@ -272,7 +272,7 @@
       detail = 'An expanded role: ' + mpg.toFixed(1) + ' MPG (expected ' + exp.min + '–' + exp.max + ').';
     } else { impact = PT.met; detail = 'Playing time matches ' + (p.gender === 'F' ? 'her' : 'his') + ' role (' + mpg.toFixed(1) + ' MPG; expected ' + exp.min + '–' + exp.max + ').'; }
     if (exempt) detail += ' ' + exempt + ' game' + (exempt > 1 ? 's' : '') + ' with reduced minutes for rest, fouls or a blowout aren’t held against the coach.';
-    return { impact: Math.max(-PT.maxPenalty, impact), detail: detail, mpg: mpg, games: season.length, starts: starts, expect: exp };
+    return { impact: Math.max(-PT.maxPenalty * (exp.promised ? CONFIG.PROMISE_BROKEN : 1), impact), detail: detail, mpg: mpg, games: season.length, starts: starts, expect: exp };
   }
 
   /* --- context shared by a team ------------------------------------------- */
