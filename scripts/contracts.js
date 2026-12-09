@@ -629,10 +629,11 @@
     return c;
   }
 
-  // Waiver claim: the claiming team takes over the contract as it stands
+  // Waiver claim: the claiming team takes over the contract as it stands (a bought-out
+  // contract too: the claim voids the buyout and the waiving team's dead money from now on)
   function claim(save, contractId, teamId, date) {
     var c = get(save, contractId);
-    if (c.status !== 'waived' || !teamId || teamId === c.waivedBy) return false;
+    if ((c.status !== 'waived' && c.status !== 'bought-out') || !teamId || teamId === c.waivedBy) return false;
     var season = save.calendar.seasonYear;
     var from = c.waivedBy;
     c.dead = c.dead.filter(function (d) { return d.seasonYear < season; });

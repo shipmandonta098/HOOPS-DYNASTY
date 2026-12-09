@@ -60,7 +60,24 @@
    LINES templates). A refusal names the main reason and, when a single change
    would get it done, the agent's counter. No agency simulation.
 
-   Offseason (offseason, from HDGameSim.startNextSeason): player and team
+   Waivers (release / processWaivers): a released player under contract
+   (p.fa.waivers = { clears, contractId, claims }) can't be signed for
+   CONFIG.waiverDays. Then, worst record first, the first team with a valid
+   claim (roster spot; cap room or a minimum-level salary) takes over the
+   contract (HDContracts.claim); the user claims from the Waivers tab, CPU
+   teams claim fair-priced players who'd make their top 12 (a full roster
+   cuts a clearly worse, cheap player first). Otherwise he clears into the
+   pool and the dead money stays. Daily from HDGameSim.advanceDay and at the
+   rollover, on their own seeded streams.
+
+   Buyouts (buyoutTerms / buyout): the user offers part of the guaranteed
+   money still owed; the agent's floor is that money less what the player
+   expects elsewhere (more willing when he wants out, firmer after refusals),
+   and he names his number on a refusal. The buyout is dead money; the player
+   goes through waivers.
+
+   Offseason (offseason, from HDGameSim.startNextSeason): pending waivers are
+   settled first; player and team
    options for the new season are decided in context (decideOptions: market
    value against the option salary, age, rotation rank, upside, tax, team
    record), contracts expire, CPU teams re-sign or let players go (deal
@@ -101,6 +118,7 @@
     minimumMaxYears: 2,             // minimum-salary exception
     maxRejections: 4,
     cooldownDays: 7,
+    waiverDays: 2,                  // a released player under contract can be claimed for this long
     // [min, max, weight %]; the 70–75 band leans low (75 is uncommon)
     bands: [[76, 80, 1], [70, 75, 9], [65, 69, 20], [60, 64, 30], [50, 59, 30], [40, 49, 10]],
     within: { 70: [24, 22, 19, 16, 12, 7], 76: [40, 27, 17, 10, 6] }
@@ -492,6 +510,12 @@
       'We’re not far apart on any one point, but the overall package doesn’t work for us yet.'],
     'final': ['Unfortunately, these terms do not meet my client’s expectations. We’ll have to decline.',
       'We’ve gone back and forth enough for now. We’ll be exploring other options.'],
+    'buyout-far': ['That’s not a serious number. My client is owed that money and intends to collect it.',
+      'We’re a long way apart. My client isn’t walking away from that much guaranteed money.'],
+    'buyout-close': ['We’re close. My client is open to moving on, but not at that figure.',
+      'My client would like a fresh start, but that number is a little light.'],
+    'buyout-accepted': ['We have an agreement. My client appreciates the organization letting {him} move on.',
+      'That works for us. Thank you for handling this professionally.'],
     'accepted': ['My client is satisfied with the terms. We’re prepared to finalize the agreement.',
       'We have a deal. My client is excited to get started.',
       'These terms work for us. Let’s get it signed.']
@@ -570,6 +594,7 @@
     opts = opts || {};
     var p = inPool(save, playerId);
     if (!p) return { ok: false, reason: 'not-available' };
+    if (onWaivers(p)) return { ok: false, reason: 'on-waivers', clears: p.fa.waivers.clears };
     var st = status(save, p);
     if (st.type === 'RFA' && st.rightsTeamId !== teamId) return { ok: false, reason: 'rfa-rights', rightsTeamId: st.rightsTeamId };
     var talk = store(save).talks[playerId + '|' + teamId];
@@ -659,6 +684,7 @@
     var top = parts[0].v > 0 ? parts[0].k : 'terms';
     if (top !== 'role' && top !== 'team-option' && parts[1].v > 0 && parts[1].v >= parts[0].v * 0.85) top = 'terms';   // no single reason stands out
     if (refuse && orx.refuse) top = 'role';
+    if (opt === 'team' && !refuse && !orx.refuse && salary >= floor / (1 + orx.premium) - 1) top = 'team-option';   // the option alone sinks it
     out.reason = top;
     var salt = salary + ':' + years + ':' + (role || '') + ':' + (opt || '');
     var kind = top === 'role' ? (rr.desired === 'starter' || rr.desired === 'franchise' ? 'role-starter' : rr.desired === 'prospect' ? 'role-prospect' : 'role-minutes')
@@ -741,7 +767,12 @@
     return c;
   }
 
-  /** Waives a rostered player (guaranteed money stays on the cap) and he becomes an unrestricted free agent. */
+  /**
+   * Waives a rostered player (guaranteed money stays on the cap as dead money; with
+   * opts.buyout, only the agreed amount). A player under contract goes on waivers for
+   * CONFIG.waiverDays: other teams can claim him and take over the contract; if nobody
+   * does he clears and becomes an unrestricted free agent.
+   */
   function release(save, teamId, playerId, opts) {
     opts = opts || {};
     var d = deps(), date = opts.date || save.calendar.currentDate;
@@ -749,10 +780,182 @@
     if (!p) return { released: false, reason: 'not-on-roster' };
     if (roster(save, teamId).length <= 5) return { released: false, reason: 'roster-size' };
     var c = d.Contracts.activeContract(save, playerId);
-    if (c) d.Contracts.waive(save, c.id, date);
-    toPool(save, p, 'waived', date);
+    var bought = c && typeof opts.buyout === 'number';
+    if (c) d.Contracts.waive(save, c.id, date, bought ? { buyout: opts.buyout } : null);
+    toPool(save, p, bought ? 'bought-out' : 'waived', date);
+    if (c) p.fa.waivers = { clears: d.Season.addDays(date, CONFIG.waiverDays), contractId: c.id, claims: [] };
     if (save.morale) d.Morale.ensure(save);
-    return { released: true };
+    return { released: true, waivers: !!c };
+  }
+
+  /* --- waivers ------------------------------------------------------------------------------ */
+
+  function onWaivers(p) { return !!(p && p.fa && p.fa.waivers); }
+  /** Players on waivers now, soonest to clear first. */
+  function waiverList(save) {
+    return pool(save).filter(onWaivers).sort(function (a, b) { return deps().Season.compareDates(a.fa.waivers.clears, b.fa.waivers.clears); });
+  }
+  // What a claim costs this season: the contract's current-season salary
+  function waiverSalary(save, p) {
+    var d = deps();
+    var k = save.contracts && save.contracts.contracts && save.contracts.contracts[p.fa.waivers.contractId];
+    var y = k && d.Contracts.yearFor(k, save.calendar.seasonYear);
+    return { contract: k || null, salary: y ? y.salary : 0 };
+  }
+  /** Can this team claim him? -> { ok, reason, salary, contract } (roster spot; cap room or a minimum salary) */
+  function claimCheck(save, teamId, p, opts) {
+    if (!onWaivers(p)) return { ok: false, reason: 'not-on-waivers' };
+    if (p.fa.fromTeamId === teamId) return { ok: false, reason: 'own-player' };
+    var w = waiverSalary(save, p);
+    if (!w.contract) return { ok: false, reason: 'not-on-waivers' };
+    if (!(opts && opts.ignoreRoster) && roster(save, teamId).length >= rosterMax(save)) return { ok: false, reason: 'roster-full', salary: w.salary, contract: w.contract };
+    var room = cap(save) - (deps().Contracts.teamPayroll(save, teamId) || 0);
+    var min = deps().Rules.minimumFor(p.experience || 0, cap(save));
+    if (w.salary > room && w.salary > min) return { ok: false, reason: 'over-cap', salary: w.salary, contract: w.contract, room: room };
+    return { ok: true, salary: w.salary, contract: w.contract, room: room };
+  }
+  /** The user's claim (resolved when he clears; priority goes to the worst record). */
+  function placeClaim(save, teamId, playerId, on) {
+    var p = inPool(save, playerId);
+    if (!onWaivers(p)) return { ok: false, reason: 'not-on-waivers' };
+    var claims = p.fa.waivers.claims;
+    if (on === false) { p.fa.waivers.claims = claims.filter(function (t) { return t !== teamId; }); return { ok: true }; }
+    var chk = claimCheck(save, teamId, p);
+    if (!chk.ok) return chk;
+    if (claims.indexOf(teamId) === -1) claims.push(teamId);
+    return { ok: true };
+  }
+  // Waiver priority: worst record first (team strength before 10 games), ties seeded
+  function waiverOrder(save) {
+    var R = deps().Roster, sd = seed(save), Y = save.calendar.seasonYear;
+    return save.teams.map(function (t) {
+      var s = save.standings && save.standings[t.id], g = s ? s.wins + s.losses : 0;
+      var str = g >= 10 ? s.wins / g : R.teamOverall(roster(save, t.id)) / 100;
+      return { id: t.id, v: str + deps().R.rng('fa-wo:' + sd + ':' + Y + ':' + t.id).next() * 1e-6 };
+    }).sort(function (a, b) { return a.v - b.v; }).map(function (x) { return x.id; });
+  }
+  // A CPU team claims a player who'd be in its top 12 on a contract worth his money
+  function cpuWantsClaim(save, teamId, p, salary, date) {
+    var dm = demand(save, p, null);
+    if (salary > Math.max(dm.salary * 1.15, dm.minimum)) return false;
+    var list = roster(save, teamId).map(function (q) { return q.overall; }).sort(function (a, b) { return b - a; });
+    if (list.length >= 12 && p.overall <= list[11]) return false;
+    return deps().R.rng('fa-claim:' + seed(save) + ':' + p.id + ':' + teamId + ':' + date).chance(0.7);
+  }
+  // The CPU's cut to make room for a claim: its worst player, at least 4 OVR below him,
+  // with little guaranteed money left
+  function cheapCut(save, teamId, p) {
+    var d = deps(), min = d.Rules.minimumFor(0, cap(save));
+    var worst = roster(save, teamId).slice().sort(function (a, b) { return a.overall - b.overall; })[0];
+    if (!worst || worst.overall > p.overall - 4) return null;
+    var c = d.Contracts.activeContract(save, worst.id);
+    return !c || d.Contracts.remainingGuaranteed(c, save.calendar.seasonYear) <= min * 2 ? worst : null;
+  }
+
+  /**
+   * Waivers that cleared by `date` (all of them with force): the first team in priority
+   * order with a valid claim gets him and his contract; otherwise he's a free agent.
+   * Runs every day (HDGameSim.advanceDay) and at the rollover. Seeded, separate streams.
+   */
+  function processWaivers(save, date, force) {
+    var d = deps(), out = { claimed: [], cleared: [] };
+    if (!Array.isArray(save.freeAgents)) return out;
+    var due = waiverList(save).filter(function (p) { return force || d.Season.compareDates(p.fa.waivers.clears, date || save.calendar.currentDate) <= 0; });
+    if (!due.length) return out;
+    var order = waiverOrder(save);
+    due.forEach(function (p) {
+      var w = p.fa.waivers, when = force ? save.calendar.currentDate : w.clears, winner = null;
+      var cut = null;
+      for (var i = 0; i < order.length && !winner; i++) {
+        var tid = order[i], user = tid === save.userTeamId;
+        var chk = claimCheck(save, tid, p, { ignoreRoster: !user });
+        if (!chk.ok) continue;
+        if (user) { if (w.claims.indexOf(tid) !== -1) winner = tid; continue; }
+        // a full CPU roster makes room only by cutting a clearly worse player who's cheap to let go
+        var full = roster(save, tid).length >= rosterMax(save), drop = full ? cheapCut(save, tid, p) : null;
+        if (full && !drop) continue;
+        if (cpuWantsClaim(save, tid, p, chk.salary, w.clears)) { winner = tid; cut = drop; }
+      }
+      if (winner && cut) release(save, winner, cut.id, { date: when });
+      if (winner && d.Contracts.claim(save, w.contractId, winner, when)) {
+        save.freeAgents = save.freeAgents.filter(function (q) { return q.id !== p.id; });
+        p.teamId = winner;
+        p.jerseyNumber = freeJersey(save, winner, p.jerseyNumber);
+        delete p.fa; delete p.promise;
+        if (p.condition) delete p.condition.expect;
+        save.players.push(p);
+        ensureSeasonStats(save, p);
+        fixLineup(save, winner, false);
+        out.claimed.push({ playerId: p.id, teamId: winner });
+      } else {
+        delete p.fa.waivers;
+        out.cleared.push(p.id);
+      }
+    });
+    if (out.claimed.length && save.morale) d.Morale.ensure(save);
+    return out;
+  }
+
+  /* --- buyouts ------------------------------------------------------------------------------ */
+
+  /**
+   * What a buyout is about: the guaranteed money still owed. -> { ok, reason, owed, contract }
+   * (nothing guaranteed left: a plain release costs nothing more)
+   */
+  function buyoutTerms(save, teamId, playerId) {
+    var d = deps(), p = roster(save, teamId).filter(function (q) { return q.id === playerId; })[0];
+    if (!p) return { ok: false, reason: 'not-on-roster' };
+    if (roster(save, teamId).length <= 5) return { ok: false, reason: 'roster-size' };
+    var c = d.Contracts.activeContract(save, playerId);
+    var owed = c ? d.Contracts.remainingGuaranteed(c, save.calendar.seasonYear) : 0;
+    if (!c || owed <= 0) return { ok: false, reason: 'nothing-owed', owed: 0, contract: c || null };
+    var talk = store(save).talks['buyout:' + playerId + '|' + teamId];
+    if (talk && talk.until && d.Season.compareDates(save.calendar.currentDate, talk.until) < 0) return { ok: false, reason: 'cooldown', until: talk.until, owed: owed, contract: c };
+    return { ok: true, owed: owed, contract: c, player: p };
+  }
+  // The least he'd take: the guaranteed money, less what he expects to earn elsewhere
+  // (more for a player the market wants), more willing when he wants out (an older
+  // player on a losing team, an unhappy one), firmer after each refusal. Seeded.
+  function buyoutFloor(save, teamId, p, owed) {
+    var dm = demand(save, p, null), r = deps().R.rng('fa-buyout:' + seed(save) + ':' + p.id + ':' + save.calendar.seasonYear);
+    var elsewhere = dm.isMinimum ? dm.minimum * 0.4 : Math.min(dm.salary, owed) * (p.overall >= 65 ? 0.6 : 0.4);
+    var give = elsewhere * (0.3 + r.next() * 0.3);
+    if (p.age >= 30 && appeal(save, teamId) < 0.45) give += owed * 0.05;
+    var mood = p.condition && typeof p.condition.morale === 'number' ? p.condition.morale : 50;
+    if (mood < 35) give += owed * 0.05;
+    var talk = store(save).talks['buyout:' + p.id + '|' + teamId];
+    if (talk && talk.seasonYear === save.calendar.seasonYear) give -= owed * 0.02 * talk.rejections;
+    return Math.round(owed - clamp(give, 0, owed * 0.4));
+  }
+  /**
+   * The user's buyout offer: `amount` of the guaranteed money still owed is paid (as
+   * dead money) and he's released, through waivers. The agent answers. Refusals count
+   * like contract talks (CONFIG.maxRejections, then CONFIG.cooldownDays).
+   * -> { accepted, reason, message, until }
+   */
+  function buyout(save, teamId, playerId, amount) {
+    var d = deps(), bt = buyoutTerms(save, teamId, playerId);
+    if (!bt.ok) return { accepted: false, reason: bt.reason, until: bt.until || null };
+    amount = Math.round(amount);
+    if (!(amount > 0 && amount <= bt.owed)) return { accepted: false, reason: 'amount' };
+    var p = bt.player, floor = buyoutFloor(save, teamId, p, bt.owed);
+    if (amount < floor) {
+      var key = 'buyout:' + playerId + '|' + teamId, talks = store(save).talks, Y = save.calendar.seasonYear;
+      var t = talks[key] && talks[key].seasonYear === Y ? talks[key] : { seasonYear: Y, rejections: 0, until: null };
+      t.rejections++;
+      if (t.rejections >= CONFIG.maxRejections) { t.until = d.Season.addDays(save.calendar.currentDate, CONFIG.cooldownDays); t.rejections = 0; }
+      talks[key] = t;
+      var gap = (floor - amount) / bt.owed;
+      // the agent names his number (the next refusal firms it up)
+      var ask = Math.min(bt.owed, Math.ceil(buyoutFloor(save, teamId, p, bt.owed) / 100000) * 100000);
+      var msg = voice(p, pick(save, p, t.until ? 'final' : gap > 0.12 ? 'buyout-far' : 'buyout-close', amount));
+      if (!t.until) msg += ' We’d need $' + (ask / 1e6).toFixed(1) + 'M to get this done.';
+      return { accepted: false, reason: 'rejected', until: t.until, counter: t.until ? null : ask, message: msg };
+    }
+    var res = release(save, teamId, playerId, { buyout: amount });
+    if (!res.released) return { accepted: false, reason: res.reason };
+    delete store(save).talks['buyout:' + playerId + '|' + teamId];
+    return { accepted: true, message: voice(p, pick(save, p, 'buyout-accepted', amount)), owed: bt.owed, amount: amount };
   }
 
   /**
@@ -845,7 +1048,7 @@
 
   /** Every free agent with what the table shows. */
   function available(save, teamId) {
-    return pool(save).map(function (p) {
+    return pool(save).filter(function (p) { return !onWaivers(p); }).map(function (p) {
       var line = statLine(save, p), dm = demand(save, p, line), st = status(save, p);
       var chk = canSign(save, teamId, p.id, dm.salary, dm.years, { line: line });
       var money = chk.reason === 'roster-full' ? canSign(save, teamId, p.id, dm.salary, dm.years, { line: line, ignoreRoster: true }) : chk;
@@ -971,7 +1174,7 @@
   function offseason(save, Y, date) {
     var d = deps(), sd = seed(save), C = cap(save);
     store(save);
-    var out = { options: null, resigned: 0, released: 0, signed: 0, retired: 0, generated: 0 };
+    var out = { options: null, resigned: 0, released: 0, signed: 0, retired: 0, generated: 0, waivers: processWaivers(save, null, true) };
     var before = pool(save).slice(), changed = {};
     out.options = decideOptions(save, Y, date);
     d.Contracts.onNewSeason(save, Y, date);
@@ -1061,6 +1264,7 @@
     available: available, upcoming: upcoming, ROLE_LADDER: ROLE_LADDER, roleLabel: roleLabel, desiredRole: desiredRole,
     roleReaction: roleReaction, roleFit: roleFit, optionProblem: optionProblem, optionReaction: optionReaction, leverage: leverage,
     agentFor: agentFor, agentOpening: agentOpening, agentRoleLine: agentRoleLine, agentOptionLine: agentOptionLine, cpuStructure: cpuStructure,
-    decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
+    waiverList: waiverList, claimCheck: claimCheck, placeClaim: placeClaim, waiverOrder: waiverOrder, processWaivers: processWaivers,
+    buyoutTerms: buyoutTerms, buyout: buyout, decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
   };
 });

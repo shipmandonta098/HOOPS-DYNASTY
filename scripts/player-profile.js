@@ -285,6 +285,9 @@
     { id: 'highs', label: 'Game Highs', render: function (ctx) {      // full width, below the Advanced table
       return window.HDGameHighsUI ? window.HDGameHighsUI.section(ctx) : null;
     } },
+    { id: 'moves', label: 'Roster Moves', render: function (ctx) {   // your players only: release / buy out
+      return window.HDFreeAgentsUI && window.HDFreeAgentsUI.movesSection ? window.HDFreeAgentsUI.movesSection(ctx) : null;
+    } },
     { id: 'finances', label: 'Finances', render: function (ctx) {    // full width, below Game Highs
       return window.HDFinancesUI && ctx.save.contracts ? window.HDFinancesUI.section(ctx) : null;
     } },
@@ -355,6 +358,8 @@
 
       var ctx = {
         save: save, player: player, current: current, teamById: teamById,
+        // GM moves persist through the host, then the profile redraws from the new save
+        onChange: options.onSaveChange ? function (next) { return options.onSaveChange(next).then(function () { state.save = next; render(); }); } : null,
         findPlayer: function (id) { return pool.filter(function (p) { return p.id === id; })[0] || null; }
       };
       var sections = el('div', { class: 'pp-sections' });

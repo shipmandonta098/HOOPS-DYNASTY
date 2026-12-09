@@ -161,6 +161,8 @@
     if (d.standings) d.standings.syncLegacy(save);
     if (d.energy) d.energy.recover(save, today(save), travelFor(save, next));   // tonight's rest
     d.dynasty.advanceDate(save, next);
+    // waivers that cleared overnight (own seeded streams: game results are untouched)
+    if (d.freeAgency && save.freeAgents) d.freeAgency.processWaivers(save, next);
     updatePhase(save);
     d.log.prune(save, next);
     return { played: played.length, date: next };
