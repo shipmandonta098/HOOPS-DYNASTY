@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 26;
+  var SCHEMA_VERSION = 27;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -84,6 +84,7 @@
       careerStats: dep('HDCareerStats', './career-stats.js'),
       rotations: dep('HDRotations', './rotations.js'),
       contracts: dep('HDContracts', './contracts.js'),
+      freeAgency: dep('HDFreeAgency', './free-agency.js'),
       transactions: dep('HDTransactions', './transactions.js'),
       coaches: dep('HDCoaches', './coaches.js'),
       staff: dep('HDStaff', './coaching-staff.js'),
@@ -820,6 +821,8 @@
     deps().transactions.ensure(save);
     deps().transactions.addDraftHistory(save);
     deps().contracts.ensure(save);
+    // Free agents: the initial unsigned pool (scripts/free-agency.js), outside save.players
+    deps().freeAgency.ensure(save);
     // The season's schedule (scripts/schedule.js), from the league rules
     deps().schedule.ensure(save);
     // Played games: packed box scores and play-by-play (scripts/game-log.js)
@@ -1293,6 +1296,13 @@
       if (s.gameLog && s.gameLog.games) deps().gameHighs.backfill(s);
       s.schemaVersion = 26;
       return s;
+    },
+    // 26 -> 27: free agency (scripts/free-agency.js). An initial unsigned pool is generated
+    // once into save.freeAgents; existing players, contracts and rosters are not touched.
+    26: function (s) {
+      if (Array.isArray(s.players) && s.contracts && s.transactions) deps().freeAgency.ensure(s);
+      s.schemaVersion = 27;
+      return s;
     }
   };
 
@@ -1362,6 +1372,15 @@
     req(d.gameLog === undefined || (d.gameLog && typeof d.gameLog.games === 'object' && typeof d.gameLog.live === 'object'), 'Invalid game log.');
     req(d.retiredPlayers === undefined || (Array.isArray(d.retiredPlayers) && d.retiredPlayers.every(function (p) { return p && typeof p.id === 'string'; })), 'Invalid retired players.');
     req(!Array.isArray(d.players) || deps().morale.isValid(d), 'Invalid morale data.');
+    req(d.freeAgents === undefined || (Array.isArray(d.freeAgents) && d.freeAgents.every(function (p) {
+      // everything a rostered player needs, so a signing never makes the save invalid
+      return p && typeof p.id === 'string' && ID.test(p.id) && p.teamId === null && isInt(p.overall, 0, 100) && isInt(p.age, 15, 50) && validPortrait(p.portrait) &&
+        POSITIONS.indexOf(p.position) !== -1 && isInt(p.jerseyNumber, 0, 99) && isInt(p.experience, 0, 30) && SEASON.isValidDate(p.birthDate) &&
+        validIdentity(p) && deps().playerAttributes.isValid(p.attributes) && p.draft && isInt(p.draft.year, 1, MAX_YEAR) &&
+        (p.debut === null || (p.debut && SEASON.isValidDate(p.debut.date))) && Array.isArray(p.relatives) &&
+        (p.tendencies === undefined || deps().tendencies.isValid(p.tendencies)) && deps().energy.isValid(p);
+    })), 'Invalid free agents.');
+    req(d.freeAgency === undefined || (d.freeAgency && typeof d.freeAgency === 'object' && typeof d.freeAgency.talks === 'object'), 'Invalid free agency data.');
     if (league.pendingRules !== undefined) {
       var pr = league.pendingRules;
       req(pr && isInt(pr.seasonYear, 1, MAX_YEAR) && pr.values && typeof pr.values === 'object' &&

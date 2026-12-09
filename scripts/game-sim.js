@@ -23,9 +23,9 @@
       engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'),
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
       contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js'),
-      careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js')
+      careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), freeAgency: require('./free-agency.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, freeAgency: root.HDFreeAgency };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -275,11 +275,12 @@
   }
 
   /**
-   * Season rollover (a stand-in until the draft and free agency exist):
-   * archive rosters, move to the next season's preseason, age players,
-   * expire contracts and re-sign those players with their teams at market
-   * value, reset standings and season totals, apply scheduled rule changes
-   * and generate the new schedule. Only once the season is complete.
+   * Season rollover (a stand-in until the draft exists): archive rosters,
+   * move to the next season's preseason, age players, run the offseason
+   * free agency (HDFreeAgency.offseason: options, expirations, re-signings,
+   * signings from the pool), reset standings and season totals, apply
+   * scheduled rule changes and generate the new schedule. Only once the
+   * season is complete.
    */
   function startNextSeason(save) {
     var d = deps(), Sn = d.season;
@@ -292,17 +293,12 @@
       p.age = p.birthDate && Sn.ageOn ? Sn.ageOn(p.birthDate, nc.currentDate) : p.age + 1;
       if (Number.isInteger(p.experience) && p.teamId) p.experience += 1;
     });
-    var resigned = 0;
+    var resigned = 0, freeAgency = null;
     if (save.contracts && d.contracts) {
-      d.contracts.onNewSeason(save, Y, faDate);
-      var cap = save.league.rules.salaryCap;
-      save.players.forEach(function (p) {
-        if (!p.teamId || d.contracts.activeContract(save, p.id)) return;
-        var years = p.age <= 27 ? 3 : p.age <= 31 ? 2 : 1;
-        var base = Math.max(1200000, Math.round(d.contracts.marketShare ? d.contracts.marketShare(p.overall) * cap : 1200000));
-        var salaries = []; for (var i = 0; i < years; i++) salaries.push(Math.round(base * Math.pow(1.05, i)));
-        if (d.contracts.sign(save, p.id, salaries, { teamId: p.teamId, date: faDate, startSeason: Y, type: 'veteran', eventKey: 're-sign:' + Y + ':' + p.id })) resigned++;
-      });
+      // Free agency (scripts/free-agency.js): options, expirations, CPU re-signings and
+      // signings from the pool; the user's expiring players re-sign as before
+      freeAgency = d.freeAgency.offseason(save, Y, faDate);
+      resigned = freeAgency.resigned;
     }
     Object.keys(save.standings || {}).forEach(function (id) { save.standings[id] = { wins: 0, losses: 0, streak: { type: null, count: 0 }, conferenceRank: null }; });
     if (d.stats) save.stats.season = d.stats.initSeason(Y, save.teams, save.players);
@@ -313,7 +309,7 @@
     if (d.morale && d.morale.ensureState) d.morale.ensureState(save);
     d.schedule.ensure(save);
     if (save.contracts && d.contracts.accrueTo) d.contracts.accrueTo(save, nc.currentDate);
-    return { started: true, seasonYear: Y, resigned: resigned };
+    return { started: true, seasonYear: Y, resigned: resigned, freeAgency: freeAgency };
   }
 
   /* --- news ------------------------------------------------------------------------ */

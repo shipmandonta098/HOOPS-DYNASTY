@@ -1,0 +1,64 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Free Agents section (scripts/free-agents-ui.js)
+   The table reuses the Stats look (styles/stats.css: .st-table, .st-scroll,
+   sticky header and name column, alternating rows); this adds the team
+   overview, the identity cell with a portrait, type tags, paging and the
+   negotiation dialog.
+   ========================================================================== */
+
+.fa-overview { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); gap: 0.5rem; margin: 0; }
+.fa-stat { padding: 0.55rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.fa-stat dt { font-size: 0.625rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.fa-stat dd { margin: 0.15rem 0 0; font-size: 1rem; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); }
+.fa-stat.is-good dd, .fa-root .is-good { color: var(--rating-elite); }
+.fa-stat.is-bad dd, .fa-root .is-bad, .fa-dialog .is-bad { color: var(--rating-poor); }
+.fa-dialog .is-good { color: var(--rating-elite); }
+.fa-msg { margin: 0; min-height: 1.25rem; font-size: 0.875rem; font-weight: 700; color: var(--text); }
+.fa-msg:empty { min-height: 0; }
+
+/* identity: portrait + name (sticky, no RK column here) */
+.fa-table .st-col-id { left: 0; min-width: 12rem; }
+.fa-id { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.fa-id-text { display: flex; flex-direction: column; min-width: 0; }
+.fa-portrait { flex: 0 0 auto; width: 1.75rem; height: 1.75rem; border-radius: 50%; overflow: hidden; background: var(--surface-raised); }
+.fa-portrait svg { display: block; width: 100%; height: 100%; }
+.fa-sub { display: block; font-size: 0.6875rem; font-weight: 500; color: var(--text-muted); white-space: nowrap; }
+.fa-table td .fa-sub { text-align: left; }
+.fa-table tbody th.st-col-id, .fa-table tbody td { height: 2.5rem; }
+.fa-past { color: var(--text-muted); font-style: italic; }
+.fa-type { display: inline-block; min-width: 2.4rem; padding: 0.05rem 0.35rem; border-radius: 999px; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.04em; text-align: center;
+  border: 1px solid var(--border-strong); color: var(--text-soft); }
+.fa-type-rfa { border-color: var(--accent); color: var(--accent-text); }
+.fa-col-act { text-align: center !important; }
+.fa-negotiate { min-height: 2rem; padding: 0.2rem 0.75rem; font-size: 0.75rem; }
+
+.fa-pager { display: flex; align-items: center; justify-content: center; gap: 0.75rem; flex-wrap: wrap; }
+.fa-page { font-size: 0.8125rem; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+
+/* negotiation dialog */
+.fa-dialog { width: min(34rem, calc(100vw - 2 * var(--gutter))); }
+.fa-form { display: flex; flex-direction: column; gap: 0.875rem; }
+.fa-who { display: flex; align-items: center; gap: 0.875rem; }
+.fa-portrait-lg { flex: 0 0 auto; width: 3.75rem; height: 3.75rem; border-radius: 50%; overflow: hidden; background: var(--surface-raised); }
+.fa-portrait-lg svg { display: block; width: 100%; height: 100%; }
+.fa-who p { margin: 0; }
+.fa-who-name { font-size: 1.0625rem; font-weight: 800; }
+.fa-who-meta { font-size: 0.8125rem; color: var(--text-soft); line-height: 1.5; }
+.fa-terms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem 1rem; margin: 0; }
+.fa-terms dt { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
+.fa-terms dd { margin: 0.1rem 0 0; font-size: 0.9375rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fa-offer { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.625rem 0.75rem; align-items: end; }
+.fa-offer .hd-field { margin: 0; min-width: 0; }
+.fa-release { grid-column: 1 / -1; }
+.fa-hint { margin: 0.3rem 0 0; font-size: 0.75rem; color: var(--text-muted); }
+.fa-via, .fa-reply { margin: 0; font-size: 0.8125rem; line-height: 1.45; }
+.fa-reply { font-weight: 700; color: var(--text); }
+.fa-reply:empty { display: none; }
+.fa-dialog .hd-dialog-actions { margin-top: 0.25rem; }
+
+@media (max-width: 640px) {
+  .fa-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fa-table .st-col-id { min-width: 9.5rem; }
+  .fa-table .st-player { max-width: 7.5rem; }
+  .fa-terms, .fa-offer { grid-template-columns: minmax(0, 1fr); }
+}

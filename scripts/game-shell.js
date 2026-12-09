@@ -454,6 +454,7 @@
     } },
     { id: 'league', label: 'League', icon: 'league', render: placeholder('League', 'league', 'League-wide leaders, team comparisons and transactions will appear here.') },
     { id: 'front-office', label: 'Front Office', icon: 'office', render: placeholder('Front Office', 'office', 'Trades, free agency, the draft and staff management will live here.') },
+    { id: 'free-agents', label: 'Free Agents', icon: 'signing', render: function (c, save, ctx) { window.HDFreeAgentsUI.render(c, save, ctx); } },
     { id: 'finances', label: 'Finances', icon: 'finances', render: renderFinances },
     { id: 'owner', label: 'Owner', icon: 'owner', render: renderOwner },
     { id: 'team-management', label: 'Team Management', icon: 'team', render: function (c, save, ctx) { window.HDTeamManagement.render(c, save, ctx); } },

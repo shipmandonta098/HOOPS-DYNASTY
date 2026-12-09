@@ -1,0 +1,524 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Free Agents section
+   Lays out HDFreeAgency (scripts/free-agency.js), which owns every number:
+   pool, status (UFA / RFA from the contracts), stat lines, asking terms,
+   cap / roster checks and the player's decision. This file only shows them,
+   filters and sorts, and runs the negotiation dialog.
+   Styles: styles/free-agents.css (table look shared with styles/stats.css)
+
+   - Sub-tabs: Available (default; can be negotiated with) and Upcoming
+     (next summer's class from the contracts; read-only).
+   - Header: the user's roster, payroll and the league's contract limits.
+   - Available: search, position, type, age, OVR, POT, asking salary, years
+     and "players you can afford"; sortable headers (default OVR, high
+     first); pages of PAGE rows.
+   - Negotiate: an offer (salary, years), its total, cap and roster effects,
+     a player to release when the roster is full; the player can say no.
+     Signing persists a copy of the save (HDSaves.update, ctx.replaceSave).
+   - Names open profiles (delegated [data-player-id] in the shell).
+
+   HDFreeAgentsUI.render(container, save, ctx)
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  var dom = window.HDDom, el = dom.el;
+  function FA() { return window.HDFreeAgency; }
+  function money(v) { return window.HDFinance.money(v); }
+
+  var PAGE = 25;
+  var POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C'];
+  var AGES = [['', 'All ages'], ['-24', '24 and under'], ['25-29', '25–29'], ['30-33', '30–33'], ['34-', '34 and over']];
+  var MINS = [['', 'Any'], ['50', '50+'], ['60', '60+'], ['65', '65+'], ['70', '70+'], ['75', '75+']];
+  var ASKS = [['', 'Any'], ['min', 'Minimum only'], ['5000000', 'Up to $5M'], ['10000000', 'Up to $10M'], ['20000000', 'Up to $20M'], ['30000000', 'Up to $30M']];
+  var UP_FILTERS = [['all', 'All'], ['UFA', 'UFA'], ['RFA', 'RFA'], ['player-option', 'Player Options'], ['team-option', 'Team Options']];
+  var REASONS = {
+    'not-available': 'He’s no longer a free agent.',
+    'rfa-rights': 'Restricted free agent: only his former team can sign him (offer sheets aren’t part of the game yet).',
+    'cooldown': 'He’s stopped talking to your team for now.',
+    'roster-full': 'Your roster is full. Release a player to make room.',
+    'below-minimum': 'The offer is below the league minimum for his experience.',
+    'above-maximum': 'The offer is above the league maximum for his experience.',
+    'years': 'Contracts run 1 to 5 years.',
+    'over-cap': 'Not enough cap space. Over the cap you can only offer the minimum (up to 2 years).',
+    'roster-size': 'You can’t release a player below the roster minimum.'
+  };
+  var EXCEPTIONS = { 'cap-space': 'Fits under the cap', 'bird-rights': 'Bird rights (your own free agent): the cap doesn’t apply', 'minimum': 'Minimum exception: allowed over the cap' };
+
+  var state = null;
+  function defaults(save) {
+    return { saveId: save.id, tab: 'available', search: '', position: '', type: '', age: '', ovr: '', pot: '', ask: '', years: '', afford: false,
+      sort: { key: 'ovr', dir: 'desc' }, page: 0, up: 'all', upSort: { key: 'ovr', dir: 'desc' }, upPage: 0 };
+  }
+
+  function name(p) { return p.firstName + ' ' + p.lastName; }
+  function d1(v) { return v == null || !isFinite(v) ? '—' : v.toFixed(1); }
+  function teamOf(save, id) { return id ? (save.teams || []).filter(function (t) { return t.id === id; })[0] || null : null; }
+  function seasonLabel(y) { return window.HDSeason.label(y); }
+
+  function teamBadge(t, fallbackName) {
+    if (!t) return fallbackName ? el('span', { class: 'st-abbr', title: fallbackName, text: fallbackName }) : el('span', { class: 'st-muted', text: '' });
+    return el('span', { class: 'st-team', title: t.city + ' ' + t.name }, [
+      t.logo ? el('img', { src: t.logo, alt: '', width: '20', height: '20', loading: 'lazy' }) : null,
+      el('span', { class: 'st-abbr', text: t.abbreviation })
+    ]);
+  }
+  function ratingCell(v) { return el('td', null, [window.HDRatings.el(v)]); }
+  function playerCell(p, extra) {
+    return el('th', { scope: 'row', class: 'st-col-id fa-col-name' }, [
+      el('span', { class: 'fa-id' }, [
+        dom.portrait(p.portrait, { className: 'fa-portrait' }),
+        el('span', { class: 'fa-id-text' }, [
+          el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': p.id, 'aria-haspopup': 'dialog', title: name(p) }, [el('span', { class: 'st-name', text: name(p) })]),
+          extra ? el('span', { class: 'fa-sub', text: extra }) : null
+        ])
+      ])
+    ]);
+  }
+
+  function select(id, label, value, opts, key) {
+    return el('div', { class: 'hd-field st-field' }, [
+      el('label', { class: 'hd-label', for: id, text: label }),
+      el('div', { class: 'hd-select-wrap' }, [
+        el('select', { class: 'hd-select', id: id, 'data-fa-set': key }, opts.map(function (o) {
+          return el('option', { value: o[0], text: o[1], selected: String(o[0]) === String(value) });
+        }))
+      ])
+    ]);
+  }
+
+  // nulls (no stats) always sort last
+  function compare(a, b, dir) {
+    if (a == null && b == null) return 0;
+    if (a == null) return 1;
+    if (b == null) return -1;
+    var c = typeof a === 'string' ? a.localeCompare(b) : a - b;
+    return dir === 'asc' ? c : -c;
+  }
+
+  function sortHead(cols, sort, attr) {
+    return el('tr', null, cols.map(function (c) {
+      var active = sort.key === c.id, dir = active ? sort.dir : null;
+      var attrs = { scope: 'col', class: c.cls || null, 'aria-sort': active ? (dir === 'asc' ? 'ascending' : 'descending') : null };
+      if (c.nosort) return el('th', attrs, [el('abbr', { title: c.title || c.label, text: c.label })]);
+      var b = { class: 'st-sort', type: 'button', title: c.title || c.label,
+        'aria-label': (c.title || c.label) + (active ? (dir === 'asc' ? ', sorted ascending' : ', sorted descending') : ', sort') };
+      b[attr] = c.id;
+      return el('th', attrs, [el('button', b, [
+        el('abbr', { title: c.title || c.label, text: c.label }), el('span', { class: 'st-arrow', 'aria-hidden': 'true', text: active ? (dir === 'asc' ? '▲' : '▼') : '' })
+      ])]);
+    }));
+  }
+
+  function pager(total, page, attr) {
+    var pages = Math.ceil(total / PAGE);
+    if (pages <= 1) return null;
+    var a = {}, b = {};
+    a[attr] = String(page - 1); b[attr] = String(page + 1);
+    return el('nav', { class: 'fa-pager', 'aria-label': 'Pages' }, [
+      el('button', Object.assign({ class: 'hd-btn', type: 'button', disabled: page <= 0, text: 'Previous' }, a)),
+      el('span', { class: 'fa-page', text: 'Page ' + (page + 1) + ' of ' + pages }),
+      el('button', Object.assign({ class: 'hd-btn', type: 'button', disabled: page >= pages - 1, text: 'Next' }, b))
+    ]);
+  }
+
+  /* --- render ---------------------------------------------------------------- */
+
+  function render(container, save, ctx) {
+    if (!state || state.saveId !== save.id) state = defaults(save);
+    var user = save.userTeamId;
+    var root = el('div', { class: 'st-root fa-root' });
+    container.appendChild(root);
+    var tableHost, msgHost, rowsCache = null;
+
+    function rows() { return rowsCache || (rowsCache = FA().available(save, user)); }
+
+    function draw() {
+      root.textContent = '';
+      var ov = FA().overview(save, user);
+      var stat = function (label, value, cls) { return el('div', { class: 'fa-stat' + (cls ? ' ' + cls : '') }, [el('dt', { text: label }), el('dd', { text: value })]); };
+      root.appendChild(el('dl', { class: 'fa-overview', 'aria-label': 'Your team' }, [
+        stat('Roster', ov.rosterCount + ' / ' + ov.rosterMax),
+        stat('Open spots', String(ov.spots), ov.spots ? '' : 'is-bad'),
+        stat('Payroll', money(ov.payroll)),
+        stat('Salary cap', money(ov.cap)),
+        stat('Cap space', ov.capSpace == null ? '—' : money(ov.capSpace), ov.capSpace == null ? '' : ov.capSpace >= 0 ? 'is-good' : 'is-bad'),
+        stat('Luxury tax', money(ov.tax)),
+        stat('Min. contract', money(ov.minContract)),
+        stat('Max. contract', money(ov.maxContract))
+      ]));
+      msgHost = el('p', { class: 'fa-msg', role: 'status', 'aria-live': 'polite' });
+      root.appendChild(msgHost);
+      root.appendChild(el('div', { class: 'st-tabs-row' }, [
+        el('div', { class: 'sc-tabs st-views', role: 'tablist', 'aria-label': 'Free agents' }, [['available', 'Available'], ['upcoming', 'Upcoming']].map(function (v) {
+          return el('button', { class: 'sc-tab', type: 'button', role: 'tab', 'aria-selected': String(state.tab === v[0]), 'data-fa-tab': v[0], text: v[1] });
+        }))
+      ]));
+      if (state.tab === 'available') drawAvailableFilters(); else drawUpcomingFilters();
+      tableHost = el('div', { class: 'st-table-host' });
+      root.appendChild(tableHost);
+      drawTable();
+    }
+
+    function search() {
+      return el('div', { class: 'hd-field st-field st-search' }, [
+        el('label', { class: 'hd-label', for: 'fa-search', text: 'Search' }),
+        el('input', { class: 'hd-input', id: 'fa-search', type: 'search', autocomplete: 'off', placeholder: 'Player or team', value: state.search, 'data-fa-search': '' })
+      ]);
+    }
+
+    function drawAvailableFilters() {
+      root.appendChild(el('div', { class: 'st-filters' }, [
+        search(),
+        select('fa-pos', 'Position', state.position, [['', 'All positions']].concat(POSITIONS.map(function (p) { return [p, p]; })), 'position'),
+        select('fa-type', 'Type', state.type, [['', 'UFA and RFA'], ['UFA', 'UFA'], ['RFA', 'RFA']], 'type'),
+        select('fa-age', 'Age', state.age, AGES, 'age'),
+        select('fa-ovr', 'Overall', state.ovr, MINS, 'ovr'),
+        select('fa-pot', 'Potential', state.pot, MINS, 'pot'),
+        select('fa-ask', 'Asking salary', state.ask, ASKS, 'ask'),
+        select('fa-years', 'Years', state.years, [['', 'Any']].concat([1, 2, 3, 4, 5].map(function (y) { return [String(y), y + (y === 1 ? ' year' : ' years')]; })), 'years')
+      ]));
+      root.appendChild(el('div', { class: 'st-actions' }, [
+        el('label', { class: 'st-toggle', title: 'Players you could pay at their asking terms today: cap space, the minimum exception or Bird rights (you may still need to release someone)' }, [
+          el('input', { type: 'checkbox', checked: state.afford, 'data-fa-afford': '' }),
+          el('span', { text: 'Show players you can afford' })
+        ]),
+        el('button', { class: 'hd-btn is-quiet st-reset', type: 'button', 'data-fa-reset': '', text: 'Reset filters' })
+      ]));
+    }
+
+    function drawUpcomingFilters() {
+      root.appendChild(el('div', { class: 'st-actions' }, [
+        el('div', { class: 'st-cats', role: 'group', 'aria-label': 'Show' }, UP_FILTERS.map(function (f) {
+          return el('button', { class: 'st-cat', type: 'button', 'aria-pressed': String(state.up === f[0]), 'data-fa-up': f[0], text: f[1] });
+        }))
+      ]));
+      root.appendChild(el('div', { class: 'st-filters' }, [search()]));
+    }
+
+    function matchesSearch(p, extra) {
+      var q = state.search.trim().toLowerCase();
+      return !q || (name(p) + ' ' + (extra || '')).toLowerCase().indexOf(q) !== -1;
+    }
+
+    function filteredAvailable() {
+      var age = state.age.split('-');
+      var lo = age[0] ? +age[0] : 0, hi = age.length > 1 && age[1] ? +age[1] : 99;
+      if (state.age && age[0] === '') { lo = 0; hi = +age[1]; }
+      return rows().filter(function (r) {
+        var p = r.player, t = teamOf(save, r.fromTeamId);
+        if (!matchesSearch(p, (t ? t.city + ' ' + t.name + ' ' + t.abbreviation : r.fromTeamName || ''))) return false;
+        if (state.position && p.position !== state.position) return false;
+        if (state.type && r.status.type !== state.type) return false;
+        if (state.age && (p.age < lo || p.age > hi)) return false;
+        if (state.ovr && p.overall < +state.ovr) return false;
+        if (state.pot && (p.potential || p.overall) < +state.pot) return false;
+        if (state.ask === 'min' && !r.demand.isMinimum) return false;
+        if (state.ask && state.ask !== 'min' && r.demand.salary > +state.ask) return false;
+        if (state.years && r.demand.years !== +state.years) return false;
+        if (state.afford && !r.affordable) return false;
+        return true;
+      });
+    }
+
+    function availKey(r, k) {
+      var p = r.player, l = r.line;
+      switch (k) {
+        case 'name': return p.lastName + ' ' + p.firstName;
+        case 'pos': return POSITIONS.indexOf(p.position);
+        case 'age': return p.age;
+        case 'ovr': return p.overall;
+        case 'pot': return p.potential;
+        case 'team': { var t = teamOf(save, r.fromTeamId); return t ? t.abbreviation : r.fromTeamName || null; }
+        case 'type': return r.status.type;
+        case 'mpg': return l ? l.mpg : null;
+        case 'ppg': return l ? l.ppg : null;
+        case 'rpg': return l ? l.rpg : null;
+        case 'apg': return l ? l.apg : null;
+        case 'per': return l ? l.per : null;
+        case 'ask': return r.demand.salary;
+        case 'yrs': return r.demand.years;
+      }
+      return null;
+    }
+
+    function drawTable() {
+      tableHost.textContent = '';
+      if (state.tab === 'available') drawAvailable(); else drawUpcoming();
+    }
+
+    function drawAvailable() {
+      var all = rows(), list = filteredAvailable(), s = state.sort;
+      list.sort(function (a, b) { return compare(availKey(a, s.key), availKey(b, s.key), s.dir) || b.player.overall - a.player.overall; });
+      tableHost.appendChild(el('p', { class: 'st-count', text: list.length === all.length ? all.length + ' free agents' : list.length + ' of ' + all.length + ' free agents' }));
+      if (!list.length) {
+        tableHost.appendChild(el('div', { class: 'st-empty' }, all.length ? [
+          el('p', { class: 'st-empty-title', text: 'Nothing matches these filters' }),
+          el('button', { class: 'hd-btn', type: 'button', 'data-fa-reset': '', text: 'Reset filters' })
+        ] : [el('p', { class: 'st-empty-title', text: 'No free agents right now' })]));
+        return;
+      }
+      var pages = Math.ceil(list.length / PAGE);
+      if (state.page >= pages) state.page = pages - 1;
+      var shown = list.slice(state.page * PAGE, state.page * PAGE + PAGE);
+      var cols = [
+        { id: 'name', label: 'Player', cls: 'st-col-id fa-col-name' }, { id: 'pos', label: 'POS', title: 'Position', cls: 'st-col-text' },
+        { id: 'age', label: 'AGE', title: 'Age' }, { id: 'ovr', label: 'OVR', title: 'Overall' }, { id: 'pot', label: 'POT', title: 'Potential' },
+        { id: 'team', label: 'PREV', title: 'Previous team', cls: 'st-col-text' }, { id: 'type', label: 'TYPE', title: 'Unrestricted (UFA) or restricted (RFA) free agent', cls: 'st-col-text' },
+        { id: 'season', label: 'SEASON', title: 'Season of the stats shown', cls: 'st-col-text', nosort: true },
+        { id: 'mpg', label: 'MPG', title: 'Minutes per game' }, { id: 'ppg', label: 'PPG', title: 'Points per game' }, { id: 'rpg', label: 'RPG', title: 'Rebounds per game' },
+        { id: 'apg', label: 'APG', title: 'Assists per game' }, { id: 'per', label: 'PER', title: 'Player Efficiency Rating' },
+        { id: 'ask', label: 'ASKING', title: 'Asking salary per season' }, { id: 'yrs', label: 'YRS', title: 'Years asked for' },
+        { id: 'act', label: '', title: 'Negotiate', nosort: true }
+      ];
+      var Y = save.calendar.seasonYear;
+      var table = el('table', { class: 'st-table fa-table' }, [
+        el('caption', { class: 'hd-visually-hidden', text: 'Available free agents, ' + seasonLabel(Y) }),
+        el('thead', null, [sortHead(cols, s, 'data-fa-sort')]),
+        el('tbody', null, shown.map(function (r, i) {
+          var p = r.player, l = r.line, rfaOther = r.status.type === 'RFA' && r.status.rightsTeamId !== user;
+          var rights = r.status.type === 'RFA' ? teamOf(save, r.status.rightsTeamId) : null;
+          var sorted = function (k) { return s.key === k ? 'is-sorted' : null; };
+          return el('tr', { class: i % 2 ? 'is-alt' : null }, [
+            playerCell(p),
+            el('td', { class: 'st-col-text', text: p.position }),
+            el('td', { class: sorted('age'), text: String(p.age) }),
+            ratingCell(p.overall), ratingCell(p.potential),
+            el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, r.fromTeamId), r.fromTeamId ? null : r.fromTeamName)]),
+            el('td', { class: 'st-col-text' }, [el('span', { class: 'fa-type fa-type-' + r.status.type.toLowerCase(), title: rights ? 'Restricted: ' + rights.city + ' ' + rights.name + ' hold his rights' : 'Unrestricted', text: r.status.type })]),
+            el('td', { class: 'st-col-text' + (l && !l.current ? ' fa-past' : ''), text: !l ? '—' : l.current ? 'This season' : l.label || seasonLabel(l.seasonYear) }),
+            el('td', { class: sorted('mpg'), text: l ? d1(l.mpg) : '—' }),
+            el('td', { class: sorted('ppg'), text: l ? d1(l.ppg) : '—' }),
+            el('td', { class: sorted('rpg'), text: l ? d1(l.rpg) : '—' }),
+            el('td', { class: sorted('apg'), text: l ? d1(l.apg) : '—' }),
+            el('td', { class: sorted('per'), text: l ? d1(l.per) : '—' }),
+            el('td', { class: sorted('ask'), text: money(r.demand.salary) }),
+            el('td', { class: sorted('yrs'), text: String(r.demand.years) }),
+            el('td', { class: 'fa-col-act' }, [el('button', { class: 'hd-btn is-primary fa-negotiate', type: 'button', 'data-fa-negotiate': p.id,
+              disabled: rfaOther, title: rfaOther ? REASONS['rfa-rights'] : 'Negotiate with ' + name(p), 'aria-label': 'Negotiate with ' + name(p), text: 'Negotiate' })])
+          ]);
+        }))
+      ]);
+      tableHost.appendChild(el('div', { class: 'st-scroll', tabindex: '0', role: 'region', 'aria-label': 'Free agents table (scrolls)' }, [table]));
+      var pg = pager(list.length, state.page, 'data-fa-page');
+      if (pg) tableHost.appendChild(pg);
+      tableHost.appendChild(el('p', { class: 'st-note', text: 'Stats are from this regular season, or the player’s most recent one (see Season). Asking prices drop as the season goes on. RFA: his former team holds matching rights and is the only team that can sign him.' }));
+    }
+
+    function drawUpcoming() {
+      var all = FA().upcoming(save), s = state.upSort, Y = save.calendar.seasonYear;
+      var list = all.filter(function (u) {
+        var t = teamOf(save, u.player.teamId);
+        if (!matchesSearch(u.player, t ? t.city + ' ' + t.name + ' ' + t.abbreviation : '')) return false;
+        if (state.up === 'UFA' || state.up === 'RFA') return u.type === state.up;
+        if (state.up === 'player-option' || state.up === 'team-option') return u.kind === state.up;
+        return true;
+      });
+      function key(u, k) {
+        var p = u.player, l = u.line, t = teamOf(save, p.teamId);
+        switch (k) {
+          case 'name': return p.lastName + ' ' + p.firstName;
+          case 'team': return t ? t.abbreviation : null;
+          case 'pos': return POSITIONS.indexOf(p.position);
+          case 'age': return p.age;
+          case 'ovr': return p.overall;
+          case 'pot': return p.potential;
+          case 'salary': return u.salary;
+          case 'exp': return u.endSeason;
+          case 'type': return u.type;
+          case 'opt': return u.kind;
+          case 'ppg': return l ? l.ppg : null;
+          case 'per': return l ? l.per : null;
+        }
+        return null;
+      }
+      list.sort(function (a, b) { return compare(key(a, s.key), key(b, s.key), s.dir) || b.player.overall - a.player.overall; });
+      tableHost.appendChild(el('p', { class: 'st-count', text: list.length + ' players with contracts that can end after ' + seasonLabel(Y) }));
+      if (!list.length) { tableHost.appendChild(el('div', { class: 'st-empty' }, [el('p', { class: 'st-empty-title', text: 'No players match' })])); return; }
+      var pages = Math.ceil(list.length / PAGE);
+      if (state.upPage >= pages) state.upPage = pages - 1;
+      var shown = list.slice(state.upPage * PAGE, state.upPage * PAGE + PAGE);
+      var cols = [
+        { id: 'name', label: 'Player', cls: 'st-col-id fa-col-name' }, { id: 'team', label: 'TEAM', title: 'Current team', cls: 'st-col-text' },
+        { id: 'pos', label: 'POS', title: 'Position', cls: 'st-col-text' }, { id: 'age', label: 'AGE', title: 'Age' },
+        { id: 'ovr', label: 'OVR', title: 'Overall' }, { id: 'pot', label: 'POT', title: 'Potential' },
+        { id: 'salary', label: 'SALARY', title: 'Salary this season' }, { id: 'exp', label: 'EXPIRES', title: 'Last season under contract', cls: 'st-col-text' },
+        { id: 'type', label: 'PROJ.', title: 'Projected free-agent type', cls: 'st-col-text' }, { id: 'opt', label: 'STATUS', title: 'Expiring contract or option', cls: 'st-col-text' },
+        { id: 'ppg', label: 'PPG', title: 'Points per game (this season)' }, { id: 'per', label: 'PER', title: 'Player Efficiency Rating (this season)' }
+      ];
+      var KIND = { expiring: 'Expiring', 'player-option': 'Player option', 'team-option': 'Team option' };
+      var table = el('table', { class: 'st-table fa-table' }, [
+        el('caption', { class: 'hd-visually-hidden', text: 'Upcoming free agents after ' + seasonLabel(Y) }),
+        el('thead', null, [sortHead(cols, s, 'data-fa-upsort')]),
+        el('tbody', null, shown.map(function (u, i) {
+          var p = u.player, l = u.line && u.line.current ? u.line : null;
+          var note = u.kind === 'expiring' ? (u.type === 'RFA' ? 'Restricted: his team can keep him' : null)
+            : (u.kind === 'player-option' ? 'Free agent only if he declines ' : 'Free agent only if the team declines ') + money(u.optionSalary) + ' for ' + seasonLabel(Y + 1);
+          return el('tr', { class: (i % 2 ? 'is-alt' : '') + (p.teamId === user ? ' is-user' : '') || null }, [
+            playerCell(p),
+            el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, p.teamId))]),
+            el('td', { class: 'st-col-text', text: p.position }),
+            el('td', { text: String(p.age) }),
+            ratingCell(p.overall), ratingCell(p.potential),
+            el('td', { text: money(u.salary) }),
+            el('td', { class: 'st-col-text', text: seasonLabel(u.endSeason) }),
+            el('td', { class: 'st-col-text' }, [el('span', { class: 'fa-type fa-type-' + u.type.toLowerCase(), text: u.type + (u.conditional ? '*' : '') })]),
+            el('td', { class: 'st-col-text', title: note || null }, [el('span', { text: KIND[u.kind] }), note ? el('span', { class: 'fa-sub', text: note }) : null]),
+            el('td', { text: l ? d1(l.ppg) : '—' }),
+            el('td', { text: l ? d1(l.per) : '—' })
+          ]);
+        }))
+      ]);
+      tableHost.appendChild(el('div', { class: 'st-scroll', tabindex: '0', role: 'region', 'aria-label': 'Upcoming free agents table (scrolls)' }, [table]));
+      var pg = pager(list.length, state.upPage, 'data-fa-uppage');
+      if (pg) tableHost.appendChild(pg);
+      tableHost.appendChild(el('p', { class: 'st-note', text: '* Conditional: an option has to be declined, or the player is a restricted free agent his team can keep. Upcoming free agents can’t be negotiated with until their contracts end.' }));
+    }
+
+    /* --- negotiation ---------------------------------------------------------- */
+
+    function negotiate(playerId) {
+      var row = rows().filter(function (r) { return r.player.id === playerId; })[0];
+      if (!row) return;
+      var p = row.player, dm = row.demand;
+      var mine = (save.players || []).filter(function (q) { return q.teamId === user; }).sort(function (a, b) { return a.overall - b.overall; });
+      var ov = FA().overview(save, user);
+      var full = ov.spots <= 0;
+      var K = window.HDContracts;
+      var salaryIn = el('input', { class: 'hd-input', id: 'fa-offer-salary', type: 'number', inputmode: 'decimal', min: (Math.floor(dm.minimum / 1e4) / 100).toFixed(2), max: (Math.ceil(dm.maximum / 1e4) / 100).toFixed(2),
+        step: '0.01', value: (dm.salary / 1e6).toFixed(2) });
+      var yearsIn = el('select', { class: 'hd-select', id: 'fa-offer-years' }, [1, 2, 3, 4, 5].map(function (y) {
+        return el('option', { value: String(y), text: y + (y === 1 ? ' year' : ' years'), selected: y === dm.years });
+      }));
+      var releaseIn = full ? el('select', { class: 'hd-select', id: 'fa-offer-release' }, [el('option', { value: '', text: 'Choose a player…' })].concat(mine.map(function (q) {
+        var c = K.activeContract(save, q.id), y = c && K.yearFor(c, save.calendar.seasonYear);
+        return el('option', { value: q.id, text: name(q) + ' · ' + q.position + ' · ' + q.overall + ' OVR' + (y ? ' · ' + money(y.salary) : '') });
+      }))) : null;
+      var total = el('dd'), after = el('dd'), via = el('p', { class: 'fa-via' }), reply = el('p', { class: 'fa-reply', role: 'status', 'aria-live': 'polite' });
+      var submit = el('button', { class: 'hd-btn is-primary', type: 'submit', value: 'offer', text: 'Make offer' });
+      var st = row.status;
+      var rights = st.type === 'RFA' ? teamOf(save, st.rightsTeamId) : null;
+
+      function terms() {
+        var v = Math.round(parseFloat(salaryIn.value) * 100) * 10000;
+        // the field shows $M to 2 decimals; the rule minimum / maximum aren't round numbers
+        if (v < dm.minimum && v > dm.minimum - 10000) v = dm.minimum;
+        if (v > dm.maximum && v < dm.maximum + 10000) v = dm.maximum;
+        return { salary: v, years: +yearsIn.value, releaseId: releaseIn ? releaseIn.value || null : null };
+      }
+      function update() {
+        var t = terms(), ok = isFinite(t.salary) && t.salary > 0;
+        var sch = ok && t.years >= 1 ? FA().salaries(save, p, t.salary, t.years) : null;
+        total.textContent = sch ? money(sch.total) + ' over ' + t.years + (t.years === 1 ? ' year' : ' years') + (sch.type === 'minimum' ? ' (minimum scale)' : t.years > 1 ? ' (' + Math.round(window.HDContractRules.RAISE * 100) + '% annual raises)' : '') : '—';
+        var chk = ok ? FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line }) : { ok: false, reason: 'below-minimum' };
+        var room = chk.room != null ? chk.room : ok ? FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line, ignoreRoster: true }).room : null;
+        after.textContent = ok && room != null ? money(room - t.salary) : '—';
+        after.className = ok && room != null && room - t.salary < 0 ? 'is-bad' : 'is-good';
+        via.textContent = chk.ok ? EXCEPTIONS[chk.exception] : REASONS[chk.reason] || '';
+        via.className = 'fa-via ' + (chk.ok ? 'is-good' : 'is-bad');
+        submit.disabled = !chk.ok;
+      }
+
+      var form = el('form', { method: 'dialog', class: 'fa-form' }, [
+        el('h2', { class: 'hd-dialog-title', text: 'Negotiate' }),
+        el('div', { class: 'fa-who' }, [
+          dom.portrait(p.portrait, { className: 'fa-portrait-lg' }),
+          el('div', null, [
+            el('p', { class: 'fa-who-name', text: name(p) }),
+            el('p', { class: 'fa-who-meta' }, [
+              document.createTextNode(p.position + ' · Age ' + p.age + ' · '), window.HDRatings.el(p.overall), document.createTextNode(' OVR · '),
+              window.HDRatings.el(p.potential), document.createTextNode(' POT')
+            ]),
+            el('p', { class: 'fa-who-meta', text: st.type + (rights ? ' (rights: ' + rights.city + ' ' + rights.name + ')' : '') +
+              (row.line ? ' · ' + d1(row.line.ppg) + ' PPG, ' + d1(row.line.per) + ' PER' + (row.line.current ? '' : ' in ' + (row.line.label || seasonLabel(row.line.seasonYear))) : ' · no stats') })
+          ])
+        ]),
+        el('dl', { class: 'fa-terms' }, [
+          el('div', null, [el('dt', { text: 'Asking' }), el('dd', { text: money(dm.salary) + ' × ' + dm.years + (dm.years === 1 ? ' year' : ' years') })]),
+          el('div', null, [el('dt', { text: 'Allowed' }), el('dd', { text: money(dm.minimum) + ' – ' + money(dm.maximum) })]),
+          el('div', null, [el('dt', { text: 'Cap space now' }), el('dd', { class: ov.capSpace >= 0 ? 'is-good' : 'is-bad', text: money(ov.capSpace) })]),
+          el('div', null, [el('dt', { text: 'Roster spots' }), el('dd', { text: ov.spots + ' open (' + ov.rosterCount + ' / ' + ov.rosterMax + ')' })])
+        ]),
+        el('div', { class: 'fa-offer' }, [
+          el('div', { class: 'hd-field' }, [el('label', { class: 'hd-label', for: 'fa-offer-salary', text: 'Salary per season ($M)' }), salaryIn]),
+          el('div', { class: 'hd-field' }, [el('label', { class: 'hd-label', for: 'fa-offer-years', text: 'Years' }), el('div', { class: 'hd-select-wrap' }, [yearsIn])]),
+          releaseIn ? el('div', { class: 'hd-field fa-release' }, [el('label', { class: 'hd-label', for: 'fa-offer-release', text: 'Release to make room' }), el('div', { class: 'hd-select-wrap' }, [releaseIn]),
+            el('p', { class: 'fa-hint', text: 'A released player’s guaranteed money stays on your cap as dead money.' })]) : null
+        ]),
+        el('dl', { class: 'fa-terms' }, [
+          el('div', null, [el('dt', { text: 'Total value' }), total]),
+          el('div', null, [el('dt', { text: 'Cap space after' }), after])
+        ]),
+        via, reply,
+        el('div', { class: 'hd-dialog-actions' }, [
+          el('button', { class: 'hd-btn', type: 'button', value: 'cancel', 'data-fa-close': '', text: 'Close' }),
+          submit
+        ])
+      ]);
+      var dlg = el('dialog', { class: 'hd-dialog fa-dialog', 'aria-label': 'Negotiate with ' + name(p) }, [form]);
+      document.body.appendChild(dlg);
+      [salaryIn, yearsIn, releaseIn].forEach(function (n) { if (n) { n.addEventListener('input', update); n.addEventListener('change', update); } });
+      dlg.addEventListener('close', function () { setTimeout(function () { dlg.remove(); }, 0); });
+      form.querySelector('[data-fa-close]').addEventListener('click', function () { dlg.close(); });
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var t = terms();
+        var copy = JSON.parse(JSON.stringify(save));
+        var res = FA().offer(copy, user, p.id, t);
+        if (!res.accepted && res.reason !== 'rejected') { reply.textContent = REASONS[res.reason] || 'The offer couldn’t be made.'; return; }
+        submit.disabled = true;
+        window.HDSaves.update(copy).then(function () {
+          save = copy; rowsCache = null;
+          if (ctx && ctx.replaceSave) ctx.replaceSave(copy);
+          if (res.accepted) {
+            dlg.close();
+            draw();
+            msgHost.textContent = name(p) + ' signed: ' + money(t.salary) + ' for ' + t.years + (t.years === 1 ? ' year.' : ' years.');
+            return;
+          }
+          var why = res.note === 'years' ? 'He wants a different length of contract.' : res.note === 'close' ? 'Close, but not quite.' : 'Not even close.';
+          reply.textContent = res.until ? 'He’s turned you down and won’t talk to your team again until ' + window.HDSeason.formatDate(res.until, 'long') + '.' : 'He turned it down. ' + why;
+          if (res.until) { submit.disabled = true; return; }
+          update();
+        }).catch(function () { reply.textContent = 'The offer couldn’t be saved.'; submit.disabled = false; });
+      });
+      update();
+      dlg.showModal();
+    }
+
+    /* --- events ---------------------------------------------------------------- */
+
+    root.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b || !root.contains(b)) return;
+      if (b.hasAttribute('data-fa-tab')) { state.tab = b.getAttribute('data-fa-tab'); draw(); return; }
+      if (b.hasAttribute('data-fa-up')) { state.up = b.getAttribute('data-fa-up'); state.upPage = 0; draw(); return; }
+      if (b.hasAttribute('data-fa-reset')) { var keep = state; state = defaults(save); state.tab = keep.tab; draw(); return; }
+      if (b.hasAttribute('data-fa-negotiate')) { negotiate(b.getAttribute('data-fa-negotiate')); return; }
+      if (b.hasAttribute('data-fa-page')) { state.page = +b.getAttribute('data-fa-page'); drawTable(); return; }
+      if (b.hasAttribute('data-fa-uppage')) { state.upPage = +b.getAttribute('data-fa-uppage'); drawTable(); return; }
+      var k = b.getAttribute('data-fa-sort'), uk = b.getAttribute('data-fa-upsort');
+      if (k || uk) {
+        var s = k ? state.sort : state.upSort, key = k || uk;
+        if (s.key === key) s.dir = s.dir === 'asc' ? 'desc' : 'asc';
+        else { s.key = key; s.dir = key === 'name' || key === 'pos' || key === 'team' || key === 'type' || key === 'opt' || key === 'exp' ? 'asc' : 'desc'; }
+        if (k) state.page = 0; else state.upPage = 0;
+        drawTable();
+        var again = root.querySelector('[' + (k ? 'data-fa-sort' : 'data-fa-upsort') + '="' + key + '"]');
+        if (again) again.focus();
+      }
+    });
+    root.addEventListener('change', function (e) {
+      var t = e.target;
+      if (t.hasAttribute('data-fa-set')) { state[t.getAttribute('data-fa-set')] = t.value; state.page = 0; drawTable(); }
+      if (t.hasAttribute('data-fa-afford')) { state.afford = t.checked; state.page = 0; drawTable(); }
+    });
+    root.addEventListener('input', function (e) {
+      if (e.target.hasAttribute('data-fa-search')) { state.search = e.target.value; state.page = 0; state.upPage = 0; drawTable(); }
+    });
+
+    draw();
+  }
+
+  window.HDFreeAgentsUI = { render: render };
+})();

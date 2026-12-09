@@ -531,7 +531,7 @@
       conference: idn.conference || (now && now.conference) || null, division: idn.division || (now && now.division) || null, exists: !!now };
   }
   function playerOf(save, id) {
-    return (save.players || []).filter(function (p) { return p.id === id; })[0] || (save.retiredPlayers || []).filter(function (p) { return p.id === id; })[0] || null;
+    return (save.players || []).filter(function (p) { return p.id === id; })[0] || (save.freeAgents || []).filter(function (p) { return p.id === id; })[0] || (save.retiredPlayers || []).filter(function (p) { return p.id === id; })[0] || null;
   }
   function nameOf(p) { var I = deps().identity; return p ? (I && I.fullName ? I.fullName(p) : [p.firstName, p.lastName].join(' ')) : 'Unknown player'; }
   function fold(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }

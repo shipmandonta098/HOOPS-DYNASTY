@@ -599,7 +599,8 @@
   /**
    * A new contract (free agency / re-signing). The player must not be under
    * contract. salaries: [amount per season from opts.startSeason]
-   * opts: { teamId, date, type ('veteran'|'minimum'|'maximum'), startSeason, options: { [i]: 'player'|'team' }, eventKey }
+   * opts: { teamId, date, type ('veteran'|'minimum'|'maximum'), startSeason, options: { [i]: 'player'|'team' }, eventKey,
+   *         txType (log type for a player with no earlier contract, e.g. 'signed-free-agent'; default 'signed') }
    */
   function sign(save, playerId, salaries, opts) {
     opts = opts || {};
@@ -622,7 +623,7 @@
     };
     addContract(save, c);
     record(save, {
-      type: !prev ? 'signed' : prev.teamId === opts.teamId || prev.waivedBy === opts.teamId ? 're-signed' : 'signed-free-agent',
+      type: !prev ? (opts.txType || 'signed') : prev.teamId === opts.teamId || prev.waivedBy === opts.teamId ? 're-signed' : 'signed-free-agent',
       key: opts.eventKey || 'signing:' + c.id, contract: c, to: opts.teamId, from: prev ? prev.teamId : null, date: date, money: terms(c)
     });
     return c;
