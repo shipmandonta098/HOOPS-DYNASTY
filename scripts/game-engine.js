@@ -106,7 +106,13 @@
   //    contribute by their Blocks rating (steeply: an elite shot blocker dominates) and
   //    the block is credited by that contribution; on a jumper only the shooter's own
   //    defender can block it. Rates in P.v12. Versions 1–11 replay unchanged.
-  var VERSION = 12;
+  // 13: more turnover types. The dead-ball share of turnover() (22%: traveling, out of
+  //    bounds, double dribble, backcourt) now also covers step out of bounds, 3-second violations,
+  //    carrying, offensive goaltending, 8 seconds (team), 5-second inbound and 5 seconds
+  //    closely guarded (P.v13.kinds; total turnovers unchanged). 3 seconds and offensive
+  //    goaltending fall on the bigs. A missed last free throw can end in an offensive
+  //    lane violation. Versions 1–12 replay unchanged.
+  var VERSION = 13;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -139,6 +145,14 @@
     v12: { base: { rim: 0.109, close: 0.083, mid: 0.029, long: 0.019, corner3: 0.014, three: 0.014, deep3: 0.01, heave: 0 },
       exp: 4.6, def: 1.6, insideNorm: 6.6, jumperNorm: 1.0, team: 0.25, dunk: 0.45, cap: 0.3,
       make: { rim: 1.035, close: 1.035 } },     // more blocks inside: unblocked shots there keep the same FG%
+    // version 13: dead-ball turnovers, as shares of all turnover() calls (bad pass and lost
+    // ball keep their 78%). who: 'use' = usage-weighted, 'big' = bigs, 'team' = team turnover.
+    v13: { kinds: [
+        ['traveling', 0.065, 'use'], ['step out of bounds', 0.035, 'use'], ['out of bounds', 0.03, 'use'],
+        ['3-second violation', 0.025, 'big'], ['double dribble', 0.014, 'use'], ['backcourt violation', 0.014, 'use'],
+        ['carrying', 0.01, 'use'], ['offensive goaltending', 0.01, 'big'], ['8-second violation', 0.008, 'team'],
+        ['5-second inbound violation', 0.005, 'use'], ['5-second closely guarded violation', 0.004, 'use']],
+      lane: 0.006 },                        // offensive lane violation, per missed last free throw
     v10: { tech: 0.0075, coachTech: 0.003, volCenter: 40, volSpan: 30, discSpan: 40, second: 0.6, double: 0.15,
       close: 1.7, blowout: 1.5, offensive: 1.4, playoffs: 1.25 },
     // version 7: timeouts save some loose balls the defense would have stolen — a little more of the rest are steals
@@ -1367,6 +1381,12 @@
     return null;
   }
 
+  // version 13: who camps in the lane / goaltends: bigs
+  function bigWeight(st, t, i) {
+    var p = plr(st, t, i), POSW = { C: 2.2, PF: 1.6, SF: 0.7, SG: 0.3, PG: 0.2 };
+    return (POSW[p.pos] || 1) * (typeof p.h === 'number' ? Math.pow(p.h / 80, 4) : 1);
+  }
+
   function avgTen(st, t, k) { return st.on[t].reduce(function (s, i) { return s + ten(plr(st, t, i), k); }, 0) / 5; }
 
   function turnover(st, t, handler) {
@@ -1374,10 +1394,22 @@
     var r = rand(st);
     var stealable = r < 0.78;
     var kind = r < 0.45 ? 'bad pass' : r < 0.78 ? 'lost ball' : r < 0.86 ? 'traveling' : r < 0.9 ? 'out of bounds' : r < 0.93 ? 'double dribble' : r < 0.95 ? 'backcourt violation' : 'out of bounds';
-    var who = kind === 'bad pass' ? handler : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return usage(st, t, st.on[t][s]); })];
+    var whoBy = 'use';
+    if (st.v >= 13 && !stealable) {                      // version 13: the full list of dead-ball turnovers
+      var acc = 0.78, row = P.v13.kinds[P.v13.kinds.length - 1];
+      for (var q = 0; q < P.v13.kinds.length; q++) { acc += P.v13.kinds[q][1]; if (r < acc) { row = P.v13.kinds[q]; break; } }
+      kind = row[0]; whoBy = row[2];
+    }
+    var who = kind === 'bad pass' || whoBy === 'team' ? handler
+      : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return whoBy === 'big' ? bigWeight(st, t, st.on[t][s]) : usage(st, t, st.on[t][s]); })];
     narrate(st, { end: 'tov', who: who, kind: kind });
-    st.stats[t][who].tov++;
-    emit(st, { t: 'tov', tm: t, p1: key(t, who), k: kind, v: st.stats[t][who].tov });
+    if (whoBy === 'team') {
+      st.stats[t][who].tov++;                                            // as for the shot clock: the box charges the handler,
+      emit(st, { t: 'tov', tm: t, p1: null, k: kind, v: null });        // the play-by-play reads as a team turnover
+    } else {
+      st.stats[t][who].tov++;
+      emit(st, { t: 'tov', tm: t, p1: key(t, who), k: kind, v: st.stats[t][who].tov });
+    }
     if (stealable && chance(st, st.v >= 7 ? P.v7.stealShare : st.v >= 6 ? P.v6.stealShare : P.stealShare)) {
       var thief = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, d, st.on[d][s]); return Math.pow(attr(p, 'steal') / 50, 2) * (0.5 + ten(p, 'gamble') / 80); })];
       st.stats[d][thief].stl++;
@@ -1643,6 +1675,14 @@
   }
 
   function afterFreeThrows(st, t, lastMissed) {
+    // version 13: an offensive player in the lane too early on the missed last free throw
+    if (st.v >= 13 && lastMissed && st.clock > 0.05 && chance(st, P.v13.lane)) {
+      var lv = st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return bigWeight(st, t, st.on[t][s]); })];
+      st.stats[t][lv].tov++;
+      emit(st, { t: 'tov', tm: t, p1: key(t, lv), k: 'lane violation', v: st.stats[t][lv].tov });
+      substitutions(st, 0, 'free throws'); substitutions(st, 1, 'free throws');
+      return changePossession(st, t, {});
+    }
     if (lastMissed && st.clock > 0.05) return afterMiss(st, t);
     substitutions(st, 0, 'free throws'); substitutions(st, 1, 'free throws');
     return changePossession(st, t, { made: true });
