@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 28;
+  var SCHEMA_VERSION = 29;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -1310,6 +1310,13 @@
       if (Array.isArray(s.players) && s.contracts && s.transactions) deps().freeAgency.ensure(s);
       s.schemaVersion = 28;
       return s;
+    },
+    // 28 -> 29: player agents (save.freeAgency.agents, player.agentId; a fixed fictional
+    // list per dynasty, assigned once). Contract options were already in the contract data.
+    28: function (s) {
+      if (Array.isArray(s.players) && s.contracts && s.transactions) deps().freeAgency.ensure(s);
+      s.schemaVersion = 29;
+      return s;
     }
   };
 
@@ -1343,6 +1350,8 @@
   var ID = /^[A-Za-z0-9_-]{4,100}$/;
 
   function isText(v, max) { return typeof v === 'string' && v.trim().length > 0 && v.length <= max; }
+  // player.agentId: optional (players added before agents existed get one on load)
+  function validAgentRef(p) { return p.agentId === undefined || (typeof p.agentId === 'string' && p.agentId.length <= 20); }
   // Game years: positive, and within what the calendar can represent
   var MAX_YEAR = 275760;
   function isDate(v) { return typeof v === 'string' && v.length <= 40 && !isNaN(Date.parse(v)); }
@@ -1385,10 +1394,12 @@
         POSITIONS.indexOf(p.position) !== -1 && isInt(p.jerseyNumber, 0, 99) && isInt(p.experience, 0, 30) && SEASON.isValidDate(p.birthDate) &&
         validIdentity(p) && deps().playerAttributes.isValid(p.attributes) && p.draft && isInt(p.draft.year, 1, MAX_YEAR) &&
         (p.debut === null || (p.debut && SEASON.isValidDate(p.debut.date))) && Array.isArray(p.relatives) &&
-        (!p.fa || !p.fa.role || (typeof p.fa.role.id === 'string' && isInt(p.fa.role.season, 1, MAX_YEAR))) &&
+        (!p.fa || !p.fa.role || (typeof p.fa.role.id === 'string' && isInt(p.fa.role.season, 1, MAX_YEAR))) && validAgentRef(p) &&
         (p.tendencies === undefined || deps().tendencies.isValid(p.tendencies)) && deps().energy.isValid(p);
     })), 'Invalid free agents.');
-    req(d.freeAgency === undefined || (d.freeAgency && typeof d.freeAgency === 'object' && typeof d.freeAgency.talks === 'object'), 'Invalid free agency data.');
+    req(d.freeAgency === undefined || (d.freeAgency && typeof d.freeAgency === 'object' && typeof d.freeAgency.talks === 'object' &&
+      (d.freeAgency.agents === undefined || (Array.isArray(d.freeAgency.agents) && d.freeAgency.agents.length <= 100 &&
+        d.freeAgency.agents.every(function (a) { return a && isText(a.id, 20) && isText(a.name, 80); })))), 'Invalid free agency data.');
     if (league.pendingRules !== undefined) {
       var pr = league.pendingRules;
       req(pr && isInt(pr.seasonYear, 1, MAX_YEAR) && pr.values && typeof pr.values === 'object' &&
@@ -1516,6 +1527,7 @@
         req(dr && isInt(dr.year, 1, MAX_YEAR) && (dr.undrafted === true ||
           (isInt(dr.round, 1, 10) && isInt(dr.pick, 1, 60) && isInt(dr.overall, 1, 600) && isText(dr.teamName, 80))), 'Invalid draft record.');
         req(p && (p.debut === null || (p.debut && SEASON.isValidDate(p.debut.date) && isText(p.debut.teamName, 80) && isText(p.debut.opponentName, 80))), 'Invalid debut record.');
+        req(p && validAgentRef(p), 'Invalid player agent.');
         req(p && (p.promise === undefined || (p.promise && typeof p.promise.role === 'string' && p.promise.teamId === p.teamId &&
           isInt(p.promise.until, 1, MAX_YEAR) && SEASON.isValidDate(p.promise.date))), 'Invalid role promise.');
         req(p && Array.isArray(p.relatives) && p.relatives.length <= 10 && p.relatives.every(function (r) {

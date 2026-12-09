@@ -2,7 +2,8 @@
    HOOPS DYNASTY — free agency (model, no DOM)
 
      save.freeAgents = [ Player ]          unsigned players (teamId null), the pool
-     save.freeAgency = { version, seed, initialized, talks: { 'playerId|teamId': { seasonYear, rejections, until } } }
+     save.freeAgency = { version, seed, initialized, talks: { 'playerId|teamId': { seasonYear, rejections, until } },
+                         agents: [ { id, name } ] }     fixed per dynasty; player.agentId points into it
 
    A free agent is an ordinary player record that lives in save.freeAgents
    instead of save.players (like save.retiredPlayers), so every system that
@@ -46,9 +47,24 @@
    { role, teamId, contractId, date, until } and scripts/morale.js holds the
    team to it through the playing-time factor.
 
+   Options (optionProblem / optionReaction): a player or team option on the
+   final season of a 2+ year deal above the minimum (salaries() gives the
+   structure, e.g. '3+1 PO', committed / optional / guaranteed money and the
+   free-agency year). A player option lowers his floor, a team option raises
+   it (by leverage, age, upside, personality; seeded per player) and a few
+   players with leverage refuse any team option. The contract module stores
+   the option (Year.option / optionStatus), so every screen reads it from there.
+
+   Agents (agentFor): every player has a fictional agent for his career; the
+   agent speaks for him in negotiation (third person, seeded variants of the
+   LINES templates). A refusal names the main reason and, when a single change
+   would get it done, the agent's counter. No agency simulation.
+
    Offseason (offseason, from HDGameSim.startNextSeason): player and team
-   options for the new season are decided, contracts expire, CPU teams
-   re-sign or let players go, old unsigned players may retire, CPU teams
+   options for the new season are decided in context (decideOptions: market
+   value against the option salary, age, rotation rank, upside, tax, team
+   record), contracts expire, CPU teams re-sign or let players go (deal
+   structure from cpuStructure, checked against the player's evaluate), old unsigned players may retire, CPU teams
    refill to the roster size from the pool, and only if the pool falls under
    CONFIG.poolFloorPerTeam per team is it topped up with generated players.
    The user's expiring players are re-signed as before (there's no
@@ -187,7 +203,7 @@
     d.Mental.addMissing(list, sd);
     d.Tendencies.addMissing(list, sd);
     d.Tx.addDraftHistory(Object.assign({}, save, { players: list }));     // same log (shared object), these players only
-    list.forEach(function (p) { p.fa = { since: save.calendar.currentDate, fromTeamId: null, fromTeamName: null, source: tag }; storeRole(save, p); });
+    list.forEach(function (p) { p.fa = { since: save.calendar.currentDate, fromTeamId: null, fromTeamName: null, source: tag }; storeRole(save, p); assignAgent(save, p); });
     return list;
   }
 
@@ -196,6 +212,9 @@
     var fa = store(save);
     // desired roles for a pool made before roles existed (schema 27)
     save.freeAgents.forEach(function (p) { if (p.fa && !(p.fa.role && p.fa.role.season === save.calendar.seasonYear)) storeRole(save, p); });
+    // every player has an agent for his career (pool and rosters, schema 28 and earlier)
+    agents(save);
+    (save.players || []).concat(save.freeAgents).forEach(function (p) { assignAgent(save, p); });
     if (fa.initialized) return save;
     var count = Math.round((save.teams || []).length * CONFIG.poolPerTeam);
     save.freeAgents = save.freeAgents.concat(generate(save, count, 'initial'));
@@ -377,6 +396,144 @@
     return out;
   }
 
+/* --- contract options ------------------------------------------------------------------- */
+
+  // Negotiating leverage 0..1: what he can get elsewhere (ask as a share of the cap) and the role he expects
+  function leverage(save, p, dm) {
+    dm = dm || demand(save, p, null);
+    return clamp(dm.salary / cap(save) / 0.25, 0, 1) * 0.6 + ROLE_LADDER.indexOf(desiredRole(save, p)) / 5 * 0.4;
+  }
+
+  /**
+   * How he values an option on the final season. -> { option, level, premium, refuse }
+   * premium: share added to (negative: taken off) the salary he needs.
+   * Player option: control over his future, worth more with leverage, upside and youth.
+   * Team option: less security, costlier for veterans and players with leverage; a few won't
+   * sign one at all. Seeded per player, so the same player always feels the same way.
+   */
+  function optionReaction(save, p, option, dm) {
+    if (option !== 'player' && option !== 'team') return { option: null, level: 'none', premium: 0, refuse: false };
+    var r = deps().R.rng('fa-opt:' + seed(save) + ':' + p.id), lev = leverage(save, p, dm);
+    var upside = p.age <= 27 && (p.potential || p.overall) - p.overall >= 4;
+    var a = r.next(), b = r.next();
+    if (option === 'player') {
+      var v = 0.02 + 0.04 * lev + (upside ? 0.02 : 0) + (p.age >= 32 ? 0.01 : 0) + a * 0.02;
+      return { option: 'player', level: 'likes', premium: -v, refuse: false };
+    }
+    var prospect = p.age <= 23 && lev < 0.35;
+    var cost = 0.03 + (p.age >= 30 ? 0.04 : p.age >= 27 ? 0.02 : 0.01) + 0.06 * lev + a * 0.03 - (prospect ? 0.02 : 0);
+    if (p.personality === 'easygoing' || p.personality === 'professional') cost -= 0.01;
+    var refuse = lev >= 0.55 && b < 0.45;
+    return { option: 'team', level: refuse ? 'refuses' : cost < 0.055 ? 'tolerates' : cost < 0.09 ? 'hesitant' : 'opposed', premium: Math.max(0.01, cost), refuse: refuse };
+  }
+
+  /* --- agents ------------------------------------------------------------------------------- */
+  // A fixed set of fictional agents per dynasty (save.freeAgency.agents); a player keeps his
+  // agent for his career (player.agentId). No agency simulation: a name and a voice.
+  var AGENT_FIRST = ['Michael', 'Dana', 'Victor', 'Elena', 'Marcus', 'Priya', 'Graham', 'Natalie', 'Omar', 'Rachel', 'Desmond', 'Claire',
+    'Anthony', 'Simone', 'Russell', 'Monica', 'Jerome', 'Hannah', 'Felix', 'Tamara', 'Gordon', 'Leah', 'Isaac', 'Vanessa'];
+  var AGENT_LAST = ['Harrington', 'Whitaker', 'Castellano', 'Brennan', 'Okafor', 'Lindqvist', 'Marchetti', 'Ashford', 'Delacroix', 'Kessler',
+    'Pemberton', 'Vasquez', 'Holloway', 'Nakamura', 'Fairbanks', 'Sorensen', 'Abernathy', 'Rutherford', 'Mbeki', 'Calloway', 'Prescott', 'Galloway'];
+  function agents(save) {
+    var fa = store(save);
+    if (Array.isArray(fa.agents) && fa.agents.length) return fa.agents;
+    var r = deps().R.rng('fa-agents:' + seed(save)), used = {}, list = [];
+    while (list.length < 28) {
+      var name = r.pick(AGENT_FIRST) + ' ' + r.pick(AGENT_LAST);
+      if (used[name]) continue;
+      used[name] = true;
+      list.push({ id: 'ag-' + (list.length + 1), name: name });
+    }
+    fa.agents = list;
+    return list;
+  }
+  // The same agent every time for a player (a few agents carry big client lists)
+  function agentIndex(save, p) {
+    var r = deps().R.rng('fa-agent:' + seed(save) + ':' + p.id), n = agents(save).length;
+    return Math.min(n - 1, Math.floor(Math.pow(r.next(), 1.6) * n));
+  }
+  /** -> { id, name } (stored on the player once assigned; never regenerated) */
+  function agentFor(save, p) {
+    var list = agents(save);
+    var a = p.agentId && list.filter(function (x) { return x.id === p.agentId; })[0];
+    return a || list[agentIndex(save, p)];
+  }
+  function assignAgent(save, p) { if (!p.agentId) p.agentId = agentFor(save, p).id; }
+
+  /* --- the agent's voice ------------------------------------------------------------------- */
+  var ROLE_ASK = {
+    franchise: ['the chance to be the face of a franchise', 'a franchise-player role'],
+    starter: ['an opportunity to start', 'a place in the starting lineup'],
+    sixth: ['a featured role off the bench', 'a sixth-man role with real minutes'],
+    rotation: ['a consistent rotation role', 'steady minutes in the rotation'],
+    prospect: ['real development minutes', 'an environment where {he} can develop'],
+    reserve: ['a spot on a competitive roster', 'a chance to contribute where needed']
+  };
+  var LINES = {
+    'salary': ['We appreciate the offer, but the financial terms are below what my client is looking for.',
+      'The number isn’t there yet. My client expects to be paid in line with the market.',
+      'Respectfully, that salary doesn’t reflect what {name} brings to a roster.'],
+    'years-short': ['My client is looking for greater long-term security.',
+      'We need more term on this deal. {He} wants to know where {he} stands for the next few years.',
+      'The length is the sticking point. My client isn’t looking for a short-term arrangement.'],
+    'years-long': ['My client would prefer a shorter commitment and the flexibility to revisit the market.',
+      'That’s more term than we’re looking for at this stage.'],
+    'role-starter': ['My client believes {he} deserves a starting role. {RoleOffered} isn’t something we’re prepared to accept.',
+      'We’re looking for a starting role. That’s a priority for my client.'],
+    'role-minutes': ['My client is looking for more consistent playing time than this role offers.',
+      'We don’t see enough minutes in this role for my client.'],
+    'role-prospect': ['My client needs real minutes to develop. This role doesn’t give {him} that.'],
+    'fit': ['We have concerns about whether my client would get the playing time you’re describing on this roster.',
+      'Looking at your depth chart, we don’t believe the minutes are there for my client.'],
+    'team-option': ['We’re hesitant to give the organization control over the final year without additional financial security.',
+      'The team option is a concern. My client wants that final season guaranteed.'],
+    'team-option-refuse': ['My client won’t sign a contract with a team option. That’s non-negotiable for us.'],
+    'terms': ['The contract terms aren’t what my client is looking for.',
+      'We’re not far apart on any one point, but the overall package doesn’t work for us yet.'],
+    'final': ['Unfortunately, these terms do not meet my client’s expectations. We’ll have to decline.',
+      'We’ve gone back and forth enough for now. We’ll be exploring other options.'],
+    'accepted': ['My client is satisfied with the terms. We’re prepared to finalize the agreement.',
+      'We have a deal. My client is excited to get started.',
+      'These terms work for us. Let’s get it signed.']
+  };
+  function pick(save, p, kind, salt) {
+    var list = LINES[kind] || LINES.terms;
+    return list[deps().R.rng('fa-line:' + seed(save) + ':' + p.id + ':' + kind + ':' + (salt || '')).int(0, list.length - 1)];
+  }
+  function voice(p, text, extra) {
+    var f = p.gender === 'F';
+    return text.replace(/\{name\}/g, p.firstName + ' ' + p.lastName).replace(/\{He\}/g, f ? 'She' : 'He').replace(/\{he\}/g, f ? 'she' : 'he')
+      .replace(/\{him\}/g, f ? 'her' : 'him').replace(/\{his\}/g, f ? 'her' : 'his').replace(/\{RoleOffered\}/g, extra && extra.roleOffered || 'This role');
+  }
+  /** The agent's opening position: years and role. */
+  function agentOpening(save, p) {
+    var dm = demand(save, p, null), role = desiredRole(save, p);
+    var asks = ROLE_ASK[role], r = deps().R.rng('fa-open:' + seed(save) + ':' + p.id);
+    var yrs = ['one', 'two', 'three', 'four', 'five'][dm.years - 1] || String(dm.years);
+    return voice(p, r.pick(['My client is seeking a ' + yrs + '-year commitment and ' + r.pick(asks) + '.',
+      'We’re looking for ' + yrs + ' year' + (dm.years > 1 ? 's' : '') + ' and ' + r.pick(asks) + ' for my client.']));
+  }
+  /** What the agent says about the offered role (live, while the offer is drafted). */
+  function agentRoleLine(save, p, rr) {
+    var f = p.gender === 'F', he = f ? 'she' : 'he';
+    if (rr.level === 'meets') return rr.gap < 0 ? 'That’s a bigger role than we expected. My client will appreciate the opportunity.' : 'That role works for my client.';
+    if (rr.text.indexOf('this stage of my career') !== -1) return 'At this stage of ' + (f ? 'her' : 'his') + ' career, my client is comfortable with a smaller role.';
+    if (rr.level === 'open') return 'My client would prefer ' + (rr.desired === 'franchise' ? 'to be the focal point' : 'a ' + roleLabel(rr.desired).toLowerCase() + ' role') + ', but we’re open to discussing it.';
+    var starterish = rr.desired === 'starter' || rr.desired === 'franchise';
+    if (rr.level === 'reluctant') return starterish ? 'My client sees ' + (f ? 'herself' : 'himself') + ' as a starter. We’d need to be convinced.' : rr.desired === 'prospect' ? 'My client needs real minutes to develop.' : 'My client is looking for more consistent playing time.';
+    return voice(p, starterish ? LINES['role-starter'][0] : 'A ' + roleLabel(rr.offered).toLowerCase() + ' role isn’t something we’re prepared to accept.', { roleOffered: 'A ' + roleLabel(rr.offered).toLowerCase() + ' position' });
+  }
+  /** What the agent says about the option (live). */
+  function agentOptionLine(save, p, orx) {
+    var f = p.gender === 'F', his = f ? 'her' : 'his';
+    if (!orx || !orx.option) return null;
+    if (orx.option === 'player') return 'The player option is appealing to my client. Having control over ' + his + ' future is important to ' + (f ? 'her' : 'him') + '.';
+    if (orx.refuse) return voice(p, LINES['team-option-refuse'][0]);
+    if (orx.level === 'tolerates') return 'We can work with a team option if the rest of the terms are right.';
+    if (orx.level === 'hesitant') return LINES['team-option'][0];
+    return 'A team option takes away my client’s security. It would take a significantly better offer.';
+  }
+
   /* --- team context --------------------------------------------------------------------- */
 
   /** The Free Agents header: roster, payroll and the contract limits (league rules + finances) */
@@ -405,7 +562,7 @@
 
   /**
    * Can `teamId` sign this free agent at these terms? -> { ok, reason, exception, room }
-   * opts: { releaseId (waived first), line (cached statLine), ignoreRoster }
+   * opts: { releaseId (waived first), line (cached statLine), ignoreRoster, option ('player'|'team') }
    * reasons: 'not-available' | 'rfa-rights' | 'roster-full' | 'below-minimum' | 'above-maximum' | 'years' | 'over-cap' | 'cooldown'
    * exception: 'cap-space' | 'minimum' | 'bird-rights'
    */
@@ -423,6 +580,8 @@
     if (!(salary >= dm.minimum)) return { ok: false, reason: 'below-minimum', minimum: dm.minimum };
     if (salary > dm.maximum) return { ok: false, reason: 'above-maximum', maximum: dm.maximum };
     if (!(years >= 1 && years <= CONFIG.maxYears)) return { ok: false, reason: 'years' };
+    var op = optionProblem(save, p, salary, years, opts.option);
+    if (op) return { ok: false, reason: op };
     var payroll = (deps().Contracts.teamPayroll(save, teamId) || 0) + (release ? releaseDelta(save, release) : 0);
     var room = cap(save) - payroll;
     if (salary <= room) return { ok: true, exception: 'cap-space', room: room };
@@ -460,7 +619,7 @@
    *   × (1 + 4% when the promise looks hard to keep on this roster)
    * A role far below what he wants ('no' with a large gap) is refused at any price.
    */
-  function evaluate(save, teamId, p, salary, years, dm, role, releaseId) {
+  function evaluate(save, teamId, p, salary, years, dm, role, releaseId, option) {
     var d = deps(), Y = save.calendar.seasonYear;
     dm = dm || demand(save, p);
     var r = d.R.rng('fa-will:' + seed(save) + ':' + p.id + ':' + Y);
@@ -475,32 +634,36 @@
     var talk = store(save).talks[p.id + '|' + teamId];
     if (talk && talk.seasonYear === Y) adj += 0.02 * talk.rejections;
     var base = Math.max(dm.minimum, dm.salary * (f + adj));
-    var diff = years - dm.years;
-    var yp = dm.isMinimum ? 0.01 * Math.abs(diff) : diff < 0 ? yw * 1.3 * -diff : yw * 0.6 * diff;
+    // years he can count on (a team option year isn't his) and years he's bound to (a player option year isn't)
+    var opt = option === 'player' || option === 'team' ? option : null;
+    var secure = opt === 'team' ? years - 1 : years, bound = opt === 'player' ? years - 1 : years;
+    var diff = secure < dm.years ? secure - dm.years : bound > dm.years ? bound - dm.years : 0;
+    var yp = dm.isMinimum ? 0.01 * Math.abs(diff) : diff < 0 ? yw * 1.3 * -diff * (opt === 'team' ? 0.5 : 1) : yw * 0.6 * diff;
+    var orx = optionReaction(save, p, opt, dm);
     var rr = roleReaction(save, p, role || desiredRole(save, p));
     var fit = roleFit(save, teamId, p, rr.offered, releaseId);
     var fp = fit.blocked && rr.gap >= 0 && rr.offered !== 'reserve' ? 0.04 : 0;
-    var floor = Math.max(dm.minimum, base * (1 + yp) * (1 + rr.premium) * (1 + fp));
+    var floor = Math.max(dm.minimum, base * (1 + yp) * (1 + rr.premium) * (1 + fp) * (1 + orx.premium));
     var refuse = rr.level === 'no' && rr.severity >= 2.6;
-    var accepted = !refuse && salary >= floor - 1;
-    var out = { accepted: accepted, floor: floor, role: rr, reason: null, message: null };
-    if (accepted) return out;
+    var accepted = !refuse && !orx.refuse && salary >= floor - 1;
+    var out = { accepted: accepted, floor: floor, role: rr, option: orx, reason: null, message: null };
+    if (accepted) { out.message = voice(p, pick(save, p, 'accepted', salary + ':' + years)); return out; }
     // the factor that weighed most on the decision
     var parts = [
       { k: 'salary', v: Math.max(0, base - salary) },
       { k: diff < 0 ? 'years-short' : 'years-long', v: base * yp },
       { k: 'role', v: refuse ? Infinity : base * Math.max(0, rr.premium) },
-      { k: 'fit', v: base * fp }
+      { k: 'fit', v: base * fp },
+      { k: 'team-option', v: orx.refuse ? Infinity : opt === 'team' ? base * orx.premium : 0 }
     ].sort(function (x, y) { return y.v - x.v; });
     var top = parts[0].v > 0 ? parts[0].k : 'terms';
-    if (top !== 'role' && parts[1].v > 0 && parts[1].v >= parts[0].v * 0.85) top = 'terms';   // no single reason stands out
+    if (top !== 'role' && top !== 'team-option' && parts[1].v > 0 && parts[1].v >= parts[0].v * 0.85) top = 'terms';   // no single reason stands out
+    if (refuse && orx.refuse) top = 'role';
     out.reason = top;
-    out.message = top === 'salary' ? 'I’m looking for a higher salary.'
-      : top === 'years-short' ? 'I’d prefer a longer contract.'
-      : top === 'years-long' ? 'I’d prefer a shorter contract.'
-      : top === 'role' ? rr.text
-      : top === 'fit' ? 'I don’t believe I’ll receive enough playing time here.'
-      : 'The contract terms aren’t what I’m looking for.';
+    var salt = salary + ':' + years + ':' + (role || '') + ':' + (opt || '');
+    var kind = top === 'role' ? (rr.desired === 'starter' || rr.desired === 'franchise' ? 'role-starter' : rr.desired === 'prospect' ? 'role-prospect' : 'role-minutes')
+      : top === 'team-option' ? (orx.refuse ? 'team-option-refuse' : 'team-option') : top;
+    out.message = voice(p, pick(save, p, kind, salt), { roleOffered: 'A ' + roleLabel(rr.offered).toLowerCase() + ' position' });
     return out;
   }
 
@@ -536,6 +699,7 @@
     p.fa = { since: date, fromTeamId: from || null, fromTeamName: team ? team.fullName : null, source: source };
     delete p.promise;
     storeRole(save, p);
+    assignAgent(save, p);
     store(save);
     save.freeAgents.push(p);
     if (from && save.lineups && save.lineups[from] && Object.keys(save.lineups[from]).some(function (k) { return save.lineups[from][k] === p.id; })) fixLineup(save, from, true);
@@ -551,13 +715,15 @@
     var d = deps(), Y = opts.startSeason || save.calendar.seasonYear, date = opts.date || save.calendar.currentDate;
     var p = inPool(save, playerId);
     if (!p) return null;
-    var sched = salaries(save, p, salary, years), type = sched.type;
+    var sched = salaries(save, p, salary, years, opts.option), type = sched.type;
+    var options = sched.option ? {} : null;
+    if (options) options[years - 1] = sched.option;
     save.freeAgents = save.freeAgents.filter(function (q) { return q.id !== playerId; });
     p.teamId = teamId;
     p.jerseyNumber = freeJersey(save, teamId, p.jerseyNumber);
     delete p.fa;
     save.players.push(p);                                   // on the roster before the log (news reads it)
-    var c = d.Contracts.sign(save, playerId, sched.salaries, { teamId: teamId, date: date, startSeason: Y, type: type, txType: 'signed-free-agent',
+    var c = d.Contracts.sign(save, playerId, sched.salaries, { teamId: teamId, date: date, startSeason: Y, type: type, txType: 'signed-free-agent', options: options,
       eventKey: opts.eventKey || 'fa-signing:' + Y + ':' + playerId + ':' + teamId });
     if (!c) {                                               // couldn't sign: back to the pool unchanged
       save.players = save.players.filter(function (q) { return q.id !== playerId; });
@@ -591,43 +757,88 @@
 
   /**
    * The season-by-season salaries a deal at `salary` x `years` pays (minimum deals
-   * follow the minimum scale, others get the annual raise). -> { type, salaries, total }
+   * follow the minimum scale, others get the annual raise), with an optional
+   * player / team option on the final season.
+   * -> { type, salaries, total (maximum value), option, committed (non-option seasons),
+   *      optional (the option season), guaranteed (HDContracts rule: a pending team
+   *      option isn't guaranteed, a player option is), faYear, faYearIfDeclined, structure }
    */
-  function salaries(save, p, salary, years) {
-    var d = deps(), C = cap(save), exp = Number.isInteger(p.experience) ? p.experience : 0;
+  function salaries(save, p, salary, years, option) {
+    var d = deps(), C = cap(save), exp = Number.isInteger(p.experience) ? p.experience : 0, Y = save.calendar.seasonYear;
     var min = d.Rules.minimumFor(exp, C), max = d.Rules.maximumFor(exp, C);
     var type = salary <= min ? 'minimum' : salary >= max ? 'maximum' : 'veteran', list = [];
     for (var i = 0; i < years; i++) list.push(type === 'minimum' ? d.Rules.minimumFor(exp + i, C) : Math.round(salary * Math.pow(1 + d.Rules.RAISE, i)));
-    return { type: type, salaries: list, total: list.reduce(function (a, b) { return a + b; }, 0) };
+    var total = list.reduce(function (a, b) { return a + b; }, 0);
+    var opt = option === 'player' || option === 'team' ? option : null;
+    var optional = opt ? list[list.length - 1] : 0;
+    return { type: type, salaries: list, total: total, option: opt, committed: total - optional, optional: optional,
+      guaranteed: opt === 'team' ? total - optional : total, faYear: Y + years, faYearIfDeclined: opt ? Y + years - 1 : null,
+      structure: opt ? (years - 1) + '+1 ' + (opt === 'player' ? 'PO' : 'TO') : years + (years === 1 ? ' year' : ' years') };
+  }
+  /** Why an option can't go on this deal (null: allowed). The option is always the final season. */
+  function optionProblem(save, p, salary, years, option) {
+    if (!option) return null;
+    if (option !== 'player' && option !== 'team') return 'option-invalid';
+    if (years < 2) return 'option-length';                                       // needs at least one committed season
+    var dm = demand(save, p, null);
+    if (salary <= dm.minimum) return 'option-minimum';                           // minimum deals are standard contracts
+    return null;
+  }
+
+  /**
+   * The agent's counteroffer: single changes that would get it done (tried against the
+   * same decision, after this refusal raised his price), at most two, never a promise
+   * the cap or the rules wouldn't allow. -> text | null
+   */
+  function counter(save, teamId, p, terms, role, opt, dm) {
+    var fixes = [];
+    function works(sal, yrs, rl, op) {
+      if (!canSign(save, teamId, p.id, sal, yrs, { releaseId: terms.releaseId, option: op }).ok) return false;
+      return evaluate(save, teamId, p, sal, yrs, dm, rl, terms.releaseId, op).accepted;
+    }
+    if (opt === 'team' && works(terms.salary, terms.years, role, null)) fixes.push('remove the team option');
+    var up = Math.min(dm.maximum, Math.round(terms.salary * 1.08 / 10000) * 10000);
+    if (up > terms.salary && works(up, terms.years, role, opt)) fixes.push('increase the annual salary');
+    var want = desiredRole(save, p);
+    if (role !== want && ROLE_LADDER.indexOf(role) < ROLE_LADDER.indexOf(want) && works(terms.salary, terms.years, want, opt)) fixes.push('offer a bigger role');
+    if (terms.years !== dm.years && works(terms.salary, dm.years, role, opt && dm.years >= 2 ? opt : null)) fixes.push(dm.years > terms.years ? 'add a guaranteed season' : 'shorten the deal');
+    if (!opt && fixes.length < 2 && works(terms.salary, terms.years, role, 'player')) fixes.push('include a player option');
+    if (!fixes.length) return null;
+    var f = fixes.slice(0, 2);
+    return 'If you’re willing to ' + f.join(' or ') + ', I believe we can reach an agreement.';
   }
 
   /**
    * The user's offer. -> { accepted, reason?, why?, message?, contract?, role?, until? }
-   * offer: { salary, years, role?, releaseId? } (role: offered role id, default his desired one).
+   * offer: { salary, years, role?, option?, releaseId? } (role: offered role id, default his desired one;
+   * option: 'player' | 'team' on the final season, or none).
    * Checked first (roster, cap, limits); the release only happens once he has said yes.
    */
   function offer(save, teamId, playerId, terms) {
     var d = deps(), Y = save.calendar.seasonYear;
     var p = inPool(save, playerId);
-    var chk = canSign(save, teamId, playerId, terms.salary, terms.years, { releaseId: terms.releaseId });
+    var opt = terms.option === 'player' || terms.option === 'team' ? terms.option : null;
+    var chk = canSign(save, teamId, playerId, terms.salary, terms.years, { releaseId: terms.releaseId, option: opt });
     if (!chk.ok) return { accepted: false, reason: chk.reason, until: chk.until, minimum: chk.minimum, maximum: chk.maximum };
     var dm = demand(save, p);
     var role = ROLE_LADDER.indexOf(terms.role) !== -1 ? terms.role : desiredRole(save, p);
-    var ev = evaluate(save, teamId, p, terms.salary, terms.years, dm, role, terms.releaseId);
+    var ev = evaluate(save, teamId, p, terms.salary, terms.years, dm, role, terms.releaseId, opt);
     var key = playerId + '|' + teamId, talks = store(save).talks;
     if (!ev.accepted) {
       var t = talks[key] && talks[key].seasonYear === Y ? talks[key] : { seasonYear: Y, rejections: 0, until: null };
       t.rejections++;
       if (t.rejections >= CONFIG.maxRejections) { t.until = d.Season.addDays(save.calendar.currentDate, CONFIG.cooldownDays); t.rejections = 0; }
       talks[key] = t;
-      return { accepted: false, reason: 'rejected', why: ev.reason, message: ev.message, until: t.until };
+      if (t.until) return { accepted: false, reason: 'rejected', why: ev.reason, message: voice(p, pick(save, p, 'final', terms.salary)), until: t.until };
+      var fix = counter(save, teamId, p, terms, role, opt, dm);
+      return { accepted: false, reason: 'rejected', why: ev.reason, message: ev.message + (fix ? ' ' + fix : ''), counter: fix, until: null };
     }
     if (terms.releaseId && roster(save, teamId).length >= rosterMax(save)) {
       var rel = release(save, teamId, terms.releaseId);
       if (!rel.released) return { accepted: false, reason: rel.reason };
     }
-    var c = sign(save, teamId, playerId, terms.salary, terms.years, { role: role });
-    return c ? { accepted: true, contract: c, role: role } : { accepted: false, reason: 'not-available' };
+    var c = sign(save, teamId, playerId, terms.salary, terms.years, { role: role, option: opt });
+    return c ? { accepted: true, contract: c, role: role, message: ev.message } : { accepted: false, reason: 'not-available' };
   }
 
   /* --- lists for the tab -------------------------------------------------------------------- */
@@ -677,23 +888,79 @@
     return list.indexOf(p.overall) + 1;
   }
 
-  // Options for the new season: players decide theirs, CPU teams theirs; the user's team options are exercised
+  /**
+   * Options for the new season, decided in context (seeded per contract year, so a
+   * replay decides the same way).
+   * Player option: he opts out when the market would pay him clearly more than the
+   * option year (young players and competitors stuck on a losing team lean out; older
+   * players value the guaranteed money). Team option (CPU teams): kept when he's worth
+   * the money or matters to the rotation, with upside counting for young players; aging,
+   * overpaid or tax-straining players get declined. The user's team options are exercised
+   * (there is no decision screen for them yet).
+   */
   function decideOptions(save, Y, date) {
-    var d = deps(), out = { exercised: 0, declined: 0 };
+    var d = deps(), sd = seed(save), out = { exercised: 0, declined: 0 };
     (save.players || []).forEach(function (p) {
       var c = d.Contracts.activeContract(save, p.id);
       if (!c) return;
       c.years.forEach(function (y) {
         if (!y.option || y.optionStatus !== 'pending' || y.seasonYear > Y) return;
-        var dm = demand(save, p, null), go;
-        if (y.option === 'player') go = !(dm.salary > y.salary * 1.1 && p.age <= 31);
-        else if (c.teamId === save.userTeamId) go = true;
-        else go = y.salary <= Math.max(dm.salary * 1.25, dm.minimum) || rankOn(save, c.teamId, p) <= 8;
+        var go = optionDecision(save, c, y, p, sd);
         if (go) { d.Contracts.exerciseOption(save, c.id, y.seasonYear, date); out.exercised++; }
         else { d.Contracts.declineOption(save, c.id, y.seasonYear, date); out.declined++; }
       });
     });
     return out;
+  }
+
+  // true = exercise
+  function optionDecision(save, c, y, p, sd) {
+    var dm = demand(save, p, null), r = deps().R.rng('fa-optdec:' + sd + ':' + c.id + ':' + y.seasonYear);
+    var market = dm.salary / Math.max(1, y.salary), noise = (r.next() - 0.5) * 0.3;
+    if (y.option === 'player') {
+      var lean = (market - 1) * 3 + (p.age <= 26 ? 0.25 : p.age <= 29 ? 0.1 : p.age >= 33 ? -0.6 : -0.25);
+      if (p.personality === 'competitor' && appeal(save, c.teamId) < 0.4 && p.overall >= 65) lean += 0.2;
+      return lean + noise <= 0.35;                                       // opts out only with a clear gain
+    }
+    if (c.teamId === save.userTeamId) return true;
+    var rank = rankOn(save, c.teamId, p);
+    var keep = (market - 1) * 2.5 + (rank <= 5 ? 0.5 : rank <= 8 ? 0.25 : rank <= 11 ? 0 : -0.3);
+    if (p.age <= 24 && (p.potential || p.overall) - p.overall >= 6) keep += 0.3;
+    if (p.age >= 33) keep -= 0.25;
+    if ((deps().Contracts.teamPayroll(save, c.teamId) || 0) > tax(save)) keep -= 0.2;
+    return keep + noise > 0;
+  }
+
+  /**
+   * The structure a CPU team offers: selective, never random, mostly standard.
+   * Player option: only to win a player with leverage (a sought-after free agent).
+   * Team option: uncertain prospects, aging veterans, short-term depth, teams near the tax.
+   * Never on minimum or near-minimum deals, never on 1-year deals. -> 'player' | 'team' | null
+   */
+  function cpuStructure(save, teamId, p, dm, terms) {
+    if (terms.years < 2 || terms.salary <= dm.minimum * 1.15) return null;
+    var r = deps().R.rng('fa-cpuopt:' + seed(save) + ':' + save.calendar.seasonYear + ':' + teamId + ':' + p.id);
+    var lev = leverage(save, p, dm), a = r.next();
+    if (lev >= 0.6) return a < 0.35 ? 'player' : null;
+    var list = roster(save, teamId).filter(function (q) { return q.id !== p.id; }).map(function (q) { return q.overall; }).sort(function (x, z) { return z - x; });
+    var why = 0;
+    if (p.age <= 23 && (p.potential || p.overall) - p.overall >= 6) why++;
+    if (p.age >= 31) why++;
+    if (list.length >= 9 && p.overall < list[8]) why++;
+    if ((deps().Contracts.teamPayroll(save, teamId) || 0) + terms.salary > tax(save) * 0.95) why++;
+    return why && a < 0.2 + 0.12 * why ? 'team' : null;
+  }
+
+  // A CPU offer through the player's own decision: the structure stays only if he'd sign it
+  // (a team option he balks at is paid for within the cap room, or dropped).
+  function cpuTerms(save, teamId, p, dm, terms, room) {
+    var opt = cpuStructure(save, teamId, p, dm, terms);
+    if (!opt) return { salary: terms.salary, years: terms.years, option: null };
+    var ev = evaluate(save, teamId, p, terms.salary, terms.years, dm, null, null, opt);
+    if (ev.accepted) return { salary: terms.salary, years: terms.years, option: opt };
+    var need = Math.ceil(ev.floor / 10000) * 10000;
+    if (!ev.option.refuse && need <= dm.maximum && need - terms.salary <= room) return { salary: need, years: terms.years, option: opt };
+    return { salary: terms.salary, years: terms.years, option: null };
   }
 
   /**
@@ -727,8 +994,10 @@
       var dm = demand(save, p, null);
       if ((d.Contracts.teamPayroll(save, p.teamId) || 0) + dm.salary > tax(save)) keep *= 0.6;
       if (r.chance(keep)) {
-        var s2 = salaries(save, p, dm.salary, dm.years);
-        if (d.Contracts.sign(save, p.id, s2.salaries, { teamId: p.teamId, date: date, startSeason: Y, type: s2.type, eventKey: 're-sign:' + Y + ':' + p.id })) out.resigned++;
+        var ct = cpuTerms(save, p.teamId, p, dm, { salary: dm.salary, years: dm.years }, Math.max(0, tax(save) - (d.Contracts.teamPayroll(save, p.teamId) || 0) - dm.salary));
+        var s2 = salaries(save, p, ct.salary, ct.years, ct.option), o2 = null;
+        if (s2.option) { o2 = {}; o2[ct.years - 1] = s2.option; }
+        if (d.Contracts.sign(save, p.id, s2.salaries, { teamId: p.teamId, date: date, startSeason: Y, type: s2.type, options: o2, eventKey: 're-sign:' + Y + ':' + p.id })) out.resigned++;
       } else { changed[p.teamId] = true; toPool(save, p, 'expired', date); out.released++; }
     });
     // A summer older (pool players who were already unsigned; rostered players aged with the league)
@@ -761,10 +1030,11 @@
           var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, CONFIG.minimumMaxYears) } : null;
           if (!terms) return;
           var value = p.overall + (p.age <= 23 ? 0.3 * (p.potential - p.overall) : 0);
-          if (!best || value > best.value) best = { p: p, terms: terms, value: value };
+          if (!best || value > best.value) best = { p: p, terms: terms, value: value, dm: dm, room: room };
         });
         if (!best) return;
-        if (sign(save, tid, best.p.id, best.terms.salary, best.terms.years, { date: date, startSeason: Y, batch: true, eventKey: 'fa-signing:' + Y + ':' + best.p.id + ':' + tid })) { out.signed++; changed[tid] = true; }
+        var ct = cpuTerms(save, tid, best.p, best.dm, best.terms, Math.max(0, best.room - best.terms.salary));
+        if (sign(save, tid, best.p.id, ct.salary, ct.years, { option: ct.option, date: date, startSeason: Y, batch: true, eventKey: 'fa-signing:' + Y + ':' + best.p.id + ':' + tid })) { out.signed++; changed[tid] = true; }
       });
     }
     // A team the pool couldn't fill gets generated players at the minimum (never below the roster size)
@@ -789,6 +1059,8 @@
     VERSION: VERSION, CONFIG: CONFIG, ensure: ensure, generate: generate, status: status, statLine: statLine, demand: demand,
     overview: overview, canSign: canSign, affordable: affordable, evaluate: evaluate, offer: offer, salaries: salaries, sign: sign, release: release,
     available: available, upcoming: upcoming, ROLE_LADDER: ROLE_LADDER, roleLabel: roleLabel, desiredRole: desiredRole,
-    roleReaction: roleReaction, roleFit: roleFit, decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
+    roleReaction: roleReaction, roleFit: roleFit, optionProblem: optionProblem, optionReaction: optionReaction, leverage: leverage,
+    agentFor: agentFor, agentOpening: agentOpening, agentRoleLine: agentRoleLine, agentOptionLine: agentOptionLine, cpuStructure: cpuStructure,
+    decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
   };
 });

@@ -102,7 +102,7 @@ var richCut = s1.players.filter(function (p) { return p.teamId === rich; }).sort
 var cheap = FA.available(s1, rich).filter(function (r) { return !r.demand.isMinimum; }).sort(function (a, b) { return b.player.overall - a.player.overall; })[0];
 var lowball = Math.max(cheap.demand.minimum, Math.round(cheap.demand.salary * 0.5 / 10000) * 10000);
 var r1 = FA.offer(s1, rich, cheap.player.id, { salary: lowball, years: cheap.demand.years, releaseId: richCut });
-ok(!r1.accepted && r1.reason === 'rejected' && r1.why === 'salary' && /higher salary/.test(r1.message), 'half the asking price is turned down: “' + r1.message + '”');
+ok(!r1.accepted && r1.reason === 'rejected' && r1.why === 'salary' && /financial terms|salary|number isn/i.test(r1.message), 'half the asking price is turned down: “' + r1.message + '”');
 ok(s1.players.some(function (p) { return p.id === richCut && p.teamId === rich; }), 'a refused offer doesn’t release the player picked to make room');
 for (var k = 2; k < FA.CONFIG.maxRejections; k++) FA.offer(s1, rich, cheap.player.id, { salary: lowball, years: cheap.demand.years, releaseId: richCut });
 var r3 = FA.offer(s1, rich, cheap.player.id, { salary: lowball, years: cheap.demand.years, releaseId: richCut });
@@ -269,6 +269,102 @@ old27.freeAgents.forEach(function (p) { delete p.fa.role; }); old27.schemaVersio
 var mig27 = D.migrate(old27);
 ok(valid(mig27) && mig27.freeAgents.every(function (p) { return p.fa.role && p.fa.role.id; }) && mig27.freeAgents.length === saves[1].freeAgents.length, 'a schema-27 save gets desired roles on load, pool unchanged');
 
+/* --- contract options ---------------------------------------------------------------- */
+console.log('Contract options');
+var so = JSON.parse(JSON.stringify(s0)), Yo = so.calendar.seasonYear;
+var richO = so.teams.slice().sort(function (a, b) { return FA.overview(so, b.id).capSpace - FA.overview(so, a.id).capSpace; })[0].id;
+var cutO = so.players.filter(function (p) { return p.teamId === richO; }).sort(function (a, b) { return a.overall - b.overall; })[0].id;
+var pp0 = FA.available(so, richO).filter(function (r) { return !r.demand.isMinimum; }).sort(function (a, b) { return b.player.overall - a.player.overall; })[0];
+var sStd = FA.salaries(so, pp0.player, 10e6, 4), sPO = FA.salaries(so, pp0.player, 10e6, 4, 'player'), sTO = FA.salaries(so, pp0.player, 10e6, 4, 'team');
+ok(!sStd.option && sStd.structure === '4 years' && sStd.guaranteed === sStd.total && sStd.optional === 0 && sStd.faYear === Yo + 4, 'standard: everything guaranteed, free agent after year 4');
+ok(sPO.structure === '3+1 PO' && sPO.guaranteed === sPO.total && sPO.optional === sPO.salaries[3] && sPO.committed === sPO.total - sPO.salaries[3] && sPO.faYearIfDeclined === Yo + 3, 'player option: final year optional for him, still guaranteed money (' + sPO.structure + ')');
+ok(sTO.structure === '3+1 TO' && sTO.guaranteed === sTO.total - sTO.salaries[3] && sTO.optional === sTO.salaries[3] && sTO.total === sStd.total, 'team option: final year conditional, not guaranteed (' + sTO.structure + ')');
+var bad = function (yrs, sal, opt) { return FA.canSign(so, richO, pp0.player.id, sal, yrs, { releaseId: cutO, option: opt }).reason; };
+ok(bad(1, pp0.demand.salary, 'player') === 'option-length' && bad(1, pp0.demand.salary, 'team') === 'option-length', 'invalid: an option on a 1-year deal');
+ok(bad(3, pp0.demand.minimum, 'team') === 'option-minimum', 'invalid: an option on a minimum deal');
+ok(bad(3, pp0.demand.salary, 'mutual') === 'option-invalid', 'invalid: an unknown option type');
+// PO makes an offer more attractive, TO less (same player, same salary and years)
+var cmp = { po: 0, to: 0, n: 0, refuses: 0 };
+FA.available(so, richO).filter(function (r) { return !r.demand.isMinimum && r.demand.years >= 2; }).forEach(function (r) {
+  var f0 = FA.evaluate(so, richO, r.player, r.demand.salary, r.demand.years, r.demand, null, cutO).floor;
+  var fp = FA.evaluate(so, richO, r.player, r.demand.salary, r.demand.years, r.demand, null, cutO, 'player').floor;
+  var et = FA.evaluate(so, richO, r.player, r.demand.salary, r.demand.years, r.demand, null, cutO, 'team');
+  cmp.n++; if (fp < f0 || f0 <= r.demand.minimum) cmp.po++; if (et.floor > f0) cmp.to++; if (et.option.refuse) cmp.refuses++;
+});
+console.log('       ' + cmp.n + ' players: PO lowers the price for ' + cmp.po + ', TO raises it for ' + cmp.to + ', ' + cmp.refuses + ' refuse any TO');
+ok(cmp.n > 5 && cmp.po === cmp.n && cmp.to === cmp.n, 'a player option lowers what he needs, a team option raises it');
+ok(cmp.refuses < cmp.n / 2, 'most players will consider a team option (some refuse)');
+// a TO refusal is explained, and the agent says what would work
+// the TO alone sinks it: same terms without it would be accepted
+var refuser = FA.available(so, richO).filter(function (r) {
+  if (r.demand.isMinimum || r.demand.years < 2 || !FA.canSign(so, richO, r.player.id, r.demand.salary, r.demand.years, { releaseId: cutO, option: 'team' }).ok) return false;
+  var sal = Math.min(r.demand.maximum, Math.round(r.demand.salary * 1.04 / 1e4) * 1e4); r.trySal = sal;
+  return !FA.evaluate(so, richO, r.player, sal, r.demand.years, r.demand, null, cutO, 'team').accepted && FA.evaluate(so, richO, r.player, sal, r.demand.years, r.demand, null, cutO).accepted;
+})[0];
+if (refuser) {
+  var rt = FA.offer(so, richO, refuser.player.id, { salary: refuser.trySal, years: refuser.demand.years, option: 'team', releaseId: cutO });
+  ok(!rt.accepted && rt.why === 'team-option' && /option|final year|final season/.test(rt.message), 'rejected over the team option: “' + rt.message + '”');
+  ok(rt.counter && /remove the team option/.test(rt.counter), 'the agent says what would work: “' + rt.counter + '”');
+} else ok(false, 'no player who turns down a deal only because of the team option');
+// a few won't sign any team option (leverage); the refusal is explained
+var hardline = s0.players.concat(s0.freeAgents).filter(function (p) { return FA.optionReaction(s0, p, 'team').refuse; });
+var hl = hardline.length ? FA.agentOptionLine(s0, hardline[0], FA.optionReaction(s0, hardline[0], 'team')) : '';
+ok(hardline.length > 0 && hardline.length < (s0.players.length + s0.freeAgents.length) / 5 && /non-negotiable/.test(hl), hardline.length + ' players with leverage refuse any team option: “' + hl + '”');
+// signing a PO deal: the contract, the guarantee and the transaction carry it
+var poP = FA.available(so, richO).filter(function (r) { return !r.demand.isMinimum && r.demand.years >= 2 && r.player.id !== (refuser && refuser.player.id); })
+  .map(function (r) { var sal = Math.min(r.demand.maximum, Math.round(r.demand.salary * 1.05 / 1e4) * 1e4); return { r: r, sal: sal }; })
+  .filter(function (x) { return FA.canSign(so, richO, x.r.player.id, x.sal, x.r.demand.years, { releaseId: cutO, option: 'player' }).ok && FA.evaluate(so, richO, x.r.player, x.sal, x.r.demand.years, x.r.demand, null, cutO, 'player').accepted; })[0];
+if (poP) {
+  FA.release(so, richO, cutO);
+  var rs = FA.offer(so, richO, poP.r.player.id, { salary: poP.sal, years: poP.r.demand.years, option: 'player' });
+  var cy = rs.contract && rs.contract.years, last = cy && cy[cy.length - 1];
+  ok(rs.accepted && last.option === 'player' && last.optionStatus === 'pending' && cy.filter(function (y) { return y.option; }).length === 1, 'signed ' + poP.r.demand.years + '-year deal with a player option on the final season');
+  ok(K.guaranteedFor(last) === last.salary, 'a pending player option counts as guaranteed money');
+  var tx = so.transactions.items.filter(function (t) { return t.contractIds && t.contractIds[0] === rs.contract.id; })[0];
+  ok(tx && tx.money.options.length === 1 && tx.money.options[0].option === 'player', 'the signing transaction records the option');
+  ok(/finalize|deal|signed/i.test(rs.message), 'the agent confirms: “' + rs.message + '”');
+  ok(valid(so) && D.migrate(JSON.parse(JSON.stringify(D.exportPayload(so).dynasty))).contracts.contracts[rs.contract.id].years.slice(-1)[0].option === 'player', 'the option survives save / export / load');
+} else ok(false, 'no player to sign a player-option deal with');
+
+/* --- agents ------------------------------------------------------------------------ */
+console.log('Agents');
+var everyone = s0.players.concat(s0.freeAgents);
+var agentList = s0.freeAgency.agents, byId = {}; agentList.forEach(function (a) { byId[a.id] = a; });
+ok(Array.isArray(agentList) && agentList.length >= 20 && everyone.every(function (p) { return byId[p.agentId]; }), 'every player has an agent from the dynasty’s list (' + agentList.length + ' agents)');
+var clients = {}; everyone.forEach(function (p) { clients[p.agentId] = (clients[p.agentId] || 0) + 1; });
+var top = Object.keys(clients).sort(function (a, b) { return clients[b] - clients[a]; });
+ok(clients[top[0]] >= 3 * (clients[top[top.length - 1]] || 1), 'agents share clients; a few carry big lists (' + byId[top[0]].name + ': ' + clients[top[0]] + ')');
+var again = D.migrate(JSON.parse(JSON.stringify(D.exportPayload(s0).dynasty)));
+ok(JSON.stringify(again.freeAgency.agents) === JSON.stringify(agentList) && again.players.concat(again.freeAgents).every(function (p, i) { return p.agentId === everyone[i].agentId; }), 'agents never change on save / load');
+var fa0 = s0.freeAgents[0];
+ok(FA.agentFor(s0, fa0).id === fa0.agentId && /^My client|^We’re looking/.test(FA.agentOpening(s0, fa0)), 'the agent opens: “' + FA.agentOpening(s0, fa0) + '”');
+ok(/player option/.test(FA.agentOptionLine(s0, fa0, FA.optionReaction(s0, fa0, 'player'))) && FA.agentOptionLine(s0, fa0, FA.optionReaction(s0, fa0, null)) === null, 'the agent on options, in the third person');
+var lines = {}; s0.freeAgents.forEach(function (p) { lines[FA.agentOpening(s0, p).replace(/one|two|three|four|five/, 'N')] = true; });
+ok(Object.keys(lines).length >= 4, Object.keys(lines).length + ' different opening lines across the pool');
+var old28 = JSON.parse(JSON.stringify(saves[1]));
+delete old28.freeAgency.agents; old28.players.concat(old28.freeAgents).forEach(function (p) { delete p.agentId; }); old28.schemaVersion = 28;
+var mig28 = D.migrate(old28);
+ok(valid(mig28) && mig28.schemaVersion === D.SCHEMA_VERSION && mig28.players.concat(mig28.freeAgents).every(function (p) { return p.agentId; }) &&
+  JSON.stringify(mig28.freeAgency.agents) === JSON.stringify(saves[1].freeAgency.agents), 'a schema-28 save gets the same agents on load');
+
+/* --- CPU structures ------------------------------------------------------------------- */
+console.log('CPU contract structures');
+var dist = { none: 0, player: 0, team: 0 }, minOpt = 0, poCheap = 0;
+s0.teams.forEach(function (t) {
+  FA.available(s0, t.id).forEach(function (r) {
+    var o = FA.cpuStructure(s0, t.id, r.player, r.demand, { salary: r.demand.salary, years: r.demand.years });
+    dist[o || 'none']++;
+    if (o && r.demand.salary <= r.demand.minimum * 1.15) minOpt++;
+    if (o === 'player' && FA.leverage(s0, r.player, r.demand) < 0.6) poCheap++;
+    if (o && r.demand.years < 2) minOpt++;
+  });
+});
+console.log('       ' + JSON.stringify(dist));
+ok(dist.none > (dist.player + dist.team) * 2, 'standard deals are the norm');
+ok(dist.team > 0 && minOpt === 0, 'team options are used, never on minimum or 1-year deals');
+ok(poCheap === 0, 'player options only for players with leverage');
+ok(FA.cpuStructure(s0, s0.teams[1].id, s0.freeAgents[0], FA.demand(s0, s0.freeAgents[0]), { salary: 9e6, years: 3 }) === FA.cpuStructure(s0, s0.teams[1].id, s0.freeAgents[0], FA.demand(s0, s0.freeAgents[0]), { salary: 9e6, years: 3 }), 'the same situation, the same decision (seeded, not random)');
+
 /* --- upcoming ------------------------------------------------------------------------ */
 console.log('Upcoming');
 var up = FA.upcoming(s0), kinds = {};
@@ -306,6 +402,26 @@ if (rfa.length) {
 ok(sv.freeAgents.length >= Math.round(sv.teams.length * FA.CONFIG.poolFloorPerTeam), 'the pool stays at least ' + FA.CONFIG.poolFloorPerTeam + ' per team (' + sv.freeAgents.length + ')');
 ok(sv.freeAgents.every(function (p) { return p.fa.role && p.fa.role.season === Y + 1; }), 'desired roles are refreshed for the new season');
 ok(sv.players.every(function (p) { return !p.promise || p.promise.until >= Y + 1; }), 'expired promises are cleared');
+var newDeals = Object.keys(sv.contracts.contracts).map(function (k) { return sv.contracts.contracts[k]; }).filter(function (c) { return c.startSeason === Y + 1 && c.type !== 'rookie-scale' && c.teamId !== sv.userTeamId; });
+var withOpt = newDeals.filter(function (c) { return c.years.some(function (y) { return y.option; }); });
+console.log('       CPU deals this summer: ' + newDeals.length + ', with an option: ' + withOpt.length + ' (' + withOpt.filter(function (c) { return c.years.some(function (y) { return y.option === 'player'; }); }).length + ' PO)');
+ok(withOpt.length < newDeals.length / 3, 'CPU signings: mostly standard deals');
+ok(withOpt.every(function (c) { var l = c.years[c.years.length - 1]; return c.years.length >= 2 && l.option && c.years.filter(function (y) { return y.option; }).length === 1 ; }), 'options only on the final season of multi-year deals');
+var optTx = sv.transactions.items.filter(function (t) { return /option-(exercised|declined)$/.test(t.type); }), keys = {};
+optTx.forEach(function (t) { keys[t.key] = (keys[t.key] || 0) + 1; });
+var dec = roll.freeAgency.options;
+console.log('       option decisions: ' + JSON.stringify(dec) + ' · ' + JSON.stringify(optTx.reduce(function (m, t) { m[t.type] = (m[t.type] || 0) + 1; return m; }, {})));
+var decided = 0, missing = 0;
+Object.keys(sv.contracts.contracts).forEach(function (k) {
+  var c = sv.contracts.contracts[k];
+  c.years.forEach(function (y, i) {
+    if (!y.option || y.optionStatus === 'pending' || (i && c.years[i - 1].optionStatus === 'declined')) return;
+    decided++; if (keys['option:' + c.id + ':' + y.seasonYear] !== 1) missing++;
+  });
+});
+ok(dec.exercised > 0 && dec.declined > 0, 'options are both exercised and declined, in context');
+ok(missing === 0 && Object.keys(keys).every(function (k) { return keys[k] === 1; }), 'every option decision (' + decided + ') is recorded exactly once');
+ok(Object.keys(sv.contracts.contracts).map(function (k) { return sv.contracts.contracts[k]; }).every(function (c) { return c.years.every(function (y) { return !y.option || y.seasonYear > Y + 1 || y.optionStatus !== 'pending'; }); }), 'no option for the new season is left undecided');
 var natural = sv.freeAgents.filter(function (p) { return p.fa.source === 'expired'; }).map(function (p) { return p.overall; });
 console.log('       best natural free agent: ' + (natural.length ? Math.max.apply(null, natural) : '—') + ' OVR (no cap on players who reach free agency)');
 
