@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 29;
+  var SCHEMA_VERSION = 30;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -1317,6 +1317,12 @@
       if (Array.isArray(s.players) && s.contracts && s.transactions) deps().freeAgency.ensure(s);
       s.schemaVersion = 29;
       return s;
+    },
+    // 29 -> 30: waivers (free agent p.fa.waivers = { clears, contractId, claims }) and
+    // buyouts. New and optional: older saves have nobody on waivers.
+    29: function (s) {
+      s.schemaVersion = 30;
+      return s;
     }
   };
 
@@ -1395,6 +1401,8 @@
         validIdentity(p) && deps().playerAttributes.isValid(p.attributes) && p.draft && isInt(p.draft.year, 1, MAX_YEAR) &&
         (p.debut === null || (p.debut && SEASON.isValidDate(p.debut.date))) && Array.isArray(p.relatives) &&
         (!p.fa || !p.fa.role || (typeof p.fa.role.id === 'string' && isInt(p.fa.role.season, 1, MAX_YEAR))) && validAgentRef(p) &&
+        (!p.fa || !p.fa.waivers || (SEASON.isValidDate(p.fa.waivers.clears) && typeof p.fa.waivers.contractId === 'string' &&
+          Array.isArray(p.fa.waivers.claims) && p.fa.waivers.claims.every(function (t) { return typeof t === 'string'; }))) &&
         (p.tendencies === undefined || deps().tendencies.isValid(p.tendencies)) && deps().energy.isValid(p);
     })), 'Invalid free agents.');
     req(d.freeAgency === undefined || (d.freeAgency && typeof d.freeAgency === 'object' && typeof d.freeAgency.talks === 'object' &&

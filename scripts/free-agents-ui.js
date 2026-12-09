@@ -6,7 +6,7 @@
    filters and sorts, and runs the negotiation dialog.
    Styles: styles/free-agents.css (table look shared with styles/stats.css)
 
-   - Sub-tabs: Available (default; can be negotiated with) and Upcoming
+   - Sub-tabs: Available (default; can be negotiated with), Waivers and Upcoming
      (next summer's class from the contracts; read-only).
    - Header: the user's roster, payroll and the league's contract limits.
    - Available: search, position, type, age, OVR, POT, asking salary, years
@@ -24,6 +24,12 @@
      happens only if he accepts. The agent answers every offer, in the third
      person: the main reason and, when one exists, what would get it done. Every offer persists a copy of the save
      (HDSaves.update, ctx.replaceSave).
+   - Waivers: players released with time on their contracts, clear date,
+     the user's waiver priority; Claim / Withdraw claim (decided when he
+     clears).
+   - movesSection(ctx): the profile's Roster Moves for the user's players:
+     Release (to waivers, dead-money note) and Buy Out (an amount slider over
+     the guaranteed money owed; the agent answers and names his number).
    - Names open profiles (delegated [data-player-id] in the shell).
 
    HDFreeAgentsUI.render(container, save, ctx)
@@ -53,7 +59,8 @@
     'roster-size': 'You can’t release a player below the roster minimum.',
     'option-length': 'Options need a contract of at least 2 years.',
     'option-minimum': 'Options aren’t available on minimum contracts.',
-    'option-invalid': 'That option isn’t available.'
+    'option-invalid': 'That option isn’t available.',
+    'on-waivers': 'He’s on waivers. Claim him from the Waivers tab, or sign him once he clears.'
   };
   var EXCEPTIONS = { 'cap-space': 'Fits under the cap', 'bird-rights': 'Bird rights (your own free agent): the cap doesn’t apply', 'minimum': 'Minimum exception: allowed over the cap' };
 
@@ -162,11 +169,11 @@
       msgHost = el('p', { class: 'fa-msg', role: 'status', 'aria-live': 'polite' });
       root.appendChild(msgHost);
       root.appendChild(el('div', { class: 'st-tabs-row' }, [
-        el('div', { class: 'sc-tabs st-views', role: 'tablist', 'aria-label': 'Free agents' }, [['available', 'Available'], ['upcoming', 'Upcoming']].map(function (v) {
+        el('div', { class: 'sc-tabs st-views', role: 'tablist', 'aria-label': 'Free agents' }, [['available', 'Available'], ['waivers', 'Waivers' + (FA().waiverList(save).length ? ' (' + FA().waiverList(save).length + ')' : '')], ['upcoming', 'Upcoming']].map(function (v) {
           return el('button', { class: 'sc-tab', type: 'button', role: 'tab', 'aria-selected': String(state.tab === v[0]), 'data-fa-tab': v[0], text: v[1] });
         }))
       ]));
-      if (state.tab === 'available') drawAvailableFilters(); else drawUpcomingFilters();
+      if (state.tab === 'available') drawAvailableFilters(); else if (state.tab === 'waivers') root.appendChild(el('div', { class: 'st-filters' }, [search()])); else drawUpcomingFilters();
       tableHost = el('div', { class: 'st-table-host' });
       root.appendChild(tableHost);
       drawTable();
@@ -257,7 +264,65 @@
 
     function drawTable() {
       tableHost.textContent = '';
-      if (state.tab === 'available') drawAvailable(); else drawUpcoming();
+      if (state.tab === 'available') drawAvailable(); else if (state.tab === 'waivers') drawWaivers(); else drawUpcoming();
+    }
+
+    // Players on waivers: other teams' releases can be claimed (worst record has priority);
+    // the claim is decided when he clears. Your own releases are listed for reference.
+    var CLAIM_WHY = { 'roster-full': 'Your roster is full', 'over-cap': 'Not enough cap space for his salary', 'own-player': 'You released him' };
+    function drawWaivers() {
+      var Y = save.calendar.seasonYear, K = window.HDContracts;
+      var list = FA().waiverList(save).filter(function (p) {
+        var t = teamOf(save, p.fa.fromTeamId);
+        return matchesSearch(p, t ? t.city + ' ' + t.name + ' ' + t.abbreviation : '');
+      });
+      var order = FA().waiverOrder(save), mine = order.indexOf(user) + 1;
+      tableHost.appendChild(el('p', { class: 'st-count', text: list.length + ' on waivers · Released players under contract can be claimed for ' + FA().CONFIG.waiverDays +
+        ' days; the claiming team takes over the contract. Your waiver priority: ' + mine + ' of ' + order.length + ' (worst record first).' }));
+      if (!list.length) { tableHost.appendChild(el('div', { class: 'st-empty' }, [el('p', { class: 'st-empty-title', text: 'Nobody is on waivers' }), el('p', { class: 'st-empty-text', text: 'Players released with time left on their contracts appear here before they become free agents.' })])); return; }
+      var cols = [
+        { id: 'name', label: 'Player', cls: 'st-col-id fa-col-name' }, { id: 'team', label: 'FROM', title: 'Released by', cls: 'st-col-text' },
+        { id: 'pos', label: 'POS', title: 'Position', cls: 'st-col-text' }, { id: 'age', label: 'AGE', title: 'Age' },
+        { id: 'ovr', label: 'OVR', title: 'Overall' }, { id: 'pot', label: 'POT', title: 'Potential' },
+        { id: 'salary', label: 'SALARY', title: 'Salary this season (the claiming team pays it)' }, { id: 'thru', label: 'THROUGH', title: 'Last season of the contract', cls: 'st-col-text' },
+        { id: 'clears', label: 'CLEARS', title: 'Date he clears waivers', cls: 'st-col-text' }, { id: 'act', label: '', cls: 'st-col-text' }
+      ];
+      var table = el('table', { class: 'st-table fa-table' }, [
+        el('caption', { class: 'hd-visually-hidden', text: 'Players on waivers' }),
+        el('thead', null, [el('tr', null, cols.map(function (c) { return el('th', { scope: 'col', class: c.cls || null, title: c.title || null, text: c.label }); }))]),
+        el('tbody', null, list.map(function (p, i) {
+          var chk = FA().claimCheck(save, user, p), k = save.contracts.contracts[p.fa.waivers.contractId], y = k && K.yearFor(k, Y);
+          var claimed = p.fa.waivers.claims.indexOf(user) !== -1;
+          var btn = chk.reason === 'own-player' ? el('span', { class: 'fa-sub', text: 'Your release' })
+            : el('button', { class: 'hd-btn ' + (claimed ? 'is-quiet' : 'is-primary') + ' fa-claim', type: 'button', 'data-fa-claim': p.id, 'data-on': claimed ? '0' : '1',
+              disabled: !claimed && !chk.ok, title: !claimed && !chk.ok ? CLAIM_WHY[chk.reason] || null : null, text: claimed ? 'Withdraw claim' : 'Claim' });
+          return el('tr', { class: (i % 2 ? 'is-alt' : '') || null }, [
+            playerCell(p),
+            el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, p.fa.fromTeamId))]),
+            el('td', { class: 'st-col-text', text: p.position }),
+            el('td', { text: String(p.age) }),
+            ratingCell(p.overall), ratingCell(p.potential),
+            el('td', { text: y ? money(y.salary) : '—' }),
+            el('td', { class: 'st-col-text', text: k ? seasonLabel(k.endSeason) : '—' }),
+            el('td', { class: 'st-col-text', text: window.HDSeason.formatDate(p.fa.waivers.clears, 'medium') }),
+            el('td', { class: 'st-col-text' }, [btn, !claimed && !chk.ok && chk.reason !== 'own-player' ? el('span', { class: 'fa-sub', text: CLAIM_WHY[chk.reason] || '' }) : null])
+          ]);
+        }))
+      ]);
+      tableHost.appendChild(el('div', { class: 'st-scroll', tabindex: '0', role: 'region', 'aria-label': 'Waivers table (scrolls)' }, [table]));
+    }
+    function claim(pid, on) {
+      var copy = JSON.parse(JSON.stringify(save));
+      var r = FA().placeClaim(copy, user, pid, on);
+      var p = (copy.freeAgents || []).filter(function (q) { return q.id === pid; })[0];
+      if (!r.ok) { msgHost.textContent = CLAIM_WHY[r.reason] || 'The claim couldn’t be made.'; return; }
+      window.HDSaves.update(copy).then(function () {
+        save = copy; rowsCache = null;
+        if (ctx && ctx.replaceSave) ctx.replaceSave(copy);
+        draw();
+        msgHost.textContent = on ? 'Claim placed on ' + name(p) + '. It’s decided when he clears waivers on ' + window.HDSeason.formatDate(p.fa.waivers.clears, 'long') + '; teams with a worse record have priority.'
+          : 'Claim on ' + name(p) + ' withdrawn.';
+      }).catch(function () { msgHost.textContent = 'The claim couldn’t be saved.'; });
     }
 
     function drawAvailable() {
@@ -611,6 +676,7 @@
       if (b.hasAttribute('data-fa-up')) { state.up = b.getAttribute('data-fa-up'); state.upPage = 0; draw(); return; }
       if (b.hasAttribute('data-fa-reset')) { var keep = state; state = defaults(save); state.tab = keep.tab; draw(); return; }
       if (b.hasAttribute('data-fa-negotiate')) { negotiate(b.getAttribute('data-fa-negotiate')); return; }
+      if (b.hasAttribute('data-fa-claim')) { claim(b.getAttribute('data-fa-claim'), b.getAttribute('data-on') === '1'); return; }
       if (b.hasAttribute('data-fa-page')) { state.page = +b.getAttribute('data-fa-page'); drawTable(); return; }
       if (b.hasAttribute('data-fa-uppage')) { state.upPage = +b.getAttribute('data-fa-uppage'); drawTable(); return; }
       var k = b.getAttribute('data-fa-sort'), uk = b.getAttribute('data-fa-upsort');
@@ -636,5 +702,103 @@
     draw();
   }
 
-  window.HDFreeAgentsUI = { render: render };
+  /* --- roster moves (player profile) ----------------------------------------------- */
+
+  function confirmBox(title, text, okLabel, extra) {
+    return new Promise(function (resolve) {
+      var form = el('form', { method: 'dialog' }, [el('h2', { class: 'hd-dialog-title', text: title }), el('p', { class: 'hd-dialog-text', text: text })].concat(extra || []).concat([
+        el('div', { class: 'hd-dialog-actions' }, [
+          el('button', { class: 'hd-btn', value: 'cancel', text: 'Cancel', autofocus: true }),
+          el('button', { class: 'hd-btn is-solid-danger', value: 'ok', text: okLabel })
+        ])]));
+      var d = el('dialog', { class: 'hd-dialog fa-move-dialog' }, [form]);
+      document.body.appendChild(d);
+      d.addEventListener('close', function () { var v = d.returnValue; setTimeout(function () { d.remove(); }, 0); resolve(v === 'ok'); });
+      d.showModal();
+    });
+  }
+
+  var MOVE_WHY = { 'roster-size': 'You can’t go below 5 players.', 'nothing-owed': 'No guaranteed money is left: a release costs nothing more.',
+    cooldown: 'His agent has stopped talking for now.', 'not-on-roster': 'He’s not on your roster.' };
+
+  /**
+   * "Roster Moves" in the profile of one of the user's players: Release (to waivers;
+   * guaranteed money stays as dead money) and Buy Out (negotiate part of the guaranteed
+   * money with his agent, then release). ctx.onChange(nextSave) persists.
+   */
+  function movesSection(ctx) {
+    var save = ctx.save, p = ctx.player, user = save.userTeamId;
+    if (!ctx.current || !ctx.onChange || p.teamId !== user || !save.contracts) return null;
+    var K = window.HDContracts, c = K.activeContract(save, p.id), Y = save.calendar.seasonYear;
+    var owed = c ? K.remainingGuaranteed(c, Y) : 0, he = p.gender === 'F' ? 'she' : 'he';
+    var bt = FA().buyoutTerms(save, user, p.id);
+    var count = (save.players || []).filter(function (q) { return q.teamId === user; }).length;
+    var status = el('p', { class: 'fa-moves-status', role: 'status', 'aria-live': 'polite' });
+    var rel = el('button', { class: 'hd-btn is-danger', type: 'button', text: 'Release', disabled: count <= 5, title: count <= 5 ? MOVE_WHY['roster-size'] : null });
+    var buy = el('button', { class: 'hd-btn', type: 'button', text: 'Buy Out', disabled: !bt.ok, title: bt.ok ? null : MOVE_WHY[bt.reason] || null });
+    rel.addEventListener('click', function () {
+      var text = 'Release ' + name(p) + '? ' + (c ? 'He goes on waivers for ' + FA().CONFIG.waiverDays + ' days, where another team can claim him and take over the contract. If nobody does, ' +
+        (owed ? money(owed) + ' of guaranteed money stays on your books as dead money.' : 'nothing more is owed.') : 'He becomes a free agent.');
+      confirmBox('Release ' + name(p) + '?', text.replace(/\bHe\b/g, he.charAt(0).toUpperCase() + he.slice(1)), 'Release').then(function (yes) {
+        if (!yes) return;
+        var copy = JSON.parse(JSON.stringify(save)), r = FA().release(copy, user, p.id);
+        if (!r.released) { status.textContent = MOVE_WHY[r.reason] || 'He couldn’t be released.'; return; }
+        ctx.onChange(copy).catch(function () { status.textContent = 'The release couldn’t be saved.'; });
+      });
+    });
+    buy.addEventListener('click', function () { buyoutDialog(ctx, p, bt.owed); });
+    return el('section', { class: 'pp-section fa-moves', 'aria-labelledby': 'fa-moves-title' }, [
+      el('h3', { class: 'hd-eyebrow pp-section-title', id: 'fa-moves-title', text: 'Roster Moves' }),
+      el('p', { class: 'fa-moves-text', text: c ? money(owed) + ' guaranteed still owed through ' + seasonLabel(c.endSeason) + '. Released players go on waivers before they become free agents; a buyout settles part of that money with his agent first.'
+        : 'No contract: a release makes ' + (p.gender === 'F' ? 'her' : 'him') + ' a free agent right away.' }),
+      el('div', { class: 'fa-moves-actions' }, [rel, buy]),
+      status
+    ]);
+  }
+
+  function buyoutDialog(ctx, p, owed) {
+    var save = ctx.save, user = save.userTeamId, agent = FA().agentFor(save, p);
+    var step = 100000, lo = Math.max(step, Math.round(owed * 0.1 / step) * step);
+    var stops = []; for (var v = lo; v < owed; v += step) stops.push(v); stops.push(owed);
+    var slider = el('input', { class: 'fa-slider', id: 'fa-buyout', type: 'range', min: '0', max: String(stops.length - 1), step: '1', value: String(Math.round((stops.length - 1) * 0.85)) });
+    var out = el('output', { class: 'fa-salary', for: 'fa-buyout' }), note = el('p', { class: 'fa-via' });
+    var reply = el('p', { class: 'fa-reply', role: 'status', 'aria-live': 'polite' });
+    var submit = el('button', { class: 'hd-btn is-primary', type: 'submit', text: 'Offer buyout' });
+    function update() {
+      var x = stops[+slider.value];
+      out.textContent = money(x) + ' of ' + money(owed) + ' (' + Math.round(100 * x / owed) + '%)';
+      slider.setAttribute('aria-valuetext', money(x) + ', ' + Math.round(100 * x / owed) + ' percent of the guaranteed money');
+      slider.style.setProperty('--fill', (stops.length > 1 ? 100 * +slider.value / (stops.length - 1) : 0) + '%');
+      note.textContent = 'You pay ' + money(x) + ' as dead money instead of ' + money(owed) + ' (saves ' + money(owed - x) + '). Then he goes on waivers.';
+    }
+    var form = el('form', { method: 'dialog', class: 'fa-form' }, [
+      el('h2', { class: 'hd-dialog-title', text: 'Buy Out ' + name(p) }),
+      el('div', { class: 'fa-agent' }, [el('p', { class: 'fa-agent-name', text: agent.name }), el('p', { class: 'fa-agent-title', text: 'Player Agent — Representing ' + name(p) })]),
+      el('div', { class: 'fa-salary-field' }, [el('label', { class: 'hd-label', for: 'fa-buyout', text: 'Buyout amount' }), out, slider]),
+      note, reply,
+      el('div', { class: 'hd-dialog-actions' }, [el('button', { class: 'hd-btn', type: 'button', 'data-close': '', text: 'Close' }), submit])
+    ]);
+    var dlg = el('dialog', { class: 'hd-dialog fa-dialog' }, [form]);
+    document.body.appendChild(dlg);
+    slider.addEventListener('input', update);
+    form.querySelector('[data-close]').addEventListener('click', function () { dlg.close(); });
+    dlg.addEventListener('close', function () { setTimeout(function () { dlg.remove(); }, 0); });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var copy = JSON.parse(JSON.stringify(save)), x = stops[+slider.value];
+      var r = FA().buyout(copy, user, p.id, x);
+      if (!r.accepted && r.reason !== 'rejected') { reply.textContent = MOVE_WHY[r.reason] || 'The offer couldn’t be made.'; return; }
+      submit.disabled = true;
+      ctx.onChange(copy).then(function () {
+        save = copy;
+        if (r.accepted) { dlg.close(); return; }
+        reply.textContent = agent.name + ': “' + r.message + '”' + (r.until ? ' Talks are off until ' + window.HDSeason.formatDate(r.until, 'long') + '.' : '');
+        submit.disabled = !!r.until;
+      }).catch(function () { reply.textContent = 'The offer couldn’t be saved.'; submit.disabled = false; });
+    });
+    update();
+    dlg.showModal();
+  }
+
+  window.HDFreeAgentsUI = { render: render, movesSection: movesSection };
 })();

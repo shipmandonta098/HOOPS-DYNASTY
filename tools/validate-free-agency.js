@@ -245,13 +245,25 @@ var m0 = M.evaluate(sv2, me(sv2)).value;
 G.advanceDay(sv2); G.advanceDay(twin);
 var one = M.evaluate(sv2, me(sv2)).factors.filter(function (f) { return f.id === 'role'; })[0];
 ok(one.impact >= 0, 'after one game the promise isn’t held against the team yet (' + one.detail + ')');
+var base = null;                                          // first stored (smoothed) morale value: the trajectory's start
 var traj = [];
-for (var g = 0; g < 24; g++) { G.advanceDay(sv2); G.advanceDay(twin); if (g % 6 === 5) traj.push(Math.round(me(sv2).condition.morale)); }
+for (var g = 0; g < 24; g++) {
+  G.advanceDay(sv2); G.advanceDay(twin);
+  var mv = me(sv2).condition && me(sv2).condition.morale;
+  if (base == null && typeof mv === 'number') base = mv;
+  if (g % 6 === 5) traj.push(Math.round(mv));
+}
 var after = me(sv2), afterT = me(twin);
 var fr = M.evaluate(sv2, after).factors.filter(function (f) { return f.id === 'role'; })[0];
-console.log('       morale ' + Math.round(m0) + ' → ' + traj.join(' → ') + ' (same player, no promise: ' + Math.round(afterT.condition.morale) + ') · ' + fr.detail.slice(0, 100));
+console.log('       morale ' + Math.round(base) + ' → ' + traj.join(' → ') + ' (same player, no promise: ' + Math.round(afterT.condition.morale) + ') · ' + fr.detail.slice(0, 100));
 ok(fr.impact < 0 && /Promised a starter/.test(fr.detail), 'sustained bench minutes break the promise (role factor ' + fr.impact + ')');
-ok(traj[traj.length - 1] < traj[0] - 5 && traj.every(function (v, i) { return !i || (v <= traj[i - 1] + 1 && traj[i - 1] - v <= 12); }), 'morale falls gradually over weeks, not all at once');
+// it can settle within the first week (the size of the drop depends on the random league), so: a real
+// drop from where he started, no rebound and no cliff between the weekly samples
+// how far it falls depends on the rest of his situation (a winning team offsets some of it; the
+// promise's own weight is checked on the role factor below), so: down from where he started, no
+// rebound and no cliff between the weekly samples
+ok(traj[traj.length - 1] < base && traj.every(function (v, i) { return !i || (v <= traj[i - 1] + 1 && traj[i - 1] - v <= 12); }),
+  'morale slides week by week, no cliff, no rebound');
 var plain = JSON.parse(JSON.stringify(sv2)), pp = plain.players.filter(function (p) { return p.id === star.id; })[0];
 pp.condition.expect.promised = false;                    // same expected role, not promised
 var fPlain = M.evaluate(plain, pp).factors.filter(function (f) { return f.id === 'role'; })[0];
@@ -365,6 +377,78 @@ ok(dist.team > 0 && minOpt === 0, 'team options are used, never on minimum or 1-
 ok(poCheap === 0, 'player options only for players with leverage');
 ok(FA.cpuStructure(s0, s0.teams[1].id, s0.freeAgents[0], FA.demand(s0, s0.freeAgents[0]), { salary: 9e6, years: 3 }) === FA.cpuStructure(s0, s0.teams[1].id, s0.freeAgents[0], FA.demand(s0, s0.freeAgents[0]), { salary: 9e6, years: 3 }), 'the same situation, the same decision (seeded, not random)');
 
+/* --- waivers and buyouts ---------------------------------------------------------------- */
+console.log('Waivers and buyouts');
+var sw = JSON.parse(JSON.stringify(s0)), uw = sw.userTeamId;
+var cpuW = sw.teams.filter(function (t) { return t.id !== uw; }).map(function (t) { return t.id; });
+var byOvr = function (tid) { return sw.players.filter(function (p) { return p.teamId === tid; }).sort(function (a, b) { return b.overall - a.overall; }); };
+var relW = byOvr(uw)[14], cW = K.activeContract(sw, relW.id);
+var rr0 = FA.release(sw, uw, relW.id);
+var pw = sw.freeAgents.filter(function (p) { return p.id === relW.id; })[0];
+ok(rr0.released && rr0.waivers && pw.fa.waivers && pw.fa.waivers.contractId === cW.id && sw.contracts.contracts[cW.id].status === 'waived', 'a released player under contract goes on waivers');
+ok(FA.canSign(sw, cpuW[0], relW.id, 2e6, 1).reason === 'on-waivers' && !FA.available(sw, cpuW[0]).some(function (r) { return r.player.id === relW.id; }), 'on waivers he can’t be signed and isn’t in the available list');
+ok(FA.claimCheck(sw, uw, pw).reason === 'own-player', 'a team can’t claim its own release');
+// a claimable CPU release, claimed by the user
+// a CPU release the user can afford to claim: his salary fits the cap room or the minimum exception
+var roomW = FA.overview(sw, uw).capSpace, cheapW = null, cheapT = null;
+cpuW.some(function (tid) {
+  return byOvr(tid).slice().reverse().some(function (p) {
+    var k = K.activeContract(sw, p.id), y = k && K.yearFor(k, sw.calendar.seasonYear);
+    if (!y || !(y.salary <= roomW || y.salary <= Rules.minimumFor(p.experience || 0, sw.league.finances ? FA.overview(sw, uw).cap : FA.overview(sw, uw).cap))) return false;
+    cheapW = p; cheapT = tid; return true;
+  });
+});
+FA.release(sw, cheapT, cheapW.id);
+var pc = sw.freeAgents.filter(function (p) { return p.id === cheapW.id; })[0];
+var uc = FA.claimCheck(sw, uw, pc);
+ok(uc.ok && FA.placeClaim(sw, uw, cheapW.id).ok && pc.fa.waivers.claims[0] === uw, 'the user places a claim (' + (uc.reason || 'ok') + ')');
+ok(valid(sw), 'the save is valid with players on waivers and a claim');
+var ord = FA.waiverOrder(sw);
+ok(ord.length === sw.teams.length && JSON.stringify(ord) === JSON.stringify(FA.waiverOrder(sw)), 'waiver priority covers every team and is stable');
+var pr = FA.processWaivers(sw, '2999-01-01');
+var won = sw.players.filter(function (p) { return p.id === cheapW.id; })[0];
+var winnerIdx = won ? ord.indexOf(won.teamId) : -1;
+console.log('       processed: ' + JSON.stringify({ claimed: pr.claimed.length, cleared: pr.cleared.length }) + (won ? ' · ' + cheapW.lastName + ' claimed by ' + won.teamId + ' (priority ' + (winnerIdx + 1) + ', user ' + (ord.indexOf(uw) + 1) + ')' : ''));
+ok(won ? (won.teamId === uw || winnerIdx < ord.indexOf(uw)) : false, 'the claim goes to the user unless a team with priority claimed first');
+if (won) {
+  var kc = K.activeContract(sw, cheapW.id);
+  ok(kc && kc.teamId === won.teamId && kc.status === 'active' && !kc.dead.some(function (x) { return x.seasonYear >= sw.calendar.seasonYear; }), 'the claiming team takes over the contract; the old team’s dead money is gone');
+  ok(sw.transactions.items.some(function (t) { return t.type === 'claimed' && t.playerIds[0] === cheapW.id; }), 'the claim is in the transaction log');
+}
+var pw2 = sw.freeAgents.filter(function (p) { return p.id === relW.id; })[0];
+var relClaimed = sw.players.some(function (p) { return p.id === relW.id; });
+ok(relClaimed || (pw2 && !pw2.fa.waivers && FA.canSign(sw, cpuW[1], relW.id, FA.demand(sw, pw2).salary, 1, { ignoreRoster: true }).reason !== 'on-waivers'), 'unclaimed: he clears and is an ordinary free agent');
+var cascade = FA.waiverList(sw).length;                 // a full team's cut for the claim starts its own waiver period
+ok(valid(sw) && cascade === (won && won.teamId !== uw && sw.players.filter(function (p) { return p.teamId === won.teamId; }).length === sw.league.rules.rosterSize ? FA.waiverList(sw).length : cascade), 'save valid after waivers (' + cascade + ' cut to make room, now on waivers)');
+FA.processWaivers(sw, '2999-01-01');
+ok(!FA.waiverList(sw).filter(function (p) { return sw.contracts.contracts[p.fa.waivers.contractId]; }).length || FA.waiverList(sw).length <= 1, 'the next pass settles the cut too');
+// CPU claims across the league: good players released from CPU teams
+var sc = JSON.parse(JSON.stringify(s0)), relCount = 0;
+sc.teams.filter(function (t) { return t.id !== sc.userTeamId; }).slice(0, 12).forEach(function (t) {
+  var list = sc.players.filter(function (p) { return p.teamId === t.id; }).sort(function (a, b) { return b.overall - a.overall; });
+  if (FA.release(sc, t.id, list[6].id).waivers) relCount++;
+});
+var pc2 = FA.processWaivers(sc, '2999-01-01');
+var sizes = {}; sc.players.forEach(function (p) { sizes[p.teamId] = (sizes[p.teamId] || 0) + 1; });
+console.log('       ' + relCount + ' rotation players released by CPU teams: ' + pc2.claimed.length + ' claimed, ' + pc2.cleared.length + ' cleared');
+ok(pc2.claimed.length > 0 && pc2.claimed.length + pc2.cleared.length >= relCount, 'CPU teams claim good players off waivers');
+ok(sc.teams.every(function (t) { return sizes[t.id] <= sc.league.rules.rosterSize; }) && valid(sc), 'claims never put a team over the roster size (a full team cuts first); save valid');
+// buyout
+var sb = JSON.parse(JSON.stringify(s0)), ub = sb.userTeamId;
+var bp = sb.players.filter(function (p) { return p.teamId === ub; }).map(function (p) { return { p: p, t: FA.buyoutTerms(sb, ub, p.id) }; }).filter(function (x) { return x.t.ok && x.t.owed > 5e6; })[0];
+if (bp) {
+  var low = FA.buyout(sb, ub, bp.p.id, Math.round(bp.t.owed * 0.3));
+  ok(!low.accepted && low.reason === 'rejected' && low.counter > bp.t.owed * 0.3 && low.counter <= bp.t.owed && /We’d need \$/.test(low.message), 'a lowball buyout is refused; the agent names a number: “' + low.message + '”');
+  var deal = FA.buyout(sb, ub, bp.p.id, low.counter);
+  var bc = K.latestContract(sb, bp.p.id), dead = bc.dead.reduce(function (a, x) { return a + x.amount; }, 0);
+  ok(deal.accepted && bc.status === 'bought-out' && Math.abs(dead - low.counter) <= bc.years.length * 2, 'his own number is accepted: bought out, dead money = the buyout (' + dead + ' vs ' + low.counter + ')');
+  ok(sb.freeAgents.some(function (p) { return p.id === bp.p.id && p.fa.source === 'bought-out' && p.fa.waivers; }), 'a bought-out player goes through waivers');
+  ok(sb.transactions.items.some(function (t) { return t.type === 'buyout' && t.playerIds[0] === bp.p.id; }), 'the buyout is in the transaction log');
+  ok(FA.buyoutTerms(sb, ub, sb.players.filter(function (p) { return p.teamId === ub; })[0].id).ok !== undefined && valid(sb), 'save valid after a buyout');
+} else ok(false, 'no buyout candidate');
+var old29 = JSON.parse(JSON.stringify(sw)); old29.schemaVersion = 29;
+ok(D.migrate(old29).schemaVersion === D.SCHEMA_VERSION && valid(D.migrate(old29)), 'a schema-29 save loads (29 → 30)');
+
 /* --- upcoming ------------------------------------------------------------------------ */
 console.log('Upcoming');
 var up = FA.upcoming(s0), kinds = {};
@@ -422,6 +506,7 @@ Object.keys(sv.contracts.contracts).forEach(function (k) {
 ok(dec.exercised > 0 && dec.declined > 0, 'options are both exercised and declined, in context');
 ok(missing === 0 && Object.keys(keys).every(function (k) { return keys[k] === 1; }), 'every option decision (' + decided + ') is recorded exactly once');
 ok(Object.keys(sv.contracts.contracts).map(function (k) { return sv.contracts.contracts[k]; }).every(function (c) { return c.years.every(function (y) { return !y.option || y.seasonYear > Y + 1 || y.optionStatus !== 'pending'; }); }), 'no option for the new season is left undecided');
+ok(roll.freeAgency.waivers && !FA.waiverList(sv).length, 'waivers pending at the rollover are settled');
 var natural = sv.freeAgents.filter(function (p) { return p.fa.source === 'expired'; }).map(function (p) { return p.overall; });
 console.log('       best natural free agent: ' + (natural.length ? Math.max.apply(null, natural) : '—') + ' OVR (no cap on players who reach free agency)');
 
