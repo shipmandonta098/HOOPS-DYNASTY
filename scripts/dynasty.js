@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 27;
+  var SCHEMA_VERSION = 28;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -1303,6 +1303,13 @@
       if (Array.isArray(s.players) && s.contracts && s.transactions) deps().freeAgency.ensure(s);
       s.schemaVersion = 27;
       return s;
+    },
+    // 27 -> 28: free agents' desired roles (stored on p.fa.role); player.promise
+    // (a role agreed at signing) is new and optional, so rostered players are untouched.
+    27: function (s) {
+      if (Array.isArray(s.players) && s.contracts && s.transactions) deps().freeAgency.ensure(s);
+      s.schemaVersion = 28;
+      return s;
     }
   };
 
@@ -1378,6 +1385,7 @@
         POSITIONS.indexOf(p.position) !== -1 && isInt(p.jerseyNumber, 0, 99) && isInt(p.experience, 0, 30) && SEASON.isValidDate(p.birthDate) &&
         validIdentity(p) && deps().playerAttributes.isValid(p.attributes) && p.draft && isInt(p.draft.year, 1, MAX_YEAR) &&
         (p.debut === null || (p.debut && SEASON.isValidDate(p.debut.date))) && Array.isArray(p.relatives) &&
+        (!p.fa || !p.fa.role || (typeof p.fa.role.id === 'string' && isInt(p.fa.role.season, 1, MAX_YEAR))) &&
         (p.tendencies === undefined || deps().tendencies.isValid(p.tendencies)) && deps().energy.isValid(p);
     })), 'Invalid free agents.');
     req(d.freeAgency === undefined || (d.freeAgency && typeof d.freeAgency === 'object' && typeof d.freeAgency.talks === 'object'), 'Invalid free agency data.');
@@ -1508,6 +1516,8 @@
         req(dr && isInt(dr.year, 1, MAX_YEAR) && (dr.undrafted === true ||
           (isInt(dr.round, 1, 10) && isInt(dr.pick, 1, 60) && isInt(dr.overall, 1, 600) && isText(dr.teamName, 80))), 'Invalid draft record.');
         req(p && (p.debut === null || (p.debut && SEASON.isValidDate(p.debut.date) && isText(p.debut.teamName, 80) && isText(p.debut.opponentName, 80))), 'Invalid debut record.');
+        req(p && (p.promise === undefined || (p.promise && typeof p.promise.role === 'string' && p.promise.teamId === p.teamId &&
+          isInt(p.promise.until, 1, MAX_YEAR) && SEASON.isValidDate(p.promise.date))), 'Invalid role promise.');
         req(p && Array.isArray(p.relatives) && p.relatives.length <= 10 && p.relatives.every(function (r) {
           return r && isText(r.relation, 30) && isText(r.name, 80) && (r.playerId == null || typeof r.playerId === 'string');
         }), 'Invalid relatives.');

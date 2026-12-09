@@ -12,9 +12,14 @@
    - Available: search, position, type, age, OVR, POT, asking salary, years
      and "players you can afford"; sortable headers (default OVR, high
      first); pages of PAGE rows.
-   - Negotiate: an offer (salary, years), its total, cap and roster effects,
-     a player to release when the roster is full; the player can say no.
-     Signing persists a copy of the save (HDSaves.update, ctx.replaceSave).
+   - Negotiate: Player / Demands (ask, years, desired role) / Your offer
+     (salary slider over the legal range in $100K stops plus the exact limits
+     and his ask, length, offered role, his reaction, roster-fit warnings) /
+     Financial summary (year-by-year from HDFreeAgency.salaries, total, cap
+     space now and after, roster spots, tax and release notes). A release is
+     confirmed with a second click and happens only if he accepts. The player
+     can say no, with his main reason. Every offer persists a copy of the save
+     (HDSaves.update, ctx.replaceSave).
    - Names open profiles (delegated [data-player-id] in the shell).
 
    HDFreeAgentsUI.render(container, save, ctx)
@@ -238,6 +243,7 @@
         case 'per': return l ? l.per : null;
         case 'ask': return r.demand.salary;
         case 'yrs': return r.demand.years;
+        case 'role': return FA().ROLE_LADDER.indexOf(r.role);
       }
       return null;
     }
@@ -269,6 +275,7 @@
         { id: 'mpg', label: 'MPG', title: 'Minutes per game' }, { id: 'ppg', label: 'PPG', title: 'Points per game' }, { id: 'rpg', label: 'RPG', title: 'Rebounds per game' },
         { id: 'apg', label: 'APG', title: 'Assists per game' }, { id: 'per', label: 'PER', title: 'Player Efficiency Rating' },
         { id: 'ask', label: 'ASKING', title: 'Asking salary per season' }, { id: 'yrs', label: 'YRS', title: 'Years asked for' },
+        { id: 'role', label: 'ROLE', title: 'Desired role', cls: 'st-col-text' },
         { id: 'act', label: '', title: 'Negotiate', nosort: true }
       ];
       var Y = save.calendar.seasonYear;
@@ -294,6 +301,7 @@
             el('td', { class: sorted('per'), text: l ? d1(l.per) : '—' }),
             el('td', { class: sorted('ask'), text: money(r.demand.salary) }),
             el('td', { class: sorted('yrs'), text: String(r.demand.years) }),
+            el('td', { class: 'st-col-text', text: FA().roleLabel(r.role) }),
             el('td', { class: 'fa-col-act' }, [el('button', { class: 'hd-btn is-primary fa-negotiate', type: 'button', 'data-fa-negotiate': p.id,
               disabled: rfaOther, title: rfaOther ? REASONS['rfa-rights'] : 'Negotiate with ' + name(p), 'aria-label': 'Negotiate with ' + name(p), text: 'Negotiate' })])
           ]);
@@ -380,48 +388,86 @@
     function negotiate(playerId) {
       var row = rows().filter(function (r) { return r.player.id === playerId; })[0];
       if (!row) return;
-      var p = row.player, dm = row.demand;
+      var p = row.player, dm = row.demand, Y = save.calendar.seasonYear;
       var mine = (save.players || []).filter(function (q) { return q.teamId === user; }).sort(function (a, b) { return a.overall - b.overall; });
       var ov = FA().overview(save, user);
       var full = ov.spots <= 0;
       var K = window.HDContracts;
-      var salaryIn = el('input', { class: 'hd-input', id: 'fa-offer-salary', type: 'number', inputmode: 'decimal', min: (Math.floor(dm.minimum / 1e4) / 100).toFixed(2), max: (Math.ceil(dm.maximum / 1e4) / 100).toFixed(2),
-        step: '0.01', value: (dm.salary / 1e6).toFixed(2) });
+      var want = FA().desiredRole(save, p);
+      var yrs = function (n) { return n + (n === 1 ? ' year' : ' years'); };
+
+      // salary stops: the exact legal limits, his exact ask, and every $100K in between
+      var stops = [dm.minimum, dm.maximum, dm.salary];
+      for (var v = Math.ceil(dm.minimum / 1e5) * 1e5; v < dm.maximum; v += 1e5) stops.push(v);
+      stops = stops.filter(function (x, i, a) { return x >= dm.minimum && x <= dm.maximum && a.indexOf(x) === i; }).sort(function (a, b) { return a - b; });
+      var askAt = stops.indexOf(dm.salary);
+      var slider = el('input', { class: 'fa-slider', id: 'fa-offer-salary', type: 'range', min: '0', max: String(stops.length - 1), step: '1', value: String(askAt),
+        'aria-describedby': 'fa-offer-salary-out' });
+      var salaryOut = el('output', { class: 'fa-salary', id: 'fa-offer-salary-out', for: 'fa-offer-salary' });
+      var matchBtn = el('button', { class: 'hd-btn is-quiet fa-match', type: 'button', text: 'Match asking salary' });
       var yearsIn = el('select', { class: 'hd-select', id: 'fa-offer-years' }, [1, 2, 3, 4, 5].map(function (y) {
-        return el('option', { value: String(y), text: y + (y === 1 ? ' year' : ' years'), selected: y === dm.years });
+        return el('option', { value: String(y), text: yrs(y), selected: y === dm.years });
+      }));
+      var roleIn = el('select', { class: 'hd-select', id: 'fa-offer-role' }, FA().ROLE_LADDER.slice().reverse().map(function (id) {
+        return el('option', { value: id, text: FA().roleLabel(id), selected: id === want });
       }));
       var releaseIn = full ? el('select', { class: 'hd-select', id: 'fa-offer-release' }, [el('option', { value: '', text: 'Choose a player…' })].concat(mine.map(function (q) {
-        var c = K.activeContract(save, q.id), y = c && K.yearFor(c, save.calendar.seasonYear);
+        var c = K.activeContract(save, q.id), y = c && K.yearFor(c, Y);
         return el('option', { value: q.id, text: name(q) + ' · ' + q.position + ' · ' + q.overall + ' OVR' + (y ? ' · ' + money(y.salary) : '') });
       }))) : null;
-      var total = el('dd'), after = el('dd'), via = el('p', { class: 'fa-via' }), reply = el('p', { class: 'fa-reply', role: 'status', 'aria-live': 'polite' });
+      var satLabel = el('dd', { class: 'fa-sat-label' }), satText = el('p', { class: 'fa-sat-text' }), fitList = el('ul', { class: 'fa-warnings' });
+      var breakdown = el('ol', { class: 'fa-years' }), total = el('dd', { class: 'fa-total' }), after = el('dd'), via = el('p', { class: 'fa-via' }), warnList = el('ul', { class: 'fa-warnings' });
+      var reply = el('p', { class: 'fa-reply', role: 'status', 'aria-live': 'polite' });
       var submit = el('button', { class: 'hd-btn is-primary', type: 'submit', value: 'offer', text: 'Make offer' });
       var st = row.status;
       var rights = st.type === 'RFA' ? teamOf(save, st.rightsTeamId) : null;
+      var armed = false;                                     // a release needs a second, confirming click
 
       function terms() {
-        var v = Math.round(parseFloat(salaryIn.value) * 100) * 10000;
-        // the field shows $M to 2 decimals; the rule minimum / maximum aren't round numbers
-        if (v < dm.minimum && v > dm.minimum - 10000) v = dm.minimum;
-        if (v > dm.maximum && v < dm.maximum + 10000) v = dm.maximum;
-        return { salary: v, years: +yearsIn.value, releaseId: releaseIn ? releaseIn.value || null : null };
+        return { salary: stops[+slider.value], years: +yearsIn.value, role: roleIn.value, releaseId: releaseIn ? releaseIn.value || null : null };
       }
+      function li(text, cls) { return el('li', { class: cls || null, text: text }); }
       function update() {
-        var t = terms(), ok = isFinite(t.salary) && t.salary > 0;
-        var sch = ok && t.years >= 1 ? FA().salaries(save, p, t.salary, t.years) : null;
-        total.textContent = sch ? money(sch.total) + ' over ' + t.years + (t.years === 1 ? ' year' : ' years') + (sch.type === 'minimum' ? ' (minimum scale)' : t.years > 1 ? ' (' + Math.round(window.HDContractRules.RAISE * 100) + '% annual raises)' : '') : '—';
-        var chk = ok ? FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line }) : { ok: false, reason: 'below-minimum' };
-        var room = chk.room != null ? chk.room : ok ? FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line, ignoreRoster: true }).room : null;
-        after.textContent = ok && room != null ? money(room - t.salary) : '—';
-        after.className = ok && room != null && room - t.salary < 0 ? 'is-bad' : 'is-good';
+        var t = terms();
+        armed = false; submit.textContent = 'Make offer';
+        salaryOut.textContent = '$' + (t.salary / 1e6).toFixed(2) + 'M per season' + (t.salary === dm.salary ? ' · asking' : t.salary === dm.minimum ? ' · minimum' : t.salary === dm.maximum ? ' · maximum' : '');
+        slider.setAttribute('aria-valuetext', '$' + (t.salary / 1e6).toFixed(2) + ' million per season');
+        slider.style.setProperty('--fill', (stops.length > 1 ? 100 * +slider.value / (stops.length - 1) : 0) + '%');
+        // role
+        var rr = FA().roleReaction(save, p, t.role);
+        satLabel.textContent = rr.label;
+        satLabel.className = 'fa-sat-label is-' + rr.level;
+        satText.textContent = '“' + rr.text + '”';
+        var fit = FA().roleFit(save, user, p, t.role, t.releaseId);
+        fitList.textContent = '';
+        fit.warnings.forEach(function (w) { fitList.appendChild(li(w, 'is-warn')); });
+        // money (the contract module's own schedule and the cap check)
+        var sch = FA().salaries(save, p, t.salary, t.years);
+        breakdown.textContent = '';
+        sch.salaries.forEach(function (x, i) { breakdown.appendChild(el('li', null, [el('span', { text: seasonLabel(Y + i) }), el('span', { text: money(x) })])); });
+        total.textContent = money(sch.total) + (sch.type === 'minimum' ? ' (minimum scale)' : t.years > 1 ? ' (' + Math.round(window.HDContractRules.RAISE * 100) + '% annual raises)' : '');
+        var chk = FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line });
+        var room = chk.room != null ? chk.room : FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line, ignoreRoster: true }).room;
+        after.textContent = room != null ? money(room - t.salary) : '—';
+        after.className = room != null && room - t.salary < 0 ? 'is-bad' : 'is-good';
+        warnList.textContent = '';
+        if (room != null && ov.cap - (room - t.salary) > ov.tax) warnList.appendChild(li('This signing puts your payroll over the luxury tax (' + money(ov.tax) + ').', 'is-warn'));
+        if (t.releaseId) {
+          var rc = K.activeContract(save, t.releaseId), dead = rc && K.remainingGuaranteed ? K.remainingGuaranteed(rc, Y) : null;
+          var rq = mine.filter(function (q) { return q.id === t.releaseId; })[0];
+          warnList.appendChild(li(name(rq) + ' is released only if ' + (p.gender === 'F' ? 'she' : 'he') + ' accepts' + (dead ? '; ' + money(dead) + ' guaranteed stays on your books.' : '.'), 'is-note'));
+        }
         via.textContent = chk.ok ? EXCEPTIONS[chk.exception] : REASONS[chk.reason] || '';
         via.className = 'fa-via ' + (chk.ok ? 'is-good' : 'is-bad');
         submit.disabled = !chk.ok;
       }
 
+      function section(title, children) {
+        return el('section', { class: 'fa-sec' }, [el('h3', { class: 'fa-sec-title', text: title })].concat(children));
+      }
       var form = el('form', { method: 'dialog', class: 'fa-form' }, [
         el('h2', { class: 'hd-dialog-title', text: 'Negotiate' }),
-        el('div', { class: 'fa-who' }, [
+        section('Player', [el('div', { class: 'fa-who' }, [
           dom.portrait(p.portrait, { className: 'fa-portrait-lg' }),
           el('div', null, [
             el('p', { class: 'fa-who-name', text: name(p) }),
@@ -430,26 +476,39 @@
               window.HDRatings.el(p.potential), document.createTextNode(' POT')
             ]),
             el('p', { class: 'fa-who-meta', text: st.type + (rights ? ' (rights: ' + rights.city + ' ' + rights.name + ')' : '') +
-              (row.line ? ' · ' + d1(row.line.ppg) + ' PPG, ' + d1(row.line.per) + ' PER' + (row.line.current ? '' : ' in ' + (row.line.label || seasonLabel(row.line.seasonYear))) : ' · no stats') })
+              (row.line ? ' · ' + d1(row.line.ppg) + ' PPG, ' + d1(row.line.mpg) + ' MPG' + (row.line.current ? '' : ' in ' + (row.line.label || seasonLabel(row.line.seasonYear))) : ' · no stats') })
           ])
+        ])]),
+        section('Demands', [el('dl', { class: 'fa-terms fa-demands' }, [
+          el('div', null, [el('dt', { text: 'Asking salary' }), el('dd', { text: money(dm.salary) })]),
+          el('div', null, [el('dt', { text: 'Contract length' }), el('dd', { text: yrs(dm.years) })]),
+          el('div', null, [el('dt', { text: 'Desired role' }), el('dd', { class: 'fa-want', text: FA().roleLabel(want) })])
+        ])]),
+        section('Your offer', [
+          el('div', { class: 'fa-salary-field' }, [
+            el('div', { class: 'fa-salary-head' }, [el('label', { class: 'hd-label', for: 'fa-offer-salary', text: 'Annual salary' }), matchBtn]),
+            salaryOut, slider,
+            el('div', { class: 'fa-range-ends' }, [el('span', { text: '$' + (dm.minimum / 1e6).toFixed(2) + 'M min' }), el('span', { text: '$' + (dm.maximum / 1e6).toFixed(2) + 'M max' })])
+          ]),
+          el('div', { class: 'fa-offer' }, [
+            el('div', { class: 'hd-field' }, [el('label', { class: 'hd-label', for: 'fa-offer-years', text: 'Contract length' }), el('div', { class: 'hd-select-wrap' }, [yearsIn])]),
+            el('div', { class: 'hd-field' }, [el('label', { class: 'hd-label', for: 'fa-offer-role', text: 'Offered role' }), el('div', { class: 'hd-select-wrap' }, [roleIn])]),
+            releaseIn ? el('div', { class: 'hd-field fa-release' }, [el('label', { class: 'hd-label', for: 'fa-offer-release', text: 'Release to make room' }), el('div', { class: 'hd-select-wrap' }, [releaseIn])]) : null
+          ]),
+          el('dl', { class: 'fa-terms fa-sat' }, [el('div', null, [el('dt', { text: 'Role satisfaction' }), satLabel])]),
+          satText, fitList
         ]),
-        el('dl', { class: 'fa-terms' }, [
-          el('div', null, [el('dt', { text: 'Asking' }), el('dd', { text: money(dm.salary) + ' × ' + dm.years + (dm.years === 1 ? ' year' : ' years') })]),
-          el('div', null, [el('dt', { text: 'Allowed' }), el('dd', { text: money(dm.minimum) + ' – ' + money(dm.maximum) })]),
-          el('div', null, [el('dt', { text: 'Cap space now' }), el('dd', { class: ov.capSpace >= 0 ? 'is-good' : 'is-bad', text: money(ov.capSpace) })]),
-          el('div', null, [el('dt', { text: 'Roster spots' }), el('dd', { text: ov.spots + ' open (' + ov.rosterCount + ' / ' + ov.rosterMax + ')' })])
+        section('Financial summary', [
+          breakdown,
+          el('dl', { class: 'fa-terms' }, [
+            el('div', null, [el('dt', { text: 'Total value' }), total]),
+            el('div', null, [el('dt', { text: 'Roster spots' }), el('dd', { text: ov.spots + ' open (' + ov.rosterCount + ' / ' + ov.rosterMax + ')' })]),
+            el('div', null, [el('dt', { text: 'Cap space now' }), el('dd', { class: ov.capSpace >= 0 ? 'is-good' : 'is-bad', text: money(ov.capSpace) })]),
+            el('div', null, [el('dt', { text: 'Cap space after' }), after])
+          ]),
+          warnList, via
         ]),
-        el('div', { class: 'fa-offer' }, [
-          el('div', { class: 'hd-field' }, [el('label', { class: 'hd-label', for: 'fa-offer-salary', text: 'Salary per season ($M)' }), salaryIn]),
-          el('div', { class: 'hd-field' }, [el('label', { class: 'hd-label', for: 'fa-offer-years', text: 'Years' }), el('div', { class: 'hd-select-wrap' }, [yearsIn])]),
-          releaseIn ? el('div', { class: 'hd-field fa-release' }, [el('label', { class: 'hd-label', for: 'fa-offer-release', text: 'Release to make room' }), el('div', { class: 'hd-select-wrap' }, [releaseIn]),
-            el('p', { class: 'fa-hint', text: 'A released player’s guaranteed money stays on your cap as dead money.' })]) : null
-        ]),
-        el('dl', { class: 'fa-terms' }, [
-          el('div', null, [el('dt', { text: 'Total value' }), total]),
-          el('div', null, [el('dt', { text: 'Cap space after' }), after])
-        ]),
-        via, reply,
+        reply,
         el('div', { class: 'hd-dialog-actions' }, [
           el('button', { class: 'hd-btn', type: 'button', value: 'cancel', 'data-fa-close': '', text: 'Close' }),
           submit
@@ -457,12 +516,20 @@
       ]);
       var dlg = el('dialog', { class: 'hd-dialog fa-dialog', 'aria-label': 'Negotiate with ' + name(p) }, [form]);
       document.body.appendChild(dlg);
-      [salaryIn, yearsIn, releaseIn].forEach(function (n) { if (n) { n.addEventListener('input', update); n.addEventListener('change', update); } });
+      [slider, yearsIn, roleIn, releaseIn].forEach(function (n) { if (n) { n.addEventListener('input', update); n.addEventListener('change', update); } });
+      matchBtn.addEventListener('click', function () { slider.value = String(askAt); update(); });
       dlg.addEventListener('close', function () { setTimeout(function () { dlg.remove(); }, 0); });
       form.querySelector('[data-fa-close]').addEventListener('click', function () { dlg.close(); });
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         var t = terms();
+        if (t.releaseId && !armed) {                         // confirm the release before the offer goes out
+          armed = true;
+          var rq = mine.filter(function (q) { return q.id === t.releaseId; })[0];
+          submit.textContent = 'Confirm: release ' + rq.lastName + ' if he signs';
+          reply.textContent = 'If ' + name(p) + ' accepts, ' + name(rq) + ' will be waived. Click again to send the offer.';
+          return;
+        }
         var copy = JSON.parse(JSON.stringify(save));
         var res = FA().offer(copy, user, p.id, t);
         if (!res.accepted && res.reason !== 'rejected') { reply.textContent = REASONS[res.reason] || 'The offer couldn’t be made.'; return; }
@@ -473,13 +540,14 @@
           if (res.accepted) {
             dlg.close();
             draw();
-            msgHost.textContent = name(p) + ' signed: ' + money(t.salary) + ' for ' + t.years + (t.years === 1 ? ' year.' : ' years.');
+            msgHost.textContent = name(p) + ' signed: ' + money(t.salary) + ' for ' + yrs(t.years) + ' as a ' + FA().roleLabel(res.role).toLowerCase() + '.';
             return;
           }
-          var why = res.note === 'years' ? 'He wants a different length of contract.' : res.note === 'close' ? 'Close, but not quite.' : 'Not even close.';
-          reply.textContent = res.until ? 'He’s turned you down and won’t talk to your team again until ' + window.HDSeason.formatDate(res.until, 'long') + '.' : 'He turned it down. ' + why;
+          reply.textContent = res.until ? '“' + res.message + '” He’s done talking to your team until ' + window.HDSeason.formatDate(res.until, 'long') + '.'
+            : '“' + res.message + '” Revise the offer and try again.';
           if (res.until) { submit.disabled = true; return; }
           update();
+          reply.textContent = '“' + res.message + '” Revise the offer and try again.';
         }).catch(function () { reply.textContent = 'The offer couldn’t be saved.'; submit.disabled = false; });
       });
       update();
