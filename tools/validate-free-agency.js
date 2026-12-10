@@ -512,6 +512,27 @@ var sv = mk(42), Y = sv.calendar.seasonYear, size = sv.league.rules.rosterSize;
 var expiring = FA.upcoming(sv).filter(function (u) { return u.kind === 'expiring'; });
 var userExpIds = expiring.filter(function (u) { return u.player.teamId === sv.userTeamId; }).map(function (u) { return u.player.id; });
 G.advanceTo(sv, G.milestones(sv).filter(function (m) { return m.key === 'freeAgency'; })[0].date);
+// in-season CPU moves (FA.cpuMoves, daily from advanceDay)
+var sched = require('../scripts/schedule.js'), ss = sched.season(sv, Y), dl = sched.keyDates(ss).deadline;
+var inTx = sv.transactions.items.filter(function (x) { return x.seasonYear === Y && !x.preDynasty && x.date >= ss.calendar.opening; });
+var cpuSign = inTx.filter(function (x) { return x.type === 'signed-free-agent' && x.toTeamIds[0] !== sv.userTeamId; });
+var cpuBuy = inTx.filter(function (x) { return x.type === 'buyout'; });
+console.log('       in season: ' + cpuSign.length + ' CPU signings, ' + inTx.filter(function (x) { return x.type === 'waived'; }).length + ' waived, ' + inTx.filter(function (x) { return x.type === 'claimed'; }).length + ' claimed, ' + cpuBuy.length + ' buyouts');
+ok(cpuSign.length > 0, 'CPU teams sign free agents during the season');
+ok(cpuBuy.every(function (x) { return x.date > dl && x.fromTeamIds[0] !== sv.userTeamId; }), 'CPU buyouts only after the trade deadline (and never the user\'s players)');
+var perTeam = {}; cpuBuy.forEach(function (x) { perTeam[x.fromTeamIds[0]] = (perTeam[x.fromTeamIds[0]] || 0) + 1; });
+ok(Object.keys(perTeam).every(function (k) { return perTeam[k] <= FA.CONFIG.cpuBuyoutsPerTeam; }), 'at most ' + FA.CONFIG.cpuBuyoutsPerTeam + ' buyouts per team');
+var cutBy = {}, back = 0;
+inTx.slice().sort(function (a, b) { return a.seq - b.seq; }).forEach(function (x) {
+  if (x.type === 'waived' || x.type === 'buyout') cutBy[x.playerIds[0] + '|' + x.fromTeamIds[0]] = true;
+  else if ((x.type === 're-signed' || x.type === 'signed-free-agent') && cutBy[x.playerIds[0] + '|' + x.toTeamIds[0]]) back++;
+});
+ok(back === 0, 'no team re-signs a player it cut');
+ok(!inTx.some(function (x) { return x.type === 'signed-free-agent' && x.toTeamIds[0] === sv.userTeamId; }), 'the CPU never signs for the user\'s team');
+var mid = {}; sv.players.forEach(function (p) { mid[p.teamId] = (mid[p.teamId] || 0) + 1; });
+ok(sv.teams.every(function (t) { return mid[t.id] <= size; }), 'no roster above ' + size + ' after the season');
+ok(sv.players.every(function (p) { return p.condition && typeof p.condition.morale === 'number'; }), 'every rostered player (signings and claims included) has a morale');
+ok(valid(sv), 'the save is valid after the season');
 var roll = G.startNextSeason(sv);
 console.log('       ' + ((Date.now() - t0) / 1000).toFixed(0) + 's · ' + JSON.stringify(roll.freeAgency));
 ok(roll.started && sv.calendar.seasonYear === Y + 1, 'rolled over to the next season');
@@ -553,7 +574,7 @@ Object.keys(sv.contracts.contracts).forEach(function (k) {
 });
 ok(dec.exercised > 0 && dec.declined > 0, 'options are both exercised and declined, in context');
 ok(missing === 0 && Object.keys(keys).every(function (k) { return keys[k] === 1; }), 'every option decision (' + decided + ') is recorded exactly once');
-ok(Object.keys(sv.contracts.contracts).map(function (k) { return sv.contracts.contracts[k]; }).every(function (c) { return c.years.every(function (y) { return !y.option || y.seasonYear > Y + 1 || y.optionStatus !== 'pending'; }); }), 'no option for the new season is left undecided');
+ok(Object.keys(sv.contracts.contracts).map(function (k) { return sv.contracts.contracts[k]; }).every(function (c) { return c.status !== 'active' || c.years.every(function (y) { return !y.option || y.seasonYear > Y + 1 || y.optionStatus !== 'pending'; }); }), 'no option on a live deal for the new season is left undecided');
 ok(roll.freeAgency.waivers && !FA.waiverList(sv).length, 'waivers pending at the rollover are settled');
 ok(userExpIds.length > 0 && userExpIds.every(function (id) { return !sv.transactions.items.some(function (t) { return t.key === 're-sign:' + (Y + 1) + ':' + id; }); }) &&
   roll.freeAgency.userExpired === userExpIds.length, 'your expiring players aren’t re-signed automatically: all ' + userExpIds.length + ' reached free agency');

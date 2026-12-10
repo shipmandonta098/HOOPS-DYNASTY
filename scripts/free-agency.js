@@ -76,6 +76,14 @@
    and he names his number on a refusal. The buyout is dead money; the player
    goes through waivers.
 
+   In-season CPU moves (cpuMoves, daily during the regular season from
+   HDGameSim.advanceDay, own seeded streams): a CPU team with an open roster
+   spot fills it with the best free agent it can pay (cap room, or the
+   minimum); a full team occasionally swaps its worst cheap player for one at
+   least 4 OVR better who'd make its top 12; after the trade deadline a
+   losing team may buy out a veteran outside its core, who then goes through
+   waivers and onto the market. Same signing rules as the offseason refill.
+
    Offseason (offseason, from HDGameSim.startNextSeason): pending waivers are
    settled first; player and team
    options for the new season are decided in context (decideOptions: market
@@ -128,8 +136,16 @@
     minimumMaxYears: 2,             // minimum-salary exception
     maxRejections: 4,
     cooldownDays: 7,
-    waiverDays: 2,
-    userRosterFloor: 8,             // at the rollover the user's roster is topped up to this with 1-year minimum deals                  // a released player under contract can be claimed for this long
+    waiverDays: 2,                  // a released player under contract can be claimed for this long
+    userRosterFloor: 8,             // at the rollover the user's roster is topped up to this with 1-year minimum deals
+    // in-season CPU moves (cpuMoves): daily chance a team with an open spot fills it, daily chance a
+    // full team looks for an upgrade; buyouts happen once per eligible player, at this chance, on a
+    // seeded day within buyoutWindow days after the trade deadline
+    cpuFillRate: 0.35,
+    cpuLookRate: 0.04,
+    buyoutChance: 0.3,
+    buyoutWindow: 21,
+    cpuBuyoutsPerTeam: 2,
     // [min, max, weight %]; the 70–75 band leans low (75 is uncommon)
     bands: [[76, 80, 1], [70, 75, 9], [65, 69, 20], [60, 64, 30], [50, 59, 30], [40, 49, 10]],
     within: { 70: [24, 22, 19, 16, 12, 7], 76: [40, 27, 17, 10, 6] }
@@ -776,7 +792,7 @@
     } else delete p.promise;
     if (p.condition) delete p.condition.expect;             // a new team and role: expectations are worked out again
     delete store(save).talks[playerId + '|' + teamId];
-    if (!opts.batch) { fixLineup(save, teamId, false); if (save.morale) d.Morale.ensure(save); }
+    if (!opts.batch) { fixLineup(save, teamId, false); if (save.morale) d.Morale.ensureState(save); }
     return c;
   }
 
@@ -905,7 +921,7 @@
         out.cleared.push(p.id);
       }
     });
-    if (out.claimed.length && save.morale) d.Morale.ensure(save);
+    if (out.claimed.length && save.morale) d.Morale.ensureState(save);   // new arrivals get a starting morale
     return out;
   }
 
@@ -969,6 +985,108 @@
     if (!res.released) return { accepted: false, reason: res.reason };
     delete store(save).talks['buyout:' + playerId + '|' + teamId];
     return { accepted: true, message: voice(p, pick(save, p, 'buyout-accepted', amount)), owed: bt.owed, amount: amount };
+  }
+
+  /* --- in-season CPU moves ------------------------------------------------------------------ */
+
+  // The free agent a CPU team would sign now, at terms it can pay (cap room at his ask, or the
+  // minimum when he asks for about that), as in the offseason refill. -> { p, terms, value, dm, room } | null
+  function cpuTarget(save, teamId, minOverall) {
+    var d = deps(), room = cap(save) - (d.Contracts.teamPayroll(save, teamId) || 0), best = null;
+    var a = appeal(save, teamId), win = a >= 0.55, rebuild = a < 0.45;
+    pool(save).forEach(function (p) {
+      if (onWaivers(p) || p.overall < minOverall) return;
+      if (p.fa && p.fa.fromTeamId === teamId && (p.fa.source === 'waived' || p.fa.source === 'bought-out')) return;   // no cutting and re-signing
+      var st = status(save, p);
+      if (st.type === 'RFA' && st.rightsTeamId !== teamId) return;
+      var talk = store(save).talks[p.id + '|' + teamId];
+      if (talk && talk.until && d.Season.compareDates(save.calendar.currentDate, talk.until) < 0) return;
+      var dm = demand(save, p, null);
+      var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, CONFIG.minimumMaxYears) } : null;
+      if (!terms) return;
+      // a winning team wants help now; the rest also weigh upside, and a losing one passes on veterans
+      var value = p.overall + (!win && p.age <= 23 ? 0.3 * ((p.potential || p.overall) - p.overall) : 0) - (rebuild ? Math.max(0, p.age - 28) : 0);
+      if (!best || value > best.value) best = { p: p, terms: terms, value: value, dm: dm, room: room };
+    });
+    return best;
+  }
+
+  // A rebuilding CPU team buys out a veteran who isn't part of its core, late in a losing
+  // season (the deadline has passed and no trade came); once per player and season, seeded.
+  function cpuBuyoutDue(save, teamId, p, date, deadline) {
+    var d = deps(), Y = save.calendar.seasonYear, s = save.standings && save.standings[teamId];
+    if (!s || s.wins + s.losses < 20 || appeal(save, teamId) >= 0.45) return null;
+    if (p.age < 29 || p.overall < 55 || rankOn(save, teamId, p) <= 6) return null;
+    var c = d.Contracts.activeContract(save, p.id);
+    if (!c) return null;
+    var owed = d.Contracts.remainingGuaranteed(c, Y);
+    if (!(owed > 0) || c.years.some(function (y) { return y.seasonYear > Y + 1 && y.optionStatus !== 'declined'; })) return null;
+    var r = d.R.rng('fa-cpubuy:' + seed(save) + ':' + Y + ':' + p.id);
+    if (!r.chance(CONFIG.buyoutChance)) return null;
+    if (d.Season.compareDates(d.Season.addDays(deadline, 1 + r.int(0, CONFIG.buyoutWindow - 1)), date) !== 0) return null;
+    return { owed: owed };
+  }
+
+  function buyoutsThisSeason(save, teamId) {
+    var Y = save.calendar.seasonYear, items = save.transactions && save.transactions.items || [];
+    return items.filter(function (x) { return x.type === 'buyout' && x.seasonYear === Y && (x.fromTeamIds || []).indexOf(teamId) !== -1; }).length;
+  }
+
+  /**
+   * CPU teams' moves during the regular season, once a day (HDGameSim.advanceDay, after
+   * waivers; own seeded streams per team and day, so game results are untouched):
+   * - a team with an open roster spot fills it with the best free agent it can pay;
+   * - a full team sometimes swaps its worst, cheap player (cheapCut) for a free agent
+   *   at least 4 OVR better who'd make its top 12; the cut goes on waivers;
+   * - after the trade deadline, a losing team may buy out a veteran outside its core
+   *   (at his floor, at most CONFIG.cpuBuyoutsPerTeam a season; he goes through waivers
+   *   and onto the market for contenders, never back to the team that cut him).
+   * Signings and releases go through sign / release (contracts, transactions, morale).
+   * -> { signed: [{ playerId, teamId, released }], buyouts: [{ playerId, teamId, amount }] }
+   */
+  function cpuMoves(save, date) {
+    var d = deps(), out = { signed: [], buyouts: [] };
+    if (!Array.isArray(save.freeAgents) || save.calendar.phase !== 'regular-season') return out;
+    date = date || save.calendar.currentDate;
+    var sd = seed(save), Y = save.calendar.seasonYear, max = rosterMax(save);
+    var s = d.Schedule.season(save, Y), deadline = s && s.calendar ? d.Schedule.keyDates(s).deadline : null;
+    save.teams.forEach(function (t) {
+      var tid = t.id;
+      if (tid === save.userTeamId) return;
+      var r = d.R.rng('fa-cpu:' + sd + ':' + tid + ':' + date);
+      if (deadline && d.Season.compareDates(date, deadline) > 0 && roster(save, tid).length > 12 && buyoutsThisSeason(save, tid) < CONFIG.cpuBuyoutsPerTeam) {
+        var bp = roster(save, tid).filter(function (p) { return !!cpuBuyoutDue(save, tid, p, date, deadline); })[0];
+        if (bp) {
+          var owed = d.Contracts.remainingGuaranteed(d.Contracts.activeContract(save, bp.id), Y);
+          var amount = Math.min(owed, Math.ceil(buyoutFloor(save, tid, bp, owed) / 10000) * 10000);
+          if (release(save, tid, bp.id, { buyout: amount, date: date }).released) out.buyouts.push({ playerId: bp.id, teamId: tid, amount: amount });
+        }
+      }
+      var list = roster(save, tid), cut = null, best;
+      if (list.length < max) {
+        if (!r.chance(CONFIG.cpuFillRate)) return;
+        best = cpuTarget(save, tid, 0);
+      } else {
+        if (!r.chance(CONFIG.cpuLookRate)) return;
+        var worst = list.slice().sort(function (a, b) { return a.overall - b.overall; })[0];
+        var top = list.map(function (q) { return q.overall; }).sort(function (a, b) { return b - a; });
+        best = cpuTarget(save, tid, Math.max(worst.overall + 4, (top[11] || 0) + 1));
+        cut = best && cheapCut(save, tid, best.p);
+        if (!cut) return;
+      }
+      if (!best) return;
+      if (cut && !release(save, tid, cut.id, { date: date }).released) return;
+      var room = cap(save) - (d.Contracts.teamPayroll(save, tid) || 0);
+      var terms = best.terms.salary <= room || best.terms.salary <= best.dm.minimum ? best.terms : null;
+      if (!terms) return;                                    // the cut's dead money ate the room
+      var ct = cpuTerms(save, tid, best.p, best.dm, terms, Math.max(0, room - terms.salary));
+      if (sign(save, tid, best.p.id, ct.salary, ct.years, { option: ct.option, date: date, batch: true, eventKey: 'fa-signing:' + Y + ':' + best.p.id + ':' + tid })) {
+        fixLineup(save, tid, true);
+        out.signed.push({ playerId: best.p.id, teamId: tid, released: cut ? cut.id : null });
+      }
+    });
+    if ((out.signed.length || out.buyouts.length) && save.morale) d.Morale.ensureState(save);
+    return out;
   }
 
   /**
@@ -1386,6 +1504,6 @@
     extensionSalaries: extensionSalaries, extensionDemand: extensionDemand, optionProblem: optionProblem, optionReaction: optionReaction, leverage: leverage,
     agentFor: agentFor, agentOpening: agentOpening, agentRoleLine: agentRoleLine, agentOptionLine: agentOptionLine, cpuStructure: cpuStructure,
     waiverList: waiverList, claimCheck: claimCheck, placeClaim: placeClaim, waiverOrder: waiverOrder, processWaivers: processWaivers,
-    buyoutTerms: buyoutTerms, buyout: buyout, decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
+    buyoutTerms: buyoutTerms, buyout: buyout, cpuMoves: cpuMoves, decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
   };
 });
