@@ -298,7 +298,7 @@
     var resigned = 0, freeAgency = null;
     if (save.contracts && d.contracts) {
       // Free agency (scripts/free-agency.js): options, expirations, CPU re-signings and
-      // signings from the pool; the user's expiring players re-sign as before
+      // signings from the pool; the user's unextended players reach free agency
       freeAgency = d.freeAgency.offseason(save, Y, faDate);
       resigned = freeAgency.resigned;
     }

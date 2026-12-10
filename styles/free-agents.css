@@ -120,3 +120,5 @@
 .fa-moves-status:empty { display: none; }
 .fa-move-dialog { width: min(30rem, calc(100vw - 2 * var(--gutter))); }
 .fa-claim { white-space: nowrap; }
+.fa-outlook { max-width: 16rem; white-space: normal; font-size: 0.8125rem; color: var(--text-soft); }
+.fa-outlook.is-bad { color: var(--rating-poor); font-weight: 700; }

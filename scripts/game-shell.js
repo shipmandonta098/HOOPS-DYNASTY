@@ -654,7 +654,12 @@
       if (running || !Sim()) return;
       if (target.kind === 'season') {
         var nextLabel = window.HDSeason.label(save.calendar.seasonYear + 1);
-        if (!window.confirm('Simulate the rest of the ' + save.calendar.seasonLabel + ' season (playoffs included) and start ' + nextLabel + '?\n\nThe draft and free agency aren’t in the game yet: players whose contracts expire re-sign with their teams at market value. This can’t be undone.')) return;
+        // your expiring contracts that weren't extended become free agents at the rollover
+        var unsigned = window.HDFreeAgency && save.contracts ? window.HDFreeAgency.expiring(save, save.userTeamId) : [];
+        var warn = unsigned.length ? '\n\n' + unsigned.length + ' of your players haven’t been re-signed and will become free agents: ' +
+          unsigned.slice(0, 6).map(function (r) { return r.player.firstName + ' ' + r.player.lastName; }).join(', ') + (unsigned.length > 6 ? ' and ' + (unsigned.length - 6) + ' more' : '') +
+          '. You keep their Bird rights in free agency; extend them first from Free Agents → Re-sign.' : '';
+        if (!window.confirm('Simulate the rest of the ' + save.calendar.seasonLabel + ' season (playoffs included) and start ' + nextLabel + '?' + warn + '\n\nThe draft isn’t in the game yet. This can’t be undone.')) return;
       }
       var copy = JSON.parse(JSON.stringify(save));
       var played = 0, days = 0, rolled = null;
@@ -667,7 +672,12 @@
           renderChrome(); renderNews();
           show(active);
           var bits = [];
-          if (rolled && rolled.started) bits.push('Welcome to ' + window.HDSeason.label(rolled.seasonYear));
+          if (rolled && rolled.started) {
+            bits.push('Welcome to ' + window.HDSeason.label(rolled.seasonYear));
+            var fx = rolled.freeAgency || {};
+            if (fx.userExpired) bits.push(fx.userExpired + ' of your players reached free agency');
+            if (fx.userSigned && fx.userSigned.length) bits.push('roster under ' + window.HDFreeAgency.CONFIG.userRosterFloor + ': ' + fx.userSigned.length + ' signed to 1-year minimum deals');
+          }
           else if (played) bits.push('Simulated ' + played + (days > 1 ? ' over ' + days + ' days' : ''));
           if (bits.length) note.textContent = bits.join(' · ') + ' · ' + note.textContent;
         }).catch(function () { renderAdvance(); window.alert('The progress couldn’t be saved.'); });

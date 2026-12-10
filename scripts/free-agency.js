@@ -84,8 +84,18 @@
    structure from cpuStructure, checked against the player's evaluate), old unsigned players may retire, CPU teams
    refill to the roster size from the pool, and only if the pool falls under
    CONFIG.poolFloorPerTeam per team is it topped up with generated players.
-   The user's expiring players are re-signed as before (there's no
-   offseason window to negotiate in yet) and the user's options exercised.
+   The user's expiring players who weren't extended reach free agency (his
+   team keeps their Bird rights there); the user's team options are
+   exercised; his roster is topped up to CONFIG.userRosterFloor with 1-year
+   minimum deals if expirations left it short.
+
+   Extensions (expiring / extensionCheck / extensionOffer): during a
+   contract's final season the user negotiates with his own player in the
+   same dialog: the deal starts next season (HDContracts.extend), Bird rights
+   (no cap or roster check), his demand moved by morale (HDMorale
+   contractOutlook: a home discount when happy, more when not; an unhappy
+   player may refuse to talk and test free agency). Same decision, refusals,
+   counter and role promise as a free-agent offer.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -118,7 +128,8 @@
     minimumMaxYears: 2,             // minimum-salary exception
     maxRejections: 4,
     cooldownDays: 7,
-    waiverDays: 2,                  // a released player under contract can be claimed for this long
+    waiverDays: 2,
+    userRosterFloor: 8,             // at the rollover the user's roster is topped up to this with 1-year minimum deals                  // a released player under contract can be claimed for this long
     // [min, max, weight %]; the 70–75 band leans low (75 is uncommon)
     bands: [[76, 80, 1], [70, 75, 9], [65, 69, 20], [60, 64, 30], [50, 59, 30], [40, 49, 10]],
     within: { 70: [24, 22, 19, 16, 12, 7], 76: [40, 27, 17, 10, 6] }
@@ -510,6 +521,8 @@
       'We’re not far apart on any one point, but the overall package doesn’t work for us yet.'],
     'final': ['Unfortunately, these terms do not meet my client’s expectations. We’ll have to decline.',
       'We’ve gone back and forth enough for now. We’ll be exploring other options.'],
+    'market': ['My client intends to test free agency this summer. We’re not discussing an extension right now.',
+      'Respectfully, my client wants to see what’s out there. We’ll revisit this in free agency.'],
     'buyout-far': ['That’s not a serious number. My client is owed that money and intends to collect it.',
       'We’re a long way apart. My client isn’t walking away from that much guaranteed money.'],
     'buyout-close': ['We’re close. My client is open to moving on, but not at that figure.',
@@ -993,10 +1006,11 @@
    * same decision, after this refusal raised his price), at most two, never a promise
    * the cap or the rules wouldn't allow. -> text | null
    */
-  function counter(save, teamId, p, terms, role, opt, dm) {
+  function counter(save, teamId, p, terms, role, opt, dm, legal) {
     var fixes = [];
+    legal = legal || function (sal, yrs, op) { return canSign(save, teamId, p.id, sal, yrs, { releaseId: terms.releaseId, option: op }).ok; };
     function works(sal, yrs, rl, op) {
-      if (!canSign(save, teamId, p.id, sal, yrs, { releaseId: terms.releaseId, option: op }).ok) return false;
+      if (!legal(sal, yrs, op)) return false;
       return evaluate(save, teamId, p, sal, yrs, dm, rl, terms.releaseId, op).accepted;
     }
     if (opt === 'team' && works(terms.salary, terms.years, role, null)) fixes.push('remove the team option');
@@ -1042,6 +1056,102 @@
     }
     var c = sign(save, teamId, playerId, terms.salary, terms.years, { role: role, option: opt });
     return c ? { accepted: true, contract: c, role: role, message: ev.message } : { accepted: false, reason: 'not-available' };
+  }
+
+  /* --- extensions: re-signing your own expiring players ---------------------------------------- */
+
+  // The contract ends this season (no live season after it, no pending option on the next one)
+  function expiringContract(save, p) {
+    var d = deps(), c = d.Contracts.activeContract(save, p.id), Y = save.calendar.seasonYear;
+    if (!c || c.teamId !== p.teamId) return null;
+    var live = c.years.filter(function (y) { return y.optionStatus !== 'declined'; });
+    return live.length && live[live.length - 1].seasonYear === Y ? c : null;
+  }
+  /**
+   * What he wants to stay: his market demand moved by morale (HDMorale.contractOutlook:
+   * a happy player gives a home discount, an unhappy one asks more), and whether he'll
+   * talk at all (an unhappy player who'd rather test free agency won't; seeded).
+   * -> { demand, outlook, willing }
+   */
+  function extensionDemand(save, p, line) {
+    var d = deps(), dm = demand(save, p, line);
+    var mood = p.condition && typeof p.condition.morale === 'number' ? p.condition.morale : null;
+    var out = d.Morale.contractOutlook ? d.Morale.contractOutlook(mood == null ? 60 : mood, p.personality, p.traits) : { askingPriceFactor: 1, freeAgencyLeaveRisk: 0, summary: '' };
+    var salary = clamp(round10k(dm.salary * out.askingPriceFactor), dm.minimum, dm.maximum);
+    var r = d.R.rng('fa-ext:' + seed(save) + ':' + p.id + ':' + save.calendar.seasonYear);
+    var willing = !(mood != null && mood < 35 && r.next() < out.freeAgencyLeaveRisk);
+    return { demand: Object.assign({}, dm, { salary: salary, isMinimum: salary <= dm.minimum }), outlook: out, willing: willing };
+  }
+  /** The team's players whose contracts end this season, with what the Re-sign tab shows. */
+  function expiring(save, teamId) {
+    var Y = save.calendar.seasonYear;
+    return roster(save, teamId).filter(function (p) { return expiringContract(save, p); }).map(function (p) {
+      var c = expiringContract(save, p), line = statLine(save, p), ex = extensionDemand(save, p, line), y = deps().Contracts.yearFor(c, Y);
+      return { player: p, contract: c, salary: y ? y.salary : null, line: line, demand: ex.demand, outlook: ex.outlook, willing: ex.willing,
+        role: desiredRole(save, p), type: deps().Rules.freeAgencyStatus(c), check: extensionCheck(save, teamId, p.id, ex.demand.salary, ex.demand.years) };
+    });
+  }
+  /**
+   * Can this extension be offered? Your own player (Bird rights: the cap doesn't apply),
+   * contract ending this season, legal salary / years / option, talks not on hold.
+   * -> { ok, reason, until }
+   */
+  function extensionCheck(save, teamId, playerId, salary, years, opts) {
+    opts = opts || {};
+    var p = roster(save, teamId).filter(function (q) { return q.id === playerId; })[0];
+    if (!p) return { ok: false, reason: 'not-on-roster' };
+    if (!expiringContract(save, p)) return { ok: false, reason: 'not-expiring' };
+    var talk = store(save).talks[playerId + '|' + teamId];
+    if (talk && talk.until && deps().Season.compareDates(save.calendar.currentDate, talk.until) < 0) return { ok: false, reason: 'cooldown', until: talk.until };
+    var dm = demand(save, p, opts.line);
+    if (!(salary >= dm.minimum)) return { ok: false, reason: 'below-minimum', minimum: dm.minimum };
+    if (salary > dm.maximum) return { ok: false, reason: 'above-maximum', maximum: dm.maximum };
+    if (!(years >= 1 && years <= CONFIG.maxYears)) return { ok: false, reason: 'years' };
+    var op = optionProblem(save, p, salary, years, opts.option);
+    if (op) return { ok: false, reason: op };
+    return { ok: true, exception: 'bird-rights' };
+  }
+  /** The year-by-year schedule of an extension (it starts next season). */
+  function extensionSalaries(save, p, salary, years, option) {
+    var sch = salaries(save, p, salary, years, option);
+    return Object.assign({}, sch, { faYear: sch.faYear + 1, faYearIfDeclined: sch.faYearIfDeclined == null ? null : sch.faYearIfDeclined + 1, startSeason: save.calendar.seasonYear + 1 });
+  }
+  /**
+   * The user's extension offer: { salary, years, role?, option? } for the seasons after
+   * this one. Same decision as a free-agent offer (salary, years, role, option, refusals,
+   * the agent's counter), on his morale-adjusted demand; an unwilling player won't talk.
+   * Accepted: HDContracts.extend (logged as an extension), the role is promised.
+   * -> { accepted, reason, why, message, counter, until, contract }
+   */
+  function extensionOffer(save, teamId, playerId, terms) {
+    var d = deps(), Y = save.calendar.seasonYear;
+    var opt = terms.option === 'player' || terms.option === 'team' ? terms.option : null;
+    var chk = extensionCheck(save, teamId, playerId, terms.salary, terms.years, { option: opt });
+    if (!chk.ok) return { accepted: false, reason: chk.reason, until: chk.until || null };
+    var p = roster(save, teamId).filter(function (q) { return q.id === playerId; })[0];
+    var ex = extensionDemand(save, p, null);
+    if (!ex.willing) return { accepted: false, reason: 'rejected', why: 'market', message: voice(p, pick(save, p, 'market', Y)) };
+    var role = ROLE_LADDER.indexOf(terms.role) !== -1 ? terms.role : desiredRole(save, p);
+    var ev = evaluate(save, teamId, p, terms.salary, terms.years, ex.demand, role, p.id, opt);   // p.id: he isn't competing with himself for the role
+    var key = playerId + '|' + teamId, talks = store(save).talks;
+    if (!ev.accepted) {
+      var t = talks[key] && talks[key].seasonYear === Y ? talks[key] : { seasonYear: Y, rejections: 0, until: null };
+      t.rejections++;
+      if (t.rejections >= CONFIG.maxRejections) { t.until = d.Season.addDays(save.calendar.currentDate, CONFIG.cooldownDays); t.rejections = 0; }
+      talks[key] = t;
+      if (t.until) return { accepted: false, reason: 'rejected', why: ev.reason, message: voice(p, pick(save, p, 'final', terms.salary)), until: t.until };
+      var fix = counter(save, teamId, p, Object.assign({}, terms, { releaseId: p.id }), role, opt, ex.demand,
+        function (sal, yrs, op) { return extensionCheck(save, teamId, playerId, sal, yrs, { option: op }).ok; });
+      return { accepted: false, reason: 'rejected', why: ev.reason, message: ev.message + (fix ? ' ' + fix : ''), counter: fix, until: null };
+    }
+    var c = expiringContract(save, p), sch = extensionSalaries(save, p, terms.salary, terms.years, opt);
+    var options = sch.option ? {} : null;
+    if (options) options[terms.years - 1] = sch.option;
+    if (!d.Contracts.extend(save, c.id, sch.salaries, { options: options })) return { accepted: false, reason: 'not-expiring' };
+    p.promise = { role: role, teamId: teamId, contractId: c.id, date: save.calendar.currentDate, until: c.endSeason };
+    if (p.condition) delete p.condition.expect;
+    delete talks[key];
+    return { accepted: true, contract: c, role: role, message: ev.message };
   }
 
   /* --- lists for the tab -------------------------------------------------------------------- */
@@ -1182,11 +1292,9 @@
     save.players.slice().forEach(function (p) {
       if (!p.teamId || d.Contracts.activeContract(save, p.id)) return;
       if (p.teamId === save.userTeamId) {
-        // the user's players: re-signed with his team at market value (unchanged behavior)
-        var yrs = p.age <= 27 ? 3 : p.age <= 31 ? 2 : 1;
-        var base = Math.max(1200000, Math.round(d.Contracts.marketShare(p.overall) * C));
-        var sal = []; for (var i = 0; i < yrs; i++) sal.push(Math.round(base * Math.pow(1.05, i)));
-        if (d.Contracts.sign(save, p.id, sal, { teamId: p.teamId, date: date, startSeason: Y, type: 'veteran', eventKey: 're-sign:' + Y + ':' + p.id })) out.resigned++;
+        // the user's players who weren't extended reach free agency; his team keeps their Bird
+        // rights there (and RFA rights for a rookie-scale deal), so he can still sign them over the cap
+        toPool(save, p, 'expired', date); out.released++; out.userExpired = (out.userExpired || 0) + 1;
         return;
       }
       var r = d.R.rng('fa-keep:' + sd + ':' + Y + ':' + p.id);
@@ -1240,6 +1348,18 @@
         if (sign(save, tid, best.p.id, ct.salary, ct.years, { option: ct.option, date: date, startSeason: Y, batch: true, eventKey: 'fa-signing:' + Y + ':' + best.p.id + ':' + tid })) { out.signed++; changed[tid] = true; }
       });
     }
+    // The user's roster never starts a season short-handed: below the floor (expiring deals
+    // nobody extended), the best available players are signed to 1-year minimum deals
+    var uid = save.userTeamId;
+    out.userSigned = [];
+    while (uid && roster(save, uid).length < CONFIG.userRosterFloor) {
+      var pickP = pool(save).filter(function (p) { var st = status(save, p); return !onWaivers(p) && (st.type !== 'RFA' || st.rightsTeamId === uid); })
+        .sort(function (a, b) { return b.overall - a.overall; })[0];
+      if (!pickP) { var gen = generate(save, 1, 'supplemental'); save.freeAgents = save.freeAgents.concat(gen); out.generated += gen.length; pickP = gen[0]; }
+      var mn = d.Rules.minimumFor(pickP.experience || 0, C);
+      if (!sign(save, uid, pickP.id, mn, 1, { date: date, startSeason: Y, batch: true, eventKey: 'fa-floor:' + Y + ':' + pickP.id })) break;
+      out.userSigned.push(pickP.id); changed[uid] = true;
+    }
     // A team the pool couldn't fill gets generated players at the minimum (never below the roster size)
     order.forEach(function (tid) {
       var need = rosterMax(save) - roster(save, tid).length;
@@ -1262,7 +1382,8 @@
     VERSION: VERSION, CONFIG: CONFIG, ensure: ensure, generate: generate, status: status, statLine: statLine, demand: demand,
     overview: overview, canSign: canSign, affordable: affordable, evaluate: evaluate, offer: offer, salaries: salaries, sign: sign, release: release,
     available: available, upcoming: upcoming, ROLE_LADDER: ROLE_LADDER, roleLabel: roleLabel, desiredRole: desiredRole,
-    roleReaction: roleReaction, roleFit: roleFit, optionProblem: optionProblem, optionReaction: optionReaction, leverage: leverage,
+    roleReaction: roleReaction, roleFit: roleFit, expiring: expiring, extensionCheck: extensionCheck, extensionOffer: extensionOffer,
+    extensionSalaries: extensionSalaries, extensionDemand: extensionDemand, optionProblem: optionProblem, optionReaction: optionReaction, leverage: leverage,
     agentFor: agentFor, agentOpening: agentOpening, agentRoleLine: agentRoleLine, agentOptionLine: agentOptionLine, cpuStructure: cpuStructure,
     waiverList: waiverList, claimCheck: claimCheck, placeClaim: placeClaim, waiverOrder: waiverOrder, processWaivers: processWaivers,
     buyoutTerms: buyoutTerms, buyout: buyout, decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
