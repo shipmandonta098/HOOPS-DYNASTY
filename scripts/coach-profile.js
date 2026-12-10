@@ -85,6 +85,11 @@
     return el('section', { class: 'pp-section cp-history', 'aria-labelledby': 'cp-career-title' }, [
       el('h3', { class: 'hd-eyebrow pp-section-title', id: 'cp-career-title', text: 'Career' }),
       el('h4', { class: 'pp-attr-group-title', text: 'As Coach' }), careerList,
+      // Season awards (scripts/awards.js): Coach of the Year, kept through any later moves
+      (c.awards || []).length ? el('ul', { class: 'cp-list cp-awards', 'aria-label': 'Awards' }, c.awards.slice().sort(function (a, b) { return b.seasonYear - a.seasonYear; }).map(function (a) {
+        var t = window.HDSchedule && save ? window.HDSchedule.identity(save, a.seasonYear, a.teamId) : null;
+        return el('li', { text: (a.code === 'COTY' ? 'Coach of the Year' : a.code) + ', ' + window.HDSeason.label(a.seasonYear) + (t ? ' (' + t.fullName + ')' : '') });
+      })) : null,
       lob ? el('p', { class: 'cs-note cp-lobby', role: 'note', text: lob.text }) : null,
       el('h4', { class: 'pp-attr-group-title', text: 'As Player' }),
       ap ? el('p', { class: 'cp-text' }, [

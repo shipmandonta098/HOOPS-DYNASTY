@@ -36,7 +36,7 @@
 
   var AWARDS = {
     MVP: 'Most Valuable Player', DPOY: 'Defensive Player of the Year', ROY: 'Rookie of the Year',
-    SMOY: 'Sixth Man of the Year', MIP: 'Most Improved Player', AS: 'All-Star',
+    SMOY: 'Sixth Man of the Year', '6MOY': 'Sixth Man of the Year', '6WOY': 'Sixth Woman of the Year', MIP: 'Most Improved Player', AS: 'All-Star',
     ALL1: 'All-League First Team', ALL2: 'All-League Second Team', ALL3: 'All-League Third Team',
     DEF1: 'All-Defensive First Team', DEF2: 'All-Defensive Second Team', FMVP: 'Finals Most Valuable Player',
     CHAMP: 'League Champion'

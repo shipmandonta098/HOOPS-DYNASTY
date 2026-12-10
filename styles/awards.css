@@ -1,0 +1,141 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Awards section (scripts/awards-ui.js)
+   Compact race tables; gold only for officially announced winners.
+   Theme tokens and rem units; Original / Dark / Light and every text size.
+   ========================================================================== */
+.aw-root { display: grid; gap: 16px; min-width: 0; }
+.aw-root > * { min-width: 0; }
+
+.aw-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem 1rem; }
+.aw-year-field { display: grid; gap: 0.25rem; }
+.aw-year-field .hd-label { margin: 0; }
+.aw-year { min-width: 11rem; }
+.aw-jump { display: flex; flex-wrap: wrap; gap: 0.4rem; flex: 1 1 18rem; }
+.aw-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0.2rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+}
+.aw-chip:hover { border-color: var(--text-muted); }
+.aw-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.aw-settings-btn { display: inline-flex; align-items: center; gap: 0.4rem; margin-left: auto; }
+.aw-btn-icon { width: 1rem; height: 1rem; }
+
+.aw-notes { display: grid; gap: 0.35rem; }
+.aw-note { margin: 0; font-size: 0.8125rem; color: var(--text-muted); }
+.aw-note.is-warn { color: var(--text); font-weight: 600; }
+
+.aw-race, .aw-winners { padding: clamp(14px, 2.5vw, 20px); min-width: 0; }
+.aw-race { scroll-margin-top: 5rem; }
+.aw-race:focus { outline: none; }
+.aw-race-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; }
+.aw-h2 { margin: 0; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); }
+.aw-code { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.1em; color: var(--text-muted); }
+.aw-req { margin: 0.35rem 0 0.75rem; font-size: 0.75rem; color: var(--text-muted); line-height: 1.45; }
+.aw-empty { margin: 0; padding: 0.9rem; border: 1px dashed var(--border); border-radius: var(--radius); font-size: 0.875rem; color: var(--text-muted); }
+.aw-muted { color: var(--text-muted); font-size: 0.75rem; }
+
+/* Tables */
+.aw-scroll { overflow-x: auto; max-width: 100%; }
+.aw-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.aw-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.aw-table th, .aw-table td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.aw-table .is-text { text-align: left; }
+.aw-table thead th { padding: 0; font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); vertical-align: bottom; }
+.aw-table thead th > span { display: block; padding: 0.45rem 0.5rem; }
+.aw-sort {
+  width: 100%;
+  min-height: 2rem;
+  padding: 0.45rem 0.5rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: right;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.aw-sort:hover { color: var(--text); }
+.aw-sort:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.aw-rank { width: 2.5rem; font-weight: 700; }
+.aw-mv { width: 3rem; text-align: center !important; }
+.aw-name-col { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.aw-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+button.aw-name:hover { text-decoration: underline; }
+button.aw-name:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.aw-team { display: inline-flex; align-items: center; gap: 0.4rem; }
+.aw-team img { width: 1.25rem; height: 1.25rem; object-fit: contain; }
+
+.aw-move { display: inline-flex; align-items: center; gap: 0.15rem; font-size: 0.75rem; font-weight: 800; }
+.aw-move.is-up, .aw-table td.is-up { color: var(--rating-elite); }
+.aw-move.is-down, .aw-table td.is-down { color: var(--rating-poor); }
+.aw-move.is-flat { color: var(--text-muted); }
+.aw-move.is-new {
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--accent-text);
+  border-radius: 3px;
+  color: var(--accent-text);
+  font-size: 0.625rem;
+  letter-spacing: 0.08em;
+}
+
+/* Official winners only */
+.aw-table tr.is-winner > * { background: var(--award-gold-bg); }
+.aw-table tr.is-winner .aw-name-col { background: linear-gradient(var(--award-gold-bg), var(--award-gold-bg)), var(--surface); }
+.aw-table tr.is-winner .aw-rank, .aw-table tr.is-winner .aw-name { color: var(--award-gold); }
+.aw-table tr.is-winner { box-shadow: inset 3px 0 0 var(--award-gold); }
+.aw-trophy { width: 1rem; height: 1rem; color: var(--award-gold); vertical-align: -0.15em; margin-right: 0.25rem; }
+
+/* Winner announcements */
+.aw-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 0.75rem; margin: 0.9rem 0 0; padding: 0; list-style: none; }
+.aw-card {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--award-gold) 45%, var(--border));
+  border-radius: var(--radius);
+  background: var(--award-gold-bg);
+}
+.aw-portrait { flex: 0 0 auto; width: 3.5rem; height: 3.5rem; border-radius: 50%; overflow: hidden; background: var(--surface-raised); }
+.aw-portrait svg { width: 100%; height: 100%; display: block; }
+.aw-logo { object-fit: contain; padding: 0.35rem; border-radius: var(--radius); }
+.aw-card-body { min-width: 0; }
+.aw-card-award { display: flex; align-items: center; margin: 0; font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--award-gold); }
+.aw-card-name { display: block; margin: 0.15rem 0 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 1rem; font-weight: 800; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+span.aw-card-name { cursor: default; }
+button.aw-card-name:hover { text-decoration: underline; }
+.aw-card-team, .aw-card-stats { margin: 0.1rem 0 0; font-size: 0.75rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.aw-card-stats { font-variant-numeric: tabular-nums; color: var(--text); }
+
+/* Settings dialog */
+.aw-dialog { width: min(36rem, calc(100vw - 2 * var(--gutter))); }
+.aw-form { display: grid; gap: 0.5rem; }
+.aw-form .hd-label { margin: 0.4rem 0 0; }
+.aw-set-table td, .aw-set-table th { padding: 0.3rem 0.4rem; }
+.aw-num { width: 4.5rem; text-align: right; }
+.aw-check { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; white-space: normal; text-align: left; }
+.aw-check input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+.aw-form-msg { margin: 0; font-size: 0.8125rem; color: var(--rating-poor); }
+.aw-form-msg:empty { display: none; }
