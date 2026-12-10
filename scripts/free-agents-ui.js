@@ -24,6 +24,10 @@
      happens only if he accepts. The agent answers every offer, in the third
      person: the main reason and, when one exists, what would get it done. Every offer persists a copy of the save
      (HDSaves.update, ctx.replaceSave).
+   - Re-sign: your players whose contracts end this season (asking terms moved
+     by morale, outlook, UFA / RFA after); Negotiate opens the same dialog in
+     extension mode (deal starts next season, Bird rights: no cap / roster
+     checks). Anyone not extended reaches free agency at the rollover.
    - Waivers: players released with time on their contracts, clear date,
      the user's waiver priority; Claim / Withdraw claim (decided when he
      clears).
@@ -60,6 +64,8 @@
     'option-length': 'Options need a contract of at least 2 years.',
     'option-minimum': 'Options aren’t available on minimum contracts.',
     'option-invalid': 'That option isn’t available.',
+'not-expiring': 'His contract doesn’t end this season.',
+    'not-on-roster': 'He’s not on your roster.',
     'on-waivers': 'He’s on waivers. Claim him from the Waivers tab, or sign him once he clears.'
   };
   var EXCEPTIONS = { 'cap-space': 'Fits under the cap', 'bird-rights': 'Bird rights (your own free agent): the cap doesn’t apply', 'minimum': 'Minimum exception: allowed over the cap' };
@@ -169,11 +175,11 @@
       msgHost = el('p', { class: 'fa-msg', role: 'status', 'aria-live': 'polite' });
       root.appendChild(msgHost);
       root.appendChild(el('div', { class: 'st-tabs-row' }, [
-        el('div', { class: 'sc-tabs st-views', role: 'tablist', 'aria-label': 'Free agents' }, [['available', 'Available'], ['waivers', 'Waivers' + (FA().waiverList(save).length ? ' (' + FA().waiverList(save).length + ')' : '')], ['upcoming', 'Upcoming']].map(function (v) {
+        el('div', { class: 'sc-tabs st-views', role: 'tablist', 'aria-label': 'Free agents' }, [['available', 'Available'], ['resign', 'Re-sign' + (FA().expiring(save, user).length ? ' (' + FA().expiring(save, user).length + ')' : '')], ['waivers', 'Waivers' + (FA().waiverList(save).length ? ' (' + FA().waiverList(save).length + ')' : '')], ['upcoming', 'Upcoming']].map(function (v) {
           return el('button', { class: 'sc-tab', type: 'button', role: 'tab', 'aria-selected': String(state.tab === v[0]), 'data-fa-tab': v[0], text: v[1] });
         }))
       ]));
-      if (state.tab === 'available') drawAvailableFilters(); else if (state.tab === 'waivers') root.appendChild(el('div', { class: 'st-filters' }, [search()])); else drawUpcomingFilters();
+      if (state.tab === 'available') drawAvailableFilters(); else if (state.tab === 'waivers' || state.tab === 'resign') root.appendChild(el('div', { class: 'st-filters' }, [search()])); else drawUpcomingFilters();
       tableHost = el('div', { class: 'st-table-host' });
       root.appendChild(tableHost);
       drawTable();
@@ -264,7 +270,41 @@
 
     function drawTable() {
       tableHost.textContent = '';
-      if (state.tab === 'available') drawAvailable(); else if (state.tab === 'waivers') drawWaivers(); else drawUpcoming();
+      if (state.tab === 'available') drawAvailable(); else if (state.tab === 'waivers') drawWaivers(); else if (state.tab === 'resign') drawResign(); else drawUpcoming();
+    }
+
+    // Your players whose contracts end this season: extend them now (the new deal starts next
+    // season); anyone not extended reaches free agency at the rollover (you keep his Bird rights)
+    function drawResign() {
+      var Y = save.calendar.seasonYear;
+      var list = FA().expiring(save, user).filter(function (r) { return matchesSearch(r.player, ''); })
+        .sort(function (a, b) { return b.player.overall - a.player.overall; });
+      tableHost.appendChild(el('p', { class: 'st-count', text: list.length + ' of your players have contracts ending after ' + seasonLabel(Y) +
+        '. Extend them now; anyone you don’t becomes a free agent when the next season starts (you keep his Bird rights).' }));
+      if (!list.length) { tableHost.appendChild(el('div', { class: 'st-empty' }, [el('p', { class: 'st-empty-title', text: 'No expiring contracts' }), el('p', { class: 'st-empty-text', text: 'Players in the last season of their deals appear here.' })])); return; }
+      var cols = [['Player', 'st-col-id fa-col-name'], ['POS', 'st-col-text'], ['AGE'], ['OVR'], ['POT'], ['SALARY', null, 'Salary this season'], ['ASKING', null, 'What he wants to stay (morale moves it)'],
+        ['YRS', null, 'Years he wants'], ['ROLE', 'st-col-text', 'Role he wants'], ['THEN', 'st-col-text', 'Free-agent status if not extended'], ['OUTLOOK', 'st-col-text', 'His contract outlook (morale)'], ['', 'st-col-text']];
+      var table = el('table', { class: 'st-table fa-table' }, [
+        el('caption', { class: 'hd-visually-hidden', text: 'Your expiring contracts' }),
+        el('thead', null, [el('tr', null, cols.map(function (c) { return el('th', { scope: 'col', class: c[1] || null, title: c[2] || null, text: c[0] }); }))]),
+        el('tbody', null, list.map(function (r, i) {
+          var p = r.player;
+          return el('tr', { class: (i % 2 ? 'is-alt' : '') || null }, [
+            playerCell(p),
+            el('td', { class: 'st-col-text', text: p.position }),
+            el('td', { text: String(p.age) }),
+            ratingCell(p.overall), ratingCell(p.potential),
+            el('td', { text: r.salary == null ? '—' : money(r.salary) }),
+            el('td', { text: money(r.demand.salary) }),
+            el('td', { text: String(r.demand.years) }),
+            el('td', { class: 'st-col-text', text: FA().roleLabel(r.role) }),
+            el('td', { class: 'st-col-text' }, [el('span', { class: 'fa-type fa-type-' + r.type.toLowerCase(), text: r.type })]),
+            el('td', { class: 'st-col-text fa-outlook' + (r.willing ? '' : ' is-bad'), text: r.willing ? r.outlook.summary || '—' : 'Wants to test free agency' }),
+            el('td', { class: 'st-col-text' }, [el('button', { class: 'hd-btn is-primary fa-negotiate', type: 'button', 'data-fa-extend': p.id, text: 'Negotiate' })])
+          ]);
+        }))
+      ]);
+      tableHost.appendChild(el('div', { class: 'st-scroll', tabindex: '0', role: 'region', 'aria-label': 'Expiring contracts table (scrolls)' }, [table]));
     }
 
     // Players on waivers: other teams' releases can be claimed (worst record has priority);
@@ -457,13 +497,16 @@
 
     /* --- negotiation ---------------------------------------------------------- */
 
-    function negotiate(playerId) {
-      var row = rows().filter(function (r) { return r.player.id === playerId; })[0];
+    // mode 'extend': one of your own players whose contract ends this season (the deal
+    // starts next season; Bird rights, so no cap or roster check and no release)
+    function negotiate(playerId, mode) {
+      var ext = mode === 'extend';
+      var row = (ext ? FA().expiring(save, user) : rows()).filter(function (r) { return r.player.id === playerId; })[0];
       if (!row) return;
-      var p = row.player, dm = row.demand, Y = save.calendar.seasonYear;
+      var p = row.player, dm = row.demand, Y = save.calendar.seasonYear, Y0 = ext ? Y + 1 : Y;
       var mine = (save.players || []).filter(function (q) { return q.teamId === user; }).sort(function (a, b) { return a.overall - b.overall; });
       var ov = FA().overview(save, user);
-      var full = ov.spots <= 0;
+      var full = !ext && ov.spots <= 0;
       var K = window.HDContracts;
       var want = FA().desiredRole(save, p);
       var yrs = function (n) { return n + (n === 1 ? ' year' : ' years'); };
@@ -498,8 +541,9 @@
       var breakdown = el('ol', { class: 'fa-years' }), total = el('dd', { class: 'fa-total' }), after = el('dd'), via = el('p', { class: 'fa-via' }), warnList = el('ul', { class: 'fa-warnings' });
       var reply = el('p', { class: 'fa-reply', role: 'status', 'aria-live': 'polite' });
       var submit = el('button', { class: 'hd-btn is-primary', type: 'submit', value: 'offer', text: 'Make offer' });
-      var st = row.status;
+      var st = ext ? { type: 'Contract ends after ' + seasonLabel(Y) + (row.type === 'RFA' ? ' (then restricted)' : ''), rightsTeamId: null } : row.status;
       var rights = st.type === 'RFA' ? teamOf(save, st.rightsTeamId) : null;
+      var selfId = ext ? p.id : null;                        // he doesn't compete with himself for a role
       var armed = false;                                     // a release needs a second, confirming click
 
       function terms() {
@@ -530,16 +574,16 @@
         optLabel.textContent = says ? says[0] : '';
         optLabel.className = 'fa-sat-label is-' + (says ? says[1] : 'open');
         optText.textContent = t.option ? '“' + FA().agentOptionLine(save, p, orx) + '”' : '';
-        var fit = FA().roleFit(save, user, p, t.role, t.releaseId);
+        var fit = FA().roleFit(save, user, p, t.role, t.releaseId || selfId);
         fitList.textContent = '';
         fit.warnings.forEach(function (w) { fitList.appendChild(li(w, 'is-warn')); });
         // money (the contract module's own schedule and the cap check)
-        var sch = FA().salaries(save, p, t.salary, t.years, t.option);
+        var sch = ext ? FA().extensionSalaries(save, p, t.salary, t.years, t.option) : FA().salaries(save, p, t.salary, t.years, t.option);
         breakdown.textContent = '';
         sch.salaries.forEach(function (x, i) {
           var opt = sch.option && i === sch.salaries.length - 1 ? (sch.option === 'player' ? 'PO' : 'TO') : null;
           breakdown.appendChild(el('li', { class: opt ? 'is-' + opt.toLowerCase() : null }, [
-            el('span', null, [document.createTextNode(seasonLabel(Y + i)), opt ? el('span', { class: 'fa-opt-tag is-' + opt.toLowerCase(), text: opt, title: opt === 'PO' ? 'Player option' : 'Team option' }) : null]),
+            el('span', null, [document.createTextNode(seasonLabel(Y0 + i)), opt ? el('span', { class: 'fa-opt-tag is-' + opt.toLowerCase(), text: opt, title: opt === 'PO' ? 'Player option' : 'Team option' }) : null]),
             el('span', { text: money(x) })
           ]));
         });
@@ -549,8 +593,9 @@
         optionalRow.hidden = !sch.option;
         optional.textContent = sch.option ? money(sch.optional) + (sch.option === 'player' ? ' · ' + (p.gender === 'F' ? 'her' : 'his') + ' call' : ' · your call') : '';
         faWhen.textContent = sch.option ? 'Summer ' + sch.faYearIfDeclined + ' if declined, else ' + sch.faYear : 'Summer ' + sch.faYear;
-        var chk = FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line, option: t.option });
-        var room = chk.room != null ? chk.room : FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line, ignoreRoster: true, option: t.option }).room;
+        var chk = ext ? FA().extensionCheck(save, user, p.id, t.salary, t.years, { line: row.line, option: t.option })
+          : FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line, option: t.option });
+        var room = ext ? null : chk.room != null ? chk.room : FA().canSign(save, user, p.id, t.salary, t.years, { releaseId: t.releaseId, line: row.line, ignoreRoster: true, option: t.option }).room;
         after.textContent = room != null ? money(room - t.salary) : '—';
         after.className = room != null && room - t.salary < 0 ? 'is-bad' : 'is-good';
         warnList.textContent = '';
@@ -560,7 +605,7 @@
           var rq = mine.filter(function (q) { return q.id === t.releaseId; })[0];
           warnList.appendChild(li(name(rq) + ' is released only if ' + (p.gender === 'F' ? 'she' : 'he') + ' accepts' + (dead ? '; ' + money(dead) + ' guaranteed stays on your books.' : '.'), 'is-note'));
         }
-        via.textContent = chk.ok ? EXCEPTIONS[chk.exception] : REASONS[chk.reason] || '';
+        via.textContent = chk.ok ? (ext ? 'Bird rights: re-signing your own player isn’t limited by the cap.' : EXCEPTIONS[chk.exception]) : REASONS[chk.reason] || '';
         via.className = 'fa-via ' + (chk.ok ? 'is-good' : 'is-bad');
         submit.disabled = !chk.ok;
       }
@@ -569,7 +614,7 @@
         return el('section', { class: 'fa-sec' }, [el('h3', { class: 'fa-sec-title', text: title })].concat(children));
       }
       var form = el('form', { method: 'dialog', class: 'fa-form' }, [
-        el('h2', { class: 'hd-dialog-title', text: 'Negotiate' }),
+        el('h2', { class: 'hd-dialog-title', text: ext ? 'Negotiate Extension' : 'Negotiate' }),
         section('Player', [el('div', { class: 'fa-who' }, [
           dom.portrait(p.portrait, { className: 'fa-portrait-lg' }),
           el('div', null, [
@@ -589,8 +634,9 @@
         ]), el('dl', { class: 'fa-terms fa-demands' }, [
           el('div', null, [el('dt', { text: 'Asking salary' }), el('dd', { text: money(dm.salary) })]),
           el('div', null, [el('dt', { text: 'Contract length' }), el('dd', { text: yrs(dm.years) })]),
-          el('div', null, [el('dt', { text: 'Desired role' }), el('dd', { class: 'fa-want', text: FA().roleLabel(want) })])
-        ])]),
+          el('div', null, [el('dt', { text: 'Desired role' }), el('dd', { class: 'fa-want', text: FA().roleLabel(want) })]),
+          ext ? el('div', null, [el('dt', { text: 'Current salary' }), el('dd', { text: row.salary == null ? '—' : money(row.salary) })]) : null
+        ]), ext && row.outlook && row.outlook.summary ? el('p', { class: 'fa-via', text: 'Morale: ' + row.outlook.summary }) : null]),
         section('Your offer', [
           el('div', { class: 'fa-salary-field' }, [
             el('div', { class: 'fa-salary-head' }, [el('label', { class: 'hd-label', for: 'fa-offer-salary', text: 'Annual salary' }), matchBtn]),
@@ -615,9 +661,9 @@
             el('div', null, [el('dt', { text: 'Guaranteed' }), guaranteed]),
             optionalRow,
             el('div', null, [el('dt', { text: 'Free agent' }), faWhen]),
-            el('div', null, [el('dt', { text: 'Roster spots' }), el('dd', { text: ov.spots + ' open (' + ov.rosterCount + ' / ' + ov.rosterMax + ')' })]),
-            el('div', null, [el('dt', { text: 'Cap space now' }), el('dd', { class: ov.capSpace >= 0 ? 'is-good' : 'is-bad', text: money(ov.capSpace) })]),
-            el('div', null, [el('dt', { text: 'Cap space after' }), after])
+            ext ? null : el('div', null, [el('dt', { text: 'Roster spots' }), el('dd', { text: ov.spots + ' open (' + ov.rosterCount + ' / ' + ov.rosterMax + ')' })]),
+            ext ? null : el('div', null, [el('dt', { text: 'Cap space now' }), el('dd', { class: ov.capSpace >= 0 ? 'is-good' : 'is-bad', text: money(ov.capSpace) })]),
+            ext ? null : el('div', null, [el('dt', { text: 'Cap space after' }), after])
           ]),
           warnList, via
         ]),
@@ -644,7 +690,7 @@
           return;
         }
         var copy = JSON.parse(JSON.stringify(save));
-        var res = FA().offer(copy, user, p.id, t);
+        var res = ext ? FA().extensionOffer(copy, user, p.id, t) : FA().offer(copy, user, p.id, t);
         if (!res.accepted && res.reason !== 'rejected') { reply.textContent = REASONS[res.reason] || 'The offer couldn’t be made.'; return; }
         submit.disabled = true;
         window.HDSaves.update(copy).then(function () {
@@ -654,11 +700,12 @@
             dlg.close();
             draw();
             var sc = FA().salaries(copy, p, t.salary, t.years, t.option);
-            msgHost.textContent = name(p) + ' signed: ' + money(t.salary) + ', ' + sc.structure + ', as a ' + FA().roleLabel(res.role).toLowerCase() + '. ' + agent.name + ': “' + res.message + '”';
+            msgHost.textContent = name(p) + (ext ? ' extended from ' + seasonLabel(Y0) + ': ' : ' signed: ') + money(t.salary) + ', ' + sc.structure + ', as a ' + FA().roleLabel(res.role).toLowerCase() + '. ' + agent.name + ': “' + res.message + '”';
             return;
           }
           var said = agent.name + ': “' + res.message + '”';
           if (res.until) { reply.textContent = said + ' Talks with your team are off until ' + window.HDSeason.formatDate(res.until, 'long') + '.'; submit.disabled = true; return; }
+          if (res.why === 'market') { reply.textContent = said; submit.disabled = true; return; }
           update();
           reply.textContent = said + ' Revise the offer and try again.';
         }).catch(function () { reply.textContent = 'The offer couldn’t be saved.'; submit.disabled = false; });
@@ -676,6 +723,7 @@
       if (b.hasAttribute('data-fa-up')) { state.up = b.getAttribute('data-fa-up'); state.upPage = 0; draw(); return; }
       if (b.hasAttribute('data-fa-reset')) { var keep = state; state = defaults(save); state.tab = keep.tab; draw(); return; }
       if (b.hasAttribute('data-fa-negotiate')) { negotiate(b.getAttribute('data-fa-negotiate')); return; }
+      if (b.hasAttribute('data-fa-extend')) { negotiate(b.getAttribute('data-fa-extend'), 'extend'); return; }
       if (b.hasAttribute('data-fa-claim')) { claim(b.getAttribute('data-fa-claim'), b.getAttribute('data-on') === '1'); return; }
       if (b.hasAttribute('data-fa-page')) { state.page = +b.getAttribute('data-fa-page'); drawTable(); return; }
       if (b.hasAttribute('data-fa-uppage')) { state.upPage = +b.getAttribute('data-fa-uppage'); drawTable(); return; }
@@ -751,6 +799,8 @@
       el('h3', { class: 'hd-eyebrow pp-section-title', id: 'fa-moves-title', text: 'Roster Moves' }),
       el('p', { class: 'fa-moves-text', text: c ? money(owed) + ' guaranteed still owed through ' + seasonLabel(c.endSeason) + '. Released players go on waivers before they become free agents; a buyout settles part of that money with his agent first.'
         : 'No contract: a release makes ' + (p.gender === 'F' ? 'her' : 'him') + ' a free agent right away.' }),
+      FA().expiring(save, user).some(function (r) { return r.player.id === p.id; })
+        ? el('p', { class: 'fa-moves-text', text: 'This is the last season of the deal. Extend ' + (p.gender === 'F' ? 'her' : 'him') + ' from Free Agents → Re-sign, or ' + (p.gender === 'F' ? 'she' : 'he') + ' becomes a free agent next summer.' }) : null,
       el('div', { class: 'fa-moves-actions' }, [rel, buy]),
       status
     ]);

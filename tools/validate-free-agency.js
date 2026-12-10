@@ -449,6 +449,53 @@ if (bp) {
 var old29 = JSON.parse(JSON.stringify(sw)); old29.schemaVersion = 29;
 ok(D.migrate(old29).schemaVersion === D.SCHEMA_VERSION && valid(D.migrate(old29)), 'a schema-29 save loads (29 → 30)');
 
+/* --- extensions: re-signing your own expiring players ------------------------------------- */
+console.log('Extensions');
+var se = JSON.parse(JSON.stringify(s0)), ue = se.userTeamId, Ye = se.calendar.seasonYear;
+var exl = FA.expiring(se, ue);
+ok(exl.length > 0 && exl.every(function (r) { var c = K.activeContract(se, r.player.id); return r.player.teamId === ue && c.years.filter(function (y) { return y.optionStatus !== 'declined'; }).slice(-1)[0].seasonYear === Ye; }),
+  exl.length + ' expiring players: on the roster, contract ends this season');
+var notExp = se.players.filter(function (p) { return p.teamId === ue && !exl.some(function (r) { return r.player.id === p.id; }); })[0];
+ok(!notExp || FA.extensionCheck(se, ue, notExp.id, 5e6, 2).reason === 'not-expiring', 'a player with years left can’t be extended now');
+var ex0 = exl.filter(function (r) { return r.willing && r.demand.salary * 0.6 > r.demand.minimum; })[0]   // a lowball that stays above the minimum
+  || null;
+if (!ex0) {                                             // this team has none: use another team's expiring player
+  se.teams.some(function (t) { var x = FA.expiring(se, t.id).filter(function (r) { return r.willing && r.demand.salary * 0.6 > r.demand.minimum; })[0]; if (x) { ex0 = x; ue = t.id; } return !!x; });
+}
+ok(FA.extensionCheck(se, ue, ex0.player.id, ex0.demand.minimum - 1, 2).reason === 'below-minimum' && FA.extensionCheck(se, ue, ex0.player.id, ex0.demand.salary, 1, { option: 'player' }).reason === 'option-length', 'invalid salary / option structures are blocked');
+ok(FA.extensionCheck(se, ue, ex0.player.id, ex0.demand.maximum, ex0.demand.years).ok, 'Bird rights: no cap check, even at the maximum');
+var eLow = FA.extensionOffer(se, ue, ex0.player.id, { salary: Math.max(ex0.demand.minimum, Math.round(ex0.demand.salary * 0.6 / 1e4) * 1e4), years: ex0.demand.years });
+ok(!eLow.accepted && eLow.reason === 'rejected' && eLow.why === 'salary', 'a lowball extension is refused over salary: “' + eLow.message + '”');
+var eSal = Math.min(ex0.demand.maximum, Math.round(ex0.demand.salary * 1.15 / 1e4) * 1e4);
+var eOk = FA.extensionOffer(se, ue, ex0.player.id, { salary: eSal, years: ex0.demand.years, role: ex0.role });
+var ec = K.activeContract(se, ex0.player.id), pe = se.players.filter(function (p) { return p.id === ex0.player.id; })[0];
+ok(eOk.accepted && ec.endSeason === Ye + ex0.demand.years && ec.extensions.length === 1 && K.yearFor(ec, Ye + 1).salary === eSal, 'a fair extension is accepted: the deal runs ' + (Ye + 1) + '–' + ec.endSeason + ' from next season');
+ok(se.transactions.items.some(function (t) { return t.type === 'extension' && t.playerIds[0] === ex0.player.id; }), 'the extension is logged');
+ok(pe.promise && pe.promise.role === ex0.role && pe.promise.until === ec.endSeason, 'the agreed role is promised for the new deal');
+ok(!FA.expiring(se, ue).some(function (r) { return r.player.id === ex0.player.id; }) && valid(se), 'he leaves the expiring list; save valid');
+// morale moves the price; an unhappy player may refuse to talk
+var mp = JSON.parse(JSON.stringify(se)), mr = FA.expiring(mp, ue)[0];
+if (mr) {
+  var mq = mp.players.filter(function (p) { return p.id === mr.player.id; })[0], mkt = FA.demand(mp, mq).salary;
+  mq.condition = mq.condition || {}; mq.condition.morale = 92; var happy = FA.extensionDemand(mp, mq).demand.salary;
+  mq.condition.morale = 18; var sad = FA.extensionDemand(mp, mq);
+  ok(happy <= mkt && sad.demand.salary >= mkt, 'morale moves the price: happy ' + happy + ' ≤ market ' + mkt + ' ≤ unhappy ' + sad.demand.salary);
+}
+// an unhappy player (morale forced low: it's rarely low before games) who'd rather test the market
+var unwilling = null;
+saves.some(function (sv0) { var cp = JSON.parse(JSON.stringify(sv0)); return cp.teams.some(function (t) {
+  return cp.players.filter(function (p) { return p.teamId === t.id; }).some(function (p) {
+    p.condition = p.condition || {}; p.condition.morale = 10;
+    var r = FA.expiring(cp, t.id).filter(function (x) { return x.player.id === p.id; })[0];
+    if (r && !r.willing) { unwilling = { s: cp, t: t.id, r: r }; return true; }
+    return false;
+  });
+}); });
+if (unwilling) {
+  var uo = FA.extensionOffer(JSON.parse(JSON.stringify(unwilling.s)), unwilling.t, unwilling.r.player.id, { salary: unwilling.r.demand.maximum, years: unwilling.r.demand.years });
+  ok(!uo.accepted && uo.why === 'market' && /free agency|out there/.test(uo.message), 'an unhappy player won’t extend at any price: “' + uo.message + '”');
+} else ok(false, 'no unhappy expiring player who refuses to extend');
+
 /* --- upcoming ------------------------------------------------------------------------ */
 console.log('Upcoming');
 var up = FA.upcoming(s0), kinds = {};
@@ -463,6 +510,7 @@ console.log('Season and offseason (simulating a full season…)');
 var t0 = Date.now();
 var sv = mk(42), Y = sv.calendar.seasonYear, size = sv.league.rules.rosterSize;
 var expiring = FA.upcoming(sv).filter(function (u) { return u.kind === 'expiring'; });
+var userExpIds = expiring.filter(function (u) { return u.player.teamId === sv.userTeamId; }).map(function (u) { return u.player.id; });
 G.advanceTo(sv, G.milestones(sv).filter(function (m) { return m.key === 'freeAgency'; })[0].date);
 var roll = G.startNextSeason(sv);
 console.log('       ' + ((Date.now() - t0) / 1000).toFixed(0) + 's · ' + JSON.stringify(roll.freeAgency));
@@ -507,6 +555,11 @@ ok(dec.exercised > 0 && dec.declined > 0, 'options are both exercised and declin
 ok(missing === 0 && Object.keys(keys).every(function (k) { return keys[k] === 1; }), 'every option decision (' + decided + ') is recorded exactly once');
 ok(Object.keys(sv.contracts.contracts).map(function (k) { return sv.contracts.contracts[k]; }).every(function (c) { return c.years.every(function (y) { return !y.option || y.seasonYear > Y + 1 || y.optionStatus !== 'pending'; }); }), 'no option for the new season is left undecided');
 ok(roll.freeAgency.waivers && !FA.waiverList(sv).length, 'waivers pending at the rollover are settled');
+ok(userExpIds.length > 0 && userExpIds.every(function (id) { return !sv.transactions.items.some(function (t) { return t.key === 're-sign:' + (Y + 1) + ':' + id; }); }) &&
+  roll.freeAgency.userExpired === userExpIds.length, 'your expiring players aren’t re-signed automatically: all ' + userExpIds.length + ' reached free agency');
+var stillMine = sv.freeAgents.filter(function (p) { return p.fa.source === 'expired' && p.fa.fromTeamId === sv.userTeamId; });
+ok(stillMine.every(function (p) { var dm = FA.demand(sv, p); var ck = FA.canSign(sv, sv.userTeamId, p.id, dm.salary, dm.years, { ignoreRoster: true }); return ck.ok; }), 'you can still sign them in free agency (Bird rights): ' + stillMine.length + ' unsigned');
+ok(sv.players.filter(function (p) { return p.teamId === sv.userTeamId; }).length >= FA.CONFIG.userRosterFloor, 'your roster starts the season at ' + FA.CONFIG.userRosterFloor + '+ (' + (roll.freeAgency.userSigned || []).length + ' minimum signings)');
 var natural = sv.freeAgents.filter(function (p) { return p.fa.source === 'expired'; }).map(function (p) { return p.overall; });
 console.log('       best natural free agent: ' + (natural.length ? Math.max.apply(null, natural) : '—') + ' OVR (no cap on players who reach free agency)');
 
