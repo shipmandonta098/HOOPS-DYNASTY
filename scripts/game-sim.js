@@ -162,8 +162,9 @@
     if (d.energy) d.energy.recover(save, today(save), travelFor(save, next));   // tonight's rest
     d.dynasty.advanceDate(save, next);
     // waivers that cleared overnight (own seeded streams: game results are untouched)
-    // and CPU teams' signings, swaps and buyouts during the regular season (same)
-    if (d.freeAgency && save.freeAgents) { d.freeAgency.processWaivers(save, next); d.freeAgency.cpuMoves(save, next); }
+    // offer sheets whose matching window ended, and CPU teams' signings, swaps, buyouts
+    // and offer sheets during the regular season (same)
+    if (d.freeAgency && save.freeAgents) { d.freeAgency.processWaivers(save, next); d.freeAgency.processSheets(save, next); d.freeAgency.cpuMoves(save, next); }
     updatePhase(save);
     d.log.prune(save, next);
     return { played: played.length, date: next };

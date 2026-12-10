@@ -661,8 +661,16 @@
           '. You keep their Bird rights in free agency; extend them first from Free Agents → Re-sign.' : '';
         if (!window.confirm('Simulate the rest of the ' + save.calendar.seasonLabel + ' season (playoffs included) and start ' + nextLabel + '?' + warn + '\n\nThe draft isn’t in the game yet. This can’t be undone.')) return;
       }
+      // offer sheets on your restricted free agents: unanswered by the deadline, he leaves
+      var FAx = window.HDFreeAgency, pendingSheets = function (s) { return FAx && FAx.sheetDecisions && s.freeAgents ? FAx.sheetDecisions(s) : []; };
+      var until = target.kind === 'day' ? window.HDSeason.addDays(save.calendar.currentDate, 1) : target.kind === 'season' ? null : target.date;
+      var dueSheets = pendingSheets(save).filter(function (r) { return !until || window.HDSeason.compareDates(r.sheet.decides, until) <= 0; });
+      if (dueSheets.length && !window.confirm(dueSheets.map(function (r) {
+        var t = (save.teams || []).filter(function (x) { return x.id === r.teamId; })[0];
+        return 'The ' + (t ? t.city + ' ' + t.name : 'another team') + ' made an offer sheet to ' + r.player.firstName + ' ' + r.player.lastName + ' (decide by ' + window.HDSeason.formatDate(r.sheet.decides, 'medium') + ').';
+      }).join('\n') + '\n\nIf you advance past the deadline without matching, he joins that team. Decide in Free Agents → Offer Sheets.\n\nAdvance anyway?')) return;
       var copy = JSON.parse(JSON.stringify(save));
-      var played = 0, days = 0, rolled = null;
+      var played = 0, days = 0, rolled = null, newSheet = false;
       var note = $('[data-gs-sim-note]');
       function done(err) {
         running = null;
@@ -678,13 +686,17 @@
             if (fx.userExpired) bits.push(fx.userExpired + ' of your players reached free agency');
             if (fx.userSigned && fx.userSigned.length) bits.push('roster under ' + window.HDFreeAgency.CONFIG.userRosterFloor + ': ' + fx.userSigned.length + ' signed to 1-year minimum deals');
           }
+          var dec = pendingSheets(copy).length;
+          if (dec && (newSheet || (rolled && rolled.started))) bits.push(dec + (dec === 1 ? ' offer sheet' : ' offer sheets') + ' on your restricted free agents to decide (Free Agents → Offer Sheets)');
           else if (played) bits.push('Simulated ' + played + (days > 1 ? ' over ' + days + ' days' : ''));
           if (bits.length) note.textContent = bits.join(' · ') + ' · ' + note.textContent;
         }).catch(function () { renderAdvance(); window.alert('The progress couldn’t be saved.'); });
       }
       if (target.kind === 'day') {
         advanceBtn.disabled = true;
+        var had1 = pendingSheets(copy).length;
         try { played = Sim().advanceDay(copy).played; days = 1; } catch (err) { advanceBtn.disabled = false; done(err); return; }
+        newSheet = pendingSheets(copy).length > had1;
         done().then(function () { advanceBtn.disabled = false; });
         return;
       }
@@ -699,7 +711,9 @@
         try {
           var t0 = Date.now();
           while (!running.stop && !finished() && Date.now() - t0 < 60 && days < 800) {
+            var had = pendingSheets(copy).length;
             played += Sim().advanceDay(copy).played; days++;
+            if (pendingSheets(copy).length > had) { newSheet = true; running.stop = true; }   // stop: a decision for you
           }
           note.textContent = 'Simulating… ' + shortDate(copy.calendar.currentDate) + (played ? ' · ' + played + ' games' : '');
           if (!running.stop && !finished() && days < 800) { setTimeout(slice, 0); return; }

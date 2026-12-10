@@ -76,6 +76,20 @@
    and he names his number on a refusal. The buyout is dead money; the player
    goes through waivers.
 
+   Offer sheets (canSign -> sheet, offer / tender, processSheets): another
+   team's restricted free agent can only be signed to an offer sheet (cap
+   room or the minimum, no options). He weighs it like any offer; once he
+   signs, p.fa.sheet holds the terms and the offering team's roster spot and
+   cap room are held (sheetLoad). His team has CONFIG.sheetDays to match: a
+   CPU team decides in context (cpuMatches: rotation rank, youth and upside,
+   price against his value, the tax, roster room; seeded), the user from the
+   Offer Sheets tab (respondSheet; unanswered = not matched). Matched: he
+   stays on the sheet's terms ('offer-sheet-matched'); otherwise he joins the
+   offering team ('offer-sheet-signed'), with its role promise. CPU teams
+   make sheets too (cpuTender, offseason refill and in season, cap room only):
+   decided at once between CPU teams, left to the user for his players.
+   Pending sheets settle at the rollover.
+
    In-season CPU moves (cpuMoves, daily during the regular season from
    HDGameSim.advanceDay, own seeded streams): a CPU team with an open roster
    spot fills it with the best free agent it can pay (cap room, or the
@@ -146,6 +160,7 @@
     buyoutChance: 0.3,
     buyoutWindow: 21,
     cpuBuyoutsPerTeam: 2,
+    sheetDays: 2,                   // the rights team's window to match an offer sheet
     // [min, max, weight %]; the 70–75 band leans low (75 is uncommon)
     bands: [[76, 80, 1], [70, 75, 9], [65, 69, 20], [60, 64, 30], [50, 59, 30], [40, 49, 10]],
     within: { 70: [24, 22, 19, 16, 12, 7], 76: [40, 27, 17, 10, 6] }
@@ -543,6 +558,8 @@
       'We’re a long way apart. My client isn’t walking away from that much guaranteed money.'],
     'buyout-close': ['We’re close. My client is open to moving on, but not at that figure.',
       'My client would like a fresh start, but that number is a little light.'],
+    'sheet-signed': ['My client has signed the offer sheet. Now it’s up to his team whether they match.',
+      'We have an agreement on the sheet. We’ll see whether his current team wants to keep him at this price.'],
     'buyout-accepted': ['We have an agreement. My client appreciates the organization letting {him} move on.',
       'That works for us. Thank you for handling this professionally.'],
     'accepted': ['My client is satisfied with the terms. We’re prepared to finalize the agreement.',
@@ -592,10 +609,12 @@
   /** The Free Agents header: roster, payroll and the contract limits (league rules + finances) */
   function overview(save, teamId) {
     var d = deps(), C = cap(save);
-    var count = roster(save, teamId).length, payroll = d.Contracts.teamPayroll(save, teamId);
+    var count = roster(save, teamId).length, payroll = d.Contracts.teamPayroll(save, teamId), held = sheetLoad(save, teamId);
+    // spots and cap space exclude what pending offer sheets hold (heldSpots / heldSalary)
     return {
-      rosterCount: count, rosterMax: rosterMax(save), spots: Math.max(0, rosterMax(save) - count),
-      payroll: payroll, cap: C, capSpace: payroll == null ? null : C - payroll, tax: tax(save),
+      rosterCount: count, rosterMax: rosterMax(save), spots: Math.max(0, rosterMax(save) - count - held.count),
+      payroll: payroll, cap: C, capSpace: payroll == null ? null : C - payroll - held.salary, tax: tax(save),
+      heldSpots: held.count, heldSalary: held.salary,
       minContract: d.Rules.minimumFor(0, C), maxContract: d.Rules.maximumFor(99, C)
     };
   }
@@ -616,32 +635,38 @@
   /**
    * Can `teamId` sign this free agent at these terms? -> { ok, reason, exception, room }
    * opts: { releaseId (waived first), line (cached statLine), ignoreRoster, option ('player'|'team') }
-   * reasons: 'not-available' | 'rfa-rights' | 'roster-full' | 'below-minimum' | 'above-maximum' | 'years' | 'over-cap' | 'cooldown'
+   * reasons: 'not-available' | 'on-waivers' | 'sheet-pending' | 'roster-full' | 'below-minimum' | 'above-maximum' | 'years' | 'over-cap' | 'cooldown' | 'sheet-option'
    * exception: 'cap-space' | 'minimum' | 'bird-rights'
+   * sheet: true for another team's restricted free agent: the deal is an offer sheet his
+   * team can match (cap room or the minimum only, no options; rightsTeamId says who decides).
+   * Roster spots and cap room tied up in the team's own pending offer sheets count as used.
    */
   function canSign(save, teamId, playerId, salary, years, opts) {
     opts = opts || {};
     var p = inPool(save, playerId);
     if (!p) return { ok: false, reason: 'not-available' };
     if (onWaivers(p)) return { ok: false, reason: 'on-waivers', clears: p.fa.waivers.clears };
-    var st = status(save, p);
-    if (st.type === 'RFA' && st.rightsTeamId !== teamId) return { ok: false, reason: 'rfa-rights', rightsTeamId: st.rightsTeamId };
+    if (sheetOf(p)) return { ok: false, reason: 'sheet-pending', decides: p.fa.sheet.decides, sheetTeamId: p.fa.sheet.teamId };
+    var st = status(save, p), sheet = st.type === 'RFA' && st.rightsTeamId !== teamId;
+    var held = sheetLoad(save, teamId);
     var talk = store(save).talks[playerId + '|' + teamId];
     if (talk && talk.until && deps().Season.compareDates(save.calendar.currentDate, talk.until) < 0) return { ok: false, reason: 'cooldown', until: talk.until };
     var release = opts.releaseId && roster(save, teamId).some(function (q) { return q.id === opts.releaseId; }) ? opts.releaseId : null;
-    if (!opts.ignoreRoster && roster(save, teamId).length - (release ? 1 : 0) >= rosterMax(save)) return { ok: false, reason: 'roster-full' };
+    if (!opts.ignoreRoster && roster(save, teamId).length + held.count - (release ? 1 : 0) >= rosterMax(save)) return { ok: false, reason: 'roster-full' };
     var dm = demand(save, p, opts.line);
     if (!(salary >= dm.minimum)) return { ok: false, reason: 'below-minimum', minimum: dm.minimum };
     if (salary > dm.maximum) return { ok: false, reason: 'above-maximum', maximum: dm.maximum };
     if (!(years >= 1 && years <= CONFIG.maxYears)) return { ok: false, reason: 'years' };
+    if (sheet && opts.option) return { ok: false, reason: 'sheet-option' };
     var op = optionProblem(save, p, salary, years, opts.option);
     if (op) return { ok: false, reason: op };
-    var payroll = (deps().Contracts.teamPayroll(save, teamId) || 0) + (release ? releaseDelta(save, release) : 0);
-    var room = cap(save) - payroll;
-    if (salary <= room) return { ok: true, exception: 'cap-space', room: room };
-    if (birdRights(save, teamId, p)) return { ok: true, exception: 'bird-rights', room: room };
-    if (salary <= dm.minimum && years <= CONFIG.minimumMaxYears) return { ok: true, exception: 'minimum', room: room };
-    return { ok: false, reason: 'over-cap', room: room };
+    var payroll = (deps().Contracts.teamPayroll(save, teamId) || 0) + held.salary + (release ? releaseDelta(save, release) : 0);
+    var room = cap(save) - payroll, extra = sheet ? { sheet: true, rightsTeamId: st.rightsTeamId } : {};
+    function yes(exc) { return Object.assign({ ok: true, exception: exc, room: room }, extra); }
+    if (salary <= room) return yes('cap-space');
+    if (!sheet && birdRights(save, teamId, p)) return yes('bird-rights');
+    if (salary <= dm.minimum && years <= CONFIG.minimumMaxYears) return yes('minimum');
+    return Object.assign({ ok: false, reason: 'over-cap', room: room }, extra);
   }
 
   /**
@@ -779,7 +804,7 @@
     delete p.fa;
     save.players.push(p);                                   // on the roster before the log (news reads it)
     var c = d.Contracts.sign(save, playerId, sched.salaries, { teamId: teamId, date: date, startSeason: Y, type: type, txType: 'signed-free-agent', options: options,
-      eventKey: opts.eventKey || 'fa-signing:' + Y + ':' + playerId + ':' + teamId });
+      eventKey: opts.eventKey || 'fa-signing:' + Y + ':' + playerId + ':' + teamId, forceTxType: opts.forceTxType, meta: opts.meta, teamNames: opts.teamNames });
     if (!c) {                                               // couldn't sign: back to the pool unchanged
       save.players = save.players.filter(function (q) { return q.id !== playerId; });
       p.teamId = null; save.freeAgents.push(p);
@@ -837,8 +862,9 @@
     if (p.fa.fromTeamId === teamId) return { ok: false, reason: 'own-player' };
     var w = waiverSalary(save, p);
     if (!w.contract) return { ok: false, reason: 'not-on-waivers' };
-    if (!(opts && opts.ignoreRoster) && roster(save, teamId).length >= rosterMax(save)) return { ok: false, reason: 'roster-full', salary: w.salary, contract: w.contract };
-    var room = cap(save) - (deps().Contracts.teamPayroll(save, teamId) || 0);
+    var held = sheetLoad(save, teamId);
+    if (!(opts && opts.ignoreRoster) && roster(save, teamId).length + held.count >= rosterMax(save)) return { ok: false, reason: 'roster-full', salary: w.salary, contract: w.contract };
+    var room = cap(save) - (deps().Contracts.teamPayroll(save, teamId) || 0) - held.salary;
     var min = deps().Rules.minimumFor(p.experience || 0, cap(save));
     if (w.salary > room && w.salary > min) return { ok: false, reason: 'over-cap', salary: w.salary, contract: w.contract, room: room };
     return { ok: true, salary: w.salary, contract: w.contract, room: room };
@@ -925,6 +951,113 @@
     return out;
   }
 
+  /* --- offer sheets (restricted free agents) ------------------------------------------------ */
+
+  function sheetOf(p) { return p && p.fa && p.fa.sheet || null; }
+  /** Roster spots and cap room a team has tied up in offer sheets waiting on a decision. */
+  function sheetLoad(save, teamId) {
+    var out = { count: 0, salary: 0 };
+    pool(save).forEach(function (p) { var s = sheetOf(p); if (s && s.teamId === teamId) { out.count++; out.salary += s.salary; } });
+    return out;
+  }
+  /** Pending offer sheets, soonest decision first; with teamId, those that team made or must decide on. */
+  function sheets(save, teamId) {
+    return pool(save).filter(function (p) {
+      var s = sheetOf(p);
+      return s && (!teamId || s.teamId === teamId || status(save, p).rightsTeamId === teamId);
+    }).map(function (p) {
+      var s = p.fa.sheet;
+      return { player: p, sheet: s, teamId: s.teamId, rightsTeamId: status(save, p).rightsTeamId, years: salaries(save, p, s.salary, s.years, null) };
+    }).sort(function (a, b) { return deps().Season.compareDates(a.sheet.decides, b.sheet.decides); });
+  }
+  /** Offer sheets on the user's restricted free agents still waiting for his decision. */
+  function sheetDecisions(save) {
+    return sheets(save, save.userTeamId).filter(function (r) { return r.rightsTeamId === save.userTeamId; });
+  }
+  // He signs the sheet: the offering team's spot and money are held until his team decides
+  function tender(save, teamId, p, salary, years, role, date) {
+    date = date || save.calendar.currentDate;
+    p.fa.sheet = { teamId: teamId, salary: salary, years: years, role: role || null, date: date, decides: deps().Season.addDays(date, CONFIG.sheetDays) };
+    return p.fa.sheet;
+  }
+
+  /**
+   * Would a CPU team match? It keeps a player it values: a rotation player (top 8 on its
+   * roster), youth and upside, at a price near what he's worth; an overpay, the luxury
+   * tax or an aging player push it to let him go. Seeded per player and season.
+   */
+  function cpuMatches(save, rightsId, p, s) {
+    var d = deps(), dm = demand(save, p, null), r = d.R.rng('fa-match:' + seed(save) + ':' + save.calendar.seasonYear + ':' + p.id);
+    var list = roster(save, rightsId).map(function (q) { return q.overall; }).concat([p.overall]).sort(function (a, b) { return b - a; });
+    var rank = list.indexOf(p.overall) + 1, price = s.salary / Math.max(1, dm.salary);
+    var v = rank <= 3 ? 0.9 : rank <= 5 ? 0.6 : rank <= 8 ? 0.3 : -0.2;
+    if (p.age <= 24 && (p.potential || p.overall) - p.overall >= 6) v += 0.3;
+    v -= Math.max(0, price - 1) * 2;                                         // the sheet pays more than he's worth
+    if ((d.Contracts.teamPayroll(save, rightsId) || 0) + s.salary > tax(save)) v -= 0.4;
+    if (roster(save, rightsId).length >= rosterMax(save) && !cheapCut(save, rightsId, p)) v = -1;   // no room to keep him
+    return v + (r.next() - 0.5) * 0.4 > 0.25;
+  }
+
+  // The decision: matched -> he stays on the sheet's terms (Bird rights); not matched -> he joins the offering team
+  function settleSheet(save, p, match, date) {
+    var d = deps(), s = p.fa.sheet, rightsId = status(save, p).rightsTeamId, Y = save.calendar.seasonYear;
+    delete p.fa.sheet;
+    if (!rightsId) match = false;
+    var names = {}; [s.teamId, rightsId].forEach(function (id) { var t = teamById(save, id); if (t) names[id] = t.fullName; });
+    if (match) {
+      if (roster(save, rightsId).length >= rosterMax(save)) {
+        var cut = rightsId === save.userTeamId ? null : cheapCut(save, rightsId, p);
+        if (cut) release(save, rightsId, cut.id, { date: date }); else match = false;
+      }
+    }
+    var to = match ? rightsId : s.teamId;
+    var c = sign(save, to, p.id, s.salary, s.years, { date: date, role: match ? null : s.role, batch: true,
+      forceTxType: match ? 'offer-sheet-matched' : 'offer-sheet-signed', teamNames: names,
+      meta: match ? { sheetTeamId: s.teamId } : { rightsTeamId: rightsId }, eventKey: 'offer-sheet:' + Y + ':' + p.id + ':' + s.teamId });
+    if (c) fixLineup(save, to, to !== save.userTeamId);
+    return { playerId: p.id, teamId: to, matched: !!(match && c), sheetTeamId: s.teamId, rightsTeamId: rightsId, signed: !!c };
+  }
+
+  /**
+   * The user's answer to an offer sheet on one of his restricted free agents.
+   * -> { ok, reason?, result? } (matching needs a roster spot)
+   */
+  function respondSheet(save, playerId, match) {
+    var p = inPool(save, playerId), s = sheetOf(p);
+    if (!s || status(save, p).rightsTeamId !== save.userTeamId) return { ok: false, reason: 'no-sheet' };
+    if (match && roster(save, save.userTeamId).length + sheetLoad(save, save.userTeamId).count >= rosterMax(save)) return { ok: false, reason: 'roster-full' };
+    var res = settleSheet(save, p, !!match, save.calendar.currentDate);
+    if (save.morale) deps().Morale.ensureState(save);
+    return { ok: res.signed, result: res, reason: res.signed ? null : 'not-available' };
+  }
+
+  /**
+   * Offer sheets whose window ended by `date` (all of them with force): a CPU rights team
+   * decides (cpuMatches); the user's undecided ones aren't matched, and he joins the
+   * offering team. Daily from HDGameSim.advanceDay and at the rollover.
+   */
+  function processSheets(save, date, force) {
+    var d = deps(), out = { matched: [], signed: [] };
+    if (!Array.isArray(save.freeAgents)) return out;
+    date = date || save.calendar.currentDate;
+    sheets(save).filter(function (r) { return force || d.Season.compareDates(r.sheet.decides, date) <= 0; }).forEach(function (r) {
+      var rid = r.rightsTeamId, match = rid && rid !== save.userTeamId ? cpuMatches(save, rid, r.player, r.sheet) : false;
+      var res = settleSheet(save, r.player, match, force ? save.calendar.currentDate : r.sheet.decides);
+      (res.matched ? out.matched : out.signed).push(res);
+    });
+    if ((out.matched.length || out.signed.length) && save.morale) d.Morale.ensureState(save);
+    return out;
+  }
+
+  // A CPU team's sheet: decided at once when another CPU team holds the rights, left to the
+  // user (CONFIG.sheetDays) when it's his player
+  function cpuTender(save, teamId, p, salary, years, date) {
+    var rid = status(save, p).rightsTeamId;
+    tender(save, teamId, p, salary, years, null, date);
+    if (rid === save.userTeamId) return { pending: true, playerId: p.id, teamId: teamId };
+    return settleSheet(save, p, cpuMatches(save, rid, p, p.fa.sheet), date);
+  }
+
   /* --- buyouts ------------------------------------------------------------------------------ */
 
   /**
@@ -991,22 +1124,23 @@
 
   // The free agent a CPU team would sign now, at terms it can pay (cap room at his ask, or the
   // minimum when he asks for about that), as in the offseason refill. -> { p, terms, value, dm, room } | null
-  function cpuTarget(save, teamId, minOverall) {
-    var d = deps(), room = cap(save) - (d.Contracts.teamPayroll(save, teamId) || 0), best = null;
+  function cpuTarget(save, teamId, minOverall, noSheets) {
+    var d = deps(), room = cap(save) - (d.Contracts.teamPayroll(save, teamId) || 0) - sheetLoad(save, teamId).salary, best = null;
     var a = appeal(save, teamId), win = a >= 0.55, rebuild = a < 0.45;
     pool(save).forEach(function (p) {
-      if (onWaivers(p) || p.overall < minOverall) return;
+      if (onWaivers(p) || sheetOf(p) || p.overall < minOverall) return;
       if (p.fa && p.fa.fromTeamId === teamId && (p.fa.source === 'waived' || p.fa.source === 'bought-out')) return;   // no cutting and re-signing
-      var st = status(save, p);
-      if (st.type === 'RFA' && st.rightsTeamId !== teamId) return;
+      var st = status(save, p), sheet = st.type === 'RFA' && st.rightsTeamId !== teamId;
+      if (sheet && noSheets) return;
       var talk = store(save).talks[p.id + '|' + teamId];
       if (talk && talk.until && d.Season.compareDates(save.calendar.currentDate, talk.until) < 0) return;
       var dm = demand(save, p, null);
-      var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, CONFIG.minimumMaxYears) } : null;
+      // another team's RFA only with cap room, on an offer sheet his team can match
+      var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : !sheet && dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, CONFIG.minimumMaxYears) } : null;
       if (!terms) return;
       // a winning team wants help now; the rest also weigh upside, and a losing one passes on veterans
       var value = p.overall + (!win && p.age <= 23 ? 0.3 * ((p.potential || p.overall) - p.overall) : 0) - (rebuild ? Math.max(0, p.age - 28) : 0);
-      if (!best || value > best.value) best = { p: p, terms: terms, value: value, dm: dm, room: room };
+      if (!best || value > best.value) best = { p: p, terms: terms, value: value, dm: dm, room: room, sheet: sheet };
     });
     return best;
   }
@@ -1040,12 +1174,14 @@
    *   at least 4 OVR better who'd make its top 12; the cut goes on waivers;
    * - after the trade deadline, a losing team may buy out a veteran outside its core
    *   (at his floor, at most CONFIG.cpuBuyoutsPerTeam a season; he goes through waivers
-   *   and onto the market for contenders, never back to the team that cut him).
+   *   and onto the market for contenders, never back to the team that cut him);
+   * - another team's restricted free agent is pursued with an offer sheet (cap room only;
+   *   cpuTender: a CPU rights team decides at once, the user within CONFIG.sheetDays).
    * Signings and releases go through sign / release (contracts, transactions, morale).
-   * -> { signed: [{ playerId, teamId, released }], buyouts: [{ playerId, teamId, amount }] }
+   * -> { signed: [{ playerId, teamId, released }], buyouts: [{ playerId, teamId, amount }], sheets: [settled or { pending }] }
    */
   function cpuMoves(save, date) {
-    var d = deps(), out = { signed: [], buyouts: [] };
+    var d = deps(), out = { signed: [], buyouts: [], sheets: [] };
     if (!Array.isArray(save.freeAgents) || save.calendar.phase !== 'regular-season') return out;
     date = date || save.calendar.currentDate;
     var sd = seed(save), Y = save.calendar.seasonYear, max = rosterMax(save);
@@ -1063,14 +1199,21 @@
         }
       }
       var list = roster(save, tid), cut = null, best;
-      if (list.length < max) {
+      if (list.length + sheetLoad(save, tid).count < max) {
         if (!r.chance(CONFIG.cpuFillRate)) return;
         best = cpuTarget(save, tid, 0);
+        if (best && best.sheet) {                            // another team's RFA: an offer sheet
+          var ts = cpuTender(save, tid, best.p, best.terms.salary, best.terms.years, date);
+          out.sheets.push(ts);
+          return;
+        }
+      } else if (list.length < max) {
+        return;                                              // the open spot is held for a pending offer sheet
       } else {
         if (!r.chance(CONFIG.cpuLookRate)) return;
         var worst = list.slice().sort(function (a, b) { return a.overall - b.overall; })[0];
         var top = list.map(function (q) { return q.overall; }).sort(function (a, b) { return b - a; });
-        best = cpuTarget(save, tid, Math.max(worst.overall + 4, (top[11] || 0) + 1));
+        best = cpuTarget(save, tid, Math.max(worst.overall + 4, (top[11] || 0) + 1), true);
         cut = best && cheapCut(save, tid, best.p);
         if (!cut) return;
       }
@@ -1085,7 +1228,7 @@
         out.signed.push({ playerId: best.p.id, teamId: tid, released: cut ? cut.id : null });
       }
     });
-    if ((out.signed.length || out.buyouts.length) && save.morale) d.Morale.ensureState(save);
+    if ((out.signed.length || out.buyouts.length || out.sheets.length) && save.morale) d.Morale.ensureState(save);
     return out;
   }
 
@@ -1148,6 +1291,8 @@
    * offer: { salary, years, role?, option?, releaseId? } (role: offered role id, default his desired one;
    * option: 'player' | 'team' on the final season, or none).
    * Checked first (roster, cap, limits); the release only happens once he has said yes.
+   * Another team's restricted free agent signs an offer sheet instead (-> { accepted, sheet: true,
+   * rightsTeamId, decides }): his team has CONFIG.sheetDays to match (processSheets).
    */
   function offer(save, teamId, playerId, terms) {
     var d = deps(), Y = save.calendar.seasonYear;
@@ -1171,6 +1316,12 @@
     if (terms.releaseId && roster(save, teamId).length >= rosterMax(save)) {
       var rel = release(save, teamId, terms.releaseId);
       if (!rel.released) return { accepted: false, reason: rel.reason };
+    }
+    if (chk.sheet) {                                        // another team's RFA: he signs the sheet, his team may match
+      tender(save, teamId, p, terms.salary, terms.years, role);
+      delete talks[key];
+      return { accepted: true, sheet: true, rightsTeamId: chk.rightsTeamId, decides: p.fa.sheet.decides, role: role,
+        message: voice(p, pick(save, p, 'sheet-signed', terms.salary)) };
     }
     var c = sign(save, teamId, playerId, terms.salary, terms.years, { role: role, option: opt });
     return c ? { accepted: true, contract: c, role: role, message: ev.message } : { accepted: false, reason: 'not-available' };
@@ -1402,7 +1553,7 @@
   function offseason(save, Y, date) {
     var d = deps(), sd = seed(save), C = cap(save);
     store(save);
-    var out = { options: null, resigned: 0, released: 0, signed: 0, retired: 0, generated: 0, waivers: processWaivers(save, null, true) };
+    var out = { options: null, resigned: 0, released: 0, signed: 0, retired: 0, generated: 0, waivers: processWaivers(save, null, true), sheets: processSheets(save, null, true) };
     var before = pool(save).slice(), changed = {};
     out.options = decideOptions(save, Y, date);
     d.Contracts.onNewSeason(save, Y, date);
@@ -1450,18 +1601,26 @@
     var order = d.R.rng('fa-order:' + sd + ':' + Y).shuffle(save.teams.filter(function (t) { return t.id !== save.userTeamId; }).map(function (t) { return t.id; }));
     for (var round = 0; round < rosterMax(save); round++) {
       order.forEach(function (tid) {
-        if (roster(save, tid).length >= rosterMax(save)) return;
+        var held = sheetLoad(save, tid);
+        if (roster(save, tid).length + held.count >= rosterMax(save)) return;
         var best = null;
         pool(save).forEach(function (p) {
-          var dm = demand(save, p, null), st = status(save, p);
-          if (st.type === 'RFA' && st.rightsTeamId !== tid) return;
-          var room = C - (d.Contracts.teamPayroll(save, tid) || 0);
-          var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, CONFIG.minimumMaxYears) } : null;
+          if (sheetOf(p)) return;
+          var dm = demand(save, p, null), st = status(save, p), sheet = st.type === 'RFA' && st.rightsTeamId !== tid;
+          var room = C - (d.Contracts.teamPayroll(save, tid) || 0) - held.salary;
+          // another team's RFA: an offer sheet, with cap room only
+          var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : !sheet && dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, CONFIG.minimumMaxYears) } : null;
           if (!terms) return;
           var value = p.overall + (p.age <= 23 ? 0.3 * (p.potential - p.overall) : 0);
-          if (!best || value > best.value) best = { p: p, terms: terms, value: value, dm: dm, room: room };
+          if (!best || value > best.value) best = { p: p, terms: terms, value: value, dm: dm, room: room, sheet: sheet };
         });
         if (!best) return;
+        if (best.sheet) {
+          var ts = cpuTender(save, tid, best.p, best.terms.salary, best.terms.years, date);
+          (out.sheetsTendered = out.sheetsTendered || []).push(ts);
+          if (ts.signed) { out.signed++; changed[ts.teamId] = true; }
+          return;
+        }
         var ct = cpuTerms(save, tid, best.p, best.dm, best.terms, Math.max(0, best.room - best.terms.salary));
         if (sign(save, tid, best.p.id, ct.salary, ct.years, { option: ct.option, date: date, startSeason: Y, batch: true, eventKey: 'fa-signing:' + Y + ':' + best.p.id + ':' + tid })) { out.signed++; changed[tid] = true; }
       });
@@ -1471,7 +1630,7 @@
     var uid = save.userTeamId;
     out.userSigned = [];
     while (uid && roster(save, uid).length < CONFIG.userRosterFloor) {
-      var pickP = pool(save).filter(function (p) { var st = status(save, p); return !onWaivers(p) && (st.type !== 'RFA' || st.rightsTeamId === uid); })
+      var pickP = pool(save).filter(function (p) { var st = status(save, p); return !onWaivers(p) && !sheetOf(p) && (st.type !== 'RFA' || st.rightsTeamId === uid); })
         .sort(function (a, b) { return b.overall - a.overall; })[0];
       if (!pickP) { var gen = generate(save, 1, 'supplemental'); save.freeAgents = save.freeAgents.concat(gen); out.generated += gen.length; pickP = gen[0]; }
       var mn = d.Rules.minimumFor(pickP.experience || 0, C);
@@ -1480,7 +1639,7 @@
     }
     // A team the pool couldn't fill gets generated players at the minimum (never below the roster size)
     order.forEach(function (tid) {
-      var need = rosterMax(save) - roster(save, tid).length;
+      var need = rosterMax(save) - roster(save, tid).length - sheetLoad(save, tid).count;
       if (need <= 0) return;
       var add = generate(save, need, 'supplemental');
       save.freeAgents = save.freeAgents.concat(add); out.generated += add.length;
@@ -1504,6 +1663,6 @@
     extensionSalaries: extensionSalaries, extensionDemand: extensionDemand, optionProblem: optionProblem, optionReaction: optionReaction, leverage: leverage,
     agentFor: agentFor, agentOpening: agentOpening, agentRoleLine: agentRoleLine, agentOptionLine: agentOptionLine, cpuStructure: cpuStructure,
     waiverList: waiverList, claimCheck: claimCheck, placeClaim: placeClaim, waiverOrder: waiverOrder, processWaivers: processWaivers,
-    buyoutTerms: buyoutTerms, buyout: buyout, cpuMoves: cpuMoves, decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
+    buyoutTerms: buyoutTerms, buyout: buyout, cpuMoves: cpuMoves, sheets: sheets, sheetDecisions: sheetDecisions, respondSheet: respondSheet, processSheets: processSheets, cpuMatches: cpuMatches, sheetLoad: sheetLoad, decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
   };
 });

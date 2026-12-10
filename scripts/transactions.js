@@ -79,8 +79,8 @@
     'guarantee-activated': T('Guarantee Activated', 'contracts', true, true),
     'qualifying-offer-extended': T('Qualifying Offer Extended', 'free-agency', false, true),
     'qualifying-offer-accepted': T('Qualifying Offer Accepted', 'free-agency', false, true),
-    'offer-sheet-signed': T('Offer Sheet Signed', 'free-agency', false, true),
-    'offer-sheet-matched': T('Offer Sheet Matched', 'free-agency', false, true),
+    'offer-sheet-signed': T('Offer Sheet Signed', 'free-agency', true, true),
+    'offer-sheet-matched': T('Offer Sheet Matched', 'free-agency', true, true),
     'expired': T('Contract Expired', 'free-agency', true, true),
     'renegotiated': T('Renegotiation', 'contracts', false, true),
     'terminated': T('Contract Terminated', 'contracts', true, true),
@@ -213,7 +213,8 @@
     var item = null;
     if (tx.type === 'trade') {
       item = News.record(save, { type: 'trade', key: tx.key, date: tx.date, data: { teamIds: uniq(tx.fromTeamIds.concat(tx.toTeamIds)), playerIds: tx.playerIds, summary: textOf(describe(save, tx, pid)) } });
-    } else if ((tx.type === 'signed-free-agent' || tx.type === 're-signed' || tx.type === 'signed') && (big || (tx.type === 'signed-free-agent' && team === save.userTeamId)) && playerById(save, pid)) {
+    } else if ((tx.type === 'signed-free-agent' || tx.type === 're-signed' || tx.type === 'signed' || /^offer-sheet-/.test(tx.type)) &&
+        (big || ((tx.type === 'signed-free-agent' || /^offer-sheet-/.test(tx.type)) && (team === save.userTeamId || [tx.meta.rightsTeamId, tx.meta.sheetTeamId].indexOf(save.userTeamId) !== -1))) && playerById(save, pid)) {
       item = News.record(save, { type: 'signing', key: tx.key, date: tx.date, data: { playerId: pid, teamId: team, terms: textOf(describe(save, tx, pid)) } });
     } else if (tx.type === 'extension' && big && playerById(save, pid)) {
       item = News.record(save, { type: 'extension', key: tx.key, date: tx.date, data: { playerId: pid, teamId: team, terms: textOf(describe(save, tx, pid)) } });
@@ -338,6 +339,16 @@
         }
         break;
       }
+      case 'offer-sheet-signed':
+        s.push(txt('Signed ' + contractTerms(m, null).replace(/ contract$/, ' offer sheet') + ' with ')); team(to);
+        if (tx.meta.rightsTeamId) { s.push(txt('; ')); team(tx.meta.rightsTeamId); s.push(txt(' declined to match')); }
+        s.push(txt(contractNotes(m) + '.'));
+        break;
+      case 'offer-sheet-matched':
+        s.push(txt('Re-signed with ')); team(to); s.push(txt(', who matched ' + contractTerms(m, null).replace(/ contract$/, ' offer sheet')));
+        if (tx.meta.sheetTeamId) { s.push(txt(' from ')); team(tx.meta.sheetTeamId); }
+        s.push(txt(contractNotes(m) + '.'));
+        break;
       case 'extension':
         s.push(txt('Signed ' + contractTerms(m, null).replace(/ contract$/, ' contract extension') + ' with ')); team(to);
         s.push(txt(', through ' + Season.label(m.lastSeason) + contractNotes(Object.assign({}, m, { guaranteed: null })) + '.'));
