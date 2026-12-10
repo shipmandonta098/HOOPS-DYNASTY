@@ -362,23 +362,9 @@
     ]);
   }
 
-  function renderFinances(container, save) {
-    var c = window.HDDashboard.context(save);
-    var cfg = save.finances.config;
-    var Fn = window.HDFinance;
-    container.appendChild(sectionHeader(save, 'Finances', 'League financial rules and your team’s position against them.'));
-    container.appendChild(el('div', { class: 'gs-grid' }, [
-      window.HDDashboard.panels.finances(save, c, { title: 'Payroll Overview' }),
-      teamContracts(save, c.team),
-      window.HDDashboard.panels.panel('League Rules · ' + save.calendar.seasonLabel, null, [
-        el('dl', { class: 'db-fin' }, [
-          ['Salary Cap', Fn.money(cfg.salaryCap)],
-          ['Luxury Tax Threshold', Fn.money(cfg.luxuryTax)],
-          ['Tax Brackets', Fn.money(cfg.taxBracketSize) + ' increments'],
-          ['Tax Rates', cfg.taxRates.map(function (r) { return '$' + r.toFixed(2); }).join(' · ') + ' per $1']
-        ].map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: r[1] })]); }))
-      ])
-    ]));
+  function renderFinances(container, save, ctx) {
+    container.appendChild(sectionHeader(save, 'Finances', 'Your franchise’s money: fans, tickets, revenue, expenses and payroll against the league’s rules.'));
+    window.HDTeamFinancesUI.render(container, save, { teamContracts: teamContracts, replaceSave: ctx && ctx.replaceSave });
   }
 
   function traitBar(label, value) {

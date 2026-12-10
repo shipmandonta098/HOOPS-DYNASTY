@@ -23,9 +23,10 @@
       engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'),
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
       contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js'),
-      careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), freeAgency: require('./free-agency.js')
+      careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), freeAgency: require('./free-agency.js'),
+      franchiseFinance: require('./franchise-finance.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, freeAgency: root.HDFreeAgency };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -98,6 +99,8 @@
     if (d.leagueStats) d.leagueStats.recordGame(save, rec, st);
     // Player profile Game Highs: best single game per category (scripts/game-highs.js)
     if (d.gameHighs) d.gameHighs.recordGame(save, rec);
+    // Finances: attendance, gate, arena and travel costs, fan hype (scripts/franchise-finance.js; idempotent)
+    if (d.franchiseFinance && save.finances) d.franchiseFinance.recordGame(save, g);
     publishNews(save, g, rec);
     updateCondition(save, g, st);
     updatePhase(save);
@@ -290,6 +293,8 @@
     var d = deps(), Sn = d.season;
     if (!seasonComplete(save)) return { started: false, reason: 'season-in-progress' };
     var oldYear = save.calendar.seasonYear, faDate = Sn.isoDate(oldYear + 1, 6, 30);
+    // close the season's books first: last paychecks, luxury tax, playoff / title hype, frozen history
+    if (d.franchiseFinance && save.finances) d.franchiseFinance.closeSeason(save, save.calendar.currentDate);
     d.dynasty.archiveRosters(save);
     var nc = Sn.nextCalendar(save.calendar), Y = nc.seasonYear;
     save.calendar = nc;

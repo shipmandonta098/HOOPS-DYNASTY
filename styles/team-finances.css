@@ -1,0 +1,116 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Finances tab (scripts/team-finances-ui.js)
+   Theme tokens and rem units only; works in Original / Dark / Light and at every text size.
+   ========================================================================== */
+.tf-root {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.tf-root > * { grid-column: 1 / -1; min-width: 0; }
+.tf-root > .tf-fans { grid-column: span 7; }
+.tf-root > .tf-tickets { grid-column: span 5; }
+@media (max-width: 64rem) {
+  .tf-root > .tf-fans, .tf-root > .tf-tickets { grid-column: 1 / -1; }
+}
+.tf-pair { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 16px; align-items: start; }
+.tf-pair > * { min-width: 0; }
+@media (max-width: 64rem) { .tf-pair { grid-template-columns: minmax(0, 1fr); } }
+
+.tf-root .is-good { color: var(--rating-elite); }
+.tf-root .is-bad { color: var(--rating-poor); }
+.tf-root .db-fin div.is-good, .tf-root .db-fin div.is-bad { color: inherit; }
+
+.tf-kpis dd { font-size: 1.375rem; }
+.tf-sub { margin: 0.15rem 0 0; font-size: 0.75rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.tf-note { margin: 0.8rem 0 0; font-size: 0.8125rem; line-height: 1.45; color: var(--text-muted); }
+.tf-msg { margin: 0.6rem 0 0; font-size: 0.8125rem; font-weight: 600; }
+.tf-msg:empty { display: none; }
+.tf-h3 {
+  margin: 1.1rem 0 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* Hype meter */
+.tf-hype { margin-bottom: 1rem; }
+.tf-hype-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.8rem; margin-bottom: 0.45rem; }
+.tf-hype-label { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); }
+.tf-hype-value { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.tf-hype-change { font-size: 0.8125rem; font-weight: 700; }
+.tf-hype-track {
+  position: relative;
+  display: block;
+  height: 0.75rem;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--border);
+  overflow: hidden;
+}
+.tf-hype-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--accent); }
+.tf-drivers { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.7rem 0 0; padding: 0; list-style: none; }
+.tf-drivers li {
+  display: inline-flex;
+  gap: 0.4rem;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  font-size: 0.75rem;
+}
+.tf-drivers li span { color: var(--text-muted); }
+.tf-drivers li strong { font-variant-numeric: tabular-nums; }
+
+/* Ticket pricing */
+.tf-price-field { margin-bottom: 1rem; }
+.tf-price-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.tf-price-head .hd-label { margin: 0; }
+.tf-price { display: block; margin: 0.3rem 0 0.4rem; font-size: 1.75rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.tf-slider { width: 100%; margin: 0; accent-color: var(--accent); min-height: 1.75rem; }
+.tf-range-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted); }
+
+/* Tables */
+.tf-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 16px; }
+.tf-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.tf-table th, .tf-table td { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.tf-table th[scope="row"], .tf-table .is-text { text-align: left; }
+.tf-table tfoot th, .tf-table tfoot td { font-weight: 800; border-top: 2px solid var(--border-strong); border-bottom: 0; }
+.tf-cap { text-align: left; padding: 0 0 0.4rem; font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); }
+.tf-break th[scope="row"] { font-weight: 600; white-space: normal; }
+.tf-share { color: var(--text-muted); width: 4.5rem; }
+
+.tf-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius); }
+.tf-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tf-history th, .tf-history td { border-bottom-color: var(--border); }
+.tf-history thead th { padding: 0; background: var(--surface-raised); position: sticky; top: 0; }
+.tf-history tbody th[scope="row"] { position: sticky; left: 0; background: var(--surface); font-weight: 700; z-index: 1; }
+.tf-history tbody tr.is-current th, .tf-history tbody tr.is-current td { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.tf-history tr.is-untracked td { color: var(--text-muted); font-style: italic; white-space: normal; }
+.tf-sort {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.45rem 0.6rem;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tf-history thead th.is-text .tf-sort { text-align: left; }
+.tf-history thead th:not(.is-text) .tf-sort { text-align: right; }
+.tf-sort:hover { color: var(--text); }
+.tf-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 30rem) {
+  .tf-break th, .tf-break td { padding: 0.4rem 0.25rem; }
+  .tf-break .tf-share { width: auto; font-size: 0.75rem; }
+}

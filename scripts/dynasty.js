@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 31;
+  var SCHEMA_VERSION = 32;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -69,6 +69,7 @@
       ownership: dep('HDOwnership', './ownership.js'),
       stats: dep('HDStats', './stats.js'),
       finance: dep('HDFinance', './finance.js'),
+      franchiseFinance: dep('HDFranchiseFinance', './franchise-finance.js'),
       portraits: dep('HDPortraits', './portraits.js'),
       playerBio: dep('HDPlayerBio', './player-bio.js'),
       playerIdentity: dep('HDPlayerIdentity', './player-identity.js'),
@@ -556,6 +557,8 @@
     if (!SEASON.isValidDate(iso)) throw new Error('Invalid date: ' + iso);
     if (SEASON.compareDates(iso, save.calendar.currentDate) > 0) save.calendar.currentDate = iso;
     if (save.contracts) deps().contracts.accrueTo(save, save.calendar.currentDate);
+    // franchise revenue and expenses dated up to today (paydays; scripts/franchise-finance.js)
+    if (save.finances && deps().franchiseFinance) deps().franchiseFinance.accrue(save, save.calendar.currentDate);
     return save;
   }
 
@@ -832,6 +835,8 @@
     // Player condition: energy (scripts/energy.js) and persistent morale
     deps().energy.ensure(save);
     deps().morale.ensureState(save);
+    // Franchise finances (scripts/franchise-finance.js): cash, fan hype, ticket prices
+    deps().franchiseFinance.ensure(save);
     return save;
   }
 
@@ -1329,6 +1334,17 @@
     30: function (s) {
       s.schemaVersion = 31;
       return s;
+    },
+    // 31 -> 32: franchise finances (save.finances.teams: cash, fan hype, legacy, ticket price,
+    // per-season ledgers; config.salaryFloorPct, config.tickets). Initialized from the market
+    // and the current team; the current season is tracked from today (earlier games and
+    // seasons are shown as not tracked, never invented). Contracts and results unchanged.
+    31: function (s) {
+      if (s.finances && s.finances.config && Array.isArray(s.teams) && s.calendar) {
+        try { deps().franchiseFinance.ensure(s); } catch (e) { /* filled in lazily on the next game */ }
+      }
+      s.schemaVersion = 32;
+      return s;
     }
   };
 
@@ -1581,6 +1597,8 @@
     req(d.stats && d.stats.season && typeof d.stats.season.teams === 'object' && typeof d.stats.season.players === 'object', 'Missing statistics.');
     req(d.finances && d.finances.config && typeof d.finances.config.salaryCap === 'number' && d.finances.config.salaryCap > 0 &&
       typeof d.finances.config.luxuryTax === 'number' && d.finances.config.luxuryTax > 0, 'Missing financial configuration.');
+    req(!d.finances || !d.finances.teams || Object.keys(d.finances.teams).every(function (id) { return deps().franchiseFinance.isValidTeam(d.finances.teams[id]); }),
+      'Invalid franchise finances.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */

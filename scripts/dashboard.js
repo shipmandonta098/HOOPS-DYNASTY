@@ -179,7 +179,10 @@
     var Fn = window.HDFinance;
     var K = window.HDContracts;
     var f = Fn.teamSummary(save.finances, K && save.contracts ? K.teamPayroll(save, c.team.id) : c.roster);
-    var scaleMax = f.luxuryTax * 1.15;
+    var FF = opts.detailed ? window.HDFranchiseFinance : null;
+    var ps = FF ? FF.payrollStatus(save, c.team.id) : null;
+    // Detailed view: the scale grows with the payroll so a big payroll never overflows the bar.
+    var scaleMax = Math.max(f.luxuryTax * 1.15, ps && ps.payroll != null ? ps.payroll * 1.08 : 0);
     var pctOf = function (v) { return Math.max(0, Math.min(100, (v / scaleMax) * 100)); };
     var spending = c.owner.traits.spending;
 
@@ -187,12 +190,14 @@
       el('div', { class: 'db-gauge-track', role: 'img',
         'aria-label': f.payroll == null
           ? 'Payroll unavailable. Salary cap ' + Fn.money(f.salaryCap) + ', luxury tax ' + Fn.money(f.luxuryTax) + '.'
-          : 'Payroll ' + Fn.money(f.payroll) + ' against a ' + Fn.money(f.salaryCap) + ' cap and ' + Fn.money(f.luxuryTax) + ' tax line.' }, [
+          : 'Payroll ' + Fn.money(f.payroll) + (ps ? ' against a ' + Fn.money(ps.salaryFloor) + ' salary floor,' : ' against') + ' a ' + Fn.money(f.salaryCap) + ' cap and ' + Fn.money(f.luxuryTax) + ' tax line.' }, [
         f.payroll == null ? null : el('span', { class: 'db-gauge-fill is-' + f.taxStatus, style: { width: pctOf(f.payroll) + '%' } }),
+        ps ? el('span', { class: 'db-gauge-mark is-floor', style: { left: pctOf(ps.salaryFloor) + '%' } }) : null,
         el('span', { class: 'db-gauge-mark', style: { left: pctOf(f.salaryCap) + '%' } }),
         el('span', { class: 'db-gauge-mark is-tax', style: { left: pctOf(f.luxuryTax) + '%' } })
       ]),
-      el('div', { class: 'db-gauge-labels', 'aria-hidden': 'true' }, [
+      el('div', { class: 'db-gauge-labels' + (ps ? ' is-detailed' : ''), 'aria-hidden': 'true' }, [
+        ps ? el('span', { class: 'db-gauge-label is-floor', style: { left: pctOf(ps.salaryFloor) + '%' }, text: 'Floor' }) : null,
         el('span', { class: 'db-gauge-label', style: { left: pctOf(f.salaryCap) + '%' }, text: 'Cap' }),
         el('span', { class: 'db-gauge-label is-tax', style: { left: pctOf(f.luxuryTax) + '%' }, text: 'Tax' })
       ])
@@ -207,8 +212,19 @@
       ['Estimated Tax Payment', f.taxStatus === 'taxpayer' ? Fn.money(f.taxBill) : (f.payroll == null ? '—' : 'None')],
       ['Owner Spending', window.HDOwnership.spendingLabel(spending) + ' · ' + spending + '/100']
     ];
+    var chips = null;
+    if (ps) {
+      var diff = function (v) { return v == null ? '—' : (v >= 0 ? '+' : '−') + Fn.money(Math.abs(v)).replace('−', ''); };
+      rows.splice(1, 0, ['Salary Floor', Fn.money(ps.salaryFloor)], ['Above / Below Floor', diff(ps.floorDiff)]);
+      rows.splice(6, 0, ['Over / Under Tax Line', diff(ps.taxDiff)]);
+      var CHIP = { 'below-floor': ['Below Salary Floor', 'is-bad'], 'above-floor': ['Above Salary Floor', 'is-good'], 'under-cap': ['Under Salary Cap', 'is-good'],
+        'over-cap': ['Over Salary Cap', 'is-warn'], 'over-tax': ['Above Luxury Tax Threshold', 'is-bad'] };
+      chips = ps.flags.length ? el('ul', { class: 'db-chips', 'aria-label': 'Payroll status' }, ps.flags.map(function (k) {
+        return el('li', { class: 'db-chip ' + CHIP[k][1], text: CHIP[k][0] });
+      })) : null;
+    }
     return panel(opts.title || 'Team Finances', null, [
-      gauge,
+      gauge, chips,
       f.payroll == null ? emptyNote('Payroll, cap space and tax figures are calculated from player contracts, which arrive in a future update. League thresholds are shown.') : null,
       el('dl', { class: 'db-fin' }, rows.map(function (r) {
         return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: r[1] })]);

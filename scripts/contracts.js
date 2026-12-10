@@ -433,7 +433,8 @@
         var target = Math.round(total * due / Rules.PAYDAYS);
         var pay = Math.max(0, target - (y.paid || 0));
         var payer = c.status === 'active' ? c.teamId : (c.waivedBy || c.teamId);
-        addEarning(save, c.playerId, y.seasonYear, payer, pay, 'salary');
+        // a waived / bought-out deal's paychecks are dead money for the team that pays them
+        addEarning(save, c.playerId, y.seasonYear, payer, pay, c.status === 'active' ? 'salary' : 'dead');
         y.paid = (y.paid || 0) + pay;
         y.paydays = due;
       });

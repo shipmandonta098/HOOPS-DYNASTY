@@ -230,3 +230,22 @@
   overflow-wrap: anywhere;
 }
 .db-fin dd { margin: 0.2rem 0 0; font-size: 0.9375rem; font-weight: 700; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+/* Detailed payroll view (Finances tab): floor marker and status chips */
+.db-gauge-mark.is-floor { background: var(--text-muted); opacity: 0.8; }
+.db-gauge-label.is-floor { color: var(--text-muted); }
+.db-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.9rem; padding: 0; list-style: none; }
+.db-chip {
+  padding: 0.2rem 0.6rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.db-chip.is-good { color: var(--rating-elite); }
+.db-chip.is-bad { color: var(--rating-poor); }
+.db-chip.is-warn { color: var(--rating-below); }
+/* Floor and cap sit close together: hang Floor to the left of its mark, Cap to the right of its own */
+.db-gauge-labels.is-detailed .db-gauge-label.is-floor { transform: translateX(calc(-100% - 0.3rem)); }
+.db-gauge-labels.is-detailed .db-gauge-label:not(.is-floor):not(.is-tax) { transform: translateX(0.3rem); }
