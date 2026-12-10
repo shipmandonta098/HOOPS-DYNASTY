@@ -234,6 +234,10 @@
       return { category: 'award', importance: 3, teamIds: [p.teamId], playerIds: [d.playerId],
         headline: pname(p) + ' is named ' + d.award + '.', body: '' };
     },
+    // Season awards (scripts/awards.js composes the headline: player, coach or front office)
+    'season-award': function (save, d) {
+      return { category: 'award', importance: 3, teamIds: d.teamId ? [d.teamId] : [], playerIds: d.playerId ? [d.playerId] : [], headline: d.headline, body: '' };
+    },
     'retirement': function (save, d) {
       var p = player(save, d.playerId);
       return { category: 'retirement', importance: 2, teamIds: [p.teamId], playerIds: [d.playerId],

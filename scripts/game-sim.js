@@ -24,9 +24,9 @@
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
       contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js'),
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), freeAgency: require('./free-agency.js'),
-      franchiseFinance: require('./franchise-finance.js')
+      franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -101,6 +101,8 @@
     if (d.gameHighs) d.gameHighs.recordGame(save, rec);
     // Finances: attendance, gate, arena and travel costs, fan hype (scripts/franchise-finance.js; idempotent)
     if (d.franchiseFinance && save.finances) d.franchiseFinance.recordGame(save, g);
+    // Award races: a new snapshot once the date's regular-season games are all final (scripts/awards.js)
+    if (d.awards && g.phase === 'regular') d.awards.update(save, g.date);
     publishNews(save, g, rec);
     updateCondition(save, g, st);
     updatePhase(save);
@@ -169,6 +171,8 @@
     // and offer sheets during the regular season (same)
     if (d.freeAgency && save.freeAgents) { d.freeAgency.processWaivers(save, next); d.freeAgency.processSheets(save, next); d.freeAgency.cpuMoves(save, next); }
     updatePhase(save);
+    // preseason expectations (award races) follow roster moves until opening night
+    if (d.awards && save.calendar.phase !== 'playoffs' && save.calendar.phase !== 'offseason') d.awards.snapshotExpectation(save);
     d.log.prune(save, next);
     return { played: played.length, date: next };
   }
@@ -213,6 +217,8 @@
     if (cal.phase === 'preseason' && s.calendar && d.season.compareDates(cal.currentDate, s.calendar.opening) >= 0) cal.phase = 'regular-season';
     var regular = s.games.filter(function (g) { return g.phase === 'regular'; });
     if ((cal.phase === 'regular-season' || cal.phase === 'preseason') && regular.length && regular.every(function (g) { return g.status === 'final'; })) {
+      // the regular season is over: final award results before any playoff game (scripts/awards.js)
+      if (d.awards) d.awards.finalize(save);
       d.schedule.generatePostseason(save, Y);
       cal.phase = 'playoffs';
     }
@@ -318,6 +324,7 @@
     if (d.morale && d.morale.ensureState) d.morale.ensureState(save);
     d.schedule.ensure(save);
     if (save.contracts && d.contracts.accrueTo) d.contracts.accrueTo(save, nc.currentDate);
+    if (d.awards) d.awards.snapshotExpectation(save, Y);              // the new season's preseason expectations
     return { started: true, seasonYear: Y, resigned: resigned, freeAgency: freeAgency };
   }
 

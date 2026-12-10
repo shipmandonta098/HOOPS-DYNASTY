@@ -55,6 +55,9 @@
   --rating-average: #9ca3af;
   --rating-below: #f59e0b;
   --rating-poor: #ef4444;
+  /* Award winners (scripts/awards-ui.js): gold text >= 4.5:1, a faint gold wash for the row */
+  --award-gold: #e8b931;
+  --award-gold-bg: rgba(232, 185, 49, 0.12);
   /* Morale (scripts/morale.js): neon on dark themes; >= 3:1 everywhere */
   --morale-high: #39ff88;
   --morale-mid: #ffe84d;
@@ -91,6 +94,8 @@
   --rating-average: #9ca3af;
   --rating-below: #f59e0b;
   --rating-poor: #f87171;      /* #ef4444 is under 4.5:1 on these charcoal panels */
+  --award-gold: #e9c25a;
+  --award-gold-bg: rgba(233, 194, 90, 0.13);
   --morale-high: #39ff88;
   --morale-mid: #ffe84d;
   --morale-low: #ff4d6d;
@@ -127,6 +132,8 @@
   --rating-average: #5f6672;
   --rating-below: #a14a07;
   --rating-poor: #b91c1c;
+  --award-gold: #8a5d00;
+  --award-gold-bg: rgba(214, 160, 20, 0.14);
   /* Neon washes out on white: deeper shades, no glow */
   --morale-high: #0f8a3c;
   --morale-mid: #8a6a00;

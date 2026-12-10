@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 32;
+  var SCHEMA_VERSION = 33;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -70,6 +70,7 @@
       stats: dep('HDStats', './stats.js'),
       finance: dep('HDFinance', './finance.js'),
       franchiseFinance: dep('HDFranchiseFinance', './franchise-finance.js'),
+      awards: dep('HDAwards', './awards.js'),
       portraits: dep('HDPortraits', './portraits.js'),
       playerBio: dep('HDPlayerBio', './player-bio.js'),
       playerIdentity: dep('HDPlayerIdentity', './player-identity.js'),
@@ -837,6 +838,8 @@
     deps().morale.ensureState(save);
     // Franchise finances (scripts/franchise-finance.js): cash, fan hype, ticket prices
     deps().franchiseFinance.ensure(save);
+    // Season awards (scripts/awards.js): settings, the season record and the preseason expectations
+    deps().awards.snapshotExpectation(save);
     return save;
   }
 
@@ -1345,6 +1348,17 @@
       }
       s.schemaVersion = 32;
       return s;
+    },
+    // 32 -> 33: season awards (save.awards: settings, per-season races, final results, events).
+    // The current season's races start with the next completed game day; the preseason
+    // expectation exists only if no regular-season game has been played yet. Earlier seasons
+    // have no award history (nothing is reconstructed).
+    32: function (s) {
+      if (Array.isArray(s.teams) && s.calendar) {
+        try { deps().awards.snapshotExpectation(s); } catch (e) { s.awards = undefined; }
+      }
+      s.schemaVersion = 33;
+      return s;
     }
   };
 
@@ -1599,6 +1613,7 @@
       typeof d.finances.config.luxuryTax === 'number' && d.finances.config.luxuryTax > 0, 'Missing financial configuration.');
     req(!d.finances || !d.finances.teams || Object.keys(d.finances.teams).every(function (id) { return deps().franchiseFinance.isValidTeam(d.finances.teams[id]); }),
       'Invalid franchise finances.');
+    req(deps().awards.isValid(d), 'Invalid award records.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */
