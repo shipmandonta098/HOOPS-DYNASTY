@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 30;
+  var SCHEMA_VERSION = 31;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -1323,6 +1323,12 @@
     29: function (s) {
       s.schemaVersion = 30;
       return s;
+    },
+    // 30 -> 31: offer sheets (restricted free agent p.fa.sheet = { teamId, salary, years,
+    // role, date, decides }). New and optional: older saves have no pending sheets.
+    30: function (s) {
+      s.schemaVersion = 31;
+      return s;
     }
   };
 
@@ -1403,6 +1409,9 @@
         (!p.fa || !p.fa.role || (typeof p.fa.role.id === 'string' && isInt(p.fa.role.season, 1, MAX_YEAR))) && validAgentRef(p) &&
         (!p.fa || !p.fa.waivers || (SEASON.isValidDate(p.fa.waivers.clears) && typeof p.fa.waivers.contractId === 'string' &&
           Array.isArray(p.fa.waivers.claims) && p.fa.waivers.claims.every(function (t) { return typeof t === 'string'; }))) &&
+        (!p.fa || !p.fa.sheet || (typeof p.fa.sheet.teamId === 'string' && p.fa.sheet.salary > 0 && Number.isInteger(p.fa.sheet.years) &&
+          p.fa.sheet.years >= 1 && SEASON.isValidDate(p.fa.sheet.date) && SEASON.isValidDate(p.fa.sheet.decides) &&
+          (p.fa.sheet.role === null || typeof p.fa.sheet.role === 'string'))) &&
         (p.tendencies === undefined || deps().tendencies.isValid(p.tendencies)) && deps().energy.isValid(p);
     })), 'Invalid free agents.');
     req(d.freeAgency === undefined || (d.freeAgency && typeof d.freeAgency === 'object' && typeof d.freeAgency.talks === 'object' &&

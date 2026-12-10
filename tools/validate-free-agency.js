@@ -450,6 +450,63 @@ var old29 = JSON.parse(JSON.stringify(sw)); old29.schemaVersion = 29;
 ok(D.migrate(old29).schemaVersion === D.SCHEMA_VERSION && valid(D.migrate(old29)), 'a schema-29 save loads (29 → 30)');
 
 /* --- extensions: re-signing your own expiring players ------------------------------------- */
+/* --- offer sheets ------------------------------------------------------------------- */
+console.log('Offer sheets');
+var Tx = require('../scripts/transactions.js'), Roster = require('../scripts/roster.js');
+var sh = JSON.parse(JSON.stringify(s0)), Ys = sh.calendar.seasonYear;
+var richS = sh.teams.slice().sort(function (a, b) { return FA.overview(sh, b.id).capSpace - FA.overview(sh, a.id).capSpace; })[0].id;
+// an RFA: a rotation player whose rookie-scale deal ended last season
+function makeRFA(sv, teamId, rank) {
+  var p = sv.players.filter(function (q) { return q.teamId === teamId; }).sort(function (a, b) { return b.overall - a.overall; })[rank];
+  var c = K.activeContract(sv, p.id); c.status = 'expired'; c.type = 'rookie-scale'; c.endSeason = sv.calendar.seasonYear - 1;
+  sv.players = sv.players.filter(function (q) { return q.id !== p.id; });
+  p.teamId = null; p.fa = { since: sv.calendar.currentDate, fromTeamId: teamId, fromTeamName: 'x', source: 'expired' };
+  sv.freeAgents.push(p);
+  sv.lineups[teamId] = Roster.bestLineup(sv.players.filter(function (q) { return q.teamId === teamId; }));
+  return p;
+}
+var cpuS = sh.teams.filter(function (t) { return t.id !== richS; })[3].id;
+var rp = makeRFA(sh, cpuS, 6), cutS = sh.players.filter(function (p) { return p.teamId === richS; }).sort(function (a, b) { return a.overall - b.overall; })[0].id;
+var rdm = FA.demand(sh, rp), rsal = Math.min(FA.overview(sh, richS).capSpace, Math.max(rdm.salary, rdm.minimum));
+var rc = FA.canSign(sh, richS, rp.id, rsal, rdm.years, { releaseId: cutS });
+ok(FA.status(sh, rp).type === 'RFA' && rc.ok && rc.sheet && rc.rightsTeamId === cpuS, 'another team’s RFA: an offer sheet (' + (rc.exception || rc.reason) + ')');
+ok(!FA.canSign(sh, richS, rp.id, rsal, Math.max(2, rdm.years), { releaseId: cutS, option: 'player' }).ok, 'offer sheets carry no options');
+var payBefore = K.teamPayroll(sh, richS);
+var ro = FA.offer(sh, richS, rp.id, { salary: Math.min(rdm.maximum, Math.max(rsal, Math.round(rdm.salary * 1.15 / 1e4) * 1e4)), years: rdm.years, releaseId: cutS, role: FA.desiredRole(sh, rp) });
+if (!ro.accepted) ro = FA.offer(sh, richS, rp.id, { salary: rdm.maximum, years: rdm.years, releaseId: sh.players.some(function (p) { return p.id === cutS; }) ? cutS : null, role: FA.desiredRole(sh, rp) });
+ok(ro.accepted && ro.sheet && rp.fa.sheet && rp.fa.sheet.teamId === richS && rp.teamId === null, 'he signs the sheet; he stays a free agent until his team decides');
+ok(valid(sh) && D.migrate(JSON.parse(JSON.stringify(D.exportPayload(sh).dynasty))).freeAgents.filter(function (p) { return p.id === rp.id; })[0].fa.sheet.salary === rp.fa.sheet.salary, 'the pending sheet is valid and survives save / export / load');
+ok(FA.canSign(sh, cpuS, rp.id, rsal, 1).reason === 'sheet-pending' && FA.sheetLoad(sh, richS).count === 1 && FA.sheetLoad(sh, richS).salary === rp.fa.sheet.salary, 'nobody can sign him meanwhile; the offering team’s spot and money are held');
+ok(FA.processSheets(sh, sh.calendar.currentDate).signed.length + FA.processSheets(sh, sh.calendar.currentDate).matched.length === 0, 'not decided before the window ends');
+var rs = FA.processSheets(sh, rp.fa.sheet.decides), rres = rs.matched.concat(rs.signed)[0];
+var rtx = sh.transactions.items.filter(function (x) { return /^offer-sheet-/.test(x.type) && x.playerIds[0] === rp.id; });
+ok(rres && rp.teamId === (rres.matched ? cpuS : richS) && rtx.length === 1 && rtx[0].type === (rres.matched ? 'offer-sheet-matched' : 'offer-sheet-signed'),
+  'decided at the deadline: ' + (rres && rres.matched ? 'matched, he stays' : 'not matched, he joins the offering team') + ' (logged)');
+console.log('       ' + Tx.describe(sh, rtx[0], rp.id).map(function (x) { return x.text; }).join(''));
+ok(K.activeContract(sh, rp.id) && K.activeContract(sh, rp.id).teamId === rp.teamId && valid(sh), 'contract with the right team, valid save');
+// CPU match decisions over many RFAs: in context, both ways
+var mt = { yes: 0, no: 0 }, msave = JSON.parse(JSON.stringify(s0));
+msave.teams.filter(function (t) { return t.id !== msave.userTeamId; }).slice(0, 14).forEach(function (t, i) {
+  var q = makeRFA(msave, t.id, i % 10), dq = FA.demand(msave, q, null);
+  var yes = FA.cpuMatches(msave, t.id, q, { salary: dq.salary * (i % 3 === 2 ? 1.5 : 1), years: dq.years });
+  mt[yes ? 'yes' : 'no']++;
+});
+console.log('       CPU match decisions: ' + JSON.stringify(mt));
+ok(mt.yes > 0 && mt.no > 0, 'CPU teams both match and let players go');
+// a sheet on the user's RFA: his to decide
+var us = JSON.parse(JSON.stringify(s0)), uid = us.userTeamId;
+var mineR = makeRFA(us, uid, 3), mineR2 = makeRFA(us, uid, 5);
+var offT = us.teams.filter(function (t) { return t.id !== uid; })[2].id, offT2 = us.teams.filter(function (t) { return t.id !== uid; })[5].id;
+[[mineR, offT], [mineR2, offT2]].forEach(function (x) { var dq = FA.demand(us, x[0], null); x[0].fa.sheet = { teamId: x[1], salary: dq.salary, years: dq.years, role: null, date: us.calendar.currentDate, decides: require('../scripts/season.js').addDays(us.calendar.currentDate, 2) }; });
+ok(FA.sheetDecisions(us).length === 2, 'offer sheets on your RFAs wait for your decision');
+var ur = FA.respondSheet(us, mineR.id, true);
+ok(ur.ok && ur.result.matched && mineR.teamId === uid && us.transactions.items.some(function (x) { return x.type === 'offer-sheet-matched' && x.playerIds[0] === mineR.id; }), 'you match: he stays on the sheet’s terms');
+var up2 = FA.processSheets(us, mineR2.fa.sheet.decides);
+ok(up2.signed.length === 1 && mineR2.teamId === offT2 && us.transactions.items.some(function (x) { return x.type === 'offer-sheet-signed' && x.playerIds[0] === mineR2.id; }), 'unanswered by the deadline: he joins the team that made it');
+ok(valid(us), 'valid save after both decisions');
+var old30 = JSON.parse(JSON.stringify(s0)); old30.schemaVersion = 30;
+ok(valid(D.migrate(old30)) && D.migrate(old30).schemaVersion === D.SCHEMA_VERSION, '30 → 31 migration');
+
 console.log('Extensions');
 var se = JSON.parse(JSON.stringify(s0)), ue = se.userTeamId, Ye = se.calendar.seasonYear;
 var exl = FA.expiring(se, ue);
@@ -545,12 +602,18 @@ sv.players.concat(sv.freeAgents, sv.retiredPlayers || []).forEach(function (p) {
 ok(dup === 0, 'no player is in two places (roster / pool / retired)');
 ok(expiring.every(function (u) { return ids[u.player.id]; }), 'every expiring player is accounted for');
 var fromRosters = sv.freeAgents.filter(function (p) { return p.fa.source === 'expired'; });
+var pendingS = sv.freeAgents.filter(function (p) { return p.fa.sheet; });
+console.log('       offer sheets this summer: ' + (roll.freeAgency.sheetsTendered || []).length + ' made by CPU teams, ' + pendingS.length + ' waiting on you');
+ok(pendingS.every(function (p) { return FA.status(sv, p).rightsTeamId === sv.userTeamId; }), 'CPU offer sheets between CPU teams are decided at once; only yours wait');
+ok(sv.teams.every(function (t) { return counts[t.id] + FA.sheetLoad(sv, t.id).count <= size; }), 'pending offer sheets hold a roster spot within the size');
 ok(fromRosters.length > 0 && roll.freeAgency.released > 0, fromRosters.length + ' players reached free agency from expiring contracts');
 var rfa = sv.freeAgents.filter(function (p) { return FA.status(sv, p).type === 'RFA'; });
 ok(rfa.every(function (p) { var st = FA.status(sv, p), c = K.latestContract(sv, p.id); return c.type === 'rookie-scale' && st.rightsTeamId === c.teamId; }), rfa.length + ' RFAs, all from rookie-scale deals, rights to the former team');
 if (rfa.length) {
   var other = sv.teams.filter(function (t) { return t.id !== FA.status(sv, rfa[0]).rightsTeamId; })[0];
-  ok(FA.canSign(sv, other.id, rfa[0].id, 2e6, 2).reason === 'rfa-rights', 'another team can’t sign an RFA');
+  var oc = FA.canSign(sv, other.id, rfa[0].id, FA.demand(sv, rfa[0], null).minimum, 1, { ignoreRoster: true });
+  ok((oc.sheet === true && oc.exception !== 'bird-rights') || oc.reason === 'sheet-pending', 'another team can only make an offer sheet for an RFA');
+  ok(FA.canSign(sv, other.id, rfa[0].id, FA.demand(sv, rfa[0], null).maximum, 3, { ignoreRoster: true, option: 'player' }).reason === (oc.reason === 'sheet-pending' ? 'sheet-pending' : 'sheet-option'), 'no options on an offer sheet');
 }
 ok(sv.freeAgents.length >= Math.round(sv.teams.length * FA.CONFIG.poolFloorPerTeam), 'the pool stays at least ' + FA.CONFIG.poolFloorPerTeam + ' per team (' + sv.freeAgents.length + ')');
 ok(sv.freeAgents.every(function (p) { return p.fa.role && p.fa.role.season === Y + 1; }), 'desired roles are refreshed for the new season');
