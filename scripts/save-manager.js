@@ -111,6 +111,12 @@
           request(t.objectStore('dynasties').get(id), set, function (r) { return r || null; });
         });
       },
+      // whether a dynasty is stored, without reading (and deserializing) the whole record
+      exists: function (id) {
+        return tx(['dynasties'], 'readonly', function (t, set) {
+          request(t.objectStore('dynasties').count(id), set, function (n) { return n > 0; });
+        });
+      },
       list: function () {
         return tx(['summaries'], 'readonly', function (t, set) {
           request(t.objectStore('summaries').getAll(), set);
@@ -118,7 +124,9 @@
       },
       put: function (dynasty, summary) {
         return tx(['dynasties', 'summaries'], 'readwrite', function (t) {
-          t.objectStore('dynasties').put(dynasty);
+          // put() stores its own structured clone; anything that can't be cloned falls back to plain JSON
+          try { t.objectStore('dynasties').put(dynasty); }
+          catch (err) { if (err && err.name === 'DataCloneError') t.objectStore('dynasties').put(clone(dynasty)); else throw err; }
           t.objectStore('summaries').put(summary);
         });
       },
@@ -169,6 +177,9 @@
           var raw = ls.getItem(LS_PREFIX + id);
           return raw ? JSON.parse(raw) : null;
         });
+      },
+      exists: function (id) {
+        return Promise.resolve().then(function () { return ls.getItem(LS_PREFIX + id) !== null; });
       },
       list: function () {
         return Promise.resolve().then(readIndex);
@@ -303,7 +314,8 @@
     var check = D.validateDynasty(dynasty);
     if (!check.valid) return Promise.reject(new SaveError('invalid', MESSAGES.invalid + ' (' + check.errors[0] + ')'));
     var summary = D.summarize(dynasty);
-    return b.put(clone(dynasty), summary).then(function () { return summary; });
+    // both backends copy as they store (IndexedDB clones, localStorage stringifies): no extra deep copy here
+    return b.put(dynasty, summary).then(function () { return summary; });
   }
 
   function byRecent(a, b) {
@@ -328,7 +340,7 @@
     },
 
     has: function (id) {
-      return backend().then(function (b) { return b.get(id); }).then(function (r) { return !!r; });
+      return backend().then(function (b) { return b.exists(id); });
     },
 
     mostRecent: function () {
@@ -337,7 +349,7 @@
 
     create: function (dynasty) {
       return backend().then(function (b) {
-        return b.get(dynasty.id).then(function (existing) {
+        return b.exists(dynasty.id).then(function (existing) {
           if (existing) throw new SaveError('exists');   // never overwrite on create
           return write(b, dynasty);
         });
@@ -349,10 +361,10 @@
 
     update: function (dynasty) {
       return backend().then(function (b) {
-        return b.get(dynasty.id).then(function (existing) {
+        return b.exists(dynasty.id).then(function (existing) {
           if (!existing) throw new SaveError('not-found');
-          var next = clone(dynasty);
-          next.updatedAt = new Date().toISOString();
+          // write() stores a deep copy; a shallow copy here keeps the caller's object untouched
+          var next = Object.assign({}, dynasty, { updatedAt: new Date().toISOString() });
           return write(b, next);
         });
       }).then(function (summary) {
@@ -372,13 +384,13 @@
         });
       }).then(function () {
         emit({ type: 'played', id: id });
-        return clone(result);
+        return result;                       // freshly read from storage: nothing else holds it
       });
     },
 
     remove: function (id) {
       return backend().then(function (b) {
-        return b.get(id).then(function (existing) {
+        return b.exists(id).then(function (existing) {
           if (!existing) throw new SaveError('not-found');
           return b.remove(id);
         });
