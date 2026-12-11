@@ -135,7 +135,8 @@
     var mg = options.manage || null;          // manage mode (see header)
     var body = dialog ? dialog.querySelector('[data-le-body]') : mg.container;
     var title = dialog ? dialog.querySelector('[data-le-title]') : { textContent: '', focus: function () {} };
-    var sheet = function () { return dialog ? sheet() : (mg.scroller && mg.scroller()) || { scrollTop: 0 }; };
+    // the scrolling panel: the dialog's sheet, or the manage-mode host's scroller
+    var sheet = function () { return dialog ? dialog.querySelector('.le-sheet') : (mg.scroller && mg.scroller()) || { scrollTop: 0 }; };
     var locks = {};                            // manage mode: fields that can't change right now
     var saving = false;
     var teams = [];
