@@ -274,6 +274,40 @@
     return window.HDMoraleUI.profileSection(ctx.save, ctx.player);
   }
 
+  // "Out · right ankle sprain · day-to-day" under the name (current season)
+  function injuryLine(save, player, current) {
+    var I = window.HDInjuries, st = current && I && !player.retired ? I.status(save, player) : null;
+    if (!st) return null;
+    var back = window.HDSeason && window.HDSeason.formatDate ? window.HDSeason.formatDate(st.returnDate) : st.returnDate;
+    return el('p', { class: 'pp-injury' }, [
+      el('span', { class: 'hd-inj-tag' + (st.dayToDay ? ' is-dtd' : ''), text: st.dayToDay ? 'DTD' : 'OUT' }),
+      el('span', { text: I.name(st.code, st.side).replace(/^./, function (c) { return c.toUpperCase(); }) + ' · ' + st.label + (st.seasonEnding ? '' : ' · expected back ' + back) })
+    ]);
+  }
+  // Injury history: newest first
+  function injurySection(ctx) {
+    var I = window.HDInjuries, list = (ctx.player.injuryHistory || []).slice().reverse();
+    if (!I || !list.length) return null;
+    var fmt = function (d) { return window.HDSeason && window.HDSeason.formatDate ? window.HDSeason.formatDate(d) : d; };
+    return el('section', { class: 'pp-section pp-injuries', 'aria-labelledby': 'pp-inj-title' }, [
+      el('h3', { class: 'hd-eyebrow pp-section-title', id: 'pp-inj-title', text: 'Injuries' }),
+      el('div', { class: 'cs-wrap', tabindex: '0', role: 'region', 'aria-label': 'Injury history (scrolls sideways)' }, [
+        el('table', { class: 'cs-table pp-inj-table' }, [
+          el('thead', null, [el('tr', null, ['Date', 'Injury', 'Where', 'Out'].map(function (h, i) { return el('th', { scope: 'col', class: 'cs-th' + (i < 3 ? ' is-text' : ''), text: h }); }))]),
+          el('tbody', null, list.map(function (h) {
+            var cur = ctx.player.injury && ctx.player.injury.id === h.id;
+            return el('tr', { class: 'cs-row' + (cur ? ' is-current' : '') }, [
+              el('td', { class: 'is-text', text: fmt(h.date) }),
+              el('td', { class: 'is-text', text: I.name(h.code, h.side).replace(/^./, function (c) { return c.toUpperCase(); }) }),
+              el('td', { class: 'is-text', text: h.source === 'practice' ? (h.code === 'illness' ? 'Off the court' : 'Practice') : 'Game' }),
+              el('td', { text: h.seasonEnding ? 'Season' : h.days + (h.days === 1 ? ' day' : ' days') })
+            ]);
+          }))
+        ])
+      ])
+    ]);
+  }
+
   var SECTIONS = [
     { id: 'bio', label: 'Bio', render: bioSection },
     { id: 'ratings', label: 'Ratings', render: ratingsSection },
@@ -281,6 +315,9 @@
     { id: 'morale', label: 'Morale', render: moraleSection },
     { id: 'stats', label: 'Career Statistics', render: function (ctx) {     // full width, below everything else
       return window.HDCareerStatsUI && ctx.save.careerStats ? window.HDCareerStatsUI.section(ctx) : null;
+    } },
+    { id: 'injuries', label: 'Injuries', render: function (ctx) {     // full width: injury history (scripts/injuries.js)
+      return injurySection(ctx);
     } },
     { id: 'highs', label: 'Game Highs', render: function (ctx) {      // full width, below the Advanced table
       return window.HDGameHighsUI ? window.HDGameHighsUI.section(ctx) : null;
@@ -347,7 +384,8 @@
             ]),
             el('h2', { class: 'pp-name', id: 'pp-name', tabindex: '-1', text: window.HDPlayerIdentity.fullName(player) }),
             el('p', { class: 'pp-sub', text: player.retired ? window.HDRoster.POSITION_NAMES[player.position] + ' · Retired ' + dateLabel(player.retiredDate)
-              : '#' + player.jerseyNumber + ' · ' + window.HDRoster.POSITION_NAMES[player.position] + (starterAt ? ' · Starter' : ' · Bench') })
+              : '#' + player.jerseyNumber + ' · ' + window.HDRoster.POSITION_NAMES[player.position] + (starterAt ? ' · Starter' : ' · Bench') }),
+            injuryLine(save, player, current)
           ]),
           el('div', { class: 'pp-badges' }, [
             el('span', { class: 'pp-badge' }, [window.HDRatings.el(player.overall, { tag: 'strong', label: 'Overall' }), el('span', { text: 'OVR', 'aria-hidden': 'true' })]),

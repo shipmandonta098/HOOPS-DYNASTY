@@ -50,11 +50,12 @@
     function () { return node ? require('./intentional-foul.js') : root.HDIntentionalFoul; },
     function () { return node ? require('./deflections.js') : root.HDDeflections; },
     function () { return node ? require('./timeouts.js') : root.HDTimeouts; },
-    function () { return node ? require('./matchups.js') : root.HDMatchups; }
+    function () { return node ? require('./matchups.js') : root.HDMatchups; },
+    function () { return node ? require('./injuries.js') : root.HDInjuries; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -112,7 +113,13 @@
   //    closely guarded (P.v13.kinds; total turnovers unchanged). 3 seconds and offensive
   //    goaltending fall on the bigs. A missed last free throw can end in an offensive
   //    lane violation. Versions 1–12 replay unchanged.
-  var VERSION = 13;
+  // 14: in-game injuries (see injuryCheck). Between possessions every player on the
+  //    floor may get hurt, by the seconds he just played, his fatigue and Durability, at
+  //    NBA rates (P.v14). He leaves the game ('injury' event; st.out) and is subbed out;
+  //    play resumes with a side inbound (shot clock at least 14).
+  //    Drawn from their own stream (st.ir): a game with no injury plays exactly as
+  //    version 13. Versions 1–13 replay unchanged.
+  var VERSION = 14;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -153,6 +160,18 @@
         ['carrying', 0.01, 'use'], ['offensive goaltending', 0.01, 'big'], ['8-second violation', 0.008, 'team'],
         ['5-second inbound violation', 0.005, 'use'], ['5-second closely guarded violation', 0.004, 'use']],
       lane: 0.006 },                        // offensive lane violation, per missed last free throw
+    // version 14: in-game injuries. rate: per player-second on the floor (NBA game-loss injuries:
+    // 6.9 / 6.2 / 2.8 per 10,000 player-minutes in preseason / regular season / playoffs),
+    // scaled by fatigue and Durability. kinds: [code (scripts/injuries.js), weight, sided]; kept
+    // here, not read from the catalog, so a stored game always replays the same.
+    v14: { rate: { preseason: 6.9 / 600000, regular: 6.2 / 600000, playoffs: 2.8 / 600000 },
+      energyFrom: 70, energyPer: 40, durabilityMid: 78, durabilitySpan: 22, norm: 1.22,
+      kinds: [['ankle-sprain', 3.0, 1], ['knee-soreness', 0.9, 1], ['knee-sprain', 0.6, 1], ['patellar-tendinitis', 0.3, 1],
+        ['torn-meniscus', 0.1, 1], ['torn-acl', 0.05, 1], ['hamstring-strain', 0.9, 1], ['groin-strain', 0.6, 1],
+        ['hip-flexor-strain', 0.4, 1], ['quad-contusion', 0.4, 1], ['calf-strain', 0.5, 1], ['achilles-soreness', 0.3, 1],
+        ['torn-achilles', 0.035, 1], ['foot-sprain', 0.4, 1], ['plantar-fasciitis', 0.2, 1], ['foot-fracture', 0.07, 1],
+        ['back-spasms', 0.7, 0], ['lower-back-strain', 0.4, 0], ['concussion', 0.35, 0], ['nasal-fracture', 0.1, 0],
+        ['wrist-sprain', 0.4, 1], ['finger-sprain', 0.5, 1], ['hand-fracture', 0.1, 1], ['shoulder-sprain', 0.35, 1]] },
     v10: { tech: 0.0075, coachTech: 0.003, volCenter: 40, volSpan: 30, discSpan: 40, second: 0.6, double: 0.15,
       close: 1.7, blowout: 1.5, offensive: 1.4, playoffs: 1.25 },
     // version 7: timeouts save some loose balls the defense would have stolen — a little more of the rest are steals
@@ -225,6 +244,9 @@
     var t = save.teams.filter(function (x) { return x.id === teamId; })[0];
     var players = save.players.filter(function (p) { return p.teamId === teamId; });
     var lu = (save.lineups || {})[teamId] || {};
+    // injured players sit out; an injured starter's spot is filled for this game only (scripts/injuries.js)
+    var gr = Injuries() ? Injuries().gameRoster(save, teamId) : null;
+    if (gr && gr.out.length) { players = gr.players; lu = gr.starters; }
     var starterIds = ['PG', 'SG', 'SF', 'PF', 'C'].map(function (k) { return lu[k]; }).filter(Boolean);
     var coach = Coaches() && save.coaches ? Coaches().forTeam(save, teamId) : null;
     var mods = coach ? Coaches().gameModifiers(coach) : null;
@@ -240,6 +262,11 @@
     // A saved rotation (Rotations tab) replaces the coach's default: its minutes,
     // units, foul-trouble and garbage-time settings travel in the game snapshot
     var R = Rotations() ? Rotations().forEngine(save, teamId) : null, rot = null;
+    // a saved rotation that counts on an injured player: the staff's recommendation for this game instead
+    if (R && gr && gr.out.length) {
+      var hurt = {}; gr.out.forEach(function (p) { hurt[p.id] = 1; });
+      if (R.starters.concat(R.bench, R.closing).some(function (id) { return hurt[id]; }) || Object.keys(R.minutes).some(function (id) { return hurt[id] && R.minutes[id] > 0; })) R = null;
+    }
     // No saved rotation: the coaching staff's recommendation for this game
     // (energy, back-to-backs, phase, game length) instead of a fixed preset
     if (!R && Rotations() && Rotations().recommend && starterIds.length === 5) {
@@ -391,6 +418,8 @@
       stats: teams.map(function (t) { return t.players.map(function () { return emptyStats(snap.v); }); }),
       played: teams.map(function (t) { return t.players.map(function (p, i) { return i < 5; }); }),
       out: teams.map(function (t) { return t.players.map(function () { return false; }); }),
+      injured: snap.v >= 14 ? teams.map(function (t) { return t.players.map(function () { return null; }); }) : undefined,
+      ir: snap.v >= 14 ? hashSeed('inj:' + snap.gameId + ':' + snap.rng) : undefined,
       coachTech: snap.v >= 10 ? [0, 0] : undefined,
       stint: teams.map(function (t) { return t.players.map(function () { return 0; }); }),
       extra: { paint: [0, 0], fastBreak: [0, 0], second: [0, 0], bench: [0, 0], offTO: [0, 0], largest: [0, 0], leadChanges: 0, ties: 0, teamReb: [0, 0], lastLeader: null },
@@ -1794,11 +1823,53 @@
       // HOOK: timeouts. Version 7 asks at every stoppage before a possession (the ones the
       // same team keeps too); earlier versions once per step.
       if (st.v >= 7) timeoutCheck(st); else if (guard === 0) maybeTimeout(st);
+      var clock0 = st.clock;
       r = possession(st); guard++;
+      if (st.v >= 14) injuryCheck(st, clock0 - st.clock);      // HOOK: in-game injuries (own stream)
     } while (r === null && st.clock > 0.05 && guard < 6);
     if (st.v >= 7) timeoutCaps(st);
     if (st.clock <= 0.05) { st.clock = 0; endPeriod(st); }
     return st.events.length - before;
+  }
+
+  /* --- in-game injuries (version 14) ---------------------------------------------------
+     Own random stream (st.ir), like the commentary's: a game without an injury plays out
+     exactly as version 13 would. */
+  function irand(st) {
+    st.ir = (st.ir + 0x6D2B79F5) >>> 0;
+    var t = st.ir;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  function injuryCheck(st, sec) {
+    if (!(sec > 0)) return;
+    var V = P.v14, rate = V.rate[st.phase === 'preseason' ? 'preseason' : st.phase === 'regular' ? 'regular' : 'playoffs'];
+    if (st.phase === 'all-star' || !rate) return;
+    var hurt = false;
+    for (var t = 0; t < 2; t++) {
+      st.on[t].slice().forEach(function (i) {
+        if (st.out[t][i]) return;
+        var p = plr(st, t, i), e = st.energy[t][i], dur = p.a && typeof p.a.durability === 'number' ? p.a.durability : V.durabilityMid;
+        var risk = (1 + Math.max(0, V.energyFrom - e) / V.energyPer) * Math.exp((V.durabilityMid - dur) / V.durabilitySpan) / V.norm;
+        if (irand(st) >= rate * sec * risk) return;
+        var tot = V.kinds.reduce(function (a, k) { return a + k[1]; }, 0), r = irand(st) * tot, kind = V.kinds[V.kinds.length - 1];
+        for (var n = 0; n < V.kinds.length; n++) { r -= V.kinds[n][1]; if (r <= 0) { kind = V.kinds[n]; break; } }
+        var side = kind[2] ? (irand(st) < 0.5 ? 'L' : 'R') : undefined;
+        st.out[t][i] = true;
+        st.injured[t][i] = kind[0];
+        emit(st, { t: 'injury', tm: t, p1: key(t, i), k: kind[0], v2: side });
+        substitutions(st, t, 'dead ball');
+        hurt = true;
+      });
+    }
+    // play stopped for the injury: the team with the ball inbounds from the side (no fast break,
+    // shot clock at least 14, as for any stoppage), whoever had it may have been subbed out
+    if (hurt) {
+      if (st.ctx.keepShotClock) st.shotClock = Math.max(st.shotClock, 14);
+      st.ctx.transition = false;
+      st.ctx.entry = { k: 'side' };
+    }
   }
 
   /** Run to a point: 'end' (final), 'period' (end of the current period), 'half' (halftime). */
@@ -1834,7 +1905,7 @@
         return { playerId: p.id, name: p.name, short: p.short, pos: p.pos, starter: p.starter, played: st.played[t][i], dnp: !st.played[t][i],
           sec: Math.round(s.sec), min: s.sec / 60, pts: s.pts, fg: s.fg, fga: s.fga, tp: s.tp, tpa: s.tpa, ft: s.ft, fta: s.fta,
           orb: s.orb, drb: s.drb, reb: s.orb + s.drb, ast: s.ast, stl: s.stl, blk: s.blk, tov: s.tov, pf: s.pf, pm: s.pm, out: st.out[t][i],
-          defl: s.defl != null ? s.defl : null, tf: s.tf != null ? s.tf : null };
+          defl: s.defl != null ? s.defl : null, tf: s.tf != null ? s.tf : null, inj: st.injured ? st.injured[t][i] : null };
       });
       var tot = { pts: 0, fg: 0, fga: 0, tp: 0, tpa: 0, ft: 0, fta: 0, orb: 0, drb: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0, sec: 0 };
       lines.forEach(function (l) { Object.keys(tot).forEach(function (k) { tot[k] += l[k]; }); });

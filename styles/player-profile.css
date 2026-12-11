@@ -260,3 +260,8 @@
 /* fatigue: temporary effective ratings (scripts/energy.js) */
 .pp-fatigue { font-size: 0.75em; font-weight: 700; color: var(--rating-below); font-variant-numeric: tabular-nums; }
 .pp-fatigue-note { grid-column: 1 / -1; margin: 0 0 4px; padding: 8px 10px; border-left: 3px solid var(--rating-below); border-radius: var(--radius); background: var(--surface-raised); font-size: 0.75rem; color: var(--text-soft); line-height: 1.45; }
+
+/* Injury status under the name, injury history section */
+.pp-injury { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; margin-top: 0.35rem; font-size: 0.8125rem; color: var(--text); }
+.pp-injuries { grid-column: 1 / -1; }
+.pp-inj-table { min-width: 0; }

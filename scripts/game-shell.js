@@ -235,6 +235,13 @@
           text: last ? window.HDSeason.label(last.seasonYear) + (tags.length ? ' ' + tags.join('/') : '') : '—' })
       ];
     }
+    // Injured (current season): OUT / DTD tag with the injury and its timeline (scripts/injuries.js)
+    function injuryTag(p) {
+      var I = window.HDInjuries, st = data.current && I ? I.status(save, p) : null;
+      if (!st) return null;
+      var text = I.name(st.code, st.side) + ', ' + st.label;
+      return el('span', { class: 'hd-inj-tag' + (st.dayToDay ? ' is-dtd' : ''), title: 'Injured: ' + text, 'aria-label': 'Injured: ' + text, text: st.dayToDay ? 'DTD' : 'OUT' });
+    }
     var table = el('table', { class: 'gs-roster' }, [
       el('caption', { class: 'hd-visually-hidden', text: team.fullName + ' roster, ' + (season ? season.seasonLabel : '') }),
       el('thead', null, [el('tr', null, head.map(function (h) {
@@ -251,7 +258,8 @@
                   'data-season': String(rosterView.seasonYear), 'aria-haspopup': 'dialog',
                   'aria-label': 'View profile: ' + window.HDPlayerIdentity.fullName(p), text: window.HDPlayerIdentity.fullName(p) }),
                 morale ? window.HDMoraleUI.icon(morale[p.id], { className: 'gs-morale' }) : null,
-                captainId === p.id ? el('span', { class: 'lr-c-badge', title: 'Team captain', 'aria-label': 'Team captain', text: 'C' }) : null
+                captainId === p.id ? el('span', { class: 'lr-c-badge', title: 'Team captain', 'aria-label': 'Team captain', text: 'C' }) : null,
+                injuryTag(p)
               ]),
               el('span', { class: 'gs-player-num', text: '#' + p.jerseyNumber + (starter ? ' · Starter ' + starter : ' · Bench') })
             ])
