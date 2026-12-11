@@ -439,6 +439,7 @@
   var SECTIONS = [
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', render: function (c, save, ctx) { window.HDDashboard.render(c, save, ctx); } },
     { id: 'roster', label: 'Roster', icon: 'roster', render: renderRoster },
+    { id: 'news', label: 'News Feed', icon: 'news', render: function (c, save, ctx) { window.HDNewsFeedUI.render(c, save, ctx); } },
     { id: 'rotations', label: 'Rotations', icon: 'rotations', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'Rotations', 'Your depth chart: who plays, how many minutes, the units the coach turns to, and how he handles fouls and blowouts.'));
       window.HDRotationsUI.render(c, save, ctx);
@@ -502,11 +503,17 @@
     // League News ticker along the bottom of every section: this dynasty's
     // news only (scripts/news.js). A young dynasty has few real headlines,
     // so a handful of gameplay tips fill in until there are enough.
-    var ticker = window.HDNewsTicker.create($('[data-gs-ticker]'), { label: 'League News' });
+    // a headline opens its story in the News Feed
+    var ticker = window.HDNewsTicker.create($('[data-gs-ticker]'), { label: 'League News', onSelect: function (id) {
+      if (!save || !id) return;
+      window.HDNewsFeedUI.focus(id);
+      show('news', false);
+    } });
     var IN_GAME_TIPS = window.HDNews.AMBIENT.filter(function (t) { return t.indexOf('Tip:') === 0 && t.indexOf('during setup') === -1; });
     function renderNews() {
       if (!save) { ticker.setItems([]); return; }
-      var real = window.HDNews.latest(save, 15).map(function (n) { return n.headline; });
+      // significant recent stories first; "Breaking" only while a breaking story is fresh (HDNews.tickerItems)
+      var real = window.HDNews.tickerItems(save, 15).map(function (n) { return { id: n.id, headline: n.headline, breaking: n.breaking }; });
       ticker.setItems(real.length >= 5 ? real : real.concat(IN_GAME_TIPS));
     }
 

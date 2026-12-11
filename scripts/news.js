@@ -15,8 +15,17 @@
        date,          in-game publication date (YYYY-MM-DD)
        seasonYear,    season start year (2025 = 2025–26)
        teamIds[], playerIds[],
-       importance     1 minor · 2 notable · 3 major
+       importance     1 minor update · 2 standard · 3 major story · 4 breaking news
+       feed,          News Feed category (FEEDS; older items: derived from category)
+       eventId,       the gameplay event (same as eventKey)
+       gameId?, txId?, awardId?,   the game / transaction / award behind the story
+       details?: [string],         extra facts shown when the story is expanded
+       teamName?, teamLogo?        the lead franchise as it was when published
      }
+   Text is written once, when the event happens, and never rebuilt: history keeps
+   its original names, numbers and dates. scripts/news-events.js writes the
+   gameplay stories (games, clutch plays, injuries, playoffs, transactions,
+   awards, milestones) through the 'story' type.
 
    Gameplay systems publish with HDNews.record(save, { type, key, data }).
    Each type has a template in TEMPLATES. Templates exist for every planned
@@ -64,10 +73,28 @@
     'milestone':       'Milestones',
     'record':          'League Records',
     'franchise':       'Expansion & Relocation',
-    'league':          'League Office'
+    'league':          'League Office',
+    'clutch':          'Clutch Plays',
+    'team-milestone':  'Team Milestones'
   });
 
-  var MAX_ITEMS = 1500;          // oldest are dropped past this (archive later)
+  // News Feed categories (the tab's filters) and which item categories feed them
+  var FEEDS = Object.freeze({
+    awards: 'Awards', draft: 'Draft', injuries: 'Injuries', clutch: 'Clutch Plays', playoffs: 'Playoffs',
+    transactions: 'Transactions', performances: 'Player Performances', milestones: 'Team Milestones'
+  });
+  var FEED_OF = {
+    'award': 'awards', 'draft-prospect': 'draft', 'draft-pick': 'draft', 'injury': 'injuries', 'clutch': 'clutch',
+    'playoffs': 'playoffs', 'championship': 'playoffs', 'trade': 'transactions', 'signing': 'transactions',
+    'extension': 'transactions', 'retirement': 'transactions', 'coaching': 'transactions', 'gm-change': 'transactions',
+    'performance': 'performances', 'milestone': 'performances', 'record': 'performances', 'team-milestone': 'milestones'
+  };
+  var IMPORTANCE = Object.freeze({ 1: 'Minor Update', 2: 'Standard News', 3: 'Major Story', 4: 'Breaking News' });
+
+  // The archive keeps every season. Past this size the least important stories of the
+  // oldest seasons go first (minor updates, then standard news); major and breaking
+  // stories are kept.
+  var MAX_ITEMS = 12000;
 
   var AMBIENT = Object.freeze([
     'A new season brings new championship aspirations.',
@@ -235,8 +262,8 @@
     },
     'championship': function (save, d) {
       var t = team(save, d.teamId);
-      return { category: 'championship', importance: 3, teamIds: [d.teamId], playerIds: [],
-        headline: 'The ' + t.fullName + ' win the ' + Season.label(d.seasonYear) + ' ' + save.league.name + ' championship.', body: '' };
+      return { category: 'championship', importance: 4, teamIds: d.opponentId ? [d.teamId, d.opponentId] : [d.teamId], playerIds: [], gameId: d.gameId || null,
+        headline: 'The ' + t.fullName + ' win the ' + Season.label(d.seasonYear) + ' ' + save.league.name + ' championship.', body: d.body || '' };
     },
     'award': function (save, d) {
       var p = player(save, d.playerId);
@@ -250,7 +277,7 @@
       return { category: 'signing', importance: 1, teamIds: d.teamId ? [d.teamId] : [], playerIds: d.playerId ? [d.playerId] : [], headline: d.headline, body: '' };
     },
     'season-award': function (save, d) {
-      return { category: 'award', importance: 3, teamIds: d.teamId ? [d.teamId] : [], playerIds: d.playerId ? [d.playerId] : [], headline: d.headline, body: '' };
+      return { category: 'award', importance: d.importance || 3, teamIds: d.teamId ? [d.teamId] : [], playerIds: d.playerId ? [d.playerId] : [], headline: d.headline, body: d.body || '' };
     },
     'retirement': function (save, d) {
       var p = player(save, d.playerId);
@@ -265,6 +292,11 @@
     'record': function (save, d) {
       return { category: 'record', importance: 3, teamIds: d.teamIds || [], playerIds: d.playerIds || [],
         headline: d.text, body: '' };
+    },
+    // A story written by scripts/news-events.js from a gameplay record (text already composed)
+    'story': function (save, d) {
+      return { category: d.category, importance: d.importance || 2, teamIds: d.teamIds || [], playerIds: d.playerIds || [],
+        headline: d.headline, body: d.body || '', details: d.details, gameId: d.gameId, txId: d.txId, awardId: d.awardId };
     }
   };
 
@@ -273,6 +305,18 @@
   function ensure(save) {
     if (!save.news || !Array.isArray(save.news.items)) save.news = { items: [] };
     return save.news;
+  }
+
+  // In-memory index of published event keys (never saved; rebuilt when the list changes size)
+  var INDEX = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function keysOf(store) {
+    var ix = INDEX && INDEX.get(store);
+    if (!ix || ix.items !== store.items || ix.n !== store.items.length) {
+      ix = { items: store.items, n: store.items.length, keys: {} };
+      store.items.forEach(function (n) { ix.keys[n.eventKey] = true; });
+      if (INDEX) INDEX.set(store, ix);
+    }
+    return ix;
   }
 
   function newsId(dynastyId, eventKey) { return 'news-' + R.hash(dynastyId + '|' + eventKey).toString(36); }
@@ -285,10 +329,13 @@
   function record(save, event) {
     var store = ensure(save);
     var key = event.type + ':' + event.key;
-    if (store.items.some(function (n) { return n.eventKey === key; })) return null;
+    var ix = keysOf(store);
+    if (ix.keys[key]) return null;
     var tpl = TEMPLATES[event.type];
     if (!tpl) return null;
     var out = tpl(save, event.data || {});
+    if (!out || !out.headline || !CATEGORIES[out.category]) return null;
+    var lead = out.teamIds && out.teamIds[0] ? team(save, out.teamIds[0]) : null;
     var item = {
       id: newsId(save.id, key),
       eventKey: key,
@@ -300,12 +347,37 @@
       seasonYear: event.seasonYear != null ? event.seasonYear : save.calendar.seasonYear,
       teamIds: out.teamIds || [],
       playerIds: out.playerIds || [],
-      importance: out.importance || 1
+      importance: event.importance || out.importance || 1,
+      feed: FEED_OF[out.category] || null,
+      eventId: key
     };
+    ['gameId', 'txId', 'awardId'].forEach(function (k) { if (out[k] || event[k]) item[k] = out[k] || event[k]; });
+    if (out.details && out.details.length) item.details = out.details.slice(0, 12);
+    if (lead) { item.teamName = lead.fullName; if (lead.logo) item.teamLogo = lead.logo; }
     store.items.push(item);
-    if (store.items.length > MAX_ITEMS) store.items.splice(0, store.items.length - MAX_ITEMS);
+    ix.keys[key] = true; ix.n = store.items.length;
+    if (store.items.length > MAX_ITEMS) prune(store);
     return item;
   }
+
+  // Oldest seasons' minor updates first, then their standard news; never major or breaking
+  function prune(store) {
+    [1, 2].some(function (level) {
+      var over = store.items.length - MAX_ITEMS;
+      if (over <= 0) return true;
+      var drop = store.items.map(function (n, i) { return { n: n, i: i }; }).filter(function (x) { return x.n.importance <= level; })
+        .sort(function (a, b) { return a.n.seasonYear - b.n.seasonYear || a.i - b.i; }).slice(0, over);
+      var gone = {};
+      drop.forEach(function (x) { gone[x.i] = true; });
+      store.items = store.items.filter(function (n, i) { return !gone[i]; });
+      return false;
+    });
+    if (store.items.length > MAX_ITEMS) store.items.splice(0, store.items.length - MAX_ITEMS);
+  }
+  function has(save, type, key) {
+    return !!(save.news && Array.isArray(save.news.items) && keysOf(save.news).keys[type + ':' + key]);
+  }
+  function feedOf(item) { return item.feed || FEED_OF[item.category] || null; }
 
   /**
    * Events that happened when the league was founded, read from the save
@@ -346,6 +418,48 @@
     return items.filter(function (n) { return n.dynastyId === save.id; }).slice(0, limit || items.length);
   }
 
+  /**
+   * The News Feed's list: newest first, filtered.
+   * q: { view: 'league'|'mine', feed: FEEDS key|null, seasonYear: number|null, search: text }
+   */
+  function query(save, q) {
+    q = q || {};
+    var words = String(q.search || '').toLowerCase().split(/\s+/).filter(Boolean);
+    return latest(save).filter(function (n) {
+      if (q.seasonYear != null && n.seasonYear !== q.seasonYear) return false;
+      if (q.view === 'mine' && n.teamIds.indexOf(save.userTeamId) === -1) return false;
+      if (q.feed && feedOf(n) !== q.feed) return false;
+      if (words.length) {
+        var text = (n.headline + ' ' + n.body + ' ' + (n.details || []).join(' ') + ' ' + (n.teamName || '')).toLowerCase();
+        if (!words.every(function (w) { return text.indexOf(w) !== -1; })) return false;
+      }
+      return true;
+    });
+  }
+  function seasons(save) {
+    var seen = {};
+    ((save.news && save.news.items) || []).forEach(function (n) { if (n.dynastyId === save.id) seen[n.seasonYear] = true; });
+    return Object.keys(seen).map(Number).sort(function (a, b) { return b - a; });
+  }
+  /**
+   * Ticker headlines: the last two weeks' significant stories first (breaking, major,
+   * standard; newest first within a level), then recent minor updates. A story is only
+   * flagged breaking while it is at most 3 days old. -> [{ id, headline, breaking }]
+   */
+  function tickerItems(save, limit) {
+    limit = limit || 15;
+    var today = save.calendar.currentDate, all = latest(save);
+    function age(n) { return Season.daysBetween(n.date, today); }
+    var recent = all.filter(function (n) { return age(n) <= 14; });
+    var big = recent.filter(function (n) { return n.importance >= 2; }).sort(function (a, b) {
+      return (b.importance >= 3 ? b.importance : 2) - (a.importance >= 3 ? a.importance : 2) || Season.compareDates(b.date, a.date);
+    });
+    var rest = all.filter(function (n) { return big.indexOf(n) === -1; });
+    return big.concat(rest).slice(0, limit).map(function (n) {
+      return { id: n.id, headline: n.headline, breaking: n.importance === 4 && age(n) <= 3 };
+    });
+  }
+
   // After a save is stored under a new id ("import as a separate dynasty")
   function rebind(save) {
     if (!save.news || !Array.isArray(save.news.items)) return save;
@@ -363,7 +477,7 @@
         it.dynastyId === save.id && typeof it.headline === 'string' && it.headline.length > 0 && it.headline.length <= 300 &&
         typeof it.body === 'string' && it.body.length <= 4000 && Object.prototype.hasOwnProperty.call(CATEGORIES, it.category) &&
         Season.isValidDate(it.date) && Number.isInteger(it.seasonYear) && Array.isArray(it.teamIds) && Array.isArray(it.playerIds) &&
-        [1, 2, 3].indexOf(it.importance) !== -1;
+        [1, 2, 3, 4].indexOf(it.importance) !== -1 && (it.details === undefined || Array.isArray(it.details));
       if (ok) { ids[it.id] = true; keys[it.eventKey] = true; }
       return ok;
     });
@@ -371,7 +485,15 @@
 
   return {
     CATEGORIES: CATEGORIES,
+    FEEDS: FEEDS,
+    FEED_OF: FEED_OF,
+    IMPORTANCE: IMPORTANCE,
     TEMPLATES: TEMPLATES,
+    has: has,
+    feedOf: feedOf,
+    query: query,
+    seasons: seasons,
+    tickerItems: tickerItems,
     AMBIENT: AMBIENT,
     MAX_ITEMS: MAX_ITEMS,
     record: record,

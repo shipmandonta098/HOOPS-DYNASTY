@@ -11,7 +11,8 @@
      }
      row = { id, name, abbr, logo, colors, conference, division, w, l, gp, pct, pf, pa, ppg, diff,
              l10: {w,l}, streak: {type,count}, vs500: {w,l}, conf: {w,l}, div: {w,l}, home: {w,l}, away: {w,l},
-             remaining, confRank, divRank, seedStatus: 'auto'|'play-in'|'out', divLeader, clinch: 'z'|'y'|'x'|'p'|'e'|null }
+             remaining, confRank, divRank, seedStatus: 'auto'|'play-in'|'out', divLeader, clinch: 'z'|'y'|'x'|'p'|'e'|null,
+             clinched: { z, y, x, p, e } }   each condition on its own (clinch shows the strongest one)
 
    Conference and division names, assignments and the playoff format are
    the season's own (its schedule snapshot), so history never changes when
@@ -253,7 +254,7 @@
   /* --- clinching ------------------------------------------------------------------- */
 
   function clinch(rows, conferences, divisions, format, complete, provisional) {
-    Object.keys(rows).forEach(function (id) { rows[id].clinch = null; });
+    Object.keys(rows).forEach(function (id) { rows[id].clinch = null; rows[id].clinched = { z: false, y: false, x: false, p: false, e: false }; });
     if (provisional) return;
     function maxW(r) { return r.w + r.remaining; }
     // clinched a top-N place: fewer than N rivals can reach this team's current wins
@@ -268,8 +269,13 @@
     }
     conferences.forEach(function (c) {
       c.order.forEach(function (id) {
-        var r = rows[id];
-        if (clinchedTop(r, c.order, 1)) r.clinch = 'z';
+        var r = rows[id], f = r.clinched;
+        f.z = clinchedTop(r, c.order, 1);
+        f.e = !f.z && eliminatedTop(r, c.order, format.perConf);
+        f.y = !f.e && !!r.division && divisionClinched(r, divisions);
+        f.x = f.z || (!f.e && clinchedTop(r, c.order, format.auto));
+        f.p = !!format.playIn && (f.x || (!f.e && clinchedTop(r, c.order, format.perConf)));
+        if (f.z) r.clinch = 'z';
         // a division title doesn't guarantee a playoff place: elimination shows first
         else if (eliminatedTop(r, c.order, format.perConf)) r.clinch = 'e';
         else if (r.division && divisionClinched(r, divisions)) r.clinch = 'y';

@@ -214,6 +214,13 @@
   function capOf(save) { return (save.finances && save.finances.config && save.finances.config.salaryCap) || 141000000; }
   function publishNews(save, tx) {
     if (!News || !save.news) return;
+    // News Feed stories for completed moves (scripts/news-events.js picks significance and writes the text)
+    var NE = typeof module === 'object' && module.exports ? require('./news-events.js') : (typeof self !== 'undefined' ? self.HDNewsEvents : null);
+    if (NE) {
+      var story = NE.transaction(save, tx, function (id) { return textOf(describe(save, tx, id)); });
+      if (story) tx.meta.newsKey = story.eventKey;
+      return;
+    }
     var pid = tx.playerIds[0], team = tx.toTeamIds[0] || tx.fromTeamIds[0];
     var big = tx.money && tx.money.aav >= capOf(save) * 0.15;
     var item = null;
