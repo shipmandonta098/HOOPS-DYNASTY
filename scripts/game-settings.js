@@ -70,6 +70,7 @@
       return wrap;
     }
 
+    function range(o) { var a = []; for (var n = o.min; n <= o.max; n++) a.push(n); return a; }
     function selectField(key, label, options) {
       var sel = el('select', { class: 'hd-select', id: id + '-' + key, 'data-rule': key, 'aria-describedby': id + '-' + key + '-detail' },
         options.map(function (o) { return el('option', { value: String(o.value), text: o.label, selected: String(o.value) === String(next[key]) }); }));
@@ -149,6 +150,13 @@
         el('h2', { class: 'hd-eyebrow', id: id + '-h-fin', text: 'Finances' }),
         moneyField('salaryCap', 'Salary Cap'),
         moneyField('luxuryTax', 'Luxury Tax Threshold', 'Teams with payroll above this line pay luxury tax.')
+      ]),
+      el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-hardship' }, [
+        el('h2', { class: 'hd-eyebrow', id: id + '-h-hardship', text: 'Hardship Exception' }),
+        el('p', { class: 'hd-hint', text: 'A team qualifies for temporary roster spots when enough players are out with injuries or illness. Rest, fatigue and day-to-day knocks don’t count.' }),
+        selectField('hardshipPlayers', 'Players Out', range(O.hardshipPlayers).map(function (n) { return { value: n, label: n + ' players' + (n === Dy.DEFAULT_RULES.hardshipPlayers ? ' (standard)' : '') }; })),
+        selectField('hardshipGames', 'Consecutive Games Missed (each)', range(O.hardshipGames).map(function (n) { return { value: n, label: n + (n === 1 ? ' game' : ' games') + (n === Dy.DEFAULT_RULES.hardshipGames ? ' (standard)' : '') }; })),
+        selectField('hardshipDays', 'Still Expected Out (each)', range(O.hardshipDays).filter(function (n) { return n % 7 === 0 || n === O.hardshipDays.min || n === Dy.DEFAULT_RULES.hardshipDays || n === next.hardshipDays; }).map(function (n) { return { value: n, label: n + ' days' + (n === Dy.DEFAULT_RULES.hardshipDays ? ' (standard)' : '') }; }))
       ])
     ]));
 
@@ -264,6 +272,7 @@
         form.querySelector('[data-rule="luxuryTaxM"]').value = (d.luxuryTax / 1e6).toFixed(1);
         form.querySelector('[data-rule="quarterMinutes"]').value = String(d.quarterMinutes);
         form.querySelector('[data-rule="overtimeMinutes"]').value = String(d.overtimeMinutes);
+        ['hardshipPlayers', 'hardshipGames', 'hardshipDays'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"]').value = String(d[k]); });
         showErrors({});
         refresh();
         status.textContent = 'Defaults filled in. Save to apply them.';

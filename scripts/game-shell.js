@@ -228,7 +228,12 @@
         if (y && y.optionStatus !== 'declined') { hit = (hit || 0) + y.salary; thru = c; }
       });
       var last = thru ? thru.years.filter(function (y) { return y.optionStatus !== 'declined'; }).slice(-1)[0] : null;
-      var tags = last && window.HDFinancesUI ? window.HDFinancesUI.tagsFor(last).filter(function (t) { return t !== 'EXT'; }) : [];
+      var tags = last && window.HDFinancesUI ? window.HDFinancesUI.tagsFor(last, thru).filter(function (t) { return t !== 'EXT'; }) : [];
+      if (thru && thru.term) {                                // 10-day deal: the term's end date
+        return [el('td', { class: 'is-num', text: hit == null ? '—' : window.HDFinance.money(hit) }),
+          el('td', { title: (tags[0] === 'H10D' ? 'Hardship 10-day contract' : '10-day contract') + ' through ' + window.HDSeason.formatDate(thru.term.end, 'medium'),
+            text: tags[0] + ' · ' + window.HDSeason.formatDate(thru.term.end, 'medium') })];
+      }
       return [
         el('td', { class: 'is-num', text: hit == null ? '—' : window.HDFinance.money(hit) }),
         el('td', { title: last ? 'Contract runs through ' + window.HDSeason.label(last.seasonYear) + (tags.length ? ' (' + tags.join(', ') + ' in the final season)' : '') : null,
@@ -344,12 +349,19 @@
         .reduce(function (s, d) { return s + d.amount; }, 0);
     }, 0);
     var total = K.teamPayroll(save, team.id, season);
-    var types = window.HDContractRules.TYPES;
+    var types = window.HDContractRules.TYPES, KINDS = window.HDFinancesUI ? window.HDFinancesUI.OPTION_KINDS : {};
+    function desig(c) {
+      var code = K.designation(c, season), k = KINDS[code];
+      if (!code) return document.createTextNode('—');
+      var y = K.yearFor(c, season);
+      var extra = (code === 'PG' || code === 'NG') && y && y.guaranteeDate ? ' until ' + window.HDSeason.formatDate(y.guaranteeDate, 'medium') : '';
+      return el('abbr', { class: 'fin-tag ' + (k ? k.cls : ''), title: (k ? k.label : code) + extra, text: code });
+    }
     return window.HDDashboard.panels.panel('Team Contracts · ' + save.calendar.seasonLabel, { class: 'hd-panel db-panel gs-contracts-panel' }, [
       el('div', { class: 'gs-table-wrap', tabindex: '0', role: 'region', 'aria-label': 'Team contracts (scrolls sideways)' }, [
         el('table', { class: 'gs-roster gs-contracts' }, [
           el('caption', { class: 'hd-visually-hidden', text: team.fullName + ' contracts, ' + save.calendar.seasonLabel }),
-          el('thead', null, [el('tr', null, [['Player'], ['Type'], ['Salary', 'is-num'], ['Cap Hit', 'is-num'], ['Thru'], ['Rem. Guaranteed', 'is-num']].map(function (h) {
+          el('thead', null, [el('tr', null, [['Player'], ['Type'], ['Gtd'], ['Salary', 'is-num'], ['Cap Hit', 'is-num'], ['Thru'], ['Rem. Guaranteed', 'is-num']].map(function (h) {
             return el('th', { scope: 'col', class: h[1] || null, text: h[0] });
           }))]),
           el('tbody', null, rows.map(function (r) {
@@ -357,13 +369,14 @@
               el('th', { scope: 'row' }, [el('button', { class: 'gs-player-name pp-trigger', type: 'button', 'data-player-id': r.p.id, 'aria-haspopup': 'dialog',
                 text: window.HDPlayerIdentity.fullName(r.p) })]),
               el('td', { text: types[r.c.type] ? types[r.c.type].label : r.c.type }),
+              el('td', null, [desig(r.c)]),
               el('td', { class: 'is-num', text: Fn.money(r.y.salary) }),
               el('td', { class: 'is-num', text: Fn.money(r.y.capHit) }),
-              el('td', { text: window.HDSeason.label(r.c.endSeason) }),
+              el('td', { text: r.c.term ? window.HDSeason.formatDate(r.c.term.end, 'medium') : window.HDSeason.label(r.c.endSeason) }),
               el('td', { class: 'is-num', text: Fn.money(K.remainingGuaranteed(r.c, season)) })
             ]);
-          }).concat(dead ? [el('tr', null, [el('th', { scope: 'row', text: 'Dead money' }), el('td'), el('td'), el('td', { class: 'is-num', text: Fn.money(dead) }), el('td'), el('td')])] : [])),
-          el('tfoot', null, [el('tr', { class: 'gs-contracts-total' }, [el('th', { scope: 'row', text: 'Team payroll' }), el('td'), el('td'),
+          }).concat(dead ? [el('tr', null, [el('th', { scope: 'row', text: 'Dead money' }), el('td'), el('td'), el('td'), el('td', { class: 'is-num', text: Fn.money(dead) }), el('td'), el('td')])] : [])),
+          el('tfoot', null, [el('tr', { class: 'gs-contracts-total' }, [el('th', { scope: 'row', text: 'Team payroll' }), el('td'), el('td'), el('td'),
             el('td', { class: 'is-num', 'data-payroll': String(total), text: Fn.money(total) }), el('td'), el('td')])])
         ])
       ])

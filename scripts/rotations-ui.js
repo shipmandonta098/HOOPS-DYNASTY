@@ -262,6 +262,13 @@
         ids.length ? el('ol', { class: 'ro-rows' }, ids.reduce(function (acc, id) { acc.push(row(id, key === 'in')); if (state.info === id) acc.push(detail(id)); return acc; }, [])) : el('p', { class: 'ro-empty', text: empty })
       ]);
     }
+    // a 10-day deal shows its designation (10D / H10D) and the term's end
+    function termTag(id) {
+      var K = window.HDContracts, c = K && save.contracts ? K.activeContract(save, id) : null;
+      if (!c || !c.term) return null;
+      var code = c.term.kind === 'hardship' ? 'H10D' : '10D';
+      return el('abbr', { class: 'fin-tag is-' + code.toLowerCase() + ' ro-term', title: (code === 'H10D' ? 'Hardship 10-day' : '10-day') + ' contract through ' + window.HDSeason.formatDate(c.term.end, 'medium'), text: code });
+    }
     function row(id, inRot) {
       var p = byId[id], ps = rot.positions[id], m = rot.minutes[id] || 0, r = rec(), rm = r ? r.minutes[id] || 0 : null, d = rm == null ? 0 : m - rm;
       var mor = p.condition && typeof p.condition.morale === 'number' ? Math.round(p.condition.morale) : null, mood = mor != null && Mo() ? Mo().moodFor(mor) : null;
@@ -276,7 +283,7 @@
         el('button', { class: 'ro-grip', type: 'button', 'data-drag': id, 'data-pick': id, 'data-focus': 'grip' + id, 'aria-pressed': String(state.selected === id),
           'aria-label': 'Move ' + name(id) + (state.selected === id ? ' (selected)' : ''), title: 'Drag, or press to select' }, [el('span', { 'aria-hidden': 'true', text: '⠿' })]),
         el('div', { class: 'ro-who' }, [
-          el('span', { class: 'ro-name', text: name(id) }),
+          el('span', { class: 'ro-name' }, [document.createTextNode(name(id)), termTag(id)]),
           el('span', { class: 'ro-meta', text: p.overall + ' OVR · ' + p.age + ' yrs · ' + (m ? (ps.secondary && ps.secondary !== ps.primary ? ps.primary + ' ' + Math.round(m * Ro().SPLIT.primary) + '/' + ps.secondary + ' ' + Math.round(m * Ro().SPLIT.secondary) : ps.primary + ' ' + m) : 'DNP') })
         ]),
         el('div', { class: 'ro-poss' }, [posSel('primary'), el('span', { class: 'ro-slash', 'aria-hidden': 'true', text: '/' }), posSel('secondary')]),

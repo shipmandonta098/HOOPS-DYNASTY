@@ -71,6 +71,12 @@
     're-signed': T('Re-Signed', 'free-agency', true, true),
     'signed-free-agent': T('Free-Agent Signing', 'free-agency', true, true),
     'signed-short-term': T('Short-Term Signing', 'contracts', false, true),
+    'signed-10-day': T('10-Day Contract', 'contracts', true, true),
+    'signed-hardship-10-day': T('Hardship 10-Day Contract', 'contracts', true, true),
+    '10-day-expired': T('10-Day Contract Expired', 'contracts', true, true),
+    'converted-10-day': T('Converted to Standard Contract', 'contracts', true, true),
+    'hardship-approved': T('Hardship Exception Approved', 'roster', true, false),
+    'hardship-ended': T('Hardship Exception Ended', 'roster', true, false),
     'signed-two-way': T('Two-Way Signing', 'contracts', false, true),
     'player-option-exercised': T('Player Option Exercised', 'contracts', true, true),
     'player-option-declined': T('Player Option Declined', 'contracts', true, true),
@@ -364,6 +370,25 @@
         break;
       case 'player-option-declined':
         s.push(txt('Declined ' + his + ' player option with ')); team(to); s.push(txt(' for the ' + Season.label(tx.meta.optionSeason) + ' season and will become ' + faWords(tx.meta.faStatus) + '.'));
+        break;
+      case 'signed-10-day':
+      case 'signed-hardship-10-day': {
+        var tm = m.term || {};
+        s.push(txt('Signed ' + (tx.meta.number ? (tx.meta.number === 2 ? 'a second ' : 'a ') : 'a ') + (tx.type === 'signed-hardship-10-day' ? 'hardship 10-day' : '10-day') + ' contract with ')); team(to);
+        s.push(txt((m.total ? ' (' + money(m.total) : ' (') + (tm.start && tm.end ? (m.total ? ', ' : '') + Season.formatDate(tm.start, 'medium') + ' – ' + Season.formatDate(tm.end, 'medium') : '') + ').'));
+        break;
+      }
+      case '10-day-expired':
+        s.push(txt(cap(his) + ' ' + (tx.meta.kind === 'hardship' ? 'hardship 10-day' : '10-day') + ' contract with ')); team(from || to); s.push(txt(' expired; became an unrestricted free agent.'));
+        break;
+      case 'converted-10-day':
+        s.push(txt('Signed ' + contractTerms(m, null) + ' with ')); team(to); s.push(txt(', converting ' + his + ' 10-day deal' + contractNotes(m) + '.'));
+        break;
+      case 'hardship-approved':
+        s.push(txt('The league granted ')); team(to); s.push(txt(' a hardship exception' + (tx.meta.spots ? ' (+' + tx.meta.spots + ' roster spot' + (tx.meta.spots > 1 ? 's' : '') + ')' : '') + '.'));
+        break;
+      case 'hardship-ended':
+        s.push(txt('The hardship exception for ')); team(to || from); s.push(txt(' ended.'));
         break;
       case 'guarantee-activated':
         s.push(txt(cap(his) + ' ' + Season.label(tx.meta.optionSeason) + ' salary with ')); team(to); s.push(txt(' became fully guaranteed' + (m.salary ? ' (' + money(m.salary) + ')' : '') + '.'));

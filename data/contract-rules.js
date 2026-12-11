@@ -45,8 +45,46 @@
     'maximum': { label: 'Maximum', supported: true },
     'supermax': { label: 'Designated Veteran (Supermax)', supported: false, note: 'requires awards' },
     'two-way': { label: 'Two-Way', supported: false, note: 'requires two-way roster slots' },
-    'short-term': { label: 'Short-Term', supported: false, note: 'requires in-season signings' }
+    'short-term': { label: 'Short-Term', supported: false, note: 'requires in-season signings' },
+    '10-day': { label: '10-Day', supported: true },
+    'hardship-10-day': { label: 'Hardship 10-Day', supported: true }
   };
+
+  /* Salary guarantees. A non- or partially-guaranteed season vests in full on the
+     league guarantee date of that season (NBA-style: January 10 of the season's
+     second calendar year) if the player is still under contract. A season signed
+     after its guarantee date is guaranteed at signing (the deadline has passed). */
+  var GUARANTEE_DATE = { month: 1, day: 10 };
+  var GUARANTEE_KINDS = ['full', 'partial', 'none'];
+  var PARTIAL_RANGE = { min: 0.1, max: 0.9, step: 0.05 };   // share of the salary guaranteed
+  function guaranteeDate(seasonYear) {
+    return (seasonYear + 1) + '-' + String(GUARANTEE_DATE.month).padStart(2, '0') + '-' + String(GUARANTEE_DATE.day).padStart(2, '0');
+  }
+
+  /* 10-day contracts (NBA-style defaults). From January 5 of the season's second
+     calendar year; 10 calendar days or 3 team games, whichever is longer; the
+     prorated minimum (minimum for his experience × days / regular-season days);
+     at most 2 standard 10-day deals with the same team in a season, then a
+     standard contract or free agency; a roster spot; never into the postseason;
+     no options, no multi-year terms. Hardship 10-day deals are not counted
+     toward the limit, may start any time in the regular season and are cut
+     short at the end of the regular season. */
+  var TEN_DAY = { opens: { month: 1, day: 5 }, days: 10, games: 3, maxPerTeam: 2 };
+  function tenDayOpens(seasonYear) {
+    return (seasonYear + 1) + '-' + String(TEN_DAY.opens.month).padStart(2, '0') + '-' + String(TEN_DAY.opens.day).padStart(2, '0');
+  }
+  function proratedMinimum(exp, cap, days, seasonDays) {
+    return Math.round(minimumFor(exp, cap) * Math.max(0, days) / Math.max(1, seasonDays));
+  }
+
+  /* Hardship exceptions (NBA-style defaults; league rules hardshipPlayers /
+     hardshipGames / hardshipDays override them): at least 4 rostered players out
+     with qualifying injuries or illnesses, each having missed 3+ consecutive team
+     games and expected out about 2 more weeks. One extra roster spot per
+     qualifying player beyond the threshold minus one (4 out: +1), at most
+     HARDSHIP.maxSpots. Needs injury tracking; without it hardship is unavailable. */
+  var HARDSHIP = { players: 4, games: 3, days: 14, maxSpots: 3,
+    ranges: { players: [2, 8], games: [1, 10], days: [3, 42] } };
 
   function minimumFor(exp, cap) { return Math.round(cap * MINIMUM[Math.max(0, Math.min(MINIMUM.length - 1, exp))]); }
   function maximumFor(exp, cap) {
@@ -66,6 +104,8 @@
 
   return {
     MINIMUM: MINIMUM, MAXIMUM: MAXIMUM, SUPERMAX: SUPERMAX, ROOKIE: ROOKIE, RAISE: RAISE, PAYDAYS: PAYDAYS, TYPES: TYPES,
-    minimumFor: minimumFor, maximumFor: maximumFor, rookieScale: rookieScale, freeAgencyStatus: freeAgencyStatus
+    minimumFor: minimumFor, maximumFor: maximumFor, rookieScale: rookieScale, freeAgencyStatus: freeAgencyStatus,
+    GUARANTEE_DATE: GUARANTEE_DATE, GUARANTEE_KINDS: GUARANTEE_KINDS, PARTIAL_RANGE: PARTIAL_RANGE, guaranteeDate: guaranteeDate,
+    TEN_DAY: TEN_DAY, tenDayOpens: tenDayOpens, proratedMinimum: proratedMinimum, HARDSHIP: HARDSHIP
   };
 });

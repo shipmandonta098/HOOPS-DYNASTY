@@ -21,7 +21,9 @@
        years: [ Year ],                             // one per season
        clauses: { tradeBonusPct, noTrade, incentives: [], signingBonus },
        extensions: [ { date, fromSeason, toSeason, total } ],
-       dead: [ { seasonYear, teamId, amount } ]     // waived / bought-out money on a team's cap
+       dead: [ { seasonYear, teamId, amount } ],    // waived / bought-out money on a team's cap
+       term                                         // 10-day deals only: { kind: '10-day' | 'hardship', start, end,
+                                                    //   days, games, number, ended?, endReason? } (see data/contract-rules.js)
      }
      Year = {
        seasonYear, salary, capHit,                  // integers (whole dollars); salary != cap hit != guaranteed
@@ -34,6 +36,23 @@
        extension,                                   // true for years added by an extension
        paid, paydays                                // earned so far this season, paychecks processed
      }
+
+   Guarantees: a season's guarantee ('full' / 'partial' / 'none') is set per
+   season at signing (sign opts.guarantee) and vests in full on its
+   guaranteeDate while the deal is active (vestGuarantees, daily from
+   HDDynasty.advanceDate; logged 'guarantee-activated'); once full it stays
+   full. A season signed after its guarantee date is guaranteed at signing.
+   The cap hit is the full salary whatever the guarantee. Released (waive):
+   the team owes, and carries as dead money, the larger of the guaranteed
+   amount and what he had EARNED to the release date (earnedTo: the season's
+   salary × days of the regular season elapsed, never less than paychecks
+   already paid), so a non-guaranteed player still gets what he earned.
+
+   10-day contracts (term): one season, the prorated minimum as both salary
+   and cap hit, paid day by day over the term (accrueTo) instead of on the
+   semi-monthly paydays. endTerm closes one (expiry, or early for a standard
+   contract: then salary and cap hit become what he earned); an expired
+   10-day deal still counts on that season's payroll.
 
    Rules live in data/contract-rules.js. Salaries are whole dollars.
    Contract HISTORY is not stored here: every contract event is a record in
@@ -127,7 +146,8 @@
       contractType: c.type,
       options: years.filter(function (y) { return y.option; }).map(function (y) { return { seasonYear: y.seasonYear, option: y.option }; }),
       firstSeason: years.length ? years[0].seasonYear : c.startSeason,
-      lastSeason: years.length ? years[years.length - 1].seasonYear : c.endSeason
+      lastSeason: years.length ? years[years.length - 1].seasonYear : c.endSeason,
+      term: c.term ? { kind: c.term.kind, start: c.term.start, end: c.term.end, number: c.term.number || null } : undefined
     };
   }
   function record(save, entry) {
@@ -160,6 +180,76 @@
     if (y.guarantee === 'none') return 0;
     if (y.guarantee === 'partial') return Math.min(y.salary, y.guaranteedAmount || 0);
     return y.salary;                                                         // full (a pending PLAYER option is the player's call)
+  }
+
+  // Regular-season dates of a season (opening night, finale) from the schedule, or null
+  function seasonBounds(save, seasonYear) {
+    var ss = save.schedule && save.schedule.seasons && save.schedule.seasons[seasonYear];
+    var cal = ss && ss.calendar;
+    return cal && cal.opening && cal.finale ? { opening: cal.opening, finale: cal.finale, days: Season.daysBetween(cal.opening, cal.finale) + 1 } : null;
+  }
+  function dayFraction(from, to, date) {
+    var total = Season.daysBetween(from, to) + 1;
+    return total > 0 ? Math.max(0, Math.min(1, (Season.daysBetween(from, date) + 1) / total)) : 1;
+  }
+  /**
+   * What the player has earned for season `y` by `date`: a 10-day deal by the days of
+   * its term, other deals by the days of the regular season elapsed (from the signing date for a deal signed mid-season); never less than
+   * the paychecks already paid. Nothing is earned before the season starts.
+   */
+  // a deal signed during its first season starts earning on the signing date
+  function midSeasonStart(c, y, from) {
+    return !c.preDynasty && c.signedDate && c.startSeason === y.seasonYear && cmp(c.signedDate, from) > 0 ? c.signedDate : from;
+  }
+  function earnedTo(save, c, y, date) {
+    var paid = y.paid || 0;
+    if (!isLive(y)) return paid;
+    if (c.term) return Math.max(paid, Math.round(y.salary * dayFraction(c.term.start, c.term.end, date)));
+    var b = seasonBounds(save, y.seasonYear);
+    if (!b) return paid;
+    var start = midSeasonStart(c, y, b.opening);
+    if (cmp(date, start) < 0 || cmp(start, b.finale) > 0) return paid;
+    return Math.max(paid, Math.round(y.salary * dayFraction(start, b.finale, date)));
+  }
+  /**
+   * Sets one season's guarantee. g: { kind: 'full'|'partial'|'none', pct (partial: share
+   * of the salary, 0.1–0.9) }. The season vests on its league guarantee date; signed after
+   * that date it is guaranteed now.
+   */
+  function applyGuarantee(y, g, date) {
+    var kind = g && Rules.GUARANTEE_KINDS.indexOf(g.kind) !== -1 ? g.kind : 'full';
+    y.guaranteeDate = null; y.guaranteedAmount = null; y.guarantee = 'full';
+    if (kind === 'full') return y;
+    var due = Rules.guaranteeDate(y.seasonYear);
+    if (date && cmp(date, due) >= 0) return y;                      // past the deadline: guaranteed at signing
+    y.guarantee = kind;
+    y.guaranteeDate = due;
+    if (kind === 'partial') {
+      var R = Rules.PARTIAL_RANGE, pct = Math.max(R.min, Math.min(R.max, Number(g.pct) || 0.5));
+      y.guaranteedAmount = Math.round(y.salary * pct);
+    }
+    return y;
+  }
+  /** The seasons a new deal would have (for previews: the negotiation's financial summary). */
+  function previewYears(salaries, opts) {
+    opts = opts || {};
+    return salaries.map(function (amt, i) {
+      var y = makeYear(opts.startSeason + i, Math.round(amt));
+      var o = opts.options && opts.options[i];
+      if (o) { y.option = o; y.optionStatus = 'pending'; y.optionDeadline = iso(y.seasonYear, 6, 29); }
+      return applyGuarantee(y, opts.guarantee, opts.date);
+    });
+  }
+  /** One season's guarantee designation: 'G' | 'PG' | 'NG'. */
+  function guaranteeCode(y) { return y.guarantee === 'none' ? 'NG' : y.guarantee === 'partial' ? 'PG' : 'G'; }
+  // One designation for a contract in a season: 10D / H10D for a 10-day deal, else the
+  // season's guarantee (G / PG / NG; a declined or missing season reads from the first live one)
+  function designation(c, seasonYear) {
+    if (!c) return null;
+    if (c.term) return c.term.kind === 'hardship' ? 'H10D' : '10D';
+    var y = yearFor(c, seasonYear);
+    if (!y || !isLive(y)) y = liveYears(c)[0];
+    return y ? guaranteeCode(y) : null;
   }
 
   function totalValue(c) { return liveYears(c).reduce(function (s, y) { return s + y.salary; }, 0); }
@@ -426,11 +516,17 @@
       c.years.forEach(function (y) {
         // Seasons before the league began were paid outside its records: never invented
         if (y.seasonYear < save.calendar.startYear) return;
+        if (c.term) { accrueTerm(save, c, y, date); return; }
         var days = paydays(y.seasonYear);
         var due = days.filter(function (d) { return cmp(d, date) <= 0; }).length;
         if (due <= (y.paydays || 0)) return;
         var total = payableFor(c, y);
-        var target = Math.round(total * due / Rules.PAYDAYS);
+        // signed mid-season: no back pay for paychecks before the signing; the season's
+        // money is spread over the paydays left (same total)
+        var from = midSeasonStart(c, y, days[0]);
+        var skip = Math.min(Rules.PAYDAYS - 1, days.filter(function (d) { return cmp(d, from) < 0; }).length);
+        if (due <= skip) return;
+        var target = Math.round(total * (due - skip) / (Rules.PAYDAYS - skip));
         var pay = Math.max(0, target - (y.paid || 0));
         var payer = c.status === 'active' ? c.teamId : (c.waivedBy || c.teamId);
         // a waived / bought-out deal's paychecks are dead money for the team that pays them
@@ -440,6 +536,17 @@
       });
     });
     return save;
+  }
+
+  // A 10-day deal is paid by the day over its term (all of it once it has ended)
+  function accrueTerm(save, c, y, date) {
+    var end = c.term.ended || c.term.end;
+    if (cmp(date, c.term.start) < 0) return;
+    var target = cmp(date, end) >= 0 ? y.salary : Math.round(y.salary * dayFraction(c.term.start, end, date));
+    var pay = Math.max(0, target - (y.paid || 0));
+    if (!pay) return;
+    addEarning(save, c.playerId, y.seasonYear, c.teamId, pay, 'salary');
+    y.paid = (y.paid || 0) + pay;
   }
 
   /* --- operations (record history; never duplicate) --------------------------- */
@@ -519,7 +626,7 @@
 
   /**
    * Extension: adds seasons after the current end. years: [salary, ...]
-   * opts: { date, options: { [index]: 'player'|'team' } }
+   * opts: { date, options: { [index]: 'player'|'team' }, guarantee: { kind, pct } (the added seasons) }
    */
   function extend(save, contractId, salaries, opts) {
     opts = opts || {};
@@ -531,6 +638,7 @@
       y.extension = true;
       var opt = opts.options && opts.options[i];
       if (opt) { y.option = opt; y.optionStatus = 'pending'; y.optionDeadline = iso(y.seasonYear, 6, 29); }
+      if (opts.guarantee) applyGuarantee(y, opts.guarantee, opts.date || save.calendar.currentDate);
       c.years.push(y);
     });
     c.endSeason = c.years[c.years.length - 1].seasonYear;
@@ -541,21 +649,57 @@
     return true;
   }
 
-  // Waived: guaranteed money still owed stays on the waiving team's cap (dead money)
+  /**
+   * Guarantee dates up to `date`: every active deal's non- or partially-guaranteed
+   * season whose guarantee date has arrived vests in full (logged once). -> count
+   */
+  function vestGuarantees(save, date) {
+    var s = save.contracts, n = 0;
+    if (!s) return 0;
+    Object.keys(s.contracts).forEach(function (id) {
+      var c = s.contracts[id];
+      if (c.status !== 'active') return;
+      c.years.forEach(function (y) {
+        if (y.guarantee !== 'full' && y.guaranteeDate && isLive(y) && cmp(y.guaranteeDate, date) <= 0 && activateGuarantee(save, c.id, y.seasonYear, y.guaranteeDate)) n++;
+      });
+    });
+    return n;
+  }
+
+  /**
+   * What releasing this deal on `date` costs: per season the larger of the guaranteed
+   * money and what he had earned by then (earnedTo). -> { owed (still to pay), dead (cap) }
+   */
+  function releaseCost(save, c, date) {
+    var season = save.calendar.seasonYear, owed = 0, dead = 0;
+    c.years.forEach(function (y) {
+      if (y.seasonYear < season || !isLive(y)) return;
+      var earned = y.seasonYear === season ? earnedTo(save, c, y, date) : 0;
+      var keep = Math.max(guaranteedFor(y), earned);
+      owed += Math.max(0, keep - (y.paid || 0)); dead += keep;
+    });
+    return { owed: owed, dead: dead };
+  }
+
+  // Waived: guaranteed money (and anything already earned) stays on the waiving team's cap
+  // as dead money; non-guaranteed money not yet earned is gone
   function waive(save, contractId, date, opts) {
     var c = get(save, contractId);
     if (c.status !== 'active') return false;
     var season = save.calendar.seasonYear;
+    date = date || save.calendar.currentDate;
     var buyout = opts && typeof opts.buyout === 'number' ? Math.round(opts.buyout) : null;
     var owed = remainingGuaranteed(c, season);
     var scale = buyout == null || owed === 0 ? 1 : Math.min(1, buyout / owed);
     c.status = buyout == null ? 'waived' : 'bought-out';
     c.waivedBy = c.teamId;
+    if (c.term) { c.term.ended = date; c.term.endReason = 'waived'; }
     c.years.forEach(function (y) {
       if (y.seasonYear < season) return;
-      var g = Math.max(0, guaranteedFor(y) - (y.paid || 0));
-      y.payable = (y.paid || 0) + Math.round(g * scale);
-      var deadAmt = Math.round(g * scale) + (y.paid || 0);
+      var earned = y.seasonYear === season ? earnedTo(save, c, y, date) : (y.paid || 0);
+      var g = Math.max(0, guaranteedFor(y) - earned);
+      y.payable = earned + Math.round(g * scale);
+      var deadAmt = Math.round(g * scale) + earned;
       if (deadAmt > 0) c.dead.push({ seasonYear: y.seasonYear, teamId: c.teamId, amount: deadAmt });
     });
     record(save, { type: buyout == null ? 'waived' : 'buyout', key: 'waived:' + c.id, contract: c, from: c.teamId, date: date,
@@ -600,7 +744,9 @@
   /**
    * A new contract (free agency / re-signing). The player must not be under
    * contract. salaries: [amount per season from opts.startSeason]
-   * opts: { teamId, date, type ('veteran'|'minimum'|'maximum'), startSeason, options: { [i]: 'player'|'team' }, eventKey,
+   * opts: { teamId, date, type ('veteran'|'minimum'|'maximum'|'10-day'|'hardship-10-day'), startSeason, options: { [i]: 'player'|'team' }, eventKey,
+   *         guarantee: { kind: 'full'|'partial'|'none', pct } (every season; see applyGuarantee),
+   *         term: { kind, start, end, days, games, number } (10-day deals: one season),
    *         txType (log type for a player with no earlier contract, e.g. 'signed-free-agent'; default 'signed'),
    *         forceTxType (log type whatever the history, e.g. 'offer-sheet-matched'), meta, teamNames (extra names for the log) }
    */
@@ -615,14 +761,10 @@
       id: 'ctr-' + playerId + '-' + n, playerId: playerId, type: opts.type || 'veteran', status: 'active',
       signingTeamId: opts.teamId, signingTeamName: teamName(save, opts.teamId), teamId: opts.teamId,
       signedDate: date, startSeason: startSeason, endSeason: startSeason + salaries.length - 1, preDynasty: false,
-      years: salaries.map(function (amt, i) {
-        var y = makeYear(startSeason + i, Math.round(amt));
-        var o = opts.options && opts.options[i];
-        if (o) { y.option = o; y.optionStatus = 'pending'; y.optionDeadline = iso(y.seasonYear, 6, 29); }
-        return y;
-      }),
+      years: previewYears(salaries, { startSeason: startSeason, options: opts.options, guarantee: opts.term ? null : opts.guarantee, date: date }),
       clauses: { tradeBonusPct: null, noTrade: false, incentives: [], signingBonus: null }, extensions: [], dead: []
     };
+    if (opts.term) c.term = { kind: opts.term.kind, start: opts.term.start, end: opts.term.end, days: opts.term.days, games: opts.term.games, number: opts.term.number || null };
     addContract(save, c);
     record(save, {
       type: opts.forceTxType || (!prev ? (opts.txType || 'signed') : prev.teamId === opts.teamId || prev.waivedBy === opts.teamId ? 're-signed' : 'signed-free-agent'),
@@ -648,6 +790,28 @@
     return true;
   }
 
+  /**
+   * Ends a 10-day deal: 'expired' at the end of its term (logged '10-day-expired'), or
+   * 'converted' early for a standard contract with the same team (salary and cap hit
+   * become what he earned; the new deal's signing is the log entry).
+   */
+  function endTerm(save, contractId, date, reason) {
+    var c = get(save, contractId);
+    if (c.status !== 'active' || !c.term) return false;
+    var y = c.years[0];
+    if (reason === 'converted') {
+      var earned = earnedTo(save, c, y, date);
+      y.salary = earned; y.capHit = earned;
+    }
+    c.status = 'expired';
+    c.term.ended = date; c.term.endReason = reason === 'converted' ? 'converted' : 'expired';
+    if (reason !== 'converted') {
+      record(save, { type: '10-day-expired', key: '10-day-expired:' + c.id, contract: c, from: c.teamId, date: date,
+        money: { total: y.salary }, meta: { kind: c.term.kind, number: c.term.number || null, start: c.term.start } });
+    }
+    return true;
+  }
+
   /* --- league queries --------------------------------------------------------- */
 
   // Cap charges for a team in a season: active contracts + dead money
@@ -658,13 +822,33 @@
     var total = 0;
     Object.keys(s.contracts).forEach(function (id) {
       var c = s.contracts[id];
-      if (c.status === 'active' && c.teamId === teamId) {
+      if ((c.status === 'active' || (c.term && c.status === 'expired')) && c.teamId === teamId) {
         var y = yearFor(c, season);
         if (y && isLive(y)) total += y.capHit;
       }
       (c.dead || []).forEach(function (d) { if (d.teamId === teamId && d.seasonYear === season) total += d.amount; });
     });
     return total;
+  }
+
+  // The team's payroll this season by designation: non-guaranteed / partially guaranteed
+  // money still at risk, and 10-day deals (count and cap charge). Cap hits are never reduced.
+  function payrollMix(save, teamId, seasonYear) {
+    var s = save.contracts, out = { unguaranteed: 0, nonGuaranteedCount: 0, partialCount: 0, tenDay: 0, tenDayCount: 0, hardshipCount: 0 };
+    if (!s) return out;
+    var season = seasonYear == null ? save.calendar.seasonYear : seasonYear;
+    Object.keys(s.contracts).forEach(function (id) {
+      var c = s.contracts[id];
+      if (c.teamId !== teamId || c.status !== 'active') return;
+      var y = yearFor(c, season);
+      if (!y || !isLive(y)) return;
+      if (c.term) { out.tenDay += y.capHit; out.tenDayCount++; if (c.term.kind === 'hardship') out.hardshipCount++; return; }
+      if (y.guarantee === 'none') out.nonGuaranteedCount++;
+      else if (y.guarantee === 'partial') out.partialCount++;
+      else return;
+      out.unguaranteed += Math.max(0, y.salary - guaranteedFor(y));
+    });
+    return out;
   }
 
   function careerEarnings(save, playerId) {
@@ -804,7 +988,7 @@
           return Number.isInteger(y.seasonYear) && isInt(y.salary) && isInt(y.capHit) && ['full', 'partial', 'none'].indexOf(y.guarantee) !== -1 &&
             (y.option === null || y.option === 'player' || y.option === 'team') &&
             (y.optionStatus === null || ['pending', 'exercised', 'declined'].indexOf(y.optionStatus) !== -1) && isInt(y.paid || 0);
-        });
+        }) && (c.term === undefined || (c.term && (c.term.kind === '10-day' || c.term.kind === 'hardship') && Season.isValidDate(c.term.start) && Season.isValidDate(c.term.end)));
     });
     if (!ok) return false;
     // byPlayer only references existing contracts, no duplicates
@@ -841,6 +1025,16 @@
     exerciseOption: exerciseOption,
     declineOption: declineOption,
     activateGuarantee: activateGuarantee,
+    vestGuarantees: vestGuarantees,
+    applyGuarantee: applyGuarantee,
+    previewYears: previewYears,
+    guaranteeCode: guaranteeCode,
+    designation: designation,
+    payrollMix: payrollMix,
+    earnedTo: earnedTo,
+    releaseCost: releaseCost,
+    seasonBounds: seasonBounds,
+    endTerm: endTerm,
     transfer: transfer,
     syncTeams: syncTeams,
     extend: extend,

@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 33;
+  var SCHEMA_VERSION = 34;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -128,6 +128,11 @@
       'hall-of-fame': { label: 'Hall of Fame', detail: 'Ruthless trade AI and owners with little patience.' }
     },
     rosterSize: { min: 13, max: 17 },
+    // Hardship exception thresholds (data/contract-rules.js HARDSHIP has the same defaults).
+    // Settings → League Rules (Hardship Exception); read from player injury records (scripts/injuries.js).
+    hardshipPlayers: { min: 2, max: 8 },     // players out with qualifying injuries or illnesses
+    hardshipGames: { min: 1, max: 10 },      // consecutive team games each has missed
+    hardshipDays: { min: 3, max: 42 },       // days each is still expected to be out
     // Who is generated (heights, names, colleges, portraits...). Set at
     // creation only: changing it would mean regenerating every player.
     playerGender: {
@@ -177,6 +182,9 @@
     seriesLength: 7,
     difficulty: 'pro',
     rosterSize: 15,
+    hardshipPlayers: 4,
+    hardshipGames: 3,
+    hardshipDays: 14,
     playerGender: 'male',
     salaryCap: 141000000,
     luxuryTax: 171300000,
@@ -217,6 +225,10 @@
       luxuryTax: money('luxuryTax'),
       preseasonGames: input.preseasonGames != null ? num(input.preseasonGames) : DEFAULT_RULES.preseasonGames
     };
+    ['hardshipPlayers', 'hardshipGames', 'hardshipDays'].forEach(function (k) {
+      v[k] = input[k] != null && input[k] !== '' ? num(input[k]) : DEFAULT_RULES[k];
+      if (!Number.isInteger(v[k]) || v[k] < o[k].min || v[k] > o[k].max) errors[k] = 'Hardship rule ' + k + ' must be ' + o[k].min + '–' + o[k].max + '.';
+    });
     ['quarterMinutes', 'overtimeMinutes', 'shotClock', 'foulLimit'].forEach(function (k) {
       v[k] = input[k] != null && input[k] !== '' ? num(input[k]) : DEFAULT_RULES[k];
       if (o[k].indexOf(v[k]) === -1) errors[k] = 'Choose an option for ' + k + '.';
@@ -283,7 +295,7 @@
    * league.pendingRules and take effect when the next season begins.
    *   league.pendingRules = { seasonYear: <start year it applies to>, values: { key: value } }
    */
-  var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes'];
+  var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays'];
   var RULE_TIMING = Object.freeze({
     seasonGames: 'next-season',     // the schedule is set when the regular season starts
     playoffFormat: 'next-season',   // seeding races depend on it
@@ -296,12 +308,17 @@
     // so finished and in-progress games keep theirs). In season it needs confirming:
     // changeRules(save, input, { confirmGameLength: true })
     quarterMinutes: 'next-game',
-    overtimeMinutes: 'next-game'
+    overtimeMinutes: 'next-game',
+    // hardship thresholds are checked day by day: a change applies from the next check
+    hardshipPlayers: 'anytime',
+    hardshipGames: 'anytime',
+    hardshipDays: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffFormat: 'Playoff format', seriesLength: 'Playoff series',
     difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax line',
-    quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length'
+    quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
+    hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out'
   });
 
   // True while the regular season or playoffs are under way
@@ -332,6 +349,9 @@
       case 'rosterSize': return value + ' players';
       case 'quarterMinutes': return value + '-minute quarters (' + 4 * value + '-minute games)';
       case 'overtimeMinutes': return value + '-minute overtime';
+      case 'hardshipPlayers': return value + ' players';
+      case 'hardshipGames': return value + (value === 1 ? ' game' : ' games');
+      case 'hardshipDays': return value + ' days';
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
   }
@@ -557,7 +577,8 @@
   function advanceDate(save, iso) {
     if (!SEASON.isValidDate(iso)) throw new Error('Invalid date: ' + iso);
     if (SEASON.compareDates(iso, save.calendar.currentDate) > 0) save.calendar.currentDate = iso;
-    if (save.contracts) deps().contracts.accrueTo(save, save.calendar.currentDate);
+    // guarantee dates first (a salary vests before that day's paychecks), then paychecks
+    if (save.contracts) { deps().contracts.vestGuarantees(save, save.calendar.currentDate); deps().contracts.accrueTo(save, save.calendar.currentDate); }
     // franchise revenue and expenses dated up to today (paydays; scripts/franchise-finance.js)
     if (save.finances && deps().franchiseFinance) deps().franchiseFinance.accrue(save, save.calendar.currentDate);
     return save;
@@ -1358,6 +1379,19 @@
         try { deps().awards.snapshotExpectation(s); } catch (e) { s.awards = undefined; }
       }
       s.schemaVersion = 33;
+      return s;
+    },
+    // 33 -> 34: contract types (guarantees chosen at signing, 10-day and hardship 10-day
+    // deals). Existing contracts are unchanged; the league rules gain the hardship
+    // thresholds at their defaults. Guarantee dates already passed on active deals vest
+    // the next time the date moves (HDContracts.vestGuarantees), as they always should have.
+    33: function (s) {
+      if (s.league && s.league.rules) {
+        ['hardshipPlayers', 'hardshipGames', 'hardshipDays'].forEach(function (k) {
+          if (!Number.isInteger(s.league.rules[k])) s.league.rules[k] = DEFAULT_RULES[k];
+        });
+      }
+      s.schemaVersion = 34;
       return s;
     }
   };
