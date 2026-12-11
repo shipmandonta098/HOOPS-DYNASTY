@@ -68,6 +68,7 @@
   --opt-to: #60a5fa;
   --opt-ng: #f59e0b;
   --opt-pg: #c084fc;
+  --opt-td: #22d3ee;           /* 10-day / hardship 10-day */
   --trophy: #d9b04a;           /* championship trophy (Playoffs) */
 }
 
@@ -105,6 +106,7 @@
   --opt-to: #60a5fa;
   --opt-ng: #f59e0b;
   --opt-pg: #c084fc;
+  --opt-td: #22d3ee;
   --trophy: #cfab55;
 }
 
@@ -144,6 +146,7 @@
   --opt-to: #1d4ed8;
   --opt-ng: #b45309;
   --opt-pg: #7e22ce;
+  --opt-td: #0e7490;
   --trophy: #8a6a0c;           /* >= 4.5:1 on white */
 }
 

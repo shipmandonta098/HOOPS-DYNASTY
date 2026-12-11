@@ -29,10 +29,15 @@
     TO: { cls: 'is-to', label: 'Team Option', desc: 'The team decides whether to keep this season.' },
     NG: { cls: 'is-ng', label: 'Non-Guaranteed', desc: 'No salary is guaranteed until the guarantee date.' },
     PG: { cls: 'is-pg', label: 'Partially Guaranteed', desc: 'Only part of the salary is guaranteed until the guarantee date.' },
-    EXT: { cls: 'is-ext', label: 'Extension', desc: 'Season added by a contract extension.' }
+    EXT: { cls: 'is-ext', label: 'Extension', desc: 'Season added by a contract extension.' },
+    G: { cls: 'is-g', label: 'Guaranteed', desc: 'The full salary is guaranteed.' },
+    '10D': { cls: 'is-10d', label: '10-Day', desc: 'A 10-day contract: 10 days or 3 team games, whichever is longer, at a prorated minimum salary.' },
+    H10D: { cls: 'is-h10d', label: 'Hardship 10-Day', desc: 'A 10-day contract on a temporary hardship roster spot.' }
   };
 
-  function tagsFor(y) {
+  // c (optional): a 10-day contract is tagged 10D / H10D instead of option / guarantee tags
+  function tagsFor(y, c) {
+    if (c && c.term) return [c.term.kind === 'hardship' ? 'H10D' : '10D'];
     var tags = [];
     if (y.option === 'player') tags.push('PO');
     if (y.option === 'team') tags.push('TO');
@@ -51,6 +56,7 @@
 
   function tag(code, y) {
     var k = OPTION_KINDS[code];
+    if (!k) return null;
     var extra = code === 'PO' || code === 'TO' ? ' — ' + optionStatusText(y)
       : (code === 'NG' || code === 'PG') && y.guaranteeDate ? ' — becomes fully guaranteed ' + dateLabel(y.guaranteeDate) : '';
     return el('abbr', { class: 'fin-tag ' + k.cls + (y.optionStatus === 'declined' ? ' is-declined' : ''), title: k.label + extra + '. ' + k.desc, text: code });
@@ -124,7 +130,7 @@
       var cls = (y.seasonYear === season ? 'is-current ' : '') + (y.seasonYear < season ? 'is-past ' : '') + (y.extension ? 'is-ext-year ' : '') + (declined ? 'is-declined ' : '');
       return el('td', { class: cls }, [
         el('span', { class: 'fin-amt', text: declined && !opts.showDeclined ? DASH : usd(value) }),
-        opts.tags ? el('span', { class: 'fin-tags' }, tagsFor(y).map(function (code) { return tag(code, y); })) : null,
+        opts.tags ? el('span', { class: 'fin-tags' }, tagsFor(y, c).map(function (code) { return tag(code, y); })) : null,
         opts.tags && declined ? el('span', { class: 'fin-declined', text: 'Declined' }) : null
       ]);
     }
@@ -176,6 +182,7 @@
     var rows = [
       ['Franchise', (team ? team.fullName : DASH) + (c.signingTeamId !== c.teamId ? ' (signed with the ' + c.signingTeamName + ')' : '')],
       ['Contract type', type ? type.label : c.type],
+      ['Designation', (function () { var dz = K().designation(c, season); return dz && OPTION_KINDS[dz] ? dz + ' · ' + OPTION_KINDS[dz].label : DASH; })()],
       ['Signed', dateLabel(c.signedDate) + (c.preDynasty ? ' · on file when the league began' : '')],
       ['Original length', original + (original === 1 ? ' season' : ' seasons') + (c.extensions.length ? ' + ' + (c.years.length - original) + '-season extension' : '')],
       ['Total value', usd(K().totalValue(c)) + (c.years.some(function (x) { return x.option && x.optionStatus === 'pending'; }) ? ' (incl. option seasons)' : '')],
@@ -188,7 +195,15 @@
       ['Seasons remaining', String(K().yearsRemaining(c, season)) + ' (incl. ' + seasonLabel(season) + ')'],
       ['Free agency', faText]
     ];
-    fa.conditional.forEach(function (o) {
+    if (c.term) {
+      rows.splice(3, 0, ['Term', dateLabel(c.term.start) + ' – ' + dateLabel(c.term.end) + (c.term.number ? ' · 10-day contract ' + c.term.number + ' of ' + Rules().TEN_DAY.maxPerTeam + ' with this team' : '')]);
+      rows = rows.filter(function (r) { return r[0] !== 'Free agency' && r[0] !== 'Seasons remaining' && r[0] !== 'Average annual value'; });
+      rows.push(['After the term', 'Free agent on ' + dateLabel(S().addDays(c.term.end, 1)) + ' unless signed to another contract']);
+    } else {
+      var gd = c.years.filter(function (x) { return x.seasonYear >= season && x.guarantee !== 'full' && x.guaranteeDate; })[0];
+      if (gd) rows.splice(8, 0, ['Guarantee deadline', dateLabel(gd.guaranteeDate) + ' (' + seasonLabel(gd.seasonYear) + ')']);
+    }
+    if (!c.term) fa.conditional.forEach(function (o) {
       rows.push(['If declined', 'Free agent in ' + o.year + ' if the ' + seasonLabel(o.seasonYear) + ' ' + o.option + ' option is declined (decision by ' + dateLabel(o.deadline) + ')']);
     });
     return block(ids.current, 'Current Contract', [

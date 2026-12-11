@@ -104,6 +104,10 @@
 .fin-tag.is-ng { color: var(--opt-ng); }
 .fin-tag.is-pg { color: var(--opt-pg); }
 .fin-tag.is-ext { color: var(--text-soft); border-style: dashed; }
+.fin-tag.is-g { color: var(--text-soft); }
+.fin-tag.is-10d { color: var(--opt-td); }
+.fin-tag.is-h10d { color: var(--opt-td); border-style: dashed; }
+.ro-term, .fa-10d { margin-left: 0.35rem; vertical-align: middle; }
 .fin-tag.is-declined { opacity: 0.6; }
 
 .fin-legend {

@@ -169,7 +169,8 @@
     // waivers that cleared overnight (own seeded streams: game results are untouched)
     // offer sheets whose matching window ended, and CPU teams' signings, swaps, buyouts
     // and offer sheets during the regular season (same)
-    if (d.freeAgency && save.freeAgents) { d.freeAgency.processWaivers(save, next); d.freeAgency.processSheets(save, next); d.freeAgency.cpuMoves(save, next); }
+    // 10-day deals that ended, hardship checks, contract notices (before the CPU's moves: spots open up)
+    if (d.freeAgency && save.freeAgents) { d.freeAgency.processWaivers(save, next); d.freeAgency.processSheets(save, next); d.freeAgency.processShortTerm(save, next); d.freeAgency.cpuMoves(save, next); }
     updatePhase(save);
     // preseason expectations (award races) follow roster moves until opening night
     if (d.awards && save.calendar.phase !== 'playoffs' && save.calendar.phase !== 'offseason') d.awards.snapshotExpectation(save);

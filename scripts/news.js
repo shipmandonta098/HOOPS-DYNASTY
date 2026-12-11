@@ -235,6 +235,11 @@
         headline: pname(p) + ' is named ' + d.award + '.', body: '' };
     },
     // Season awards (scripts/awards.js composes the headline: player, coach or front office)
+    // Contract notices for the user's team (scripts/free-agency.js processShortTerm): 10-day
+    // deals ending, second 10-day eligibility, the 10-day limit, guarantee dates, hardship
+    'contract-notice': function (save, d) {
+      return { category: 'signing', importance: 1, teamIds: d.teamId ? [d.teamId] : [], playerIds: d.playerId ? [d.playerId] : [], headline: d.headline, body: '' };
+    },
     'season-award': function (save, d) {
       return { category: 'award', importance: 3, teamIds: d.teamId ? [d.teamId] : [], playerIds: d.playerId ? [d.playerId] : [], headline: d.headline, body: '' };
     },

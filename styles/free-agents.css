@@ -47,6 +47,8 @@
 .fa-terms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem 1rem; margin: 0; }
 .fa-terms dt { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
 .fa-terms dd { margin: 0.1rem 0 0; font-size: 0.9375rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* fields switched off by the contract type / guarantee stay hidden whatever their display */
+.fa-dialog [hidden] { display: none !important; }
 .fa-offer { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.625rem 0.75rem; align-items: end; }
 .fa-offer .hd-field { margin: 0; min-width: 0; }
 .fa-release { grid-column: 1 / -1; }
@@ -122,3 +124,10 @@
 .fa-claim { white-space: nowrap; }
 .fa-outlook { max-width: 16rem; white-space: normal; font-size: 0.8125rem; color: var(--text-soft); }
 .fa-outlook.is-bad { color: var(--rating-poor); font-weight: 700; }
+
+/* contract type / guarantee / 10-day panel */
+.fa-ctype { margin-bottom: 0.75rem; }
+.fa-gpct { margin-top: 0.625rem; }
+.fa-tenday { margin-top: 0.25rem; }
+.fa-opt-tag.is-pg { color: var(--opt-pg); }
+.fa-opt-tag.is-ng { color: var(--opt-ng); }
