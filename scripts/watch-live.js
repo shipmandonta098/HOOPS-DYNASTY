@@ -376,7 +376,8 @@
         function group(label, list) {
           rows.push(el('tr', { class: 'wl-group' }, [el('th', { scope: 'colgroup', colspan: String(COLS.length + 1), text: label })]));
           list.forEach(function (l) {
-            var nameCell = el('th', { scope: 'row', class: 'wl-pcell' }, [el('span', { class: 'wl-pname', text: fullName(l) }), el('span', { class: 'wl-pos', text: l.pos }), l.out ? el('span', { class: 'wl-fo', text: l.tf >= 2 ? 'Ejected' : 'Fouled out' }) : null]);
+            var nameCell = el('th', { scope: 'row', class: 'wl-pcell' }, [el('span', { class: 'wl-pname', text: fullName(l) }), el('span', { class: 'wl-pos', text: l.pos }), l.out ? el('span', { class: 'wl-fo', title: l.inj && window.HDInjuries ? 'Left the game with ' + window.HDInjuries.describe(l.inj, injurySide(l)) : null,
+              text: l.inj ? 'Injured' : l.tf >= 2 ? 'Ejected' : 'Fouled out' }) : null]);
             if (l.dnp) rows.push(el('tr', { class: 'is-dnp' }, [nameCell, el('td', { colspan: String(COLS.length), class: 'wl-dnp', text: 'DNP — Coach’s Decision' })]));
             else rows.push(el('tr', null, [nameCell].concat(cells(l).map(function (c) { return el('td', { text: String(c) }); }))));
           });
@@ -401,6 +402,16 @@
     }
 
     // "Technical fouls: L. Dončić 2, Head coach 1" (engine version 10+; nothing when none were called)
+    // the side (left / right) of an in-game injury, from its event (engine version 14)
+    function injurySide(l) {
+      var key = null;
+      [0, 1].forEach(function (t) { (rec || {}).teams && rec.teams[t].players.forEach(function (r, i) { if (r[0] === l.playerId) key = t + ':' + i; }); });
+      if (!key && st) [0, 1].forEach(function (t) { st.teams[t].players.forEach(function (p, i) { if (p.id === l.playerId) key = t + ':' + i; }); });
+      var evs = st ? st.events : (rec && window.HDGameLog ? window.HDGameLog.events(rec) : []);
+      var e = (evs || []).filter(function (x) { return x.t === 'injury' && x.p1 === key; })[0];
+      return e ? e.v2 : null;
+    }
+
     function techNote(side) {
       var parts = side.lines.filter(function (l) { return l.tf > 0; }).map(function (l) { return fullName(l) + ' ' + l.tf; });
       if (side.totals.coachTech > 0) parts.push('Head coach ' + side.totals.coachTech);

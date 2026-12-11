@@ -78,8 +78,9 @@
     'into-postseason': 'Too late in the season: a 10-day contract can’t run into the postseason.',
     'phase': '10-day contracts are signed during the regular season.',
     'rfa': 'Restricted free agent: only a standard offer sheet is possible.',
-    'no-injury-data': 'Hardship exceptions need injury tracking, which the game doesn’t have yet.',
+    'no-injury-data': 'Hardship exceptions aren’t available in this league (no injury records).',
     'no-hardship': 'Your team doesn’t have an approved hardship exception.',
+    'not-qualified': 'Your team doesn’t qualify for a hardship exception.',
     'hardship-full': 'Your hardship roster spots are all in use.',
     'not-ten-day': 'He’s not on a 10-day contract with your team.'
   };
@@ -630,6 +631,10 @@
         return el('option', { value: o[0], text: o[1], disabled: o[0] !== 'standard' && !(typeChecks[o[0]] && typeChecks[o[0]].ok) });
       }));
       var typeNote = el('p', { class: 'fa-opt-note', id: 'fa-type-note' });
+      // hardship: the qualifying count, and a request when the team qualifies without an approval
+      var hsNow = canType ? FA().hardshipStatus(save, user) : null, hsR = canType ? FA().hardshipRules(save) : null;
+      var hsBtn = hsNow && hsNow.available && hsNow.qualifies && !hsNow.approval ? el('button', { class: 'hd-btn fa-hardship-req', type: 'button', text: 'Request hardship exception' }) : null;
+      var hsNote = hsNow && hsNow.available && !hsNow.approval ? el('p', { class: 'fa-opt-note', text: 'Hardship: ' + hsNow.out.length + ' of ' + hsR.players + ' players needed are out with injuries or illness (each ' + hsR.games + '+ games missed, ' + hsR.days + '+ more days out).' }) : null;
       var gtdIn = el('select', { class: 'hd-select', id: 'fa-offer-guarantee' }, GUARANTEES.map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
       var PR = window.HDContractRules.PARTIAL_RANGE;
       var pctIn = el('input', { class: 'fa-slider', id: 'fa-offer-gpct', type: 'range', min: String(PR.min * 100), max: String(PR.max * 100), step: String(PR.step * 100), value: '50', 'aria-describedby': 'fa-offer-gpct-out' });
@@ -862,7 +867,7 @@
           ext ? el('div', null, [el('dt', { text: 'Current salary' }), el('dd', { text: row.salary == null ? '—' : money(row.salary) })]) : null
         ]), ext && row.outlook && row.outlook.summary ? el('p', { class: 'fa-via', text: 'Morale: ' + row.outlook.summary }) : null]),
         section('Your offer', [
-          canType ? el('div', { class: 'hd-field fa-ctype' }, [el('label', { class: 'hd-label', for: 'fa-offer-type', text: 'Contract type' }), el('div', { class: 'hd-select-wrap' }, [typeIn]), typeNote]) : null,
+          canType ? el('div', { class: 'hd-field fa-ctype' }, [el('label', { class: 'hd-label', for: 'fa-offer-type', text: 'Contract type' }), el('div', { class: 'hd-select-wrap' }, [typeIn]), typeNote, hsNote, hsBtn]) : null,
           salaryField,
           el('div', { class: 'fa-offer' }, stdFields.concat([releaseField])),
           pctField,
@@ -891,6 +896,18 @@
       document.body.appendChild(dlg);
       [slider, yearsIn, roleIn, optIn, releaseIn, typeIn, gtdIn, pctIn].forEach(function (n) { if (n) { n.addEventListener('input', update); n.addEventListener('change', update); } });
       matchBtn.addEventListener('click', function () { slider.value = String(askAt); update(); });
+      if (hsBtn) hsBtn.addEventListener('click', function () {
+        var copy = JSON.parse(JSON.stringify(save)), r = FA().requestHardship(copy, user);
+        if (!r.approved) { reply.textContent = REASONS[r.reason] || 'The request was denied.'; return; }
+        hsBtn.disabled = true;
+        window.HDSaves.update(copy).then(function () {
+          save = copy; rowsCache = null;
+          if (ctx && ctx.replaceSave) ctx.replaceSave(copy);
+          dlg.close();
+          msgHost.textContent = 'Hardship exception approved: +' + r.spots + ' temporary roster spot' + (r.spots > 1 ? 's' : '') + ' for hardship 10-day signings.';
+          negotiate(playerId, mode);
+        }).catch(function () { reply.textContent = 'The request couldn’t be saved.'; hsBtn.disabled = false; });
+      });
       dlg.addEventListener('close', function () { setTimeout(function () { dlg.remove(); }, 0); });
       form.querySelector('[data-fa-close]').addEventListener('click', function () { dlg.close(); });
       form.addEventListener('submit', function (e) {

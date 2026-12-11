@@ -23,10 +23,10 @@
       engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'),
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
       contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js'),
-      careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), freeAgency: require('./free-agency.js'),
+      careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -104,6 +104,8 @@
     // Award races: a new snapshot once the date's regular-season games are all final (scripts/awards.js)
     if (d.awards && g.phase === 'regular') d.awards.update(save, g.date);
     publishNews(save, g, rec);
+    // Injuries from the game (engine v14 'injury' events; scripts/injuries.js)
+    if (d.injuries && st.v >= 14) d.injuries.fromGame(save, { id: g.id, date: g.date, teams: st.teams }, st.events);
     updateCondition(save, g, st);
     updatePhase(save);
     if (opts.manual && d.standings) d.standings.syncLegacy(save);      // batch days sync once (advanceDay)
@@ -124,13 +126,24 @@
       if (!team || !team.players) return;
       team.players.forEach(function (p, i) {
         var s = st.stats[t][i], why = null;
-        if (st.out[t][i]) why = s.pf >= st.rules.foulLimit ? 'fouls' : 'ejection';
+        if (st.injured && st.injured[t][i]) why = 'injury';
+        else if (st.out[t][i]) why = s.pf >= st.rules.foulLimit ? 'fouls' : 'ejection';
         else if (s.pf >= st.rules.foulLimit - 1) why = 'fouls';
         else if (typeof p.e0 === 'number' && p.e0 < 70) why = 'rest';
         else if (margin >= 20) why = 'blowout';
         players.push({ id: p.id, minutes: s.sec / 60, started: !!p.starter && !!st.played[t][i], e0: typeof p.e0 === 'number' ? p.e0 : 100, e1: st.energy[t][i], why: why, ot: ot });
       });
     });
+    // engine v14: players out injured before the game aren't in it; they still get a 0-minute
+    // entry marked 'injury' (morale doesn't count it against the coach)
+    if (st.v >= 14) {
+      var inGame = {}; players.forEach(function (x) { inGame[x.id] = 1; });
+      save.players.forEach(function (p) {
+        if (inGame[p.id] || (p.teamId !== g.awayId && p.teamId !== g.homeId)) return;
+        var e = p.condition && typeof p.condition.energy === 'number' ? p.condition.energy : 100;
+        players.push({ id: p.id, minutes: 0, started: false, e0: e, e1: e, why: 'injury', ot: ot });
+      });
+    }
     d.energy.afterGame(save, { gameId: g.id, date: g.date, ot: ot, players: players });
     if (d.morale && d.morale.afterGame && save.teams.some(function (t) { return t.id === g.homeId; })) {
       var issues = d.morale.afterGame(save, g.id, [g.awayId, g.homeId].filter(function (id) { return save.teams.some(function (t) { return t.id === id; }); }), g.date);
@@ -163,6 +176,13 @@
     var d = deps();
     var played = simulateDay(save);
     var next = d.season.addDays(today(save), 1);
+    // practice injuries and illness for teams that didn't play today; injuries that have healed by tomorrow
+    if (d.injuries) {
+      var busy = {};
+      d.schedule.gamesOn(save, today(save)).forEach(function (g) { busy[g.awayId] = 1; busy[g.homeId] = 1; });
+      d.injuries.practiceDay(save, today(save), busy);
+      d.injuries.heal(save, next);
+    }
     if (d.standings) d.standings.syncLegacy(save);
     if (d.energy) d.energy.recover(save, today(save), travelFor(save, next));   // tonight's rest
     d.dynasty.advanceDate(save, next);

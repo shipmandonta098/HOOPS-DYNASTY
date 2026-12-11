@@ -190,10 +190,19 @@
       return { category: 'extension', importance: 2, teamIds: [d.teamId], playerIds: [d.playerId],
         headline: 'The ' + t.fullName + ' extend ' + pname(p) + '.', body: d.terms || '' };
     },
+    // scripts/injuries.js: "Tyrese Maxey out for season with torn left ACL.", "Kevin Durant suffers left
+    // ankle sprain in practice.", "Stephen Curry is day-to-day with a right ankle sprain."
     'injury': function (save, d) {
-      var p = player(save, d.playerId);
-      return { category: 'injury', importance: d.severe ? 2 : 1, teamIds: [p.teamId], playerIds: [d.playerId],
-        headline: pname(p) + ' is out ' + d.duration + ' with ' + d.injury + '.', body: '' };
+      var p = player(save, d.playerId), bare = d.name || String(d.injury).replace(/^(a|an) /, '');   // no article
+      var headline = d.seasonEnding ? pname(p) + ' out for season with ' + bare + '.'
+        : d.source === 'practice' && !/illness/.test(d.injury) ? pname(p) + ' suffers ' + bare + ' in practice.'
+        : d.dayToDay ? pname(p) + ' is day-to-day with ' + d.injury + '.'
+        : pname(p) + ' is out ' + d.duration + ' with ' + d.injury + '.';
+      var practice = d.source === 'practice' && !/illness/.test(d.injury);
+      var body = practice && !d.seasonEnding ? (d.dayToDay ? 'He is day-to-day.' : 'He is expected to be out ' + d.duration + '.')
+        : practice ? 'He will miss the rest of the season.' : '';
+      return { category: 'injury', importance: d.seasonEnding ? 3 : d.severe ? 2 : 1, teamIds: p ? [p.teamId] : [], playerIds: [d.playerId],
+        headline: headline, body: body };
     },
     'trade-request': function (save, d) {
       var p = player(save, d.playerId);

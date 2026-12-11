@@ -1540,22 +1540,31 @@
       shortened: shortened, seasonDays: b.days, intoPostseason: into };
   }
 
-  /* hardship: needs injury records (p.injury = { kind: 'injury'|'illness'|..., gamesMissed
-     (consecutive team games), expectedReturn (ISO) }) kept by an injury system
-     (save.injuries.tracked). The game has none yet, so hardship is unavailable. */
-  function injuriesTracked(save) { return !!(save.injuries && save.injuries.tracked === true); }
+  /* hardship: reads the injury records of scripts/injuries.js (player.injury = { code,
+     date, returnDate, ... }: injuries and illness only; rest, fatigue and coach's decisions
+     leave no record). Games missed = the team's completed games after the injury date; the
+     expected absence = days to returnDate. A save can switch it off (save.injuries.tracked
+     === false), and it is unavailable where no injury records are kept. */
+  function injuriesTracked(save) { return !(save.injuries && save.injuries.tracked === false); }
   function hardshipRules(save) {
     var r = save.league.rules || {}, H = deps().Rules.HARDSHIP;
     function v(k, def) { return Number.isInteger(r[k]) ? r[k] : def; }
     return { players: v('hardshipPlayers', H.players), games: v('hardshipGames', H.games), days: v('hardshipDays', H.days), maxSpots: H.maxSpots };
+  }
+  // consecutive team games he has missed: completed games after the injury date up to `date`
+  function gamesMissed(save, teamId, inj, date) {
+    var d = deps();
+    return seasonGames(save, teamId).filter(function (g) {
+      return g.status === 'final' && d.Season.compareDates(g.date, inj.date) > 0 && d.Season.compareDates(g.date, date) <= 0;
+    }).length;
   }
   // Qualifying absences only: injuries and illnesses, not rest, fatigue, day-to-day knocks or DNPs
   function qualifyingOut(save, teamId, date) {
     var d = deps(), R = hardshipRules(save);
     return roster(save, teamId).filter(function (p) {
       var i = p.injury;
-      return !!(i && (i.kind === 'injury' || i.kind === 'illness') && (i.gamesMissed || 0) >= R.games && i.expectedReturn &&
-        d.Season.isValidDate(i.expectedReturn) && d.Season.daysBetween(date, i.expectedReturn) >= R.days);
+      if (!i || typeof i.code !== 'string' || !d.Season.isValidDate(i.date) || !d.Season.isValidDate(i.returnDate)) return false;
+      return gamesMissed(save, teamId, i, date) >= R.games && d.Season.daysBetween(date, i.returnDate) >= R.days;
     });
   }
   function hardshipStore(save) { if (!save.hardship) save.hardship = { version: 1, teams: {} }; return save.hardship; }
@@ -1874,10 +1883,15 @@
       else notice(save, tid, 'ten-day-over:' + c.id, pname(p) + ' has played the maximum of ' + T.maxPerTeam + ' 10-day contracts with your team. Only a standard contract can keep ' + (p.gender === 'F' ? 'her' : 'him') + '.', p.id, date);
       if (tid !== save.userTeamId && !force && save.calendar.phase === 'regular-season') cpuAfterTenDay(save, tid, p, c, date, out);
     });
-    // CPU hardship use: only with a real qualifying injury situation
+    // CPU hardship use: only with a real qualifying injury situation (you are told when you qualify)
     if (!force && injuriesTracked(save) && save.calendar.phase === 'regular-season') {
       save.teams.forEach(function (t) {
-        if (t.id === save.userTeamId) return;
+        if (t.id === save.userTeamId) {
+          var mineHs = hardshipStatus(save, t.id, date);
+          if (mineHs.qualifies && !mineHs.approval) notice(save, t.id, 'hardship-eligible:' + save.calendar.seasonYear + ':' + mineHs.out.slice().sort().join(','),
+            'Your team qualifies for a hardship exception: ' + mineHs.out.length + ' players are out with injuries or illness. Request it from a free agent’s negotiation.', null, date);
+          return;
+        }
         var hs = hardshipStatus(save, t.id, date);
         if (!hs.qualifies) return;
         if (!hs.approval && !requestHardship(save, t.id, date).approved) return;
@@ -2180,7 +2194,7 @@
     guaranteeTerms: guaranteeTerms, guaranteeReaction: guaranteeReaction, agentGuaranteeLine: agentGuaranteeLine, cpuGuarantee: cpuGuarantee,
     termFor: termFor, tenDayCount: tenDayCount, shortCheck: shortCheck, shortReaction: shortReaction, shortOffer: shortOffer, signShort: signShort,
     shortTerm: shortTerm, convertCheck: convertCheck, convertOffer: convertOffer, processShortTerm: processShortTerm,
-    injuriesTracked: injuriesTracked, hardshipRules: hardshipRules, hardshipStatus: hardshipStatus, requestHardship: requestHardship,
+    injuriesTracked: injuriesTracked, hardshipRules: hardshipRules, seasonGames: seasonGames, gamesMissed: gamesMissed, hardshipStatus: hardshipStatus, requestHardship: requestHardship,
     buyoutTerms: buyoutTerms, buyout: buyout, cpuMoves: cpuMoves, sheets: sheets, sheetDecisions: sheetDecisions, respondSheet: respondSheet, processSheets: processSheets, cpuMatches: cpuMatches, sheetLoad: sheetLoad, decideOptions: decideOptions, offseason: offseason, marketFactor: marketFactor
   };
 });

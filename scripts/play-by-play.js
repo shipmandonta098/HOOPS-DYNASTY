@@ -193,6 +193,11 @@
     return (e.d != null && !/layup|dunk|tip shot/.test(e.st) ? e.d + "' " : '') + e.st;
   }
 
+  function injuryText(code, side) {
+    var I = typeof module === 'object' && module.exports ? require('./injuries.js') : (typeof self !== 'undefined' ? self.HDInjuries : null);
+    return I ? I.describe(code, side) : 'an injury';
+  }
+
   function describe(e, ctx) {
     var n = function (k) { return k ? ctx.name(k) : ''; };
     var full = function (k) { return k ? (ctx.full || ctx.name)(k) : ''; };      // full player name where the view provides it
@@ -243,6 +248,8 @@
       case 'eject':
         text = e.k === 'coach' ? team(e.tm) + ' Head Coach Ejected (2 Techs)' : full(e.p1) + ' Ejected (2 Techs)';
         break;
+      // engine version 14: "S. Curry leaves the game with a right ankle sprain."
+      case 'injury': text = n(e.p1) + ' leaves the game with ' + injuryText(e.k, e.v2) + '.'; break;
       case 'sub': text = 'Substitution: ' + n(e.p1) + ' in for ' + n(e.p2) + '.'; break;
       case 'timeout': text = timeoutText(e, n, team); break;
       case 'periodEnd':

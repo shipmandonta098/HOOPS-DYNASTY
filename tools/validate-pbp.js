@@ -80,6 +80,7 @@ games.forEach(function (g) {
       [e.p1, e.p2].forEach(function (k) { if (k && !onCourt(k)) prob(g.id, e, k + ' is not on the floor'); if (k && +k.split(':')[0] !== e.tm) prob(g.id, e, k + ' is on the other team'); });
       if (HOLDER[e.t] && hold && e.p1 !== hold) prob(g.id, e, e.p1 + ' acts without the ball (' + hold + ' has it)');
     }
+    if (e.t === 'injury') { hold = null; lastPasser = null; }    // engine v14: play stops for the injury; the ball comes back in from the side
     if (e.t === 'inbound') { hold = e.p2; lastPasser = e.p1; lastAct = 'inbound'; }
     else if (e.t === 'pass') {
       c.pass++;

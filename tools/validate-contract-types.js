@@ -15,11 +15,11 @@
        postseason, at most 2 per team and season, expiry by the calendar and
        completed games, pay and cap, notices, no Bird rights, conversion to a
        standard contract
-     · hardship: unavailable without injury tracking; with a (test) tracker:
+     · hardship: unavailable without injury records; with real injury records (scripts/injuries.js shape):
        qualification and rejection, the temporary roster spot, before Jan 5,
        cut short at the finale, recovery ends the approval
      · CPU teams over a season: 10-day use inside the rules, guarantee mix
-       for fringe players only, no hardship without injuries
+       for fringe players only, CPU hardship only with an approval
      · save / load and the 33 -> 34 migration
      node tools/validate-contract-types.js [seed=7] */
 'use strict';
@@ -237,21 +237,35 @@ ok(valid(cv) && valid(st), 'saves valid after 10-day deals');
 
 /* --- hardship ----------------------------------------------------------------------------- */
 console.log('Hardship exceptions');
-var hs0 = FA.hardshipStatus(snap, u);
-ok(!hs0.available && hs0.reason === 'no-injury-data' && FA.shortCheck(snap, u, freeOne(snap).id, 'hardship').reason === 'no-injury-data' && FA.requestHardship(snap, u).approved === false,
-  'without injury tracking hardship is unavailable (the game has no injury system)');
-var hsv = clone(snap); hsv.injuries = { tracked: true };              // a test tracker: the game has none
+var off = clone(snap); off.injuries = { tracked: false };
+var hs0 = FA.hardshipStatus(off, u);
+ok(!hs0.available && hs0.reason === 'no-injury-data' && FA.shortCheck(off, u, freeOne(off).id, 'hardship').reason === 'no-injury-data' && FA.requestHardship(off, u).approved === false,
+  'without injury records hardship is unavailable');
+var hsv = clone(snap);
 var date0 = hsv.calendar.currentDate, ret = S.addDays(date0, 20);
 var team = mine(hsv).sort(function (a, b2) { return b2.overall - a.overall; });
-function hurt(p, kind, games, back) { p.injury = { kind: kind, gamesMissed: games, expectedReturn: back }; }
-hurt(team[0], 'injury', 4, ret); hurt(team[1], 'illness', 3, ret); hurt(team[2], 'injury', 5, ret);
-hurt(team[3], 'day-to-day', 6, ret); hurt(team[4], 'rest', 6, ret); hurt(team[5], 'injury', 2, ret); hurt(team[6], 'injury', 5, S.addDays(date0, 6));
+team.forEach(function (p) { delete p.injury; });                        // start from a healthy roster
+var finals = FA.seasonGames(hsv, u).filter(function (g) { return g.status === 'final' && S.compareDates(g.date, date0) <= 0; });
+// a real injury record (scripts/injuries.js shape) dated so he has missed `games` team games
+function hurt(p, code, games, back) {
+  var date = games > 0 ? S.addDays(finals[finals.length - games].date, -1) : date0;
+  p.injury = { id: 'inj-test-' + p.id, code: code, side: null, source: 'game', date: date, returnDate: back, days: S.daysBetween(date, back), seasonEnding: false };
+}
+hurt(team[0], 'ankle-sprain', 4, ret); hurt(team[1], 'illness', 3, ret); hurt(team[2], 'knee-sprain', 5, ret);
+hurt(team[3], 'finger-sprain', 6, S.addDays(date0, 2));                  // a day-to-day knock
+hurt(team[5], 'calf-strain', 2, ret); hurt(team[6], 'hamstring-strain', 5, S.addDays(date0, 6));   // too few games / a short absence
+// team[4]: resting (no injury record) doesn't count
 var h1 = FA.hardshipStatus(hsv, u);
-ok(h1.available && !h1.qualifies && h1.out.length === 3, 'rest, day-to-day knocks, too few games missed or a short absence don’t count (3 qualifying of 7 out)');
+ok(finals.length >= 6 && h1.available && !h1.qualifies && h1.out.length === 3, 'rest, day-to-day knocks, too few games missed or a short absence don’t count (3 qualifying of 6 hurt)');
+ok(FA.gamesMissed(hsv, u, team[2].injury, date0) === 5, 'games missed counted from the injury record and the schedule (5)');
 var r1 = FA.requestHardship(hsv, u);
 ok(!r1.approved && r1.reason === 'not-qualified', 'rejected with 3 qualifying players (needs ' + r1.needed + ')');
-hurt(team[3], 'injury', 6, ret);
+hurt(team[3], 'foot-fracture', 6, ret);
 ok(FA.hardshipStatus(hsv, u).qualifies, 'qualifies with 4');
+var strict = clone(hsv); strict.league.rules.hardshipPlayers = 5;
+ok(!FA.hardshipStatus(strict, u).qualifies, 'the League Rules threshold applies (5 needed: no)');
+var ch = D.changeRules(clone(hsv), Object.assign({}, hsv.league.rules, { hardshipPlayers: 6 }));
+ok(ch.ok !== false && ch.applied.some(function (a) { return a.key === 'hardshipPlayers' && a.to === 6; }), 'hardship thresholds change mid-season from League Rules (applied at once)');
 ok(S.compareDates(hsv.calendar.currentDate, Rules.tenDayOpens(Y)) < 0, 'before the 10-day window (' + hsv.calendar.currentDate + ')');
 var r2 = FA.requestHardship(hsv, u);
 ok(r2.approved && r2.spots === 1 && hsv.transactions.items.some(function (t) { return t.type === 'hardship-approved'; }) && notices(hsv).some(function (h) { return /Hardship exception approved/.test(h); }),
@@ -305,7 +319,11 @@ var nonFull = cpuDeals.filter(function (c) { return c.years.some(function (y) { 
 console.log('       this season: ' + cpu10.length + ' CPU 10-day deals; ' + nonFull.length + ' of ' + cpuDeals.length + ' CPU signings with a partial or no guarantee somewhere');
 ok(cpu10.every(function (c) { return S.compareDates(c.term.start, Rules.tenDayOpens(Y)) >= 0 && S.compareDates(c.term.end, K.seasonBounds(sc, Y).finale) <= 0 && (c.status === 'expired' || c.status === 'waived'); }), 'every CPU 10-day inside the window, none into the postseason, all ended (expired or waived)');
 ok(Object.keys(counts).every(function (k) { return counts[k] <= 2; }), 'never more than 2 with the same team');
-ok(cpu10.every(function (c) { return c.type !== 'hardship-10-day'; }) && !sc.hardship, 'no hardship deals or approvals without injuries');
+var cpuH = cpu10.filter(function (c) { return c.type === 'hardship-10-day'; });
+var apprs = sc.hardship ? sc.hardship.teams : {};
+console.log('       ' + cpuH.length + ' CPU hardship 10-day deals; ' + Object.keys(apprs).reduce(function (a, t) { return a + apprs[t].length; }, 0) + ' hardship approvals (real injuries)');
+ok(cpuH.every(function (c) { return (apprs[c.signingTeamId] || []).some(function (a) { return S.compareDates(a.date, c.term.start) <= 0; }); }), 'every CPU hardship deal is backed by an approval (qualifying injuries)');
+ok(Object.keys(apprs).every(function (t) { return apprs[t].every(function (a) { return a.ended; }); }), 'every approval ended by the end of the regular season');
 ok(nonFull.every(function (c) { var q = sc.players.concat(sc.freeAgents, sc.retiredPlayers || []).filter(function (x) { return x.id === c.playerId; })[0]; return !q || FA.leverage(sc, q) < 0.45 + 0.1; }), 'no CPU non-full guarantee for a player with leverage');
 
 /* --- save / load and the migration ---------------------------------------------------------- */

@@ -129,7 +129,7 @@
     },
     rosterSize: { min: 13, max: 17 },
     // Hardship exception thresholds (data/contract-rules.js HARDSHIP has the same defaults).
-    // Not on the rules screens: hardship needs injury tracking, which the game doesn't have yet.
+    // Settings → League Rules (Hardship Exception); read from player injury records (scripts/injuries.js).
     hardshipPlayers: { min: 2, max: 8 },     // players out with qualifying injuries or illnesses
     hardshipGames: { min: 1, max: 10 },      // consecutive team games each has missed
     hardshipDays: { min: 3, max: 42 },       // days each is still expected to be out
@@ -295,7 +295,7 @@
    * league.pendingRules and take effect when the next season begins.
    *   league.pendingRules = { seasonYear: <start year it applies to>, values: { key: value } }
    */
-  var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes'];
+  var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays'];
   var RULE_TIMING = Object.freeze({
     seasonGames: 'next-season',     // the schedule is set when the regular season starts
     playoffFormat: 'next-season',   // seeding races depend on it
@@ -308,12 +308,17 @@
     // so finished and in-progress games keep theirs). In season it needs confirming:
     // changeRules(save, input, { confirmGameLength: true })
     quarterMinutes: 'next-game',
-    overtimeMinutes: 'next-game'
+    overtimeMinutes: 'next-game',
+    // hardship thresholds are checked day by day: a change applies from the next check
+    hardshipPlayers: 'anytime',
+    hardshipGames: 'anytime',
+    hardshipDays: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffFormat: 'Playoff format', seriesLength: 'Playoff series',
     difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax line',
-    quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length'
+    quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
+    hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out'
   });
 
   // True while the regular season or playoffs are under way
@@ -344,6 +349,9 @@
       case 'rosterSize': return value + ' players';
       case 'quarterMinutes': return value + '-minute quarters (' + 4 * value + '-minute games)';
       case 'overtimeMinutes': return value + '-minute overtime';
+      case 'hardshipPlayers': return value + ' players';
+      case 'hardshipGames': return value + (value === 1 ? ' game' : ' games');
+      case 'hardshipDays': return value + ' days';
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
   }
