@@ -93,9 +93,16 @@
     return (1 - w) * p.overall + w * (prod * 1.6 + p.overall * 0.45) + pct * 3;
   }
   var GUARD = { PG: 1, SG: 1 };
+  // Injuries (scripts/injuries.js): a player out on the date sits it out; selection skips players out through the weekend
+  function Inj() { return typeof module === 'object' && module.exports ? require('./injuries.js') : (typeof self !== 'undefined' ? self.HDInjuries : null); }
+  function healthyOn(save, date) {
+    var I = Inj();
+    return function (p) { return !I || !date || !I.isOut(save, p, date); };
+  }
   function pickConference(save, conf, Y) {
     var teams = {}; save.teams.forEach(function (t) { if (t.conference === conf) teams[t.id] = true; });
-    var pool = save.players.filter(function (p) { return teams[p.teamId]; }).map(function (p) { return { p: p, s: score(save, p, Y) }; })
+    var dt = dates(save, Y), ok = healthyOn(save, dt && dt.sunday);
+    var pool = save.players.filter(function (p) { return teams[p.teamId] && ok(p); }).map(function (p) { return { p: p, s: score(save, p, Y) }; })
       .sort(function (x, y) { return y.s - x.s || x.p.id.localeCompare(y.p.id); });
     var guards = pool.filter(function (x) { return GUARD[x.p.position]; }), fronts = pool.filter(function (x) { return !GUARD[x.p.position]; });
     var starters = guards.slice(0, 2).concat(fronts.slice(0, 3));
@@ -109,13 +116,14 @@
     return starters.concat(reserves).map(function (x) { return x.p.id; });
   }
   function pickRising(save, Y) {
-    var young = save.players.filter(function (p) { return p.teamId && Number.isInteger(p.experience) && p.experience <= 1; })
+    var dt = dates(save, Y), ok = healthyOn(save, dt && dt.friday);
+    var young = save.players.filter(function (p) { return p.teamId && Number.isInteger(p.experience) && p.experience <= 1 && ok(p); })
       .map(function (p) { return { p: p, s: score(save, p, Y) }; }).sort(function (x, y) { return y.s - x.s || x.p.id.localeCompare(y.p.id); });
     var rookies = young.filter(function (x) { return x.p.experience === 0; }).slice(0, 10);
     var sophs = young.filter(function (x) { return x.p.experience === 1; }).slice(0, 10);
     if (rookies.length >= 8 && sophs.length >= 8) return { format: 'rookies-sophomores', teams: [rookies, sophs].map(function (l) { return order(l.map(function (x) { return x.p; })); }) };
     // not enough of one class: the best young players, split evenly
-    var best = save.players.filter(function (p) { return p.teamId && p.age <= 24; }).map(function (p) { return { p: p, s: score(save, p, Y) }; })
+    var best = save.players.filter(function (p) { return p.teamId && p.age <= 24 && ok(p); }).map(function (p) { return { p: p, s: score(save, p, Y) }; })
       .sort(function (x, y) { return y.s - x.s || x.p.id.localeCompare(y.p.id); }).slice(0, 20);
     var t1 = [], t2 = [];
     best.forEach(function (x, i) { ((i % 4 === 0 || i % 4 === 3) ? t1 : t2).push(x.p); });
@@ -134,7 +142,8 @@
       dunk: function (p) { return a(p, 'dunk') * 0.45 + a(p, 'vertical') * 0.35 + tn(p, 'flashyDunk') * 0.2; },
       skills: function (p) { return a(p, 'ballHandling') * 0.3 + a(p, 'pass') * 0.25 + a(p, 'speed') * 0.25 + a(p, 'threePoint') * 0.2; }
     }[key];
-    return save.players.filter(function (p) { return p.teamId; }).map(function (p) { return { p: p, s: f(p) + p.overall * 0.1 }; })
+    var dt = dates(save, Y), ok = healthyOn(save, dt && dt.saturday);
+    return save.players.filter(function (p) { return p.teamId && ok(p); }).map(function (p) { return { p: p, s: f(p) + p.overall * 0.1 }; })
       .sort(function (x, y) { return y.s - x.s || x.p.id.localeCompare(y.p.id); }).slice(0, n).map(function (x) { return x.p.id; });
   }
 
@@ -173,9 +182,9 @@
 
   var MIN = { 12: [27, 25, 24, 23, 22, 19, 18, 17, 17, 16, 16, 16], 10: [30, 28, 27, 26, 25, 22, 22, 20, 20, 20] };
   function teamsFor(save, Y, key) {
-    var r = rosters(save, Y);
+    var r = rosters(save, Y), dt = dates(save, Y), ok = healthyOn(save, dt && (key === 'game' ? dt.sunday : dt.friday));
     function mk(id, abbr, nm, ids, color) {
-      var list = ids.map(function (x) { return player(save, x); }).filter(Boolean);
+      var list = ids.map(function (x) { return player(save, x); }).filter(Boolean).filter(ok);   // hurt since the rosters were announced: sits out
       var raw = (MIN[list.length] || list.map(function (_, i) { return i < 5 ? 26 : 16; })).slice(0, list.length);
       var sum = raw.reduce(function (s, v) { return s + v; }, 0);
       return { id: id, abbr: abbr, name: nm, logo: starLogo(color), color: color, coach: STYLE[key].coach, players: list, minutes: raw.map(function (m) { return m * 240 / sum; }) };

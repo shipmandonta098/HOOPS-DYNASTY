@@ -343,8 +343,9 @@
     var starters = POSITIONS.map(function (k) { return rot.units.starters[k]; }).filter(Boolean);
     var E = Energy(), notes = {}, energy = {};
     var note = function (id, t) { (notes[id] = notes[id] || []).push(t); };
-    var avail = players.filter(function (p) { return !(p.injury && p.injury.gamesOut > 0); });
-    players.filter(function (p) { return avail.indexOf(p) === -1; }).forEach(function (p) { note(p.id, 'Unavailable.'); });
+    var Inj = typeof module === 'object' && module.exports ? require('./injuries.js') : (typeof self !== 'undefined' ? self.HDInjuries : null);
+    var avail = players.filter(function (p) { return !(Inj ? Inj.isOut(save, p) : false); });
+    players.filter(function (p) { return avail.indexOf(p) === -1; }).forEach(function (p) { var st = Inj && Inj.status(save, p); note(p.id, st ? 'Injured: ' + Inj.name(st.code, st.side) + ' (' + st.label + ').' : 'Unavailable.'); });
     // the energy each player should carry into the next game
     avail.forEach(function (p) {
       var e = E ? E.energyOf(p) : 100;

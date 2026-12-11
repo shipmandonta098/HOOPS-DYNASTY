@@ -210,3 +210,23 @@ html {
 /* Borderless variant (back links etc.) */
 .hd-btn.is-quiet { border-color: transparent; padding-left: 0.6rem; padding-right: 0.8rem; }
 .hd-btn.is-quiet:hover { border-color: transparent; }
+
+/* Injury tag: OUT / DTD (day-to-day), roster and player profile (scripts/injuries.js) */
+.hd-inj-tag {
+  display: inline-block;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--rating-poor) 55%, transparent);
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--rating-poor) 14%, transparent);
+  color: var(--text);
+  font-size: 0.625rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.hd-inj-tag.is-dtd {
+  border-color: color-mix(in srgb, var(--rating-below) 60%, transparent);
+  background: color-mix(in srgb, var(--rating-below) 16%, transparent);
+}
