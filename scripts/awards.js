@@ -497,12 +497,18 @@
     var today = regularGames(save, Y).filter(function (g) { return g.date === date; });
     if (!today.length || !today.every(function (g) { return g.status === 'final' || g.status === 'canceled'; })) return false;
     if (RACES.some(function (k) { return sr.races[k] && sr.races[k].date === date; })) return false;
-    var ctx = playerContext(save, Y), S = settings(save);
+    var ctx = playerContext(save, Y), S = settings(save), tr = teamRecords(save, Y);
+    var NE = typeof module === 'object' && module.exports ? require('./news-events.js') : (typeof self !== 'undefined' ? self.HDNewsEvents : null);
+    // no race stories while the rankings are preliminary, nor on the final day (the result itself is announced)
+    var settled = tr.maxGp >= CONFIG.preliminaryShare * tr.length && regularGames(save, Y).some(function (g) { return g.status !== 'final' && g.status !== 'canceled'; });
     RACES.forEach(function (k) {
       if (!S.enabled[k]) { delete sr.races[k]; return; }
       var prev = sr.races[k];
       sr.races[k] = { date: date, final: false, req: reqFor(save, Y, k), rows: withMovement(raceRows(save, Y, k, false, ctx), prev ? prev.rows : null) };
       if (k === 'MIP' && !mipStatus(save, Y).on) sr.races[k].off = mipStatus(save, Y).reason;
+      // News Feed: a new leader in the race (a projection, never announced as the winner)
+      var now = sr.races[k].rows;
+      if (NE && save.news && settled && prev && !sr.races[k].off && !prev.off && now[0]) NE.awardRace(save, Y, k, prev.rows, now, date, { label: label(save, k, now[0].gender) });
     });
     return true;
   }
@@ -614,8 +620,18 @@
       var ev = { id: 'award:' + save.id + ':' + Y + ':' + k, seasonYear: Y, type: k, code: cd, winnerKind: w.kind, winnerId: w.id, teamId: w.teamId,
         date: date, stats: w.v, rankings: rows.map(function (r) { return { rank: r.rank, id: r.id, kind: r.kind, teamId: r.teamId }; }) };
       if (!sr.events.some(function (e) { return e.id === ev.id; })) sr.events.push(ev);
-      if (News && News.record) News.record(save, { type: 'season-award', key: Y + ':' + k, date: date, seasonYear: Y,
-        data: { headline: headline(save, Y, k, winner), teamId: w.teamId, playerId: w.kind === 'player' ? w.id : null } });
+      if (News && News.record) {
+        var second = rows[1], tm = (save.teams || []).filter(function (t) { return t.id === w.teamId; })[0];
+        var who = function (r) {   // CPU front offices have no name: the team's front office
+          if (r.name) return r.name;
+          var t = (save.teams || []).filter(function (x) { return x.id === r.teamId; })[0];
+          return t ? 'the ' + t.fullName + ' front office' : 'another front office';
+        };
+        News.record(save, { type: 'season-award', key: Y + ':' + k, date: date, seasonYear: Y,
+          data: { headline: headline(save, Y, k, winner), teamId: w.teamId, playerId: w.kind === 'player' ? w.id : null, importance: k === 'MVP' ? 4 : 3,
+            body: (w.name ? w.name + (tm ? ' (' + tm.fullName + ')' : '') : 'The ' + (tm ? tm.fullName : '') + ' front office') + ' finished first in the final ' + winner.label + ' rankings for the ' + deps().Season.label(Y) + ' season' +
+              (second ? ', ahead of ' + who(second) + '.' : '.') } });
+      }
     });
     sr.finalized = true;
     sr.finalDate = date;

@@ -87,6 +87,35 @@
   transform: rotate(45deg);
 }
 
+/* A headline that opens its story (News Feed) */
+.hd-ticker-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hd-ticker-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.hd-ticker-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.hd-ticker-breaking {
+  margin-right: 0.45rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.625rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
 @keyframes hd-ticker-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 @keyframes hd-ticker-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 

@@ -139,16 +139,17 @@
 
   /* --- creating injuries ------------------------------------------------------------- */
 
+  function newsEvents() { return typeof module === 'object' && module.exports ? require('./news-events.js') : (typeof self !== 'undefined' ? self.HDNewsEvents : null); }
+
   function add(save, p, inj) {
     var end = seasonEnd(save);
     inj.returnDate = Season.addDays(inj.date, inj.days);
     inj.seasonEnding = !!(CATALOG[inj.code].severe || (end && inj.returnDate > end));
     p.injury = inj;
     p.injuryHistory = (p.injuryHistory || []).concat([Object.assign({}, inj)]).slice(-CONFIG.HISTORY);
-    var News = typeof module === 'object' && module.exports ? require('./news.js') : (typeof self !== 'undefined' ? self.HDNews : null);
-    if (News && save.news) News.record(save, { type: 'injury', key: inj.id, date: inj.date, data: {
-      playerId: p.id, injury: describe(inj.code, inj.side), name: name(inj.code, inj.side), source: inj.source, dayToDay: inj.days <= CONFIG.DAY_TO_DAY && !inj.seasonEnding,
-      seasonEnding: inj.seasonEnding, duration: inj.seasonEnding ? 'for the season' : estimate(inj.days).replace(/^out /, ''), severe: inj.days >= 28 } });
+    // News Feed: significant injuries only (scripts/news-events.js decides and writes the report)
+    var NE = newsEvents();
+    if (NE && save.news) NE.injury(save, p, inj);
     return inj;
   }
 
@@ -194,7 +195,11 @@
   function heal(save, date) {
     var healed = [];
     (save.players || []).forEach(function (p) {
-      if (p.injury && p.injury.returnDate && p.injury.returnDate <= date) { healed.push(p.injury); delete p.injury; }
+      if (p.injury && p.injury.returnDate && p.injury.returnDate <= date) {
+        var NE = newsEvents();
+        if (NE && save.news) NE.recovered(save, p, p.injury, date);      // "returns after missing N games"
+        healed.push(p.injury); delete p.injury;
+      }
     });
     return healed;
   }

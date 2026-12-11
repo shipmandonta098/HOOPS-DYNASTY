@@ -13,7 +13,8 @@
      and every game still has five starters;
    - injuries heal on their return date (none left past it); All-Star games leave the
      injured out too;
-   - news headlines read as in the spec (day-to-day / out ... / out for season / in practice);
+   - news headlines read as in the spec (day-to-day / out ... / out for the season / in practice),
+     significant injuries only (the News Feed's filter, scripts/news-events.js);
    - games missed injured are in the workload log, marked 'injury';
    - the save validates after a JSON round trip.
    node tools/validate-injuries.js [games=600] */
@@ -127,9 +128,10 @@ hist.forEach(function (h) {
 });
 ok(bad === 0, bad + ' games with a player who was injured');
 // news
-var news = s2.news.items.filter(function (n) { return n.category === 'injury'; });
+// significant injuries only (scripts/news-events.js): reports and returns
+var news = s2.news.items.filter(function (n) { return n.category === 'injury' && /^story:injury:/.test(n.eventKey); });
 ok(news.length > 0, 'no injury news');
-var pat = { dtd: / is day-to-day with (a |an )?.+\.$/, out: / is out .+ with .+\.$/, season: / out for season with (?!a |an ).+\.$/, practice: / suffers (?!a |an ).+ in practice\.$/ };
+var pat = { practice: / out .+ with (?!a |an ).+ suffered in practice\.$/, season: / out for the season with (?!a |an ).+\.$/, out: / out .+ with (?!a |an ).+\.$/, dtd: / day-to-day with (?!a |an ).+\.$/ };
 var seen = {};
 news.forEach(function (n) {
   var k = Object.keys(pat).filter(function (x) { return pat[x].test(n.headline); })[0];
@@ -138,7 +140,7 @@ news.forEach(function (n) {
 });
 console.log('  news: ' + news.length + ' injury items, e.g.');
 Object.keys(seen).forEach(function (k) { console.log('    ' + seen[k]); });
-ok(seen.dtd && seen.out && seen.practice, 'missing a headline kind: ' + Object.keys(seen).join(','));
+ok(seen.out && seen.practice, 'missing a headline kind: ' + Object.keys(seen).join(','));
 // players out injured before a game still get a 0-minute workload entry marked 'injury'
 var injLog = 0, injLogBad = 0;
 s2.players.forEach(function (p) { ((p.condition && p.condition.log) || []).forEach(function (l) { if (l.why === 'injury') { injLog++; if (!(l.m >= 0)) injLogBad++; } }); });

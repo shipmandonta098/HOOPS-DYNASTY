@@ -5,7 +5,9 @@
    separators, seamless loop), rebuilt as a component any screen can mount.
 
      var t = HDNewsTicker.create(hostElement, { label: 'League News' });
-     t.setItems(['Headline one', 'Headline two']);   // or [{ headline }]
+     t.setItems(['Headline one', 'Headline two']);   // or [{ headline, id?, breaking? }]
+   opts.onSelect(id): a headline with an id becomes a button that calls it
+   (the game opens that story in the News Feed); breaking: a "Breaking" tag.
      t.destroy();
 
    Seamless loop: the headline list is repeated until it is wider than the
@@ -58,18 +60,39 @@
     root.appendChild(viewport);
     host.appendChild(root);
 
-    function texts() {
-      return items.map(function (it) { return typeof it === 'string' ? it : it.headline; }).filter(Boolean);
+    function entries() {
+      return items.map(function (it) { return typeof it === 'string' ? { headline: it } : it; }).filter(function (it) { return it && it.headline; });
     }
+    function texts() { return entries(); }
 
     function fill(list, hidden) {
-      texts().forEach(function (text) {
+      entries().forEach(function (it) {
         var li = document.createElement('li');
-        li.textContent = text;
+        var host = li;
+        if (it.id && opts.onSelect) {
+          host = document.createElement('button');
+          host.type = 'button';
+          host.className = 'hd-ticker-link';
+          host.setAttribute('data-news-id', it.id);
+          if (hidden) host.tabIndex = -1;
+          li.appendChild(host);
+        }
+        if (it.breaking) {
+          var tag = document.createElement('span');
+          tag.className = 'hd-ticker-breaking';
+          tag.textContent = 'Breaking';
+          host.appendChild(tag);
+          host.appendChild(document.createTextNode(' '));
+        }
+        host.appendChild(document.createTextNode(it.headline));
         if (hidden) li.setAttribute('aria-hidden', 'true');
         list.appendChild(li);
       });
     }
+    track.addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('[data-news-id]');
+      if (b && opts.onSelect) opts.onSelect(b.getAttribute('data-news-id'));
+    });
 
     // Keep the label to at most 40% of the ticker
     function fitLabel() {
@@ -94,6 +117,7 @@
       var second = first.cloneNode(true);
       second.setAttribute('aria-hidden', 'true');
       second.querySelectorAll('li').forEach(function (li) { li.setAttribute('aria-hidden', 'true'); });
+      second.querySelectorAll('button').forEach(function (b) { b.tabIndex = -1; });
       track.appendChild(second);
       var seconds = Math.max(MIN_DURATION_S, first.scrollWidth / SPEED_PX_PER_SEC);
       track.style.setProperty('--hd-ticker-duration', seconds.toFixed(1) + 's');

@@ -24,9 +24,9 @@
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
       contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js'),
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
-      franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js')
+      franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -97,6 +97,8 @@
     });
     // Stats section: league box totals by season type, on-court and lineup splits (scripts/league-stats.js)
     if (d.leagueStats) d.leagueStats.recordGame(save, rec, st);
+    // News Feed: career / league bests as they stood before this game (scripts/news-events.js)
+    var pre = d.newsEvents ? d.newsEvents.beforeGame(save, rec) : null;
     // Player profile Game Highs: best single game per category (scripts/game-highs.js)
     if (d.gameHighs) d.gameHighs.recordGame(save, rec);
     // Finances: attendance, gate, arena and travel costs, fan hype (scripts/franchise-finance.js; idempotent)
@@ -104,10 +106,14 @@
     // Award races: a new snapshot once the date's regular-season games are all final (scripts/awards.js)
     if (d.awards && g.phase === 'regular') d.awards.update(save, g.date);
     publishNews(save, g, rec);
+    // News Feed: clutch plays, performances, milestones, comebacks, series (scripts/news-events.js)
+    if (d.newsEvents) d.newsEvents.afterGame(save, g, rec, st, pre);
     // Injuries from the game (engine v14 'injury' events; scripts/injuries.js)
     if (d.injuries && st.v >= 14) d.injuries.fromGame(save, { id: g.id, date: g.date, teams: st.teams }, st.events);
     updateCondition(save, g, st);
     updatePhase(save);
+    // News Feed: standings stories once every game on this date is final
+    if (d.newsEvents && d.schedule.gamesOn(save, g.date).every(function (x) { return x.status === 'final' || x.status === 'canceled'; })) d.newsEvents.afterDay(save, g.date);
     if (opts.manual && d.standings) d.standings.syncLegacy(save);      // batch days sync once (advanceDay)
     return { recorded: true, game: g, record: rec };
   }
@@ -357,21 +363,7 @@
     var awayWon = rec.score[0] > rec.score[1];
     var winnerId = awayWon ? g.awayId : g.homeId, loserId = awayWon ? g.homeId : g.awayId;
     var mine = g.awayId === save.userTeamId || g.homeId === save.userTeamId;
-    var streak = save.standings && save.standings[winnerId] && save.standings[winnerId].streak && g.phase === 'regular' ? save.standings[winnerId].streak.count : 0;
-    if (mine || streak >= 8) {
-      News.record(save, { type: 'game-result', key: g.id, data: { winnerId: winnerId, loserId: loserId, winnerScore: Math.max.apply(null, rec.score), loserScore: Math.min.apply(null, rec.score), streak: streak } });
-    }
-    // big individual nights
-    rec.teams.forEach(function (team, t) {
-      team.players.forEach(function (p, i) {
-        var row = rec.box[t][i];
-        if (!row) return;
-        var pts = row[1], reb = row[8] + row[9], ast = row[10];
-        var stat = pts >= (team.id === save.userTeamId ? 35 : 45) ? ['points', pts] : reb >= 22 ? ['rebounds', reb] : ast >= 17 ? ['assists', ast] : null;
-        if (!stat || !save.players.some(function (x) { return x.id === p[0]; })) return;
-        News.record(save, { type: 'performance', key: g.id + ':' + p[0], data: { playerId: p[0], stat: stat[0], value: stat[1], opponentId: rec.teams[1 - t].id, careerHigh: false } });
-      });
-    });
+    if (mine) News.record(save, { type: 'game-result', key: g.id, importance: 1, data: { winnerId: winnerId, loserId: loserId, winnerScore: Math.max.apply(null, rec.score), loserScore: Math.min.apply(null, rec.score), streak: 0 } });
   }
 
   return { COMPETITION: COMPETITION, milestones: milestones, addMonth: addMonth, seasonComplete: seasonComplete, advanceTo: advanceTo, startNextSeason: startNextSeason,
