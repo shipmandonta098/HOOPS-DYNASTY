@@ -2,11 +2,17 @@
    HOOPS DYNASTY — save manager (the only code that touches dynasty storage)
 
    STORAGE
-     IndexedDB database "hoops-dynasty" (v1) with two object stores:
-       dynasties  — the complete save, keyed by dynasty id
+     IndexedDB database "hoops-dynasty" (v2) with three object stores:
+       dynasties  — the save, keyed by dynasty id, without its completed seasons
+       archives   — each completed season's archived rosters, league stats and
+                    schedule (HDDynasty.splitArchive), keyed "<id>|v<schema>|rh:2025";
+                    written once (they never change after the rollover) and
+                    rewritten after a schema migration or an import that replaces
        summaries  — the small card view (HDDynasty.summarize), same key
-     Both are written in ONE transaction, and a write only resolves after
+     All are written in ONE transaction, and a write only resolves after
      the transaction commits, so success is never reported for a failed save.
+     Reading joins the save back together (HDDynasty.joinArchive); saves
+     written before v2 (one complete record) load as they are.
 
      If IndexedDB is unavailable (some private-browsing modes), the same API
      runs on localStorage instead (keys "hoopsDynasty.dynasty.<id>" plus an
@@ -48,7 +54,7 @@
   var D = root.HDDynasty;
 
   var DB_NAME = 'hoops-dynasty';
-  var DB_VERSION = 1;
+  var DB_VERSION = 2;
   var LEGACY_KEY = 'hoopsDynasty.save';
   var LEGACY_BACKUP_KEY = 'hoopsDynasty.save.legacy';
   var LS_PREFIX = 'hoopsDynasty.dynasty.';
@@ -89,12 +95,14 @@
       return new Promise(function (resolve, reject) {
         var t;
         try { t = db.transaction(stores, mode); } catch (err) { reject(toSaveError(err)); return; }
-        var result;
+        var result, failure;
         t.oncomplete = function () { resolve(result); };            // committed
-        t.onerror = function () { reject(toSaveError(t.error)); };
-        t.onabort = function () { reject(toSaveError(t.error)); };
+        t.onerror = function () { reject(toSaveError(failure || t.error)); };
+        t.onabort = function () { reject(toSaveError(failure || t.error)); };
+        // fail(): an error thrown inside a request callback aborts the transaction with that error
+        var fail = function (err) { failure = err; try { t.abort(); } catch (e) { reject(toSaveError(err)); } };
         try {
-          work(t, function (value) { result = value; });
+          work(t, function (value) { result = value; }, fail);
         } catch (err) {
           try { t.abort(); } catch (e) { /* already finished */ }
           reject(toSaveError(err));
@@ -107,8 +115,20 @@
     return {
       name: 'indexeddb',
       get: function (id) {
-        return tx(['dynasties'], 'readonly', function (t, set) {
-          request(t.objectStore('dynasties').get(id), set, function (r) { return r || null; });
+        return tx(['dynasties', 'archives'], 'readonly', function (t, set, fail) {
+          var req = t.objectStore('dynasties').get(id);
+          req.onsuccess = function () {
+            var hot = req.result || null;
+            if (!hot || !hot.coldParts || !hot.coldParts.length) { if (hot) delete hot.coldParts; set(hot); return; }
+            // the completed seasons written with this record's schema version
+            var prefix = id + '|v' + hot.schemaVersion + '|', parts = {};
+            var all = t.objectStore('archives').getAll(range(id));
+            all.onsuccess = function () {
+              all.result.forEach(function (r) { if (r.key.indexOf(prefix) === 0) parts[r.key.slice(prefix.length)] = r.data; });
+              try { set(D.joinArchive(hot, parts)); }   // a missing part throws: the read fails, nothing is lost
+              catch (err) { fail(err); }
+            };
+          };
         });
       },
       // whether a dynasty is stored, without reading (and deserializing) the whole record
@@ -122,21 +142,42 @@
           request(t.objectStore('summaries').getAll(), set);
         });
       },
-      put: function (dynasty, summary) {
-        return tx(['dynasties', 'summaries'], 'readwrite', function (t) {
-          // put() stores its own structured clone; anything that can't be cloned falls back to plain JSON
-          try { t.objectStore('dynasties').put(dynasty); }
-          catch (err) { if (err && err.name === 'DataCloneError') t.objectStore('dynasties').put(clone(dynasty)); else throw err; }
-          t.objectStore('summaries').put(summary);
+      // opts.fresh: rewrite every completed season (an import replacing a save with the same id)
+      put: function (dynasty, summary, opts) {
+        var split = D.splitArchive(dynasty), id = dynasty.id, version = dynasty.schemaVersion;
+        return tx(['dynasties', 'summaries', 'archives'], 'readwrite', function (t, set, fail) {
+          var arch = t.objectStore('archives');
+          var keys = arch.getAllKeys(range(id));
+          keys.onsuccess = function () { try { save(); } catch (err) { fail(err); } };
+          function save() {
+            var have = {}, want = {};
+            keys.result.forEach(function (k) { have[k] = true; });
+            split.parts.forEach(function (p) {
+              var key = id + '|v' + version + '|' + p.key;
+              want[key] = true;
+              if (!have[key] || (opts && opts.fresh)) store(arch, { key: key, data: p.data });   // new, migrated or replaced
+            });
+            keys.result.forEach(function (k) { if (!want[k]) arch.delete(k); });               // stale versions / removed seasons
+            store(t.objectStore('dynasties'), split.hot);
+            t.objectStore('summaries').put(summary);
+          }
         });
       },
       remove: function (id) {
-        return tx(['dynasties', 'summaries'], 'readwrite', function (t) {
+        return tx(['dynasties', 'summaries', 'archives'], 'readwrite', function (t) {
           t.objectStore('dynasties').delete(id);
           t.objectStore('summaries').delete(id);
+          t.objectStore('archives').delete(range(id));
         });
       }
     };
+  }
+  // Every archive record of one dynasty ("<id>|…")
+  function range(id) { return IDBKeyRange.bound(id + '|', id + '|\uffff'); }
+  // put() stores its own structured clone; anything that can't be cloned falls back to plain JSON
+  function store(os, value) {
+    try { os.put(value); }
+    catch (err) { if (err && err.name === 'DataCloneError') os.put(clone(value)); else throw err; }
   }
 
   function openIndexedDB() {
@@ -151,6 +192,7 @@
         var db = req.result;
         if (!db.objectStoreNames.contains('dynasties')) db.createObjectStore('dynasties', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('summaries')) db.createObjectStore('summaries', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('archives')) db.createObjectStore('archives', { keyPath: 'key' });
       };
       req.onsuccess = function () {
         clearTimeout(timer);
@@ -310,12 +352,12 @@
     });
   }
 
-  function write(b, dynasty) {
+  function write(b, dynasty, opts) {
     var check = D.validateDynasty(dynasty);
     if (!check.valid) return Promise.reject(new SaveError('invalid', MESSAGES.invalid + ' (' + check.errors[0] + ')'));
     var summary = D.summarize(dynasty);
     // both backends copy as they store (IndexedDB clones, localStorage stringifies): no extra deep copy here
-    return b.put(dynasty, summary).then(function () { return summary; });
+    return b.put(dynasty, summary, opts).then(function () { return summary; });
   }
 
   function byRecent(a, b) {
@@ -421,7 +463,7 @@
     importDynasty: function (dynasty, mode) {
       var next = clone(dynasty);
       return backend().then(function (b) {
-        return b.get(next.id).then(function (existing) {
+        return b.exists(next.id).then(function (existing) {
           if (mode === 'separate') {
             next.id = D.makeId();
             if (D.rebindNews) D.rebindNews(next);     // its news follows the new id
@@ -430,7 +472,7 @@
           } else if (existing) {
             throw new SaveError('exists');
           }
-          return write(b, next);
+          return write(b, next, { fresh: mode === 'replace' });
         });
       }).then(function (summary) {
         emit({ type: 'import', id: next.id, mode: mode });

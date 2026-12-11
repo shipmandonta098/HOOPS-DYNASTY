@@ -160,7 +160,7 @@
       var mine = team.id === save.userTeamId && ctx && ctx.replaceSave;
       body.appendChild(window.HDMoraleUI.lockerRoomPanel(save, team.id, mine ? {
         onCaptainChange: function (playerId) {
-          var copy = JSON.parse(JSON.stringify(save));
+          var copy = window.HDDynasty.editableCopy(save);
           window.HDMorale.setCaptain(copy, team.id, playerId);
           window.HDSaves.update(copy).then(function () {
             ctx.replaceSave(copy);
@@ -322,7 +322,7 @@
       if (e.target.closest('[data-hire-close]')) { d.close(); return; }
       var b = e.target.closest('[data-hire]');
       if (!b) return;
-      var copy = JSON.parse(JSON.stringify(save));
+      var copy = window.HDDynasty.editableCopy(save);
       var r = St.hireHead(copy, team.id, b.getAttribute('data-hire'), null, 3);
       if (!r.done) { status.textContent = 'That coach can’t be hired.'; return; }
       window.HDSaves.update(copy).then(function () {
@@ -687,7 +687,7 @@
         var t = (save.teams || []).filter(function (x) { return x.id === r.teamId; })[0];
         return 'The ' + (t ? t.city + ' ' + t.name : 'another team') + ' made an offer sheet to ' + r.player.firstName + ' ' + r.player.lastName + ' (decide by ' + window.HDSeason.formatDate(r.sheet.decides, 'medium') + ').';
       }).join('\n') + '\n\nIf you advance past the deadline without matching, he joins that team. Decide in Free Agents → Offer Sheets.\n\nAdvance anyway?')) return;
-      var copy = JSON.parse(JSON.stringify(save));
+      var copy = window.HDDynasty.editableCopy(save);
       var played = 0, days = 0, rolled = null, newSheet = false;
       var note = $('[data-gs-sim-note]');
       function done(err) {

@@ -402,7 +402,7 @@
       tableHost.appendChild(el('div', { class: 'st-scroll', tabindex: '0', role: 'region', 'aria-label': 'Waivers table (scrolls)' }, [table]));
     }
     function claim(pid, on) {
-      var copy = JSON.parse(JSON.stringify(save));
+      var copy = window.HDDynasty.editableCopy(save);
       var r = FA().placeClaim(copy, user, pid, on);
       var p = (copy.freeAgents || []).filter(function (q) { return q.id === pid; })[0];
       if (!r.ok) { msgHost.textContent = CLAIM_WHY[r.reason] || 'The claim couldn’t be made.'; return; }
@@ -462,7 +462,7 @@
         : confirmBox('Let ' + name(p) + ' go?', (p.gender === 'F' ? 'She' : 'He') + ' signs with the ' + fromName + ' on the sheet’s terms, and you lose ' + (p.gender === 'F' ? 'her' : 'his') + ' rights.', 'Let ' + (p.gender === 'F' ? 'her' : 'him') + ' go');
       ask.then(function (yes) {
         if (!yes) return;
-        var copy = JSON.parse(JSON.stringify(save));
+        var copy = window.HDDynasty.editableCopy(save);
         var res = FA().respondSheet(copy, pid, match);
         if (!res.ok) { msgHost.textContent = REASONS[res.reason] || 'That couldn’t be done.'; return; }
         window.HDSaves.update(copy).then(function () {
@@ -897,7 +897,7 @@
       [slider, yearsIn, roleIn, optIn, releaseIn, typeIn, gtdIn, pctIn].forEach(function (n) { if (n) { n.addEventListener('input', update); n.addEventListener('change', update); } });
       matchBtn.addEventListener('click', function () { slider.value = String(askAt); update(); });
       if (hsBtn) hsBtn.addEventListener('click', function () {
-        var copy = JSON.parse(JSON.stringify(save)), r = FA().requestHardship(copy, user);
+        var copy = window.HDDynasty.editableCopy(save), r = FA().requestHardship(copy, user);
         if (!r.approved) { reply.textContent = REASONS[r.reason] || 'The request was denied.'; return; }
         hsBtn.disabled = true;
         window.HDSaves.update(copy).then(function () {
@@ -920,7 +920,7 @@
           reply.textContent = 'If ' + name(p) + ' accepts, ' + name(rq) + ' will be waived. Click again to send the offer.';
           return;
         }
-        var copy = JSON.parse(JSON.stringify(save));
+        var copy = window.HDDynasty.editableCopy(save);
         var short = t.kind !== 'standard';
         var res = short ? FA().shortOffer(copy, user, p.id, { kind: t.kind, releaseId: t.kind === '10-day' ? t.releaseId : null })
           : ext ? FA().extensionOffer(copy, user, p.id, t) : conv ? FA().convertOffer(copy, user, p.id, t) : FA().offer(copy, user, p.id, t);
@@ -1037,7 +1037,7 @@
         (owed ? money(owed) + ' of guaranteed money stays on your books as dead money.' : 'nothing more is owed.') : 'He becomes a free agent.');
       confirmBox('Release ' + name(p) + '?', text.replace(/\bHe\b/g, he.charAt(0).toUpperCase() + he.slice(1)), 'Release').then(function (yes) {
         if (!yes) return;
-        var copy = JSON.parse(JSON.stringify(save)), r = FA().release(copy, user, p.id);
+        var copy = window.HDDynasty.editableCopy(save), r = FA().release(copy, user, p.id);
         if (!r.released) { status.textContent = MOVE_WHY[r.reason] || 'He couldn’t be released.'; return; }
         ctx.onChange(copy).catch(function () { status.textContent = 'The release couldn’t be saved.'; });
       });
@@ -1083,7 +1083,7 @@
     dlg.addEventListener('close', function () { setTimeout(function () { dlg.remove(); }, 0); });
     form.addEventListener('submit', function (e) {
       e.preventDefault();
-      var copy = JSON.parse(JSON.stringify(save)), x = stops[+slider.value];
+      var copy = window.HDDynasty.editableCopy(save), x = stops[+slider.value];
       var r = FA().buyout(copy, user, p.id, x);
       if (!r.accepted && r.reason !== 'rejected') { reply.textContent = MOVE_WHY[r.reason] || 'The offer couldn’t be made.'; return; }
       submit.disabled = true;

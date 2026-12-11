@@ -549,7 +549,7 @@
     if (kind === 'box' || kind === 'pbp') { WL.open(save, gameId, { mode: 'history', tab: kind }); return; }
     if (kind === 'live') { WL.open(save, gameId, { mode: 'live', persist: persist }); return; }
     if (kind === 'sim') {
-      var copy = JSON.parse(JSON.stringify(save));
+      var copy = window.HDDynasty.editableCopy(save);
       var res;
       try { res = Gs.simulate(copy, gameId, { manual: true }); } catch (err) { window.alert(err.message); return; }
       if (!res.recorded) { window.alert('The game wasn’t simulated: ' + res.reason); return; }
@@ -561,7 +561,7 @@
       var days = Sn().daysBetween(save.calendar.currentDate, g.date);
       var a = S().identity(save, g.seasonYear, g.awayId), h = S().identity(save, g.seasonYear, g.homeId);
       if (!window.confirm('Simulate every game until ' + dayLong(g.date) + ' (' + days + (days === 1 ? ' day' : ' days') + ')? ' + a.abbreviation + ' at ' + h.abbreviation + ' will then be ready to play. Results can’t be undone.')) return;
-      var c2 = JSON.parse(JSON.stringify(save));
+      var c2 = window.HDDynasty.editableCopy(save);
       Gs.simulateUntil(c2, gameId);
       persist(c2).catch(function () { window.alert('The results couldn’t be saved.'); });
     }
@@ -617,7 +617,7 @@
       if ((t = e.target.closest('[data-sc-date]'))) { state.league.date = t.getAttribute('data-sc-date'); state.league.season = S().seasonOfDate(state.league.date); draw(); var s2 = root.querySelector('.sc-strip-day.is-selected'); if (s2) { s2.focus(); s2.scrollIntoView({ block: 'nearest', inline: 'center' }); } return; }
       if ((t = e.target.closest('[data-sc-regen]'))) {
         if (!window.confirm('Regenerate this season’s schedule from the current league rules? No games have been played, so nothing is lost.')) return;
-        var copy = JSON.parse(JSON.stringify(save));
+        var copy = window.HDDynasty.editableCopy(save);
         var res = S().regenerateSeason(copy, copy.calendar.seasonYear);
         if (!res.regenerated) { window.alert('The schedule wasn’t changed: ' + res.reason); return; }
         window.HDSaves.update(copy).then(function () { save = copy; ctx.replaceSave(copy); draw(); }).catch(function () { window.alert('The new schedule couldn’t be saved.'); });

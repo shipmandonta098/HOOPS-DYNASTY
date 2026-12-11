@@ -68,7 +68,7 @@
 
   function open(save, gameId, opts) {
     opts = opts || {};
-    var work = clone(save);
+    var work = window.HDDynasty.editableCopy(save);
     // Where the game comes from: a scheduled league game (default) or a
     // custom source such as All-Star Weekend (opts.source(work) -> adapter)
     var src = opts.source ? opts.source(work) : scheduleSource(work, gameId);
@@ -639,7 +639,7 @@
 
     var saving = Promise.resolve();
     function persist() {
-      var copy = clone(work);
+      var copy = window.HDDynasty.editableCopy(work);
       saving = saving.then(function () { return opts.persist ? opts.persist(copy) : null; }).catch(function () { window.alert('The game couldn’t be saved.'); });
       return saving;
     }

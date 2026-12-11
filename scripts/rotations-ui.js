@@ -367,7 +367,7 @@
     });
     root.addEventListener('keydown', function (e) { if (e.key === 'Escape' && state.selected) { state.selected = null; draw(); } });
     function persist() {
-      var copy = JSON.parse(JSON.stringify(save));
+      var copy = window.HDDynasty.editableCopy(save);
       var res = Ro().store(copy, teamId, rot);
       if (!res.valid) { draw(); return; }
       window.HDSaves.update(copy).then(function () {

@@ -41,7 +41,7 @@
   /* --- contest viewer --- */
   function openContest(save, key, opts) {
     opts = opts || {};
-    var work = clone(save);
+    var work = window.HDDynasty.editableCopy(save);
     var ev = AS().events(work).filter(function (e) { return e.key === key; })[0] || AS().events(work, opts.seasonYear).filter(function (e) { return e.key === key; })[0];
     if (!ev) return;
     var history = !!ev.done;
@@ -125,7 +125,7 @@
     function complete() {
       playing = false; shown = res.feed.length; finished = true;
       AS().runContest(work, key);                   // deterministic: the same result that was shown
-      var copy = clone(work);
+      var copy = window.HDDynasty.editableCopy(work);
       saving = Promise.resolve(opts.persist ? opts.persist(copy) : null).catch(function () { window.alert('The result couldn’t be saved.'); });
       drawFeed(); drawBoard(); drawControls();
     }
@@ -202,7 +202,7 @@
       return;
     }
     if (kind === 'as-sim') {
-      var copy = clone(save);
+      var copy = window.HDDynasty.editableCopy(save);
       try { AS().simulate(copy, key); } catch (err) { window.alert(err.message); return; }
       persist(copy).then(function () {
         if (ev.kind === 'game') window.HDWatchLive.open(copy, AS().gameId(copy.calendar.seasonYear, key), { mode: 'history', tab: 'box', summary: true, source: gameSource(key) });
