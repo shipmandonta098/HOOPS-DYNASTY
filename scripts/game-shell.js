@@ -465,10 +465,14 @@
       window.HDAwardsUI.render(c, save, ctx);
     } },
     { id: 'league', label: 'League', icon: 'league', render: placeholder('League', 'league', 'League-wide leaders, team comparisons and transactions will appear here.') },
-    { id: 'front-office', label: 'Front Office', icon: 'office', render: placeholder('Front Office', 'office', 'Trades, free agency, the draft and staff management will live here.') },
+    { id: 'front-office', label: 'Front Office', icon: 'office', render: placeholder('Front Office', 'office', 'Staff management will live here.') },
     { id: 'trades', label: 'Trades', icon: 'trade', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'Trades', 'Offers from other general managers, the Trade Finder, your trading block, untouchables and draft picks.'));
       window.HDTradesUI.render(c, save, ctx);
+    } },
+    { id: 'draft', label: 'Draft', icon: 'draft', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'Draft', 'Prospects and the Big Board, the mock draft, the draft order and lottery, draft night and every past draft.'));
+      window.HDDraftUI.render(c, save, ctx);
     } },
     { id: 'free-agents', label: 'Free Agents', icon: 'signing', render: function (c, save, ctx) { window.HDFreeAgentsUI.render(c, save, ctx); } },
     { id: 'finances', label: 'Finances', icon: 'finances', render: renderFinances },
@@ -620,6 +624,15 @@
     var advLabel = $('[data-gs-advance-label]');
     var running = null;
     function Sim() { return window.HDGameSim; }
+    // the season's draft, if it hasn't been held: { year, date, mine (picks left), ready (draft night or under way), lottery (held) }
+    function draftPending(s) {
+      var DRm = window.HDDraft;
+      if (!DRm || !s.draft) return null;
+      var yr = DRm.yearRec(s);
+      if (!yr || yr.status === 'complete' || yr.status === 'skipped') return null;
+      var stx = DRm.status(s);
+      return { year: yr.year, date: DRm.draftDate(yr.year), mine: DRm.upcomingFor(s, s.userTeamId).length, ready: stx.canStart || yr.status === 'in-progress', lottery: !!yr.lottery };
+    }
     function shortDate(iso) { var p = window.HDSeason.parseDate(iso); return window.HDSeason.MONTHS[p.month - 1].slice(0, 3) + ' ' + p.day; }
     function preseasonTarget() {
       if (!Sim() || save.calendar.phase !== 'preseason') return null;
@@ -693,7 +706,14 @@
         var warn = unsigned.length ? '\n\n' + unsigned.length + ' of your players haven’t been re-signed and will become free agents: ' +
           unsigned.slice(0, 6).map(function (r) { return r.player.firstName + ' ' + r.player.lastName; }).join(', ') + (unsigned.length > 6 ? ' and ' + (unsigned.length - 6) + ' more' : '') +
           '. You keep their Bird rights in free agency; extend them first from Free Agents → Re-sign.' : '';
-        if (!window.confirm('Simulate the rest of the ' + save.calendar.seasonLabel + ' season (playoffs included) and start ' + nextLabel + '?' + warn + '\n\nThe draft isn’t in the game yet. This can’t be undone.')) return;
+        var dpS = draftPending(save);
+        var draftNote = dpS ? '\n\nThe ' + dpS.year + ' draft' + (dpS.lottery ? '' : ' lottery and the draft') + ' will be held automatically' + (dpS.mine ? ', your ' + dpS.mine + (dpS.mine === 1 ? ' pick' : ' picks') + ' included (the way a CPU team would pick). To make your picks yourself, use Advance to Draft and the Draft tab.' : '.') : '';
+        if (!window.confirm('Simulate the rest of the ' + save.calendar.seasonLabel + ' season (playoffs included) and start ' + nextLabel + '?' + warn + draftNote + '\n\nThis can’t be undone.')) return;
+      } else {
+        // advancing past draft night holds the draft automatically: your picks too
+        var dp = draftPending(save), untilD = target.kind === 'day' ? window.HDSeason.addDays(save.calendar.currentDate, 1) : target.date;
+        if (dp && dp.mine && dp.ready && window.HDSeason.compareDates(untilD, dp.date) > 0 &&
+            !window.confirm('Draft night: you still have ' + dp.mine + (dp.mine === 1 ? ' pick' : ' picks') + ' in the ' + dp.year + ' draft. Advancing holds the rest of the draft automatically, your picks included (the way a CPU team would pick).\n\nMake your picks in the Draft tab instead, or advance anyway?')) return;
       }
       // offer sheets on your restricted free agents: unanswered by the deadline, he leaves
       var FAx = window.HDFreeAgency, pendingSheets = function (s) { return FAx && FAx.sheetDecisions && s.freeAgents ? FAx.sheetDecisions(s) : []; };
@@ -704,7 +724,7 @@
         return 'The ' + (t ? t.city + ' ' + t.name : 'another team') + ' made an offer sheet to ' + r.player.firstName + ' ' + r.player.lastName + ' (decide by ' + window.HDSeason.formatDate(r.sheet.decides, 'medium') + ').';
       }).join('\n') + '\n\nIf you advance past the deadline without matching, he joins that team. Decide in Free Agents → Offer Sheets.\n\nAdvance anyway?')) return;
       var copy = window.HDDynasty.editableCopy(save);
-      var played = 0, days = 0, rolled = null, newSheet = false;
+      var played = 0, days = 0, rolled = null, newSheet = false, draftNight = false;
       var note = $('[data-gs-sim-note]');
       function done(err) {
         running = null;
@@ -720,6 +740,8 @@
             if (fx.userExpired) bits.push(fx.userExpired + ' of your players reached free agency');
             if (fx.userSigned && fx.userSigned.length) bits.push('roster under ' + window.HDFreeAgency.CONFIG.userRosterFloor + ': ' + fx.userSigned.length + ' signed to 1-year minimum deals');
           }
+          if (draftNight) bits.push('Draft night: the ' + window.HDDraft.currentYear(copy) + ' draft is ready (Draft → Start Draft)');
+          if (rolled && rolled.draft && rolled.draft.ran) bits.push('the draft was held automatically');
           var dec = pendingSheets(copy).length;
           if (dec && (newSheet || (rolled && rolled.started))) bits.push(dec + (dec === 1 ? ' offer sheet' : ' offer sheets') + ' on your restricted free agents to decide (Free Agents → Offer Sheets)');
           else if (played) bits.push('Simulated ' + played + (days > 1 ? ' over ' + days + ' days' : ''));
@@ -748,6 +770,8 @@
             var had = pendingSheets(copy).length;
             played += Sim().advanceDay(copy).played; days++;
             if (pendingSheets(copy).length > had) { newSheet = true; running.stop = true; }   // stop: a decision for you
+            var dpx = target.kind !== 'season' ? draftPending(copy) : null;
+            if (dpx && dpx.mine && dpx.ready && copy.calendar.currentDate === dpx.date) { draftNight = true; running.stop = true; }   // stop: draft night
           }
           note.textContent = 'Simulating… ' + shortDate(copy.calendar.currentDate) + (played ? ' · ' + played + ' games' : '');
           if (!running.stop && !finished() && days < 800) { setTimeout(slice, 0); return; }

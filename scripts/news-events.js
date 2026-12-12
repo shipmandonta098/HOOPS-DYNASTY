@@ -22,8 +22,9 @@
      (official award winners: scripts/awards.js finalize, 'season-award' template in news.js)
 
    Significance thresholds live in CONFIG. Nothing here invents quotes,
-   rumours, reasons, diagnoses or statistics; the draft has no stories until a
-   draft system exists (SYSTEMS.draft).
+   rumours, reasons, diagnoses or statistics. Draft stories (class revealed,
+   Big Board risers, mock updates, the lottery, picks, the recap) are written
+   by scripts/draft.js through story(); undrafted rookie signings here.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -57,7 +58,7 @@
     starRank: 15, notableRank: 80,
     raceGapDays: 10                              // at most one award-race story per award in this many days
   };
-  var SYSTEMS = { draft: false };                // no draft system yet: no draft stories
+  var SYSTEMS = { draft: true };                 // draft stories come from scripts/draft.js (story())
 
   /* --- helpers --------------------------------------------------------------- */
 
@@ -605,6 +606,7 @@
         teamIds: involved.filter(function (x, i, a) { return x && a.indexOf(x) === i; }), playerIds: tx.playerIds.slice(), txId: tx.id, details: contractDetails(tx) }, extra || {}), { date: tx.date, seasonYear: tx.seasonYear });
     }
     var n = notable(save, pid), st = star(save, pid);
+    if (/^draft-signing:/.test(tx.key)) return null;          // a rookie's first deal: the draft's own story covers it
     switch (tx.type) {
       case 'trade': {
         var teams = involved.filter(function (x, i, a) { return a.indexOf(x) === i; });
@@ -623,6 +625,9 @@
         return out(tx.playerIds.some(function (x) { return star(save, x); }) ? 4 : 3, 'trade', hd, { body: describe ? describe(pid) : '' });
       }
       case 'signed-free-agent': case 're-signed': case 'signed': case 'converted-10-day': {
+        // an undrafted rookie from this league's draft (scripts/draft.js marks his board rank)
+        var ud = p && p.draft && p.draft.undrafted && p.draft.boardRank && !(p.experience > 0) && tx.type !== 're-signed' ? p.draft : null;
+        if (ud && (user || ud.boardRank <= 45)) return out(user ? 2 : 1, 'signing', city(save, to) + ' sign undrafted rookie ' + who + (ud.boardRank <= 60 ? ' (Big Board No. ' + ud.boardRank + ')' : '') + '.');
         if (!(user || aav >= cap0 * 0.08 || n)) return null;
         var imp = aav >= cap0 * 0.25 || st ? 3 : user || aav >= cap0 * 0.1 ? 2 : 1;
         var verb = tx.type === 're-signed' ? ' re-sign ' : ' sign ';
@@ -704,6 +709,8 @@
     CONFIG: CONFIG, SYSTEMS: SYSTEMS,
     beforeGame: beforeGame, afterGame: afterGame, afterDay: afterDay,
     injury: injury, recovered: recovered, transaction: transaction, awardRace: awardRace,
-    rank: rank, fullHistory: fullHistory
+    rank: rank, fullHistory: fullHistory,
+    // other systems' stories (scripts/draft.js: class, lottery, picks, mock updates)
+    story: function (save, key, s, opts) { return publish(save, key, s, opts); }
   };
 });

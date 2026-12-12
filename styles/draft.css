@@ -1,0 +1,61 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Draft section (scripts/draft-ui.js)
+   Tables reuse the Stats look (styles/stats.css), the overview / identity
+   cells reuse Free Agents (styles/free-agents.css) and the banner, tabs,
+   badges and headings reuse Trades (styles/trades.css); this adds the
+   on-the-clock panel, lottery results, rank movement arrows, projection
+   labels and user-pick highlighting.
+   ========================================================================== */
+
+.dr-banner { align-items: center; flex-wrap: wrap; }
+.dr-banner-body { flex: 1 1 16rem; min-width: 0; }
+.dr-banner.is-ready { border-left-color: var(--rating-elite); }
+.dr-banner.is-ready svg { color: var(--rating-elite); }
+.dr-start { flex: 0 0 auto; }
+
+.dr-note, .dr-proj { margin: 0; font-size: 0.8125rem; color: var(--text-soft); line-height: 1.45; }
+.dr-proj { padding: 0.6rem 0.8rem; border: 1px dashed var(--border-strong); border-radius: var(--radius); }
+.dr-hint { margin: 0; font-size: 0.8125rem; font-weight: 600; color: var(--text); }
+
+/* tables */
+.dr-table .st-col-id { left: 0; min-width: 13rem; }
+.dr-table tr.is-off { opacity: 0.55; }
+.dr-table tr.is-clock > * { box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
+.dr-col-rank { font-weight: 800; }
+.dr-table td.dr-col-fit, .dr-table th.dr-col-fit { min-width: 18rem; max-width: 26rem; white-space: normal; padding-top: 0.3rem; padding-bottom: 0.3rem; height: auto; font-size: 0.75rem; color: var(--text-soft); line-height: 1.4; }
+.dr-bg { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-nat { white-space: nowrap; }
+.dr-nat .hd-flag { display: inline-block; width: 1.1rem; height: 0.75rem; margin-right: 0.3rem; vertical-align: -0.05rem; }
+.dr-nat .hd-flag svg { width: 100%; height: 100%; display: block; border-radius: 1px; }
+.dr-via { margin-left: 0.3rem; font-size: 0.6875rem; font-weight: 700; color: var(--text-muted); }
+.dr-status.is-proj { font-style: italic; color: var(--text-muted); }
+.dr-compact .st-col-text { min-width: 8rem; }
+
+/* rank movement */
+.dr-move { white-space: nowrap; font-size: 0.75rem; font-weight: 800; color: var(--text-muted); }
+.dr-move span + span { margin-left: 0.15rem; }
+.dr-move.is-up { color: var(--rating-elite); }
+.dr-move.is-down { color: var(--rating-poor); }
+.dr-move.is-new span { padding: 0.05rem 0.35rem; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent-text); font-size: 0.625rem; letter-spacing: 0.05em; }
+
+/* on the clock */
+.dr-clock { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.875rem; padding: 1rem; }
+.dr-clock.is-user { border-color: var(--accent); box-shadow: inset 0.25rem 0 0 var(--accent); }
+.dr-clock-team { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.dr-clock-team img { flex: 0 0 auto; width: 2.75rem; height: 2.75rem; object-fit: contain; }
+.dr-clock-name { margin: 0.1rem 0 0; font-size: 1.0625rem; font-weight: 800; color: var(--text); }
+.dr-clock-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+/* lottery */
+.dr-lottery { display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem; }
+.dr-lottery-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.dr-lottery-status { margin: 0.1rem 0; font-size: 1rem; font-weight: 800; color: var(--text); }
+.dr-lottery-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.dr-lottery-results li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+.dr-lottery-results li.is-user { border-color: var(--accent); }
+.dr-lr-pick { font-size: 0.8125rem; font-weight: 800; color: var(--accent-text); }
+
+@media (max-width: 40rem) {
+  .dr-clock-actions .hd-btn { flex: 1 1 100%; }
+  .dr-start { width: 100%; }
+}

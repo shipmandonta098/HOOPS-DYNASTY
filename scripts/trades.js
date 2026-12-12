@@ -14,11 +14,13 @@
                 history: [ { date, from, to, tradeId } ] }
        Every team gets its first- and second-round picks for the next
        `tradePickYears` drafts (league rule, default 7). The current season's
-       draft is held in late June (HDGameSim.milestones). There is no draft
-       system yet: when a draft passes, its picks are kept as 'lapsed' (no
-       draft was held); a future draft reads ownerId and sets 'used'.
-       Protections: the game can't resolve them without a draft, so every
-       pick is Unprotected and none can be created (CONFIG.protections).
+       draft is held in late June (HDGameSim.milestones). The draft
+       (scripts/draft.js) reads ownerId pick by pick and sets 'used'; a draft's
+       picks stay tradable until it's held. A draft that was never held (a save
+       that began after draft night) leaves its picks 'lapsed'. Once the
+       lottery sets the order, a current pick is valued at its official slot.
+       Protections aren't supported yet: every pick is Unprotected and none
+       can be created (CONFIG.protections).
        Pick swaps aren't supported.
      save.trades = { version, seed,
        block: { players: [id], picks: [id], preference, position },   the user's trading block
@@ -87,11 +89,12 @@
     return node ? {
       R: require('./random.js'), Season: require('./season.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
       FA: require('./free-agency.js'), Schedule: require('./schedule.js'), Roster: require('./roster.js'), Rotations: require('./rotations.js'),
-      Morale: require('./morale.js'), Finance: require('./finance.js'), Injuries: require('./injuries.js'), Dynasty: require('./dynasty.js')
+      Morale: require('./morale.js'), Finance: require('./finance.js'), Injuries: require('./injuries.js'), Dynasty: require('./dynasty.js'),
+      Draft: require('./draft.js')
     } : {
       R: root.HDRandom, Season: root.HDSeason, Contracts: root.HDContracts, Rules: root.HDContractRules, FA: root.HDFreeAgency,
       Schedule: root.HDSchedule, Roster: root.HDRoster, Rotations: root.HDRotations, Morale: root.HDMorale, Finance: root.HDFinance,
-      Injuries: root.HDInjuries, Dynasty: root.HDDynasty
+      Injuries: root.HDInjuries, Dynasty: root.HDDynasty, Draft: root.HDDraft
     };
   });
   if (node) module.exports = api;
@@ -205,9 +208,11 @@
     var Sn = deps().Season, last = Sn.isoDate(year, 6, Sn.daysInMonth(year, 6));
     return Sn.addDays(last, -(((Sn.weekday(last) - 4) + 7) % 7));
   }
-  // First draft still ahead: the current season's, unless its date has passed
+  // First draft still ahead: the current season's until it's held (scripts/draft.js; a save
+  // without a draft record: until its date passes)
   function nextDraft(save) {
-    var D = save.calendar.seasonYear + 1;
+    var D = save.calendar.seasonYear + 1, y = save.draft && save.draft.years && save.draft.years[D];
+    if (y) return y.status === 'complete' || y.status === 'skipped' ? D + 1 : D;
     return cmp(today(save), draftDate(D)) > 0 ? D + 1 : D;
   }
   function draftYears(save) {
@@ -432,13 +437,14 @@
   // Slot distribution for a pick: from the original team's standing, less certain further out
   function slotDist(save, pick, C) {
     var N = C.lg.N, x = C.lg.byId[pick.originalTeamId], pct = x ? x.score : 0.5, k = Math.max(0, pick.year - C.nextDraft);
-    var center, sd;
-    if (k === 0 && !C.offseason) { center = 1 + (N - 1) * pct; sd = N * (0.3 - 0.2 * C.prog); }
+    var center, sd, slot = k === 0 && deps().Draft ? deps().Draft.slotOf(save, pick) : null;
+    if (slot) { center = slot; sd = 0.35; }                                   // the official order is set (after the lottery)
+    else if (k === 0 && !C.offseason) { center = 1 + (N - 1) * pct; sd = N * (0.3 - 0.2 * C.prog); }
     else { var pk = 0.5 + (pct - 0.5) * Math.pow(0.55, k + (C.offseason ? 1 : 0)); center = 1 + (N - 1) * pk; sd = N * Math.min(0.6, 0.32 + 0.08 * k); }
-    sd = Math.max(1.2, sd);
+    if (!slot) sd = Math.max(1.2, sd);
     var w = [], sum = 0;
     for (var s = 1; s <= N; s++) { var z = (s - center) / sd, v = Math.exp(-0.5 * z * z); w.push(v); sum += v; }
-    return { center: center, sd: sd, k: k, weights: w.map(function (v) { return v / sum; }) };
+    return { center: center, sd: sd, k: k, slot: slot, weights: w.map(function (v) { return v / sum; }) };
   }
   function pickValue(save, pick, tp, C) {
     var dist = slotDist(save, pick, C), N = C.lg.N, e = 0;
@@ -450,6 +456,7 @@
     C = C || context(save);
     if (pick.status !== 'active') return { range: null, text: '—' };
     var dist = slotDist(save, pick, C), N = C.lg.N;
+    if (dist.slot) { var at = Math.round(dist.center) + (pick.round - 1) * N; return { range: [at, at], text: 'Pick ' + at + ' (official)' }; }
     if (dist.k > 0 || C.offseason) return { range: null, text: 'Too early to project' };
     var spread = Math.max(2, Math.round(dist.sd * 0.6)), off = (pick.round - 1) * N;
     var lo = clamp(Math.round(dist.center) - spread, 1, N) + off, hi = clamp(Math.round(dist.center) + spread, 1, N) + off;

@@ -1185,7 +1185,7 @@
     var a = appeal(save, teamId), win = a >= 0.55, rebuild = a < 0.45;
     pool(save).forEach(function (p) {
       if (onWaivers(p) || sheetOf(p) || p.overall < minOverall) return;
-      if (p.fa && p.fa.fromTeamId === teamId && (p.fa.source === 'waived' || p.fa.source === 'bought-out')) return;   // no cutting and re-signing
+      if (cutThisSeason(save, teamId, p)) return;   // no cutting and re-signing (even after a stint elsewhere)
       var st = status(save, p), sheet = st.type === 'RFA' && st.rightsTeamId !== teamId;
       if (sheet && noSheets) return;
       var talk = store(save).talks[p.id + '|' + teamId];
@@ -1215,6 +1215,22 @@
     if (!r.chance(CONFIG.buyoutChance)) return null;
     if (d.Season.compareDates(d.Season.addDays(deadline, 1 + r.int(0, CONFIG.buyoutWindow - 1)), date) !== 0) return null;
     return { owed: owed };
+  }
+
+  // Did this team waive or buy him out this season? (his latest p.fa can name a later team: a 10-day elsewhere)
+  var cutCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function cutThisSeason(save, teamId, p) {
+    if (p.fa && p.fa.fromTeamId === teamId && (p.fa.source === 'waived' || p.fa.source === 'bought-out')) return true;
+    var items = save.transactions && save.transactions.items || [], Y = save.calendar.seasonYear;
+    var c = cutCache && cutCache.get(items);
+    if (!c || c.n !== items.length || c.Y !== Y) {
+      c = { n: items.length, Y: Y, set: {} };
+      items.forEach(function (x) {
+        if ((x.type === 'waived' || x.type === 'buyout') && x.seasonYear === Y) (x.playerIds || []).forEach(function (id) { (x.fromTeamIds || []).forEach(function (t) { c.set[id + '|' + t] = true; }); });
+      });
+      if (cutCache) cutCache.set(items, c);
+    }
+    return !!c.set[p.id + '|' + teamId];
   }
 
   function buyoutsThisSeason(save, teamId) {
@@ -1821,7 +1837,7 @@
     var need = shortGroup(save, teamId), best = null;
     pool(save).forEach(function (p) {
       if (onWaivers(p) || sheetOf(p)) return;
-      if (p.fa && p.fa.fromTeamId === teamId && (p.fa.source === 'waived' || p.fa.source === 'bought-out')) return;   // no cutting and re-signing
+      if (cutThisSeason(save, teamId, p)) return;   // no cutting and re-signing (even after a stint elsewhere)
       if (!shortCheck(save, teamId, p.id, kind).ok || !shortReaction(save, teamId, p, kind).willing) return;
       var v = p.overall + (need && POS_GROUP[p.position] === need ? 4 : 0) + (p.age <= 23 ? 0.2 * Math.max(0, (p.potential || p.overall) - p.overall) : 0);
       if (!best || v > best.v) best = { p: p, v: v };
@@ -2077,6 +2093,24 @@
    * players aged, before the new season's stats. Replaces the old
    * "everyone re-signs" stand-in for CPU teams.
    */
+  /** CPU teams over the roster maximum release their least valuable players. -> [playerId] */
+  function trimRosters(save, Y, date) {
+    var d = deps(), max = rosterMax(save), out = [];
+    (save.teams || []).forEach(function (t) {
+      if (t.id === save.userTeamId) return;
+      var guard = 0;
+      while (roster(save, t.id).length > max && guard++ < 10) {
+        var list = roster(save, t.id).map(function (p) {
+          var c = d.Contracts.activeContract(save, p.id), owed = c ? d.Contracts.remainingGuaranteed(c, Y) : 0;
+          return { p: p, v: p.overall + (p.age <= 23 ? 0.3 * (p.potential - p.overall) : 0) - owed / 5e6 * 0.5 };
+        }).sort(function (a, b) { return a.v - b.v; });
+        if (!release(save, t.id, list[0].p.id, { date: date }).released) break;
+        out.push(list[0].p.id);
+      }
+    });
+    return out;
+  }
+
   function offseason(save, Y, date) {
     var d = deps(), sd = seed(save), C = cap(save);
     store(save);
@@ -2122,6 +2156,14 @@
       (save.retiredPlayers = save.retiredPlayers || []).push(arch);
       out.retired++;
     });
+    // A draft class can push a CPU roster over the maximum: the least valuable players (cheapest
+    // guarantees first) are released, and those waivers settle at once (summer moves, before the refill)
+    var cut = trimRosters(save, Y, date);
+    if (cut.length) out.trimmed = cut;
+    for (var wr = 0; wr < 5 && waiverList(save).length; wr++) {          // a claim can cut someone in turn
+      var w2 = processWaivers(save, null, true);
+      out.waivers.claimed = out.waivers.claimed.concat(w2.claimed); out.waivers.cleared = out.waivers.cleared.concat(w2.cleared);
+    }
     // Controlled top-up: only below the floor
     var floor = Math.round(save.teams.length * CONFIG.poolFloorPerTeam);
     if (pool(save).length < floor) { var add = generate(save, floor - pool(save).length, 'supplemental'); save.freeAgents = save.freeAgents.concat(add); out.generated += add.length; }
@@ -2185,7 +2227,7 @@
 
   return {
     VERSION: VERSION, CONFIG: CONFIG, ensure: ensure, generate: generate, status: status, statLine: statLine, demand: demand,
-    overview: overview, canSign: canSign, affordable: affordable, evaluate: evaluate, offer: offer, salaries: salaries, sign: sign, release: release,
+    overview: overview, canSign: canSign, affordable: affordable, evaluate: evaluate, offer: offer, salaries: salaries, sign: sign, release: release, trimRosters: trimRosters,
     available: available, upcoming: upcoming, ROLE_LADDER: ROLE_LADDER, roleLabel: roleLabel, desiredRole: desiredRole,
     roleReaction: roleReaction, roleFit: roleFit, expiring: expiring, extensionCheck: extensionCheck, extensionOffer: extensionOffer,
     extensionSalaries: extensionSalaries, extensionDemand: extensionDemand, optionProblem: optionProblem, optionReaction: optionReaction, leverage: leverage,

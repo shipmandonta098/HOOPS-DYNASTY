@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 36;
+  var SCHEMA_VERSION = 37;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -95,7 +95,8 @@
       gameHighs: dep('HDGameHighs', './game-highs.js'),
       tendencies: dep('HDTendencies', './player-tendencies.js'),
       rosterMod: dep('HDRoster', './roster.js'),
-      trades: dep('HDTrades', './trades.js')
+      trades: dep('HDTrades', './trades.js'),
+      draft: dep('HDDraft', './draft.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -890,6 +891,8 @@
     deps().awards.snapshotExpectation(save);
     // Trades (scripts/trades.js): draft-pick book, CPU general managers, the user's trading block
     deps().trades.ensure(save);
+    // The draft (scripts/draft.js): the class of the season's draft
+    deps().draft.ensure(save);
     return save;
   }
 
@@ -1437,6 +1440,14 @@
       if (Array.isArray(s.teams) && s.calendar) deps().trades.ensure(s);
       s.schemaVersion = 36;
       return s;
+    },
+    // 36 → 37: the draft. The class of the current season's draft is generated (new players, never
+    // existing ones; scripts/draft.js). A save already past draft night marks that draft as not
+    // held (its picks lapse, as they did before). Existing players and their draft records are untouched.
+    36: function (s) {
+      if (Array.isArray(s.teams) && s.teams.length && s.calendar) deps().draft.ensure(s);
+      s.schemaVersion = 37;
+      return s;
     }
   };
 
@@ -1693,6 +1704,7 @@
       'Invalid franchise finances.');
     req(deps().awards.isValid(d), 'Invalid award records.');
     req(deps().trades.isValid(d), 'Invalid trade data.');
+    req(deps().draft.isValid(d), 'Invalid draft data.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */
@@ -1741,7 +1753,8 @@
       seasonYear: d.calendar.seasonYear,
       seasonLabel: d.calendar.seasonLabel,
       archivedAt: (now || new Date()).toISOString(),
-      players: clone(d.players),
+      // this summer's draftees join next season's roster, not this one's
+      players: clone((d.players || []).filter(function (p) { return !(p.draft && !p.draft.undrafted && p.draft.year > d.calendar.seasonYear); })),
       lineups: clone(d.lineups),
       coaches: d.coaches ? clone(d.coaches.byTeam) : null
     };
