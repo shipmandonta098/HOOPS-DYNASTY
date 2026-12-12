@@ -31,9 +31,11 @@
 
   function render(container, save, ctx) {
     var teamId = save.userTeamId;
-    if (!state || state.saveId !== save.id || state.teamId !== teamId) {
-      var base = Ro().get(save, teamId);
-      state = { saveId: save.id, teamId: teamId, base: JSON.stringify(base), draft: base, order: null, selected: null, announce: '' };
+    // a draft survives leaving the screen, but not a change underneath it (signings, waivers,
+    // the rollover, a sim adjusting the rotation): then it no longer matches the roster
+    var base = Ro().get(save, teamId), baseKey = JSON.stringify(base);
+    if (!state || state.saveId !== save.id || state.teamId !== teamId || state.base !== baseKey) {
+      state = { saveId: save.id, teamId: teamId, base: baseKey, draft: base, order: null, selected: null, announce: '' };
     }
     var players = save.players.filter(function (p) { return p.teamId === teamId; });
     var byId = {}; players.forEach(function (p) { byId[p.id] = p; });
