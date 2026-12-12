@@ -609,6 +609,16 @@
       case 'trade': {
         var teams = involved.filter(function (x, i, a) { return a.indexOf(x) === i; });
         var three = teams.length > 2 ? ' in ' + word(teams.length) + '-team trade' : '';
+        if (!pid) {   // picks only
+          var pk = (tx.assets || []).filter(function (a) { return a.kind === 'pick'; });
+          if (!pk.length) return null;
+          to = pk[0].to; from = pk[0].from;
+          var mineP = pk.filter(function (a) { return a.to === to; });
+          var k0 = mineP[0];
+          who = mineP.length > 1 ? word(mineP.length) + ' draft picks'
+            : (k0.originalTeamId && k0.originalTeamId !== from ? poss(city(save, k0.originalTeamId)) + ' ' : '') + k0.year + ' ' + (k0.round === 1 ? 'first' : 'second') + '-round pick';
+          return out(user ? 2 : 1, 'trade', city(save, to) + ' acquire ' + who + ' from ' + city(save, from) + (three ? three : '') + '.');
+        }
         var hd = to && from && !three ? city(save, to) + ' acquire ' + who + ' from ' + city(save, from) + '.' : city(save, to || teams[0]) + ' acquire ' + who + (three || ' in trade') + '.';
         return out(tx.playerIds.some(function (x) { return star(save, x); }) ? 4 : 3, 'trade', hd, { body: describe ? describe(pid) : '' });
       }

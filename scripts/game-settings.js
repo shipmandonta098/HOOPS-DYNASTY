@@ -157,6 +157,11 @@
         selectField('hardshipPlayers', 'Players Out', range(O.hardshipPlayers).map(function (n) { return { value: n, label: n + ' players' + (n === Dy.DEFAULT_RULES.hardshipPlayers ? ' (standard)' : '') }; })),
         selectField('hardshipGames', 'Consecutive Games Missed (each)', range(O.hardshipGames).map(function (n) { return { value: n, label: n + (n === 1 ? ' game' : ' games') + (n === Dy.DEFAULT_RULES.hardshipGames ? ' (standard)' : '') }; })),
         selectField('hardshipDays', 'Still Expected Out (each)', range(O.hardshipDays).filter(function (n) { return n % 7 === 0 || n === O.hardshipDays.min || n === Dy.DEFAULT_RULES.hardshipDays || n === next.hardshipDays; }).map(function (n) { return { value: n, label: n + ' days' + (n === Dy.DEFAULT_RULES.hardshipDays ? ' (standard)' : '') }; }))
+      ]),
+      el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-trades' }, [
+        el('h2', { class: 'hd-eyebrow', id: id + '-h-trades', text: 'Trades' }),
+        el('p', { class: 'hd-hint', text: 'How many future drafts’ picks teams can trade. Picks already traded keep their owner if you shorten it.' }),
+        selectField('tradePickYears', 'Tradable Future Drafts', range(O.tradePickYears).map(function (n) { return { value: n, label: n + ' drafts' + (n === Dy.DEFAULT_RULES.tradePickYears ? ' (standard)' : '') }; }))
       ])
     ]));
 
@@ -272,7 +277,7 @@
         form.querySelector('[data-rule="luxuryTaxM"]').value = (d.luxuryTax / 1e6).toFixed(1);
         form.querySelector('[data-rule="quarterMinutes"]').value = String(d.quarterMinutes);
         form.querySelector('[data-rule="overtimeMinutes"]').value = String(d.overtimeMinutes);
-        ['hardshipPlayers', 'hardshipGames', 'hardshipDays'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"]').value = String(d[k]); });
+        ['hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"]').value = String(d[k]); });
         showErrors({});
         refresh();
         status.textContent = 'Defaults filled in. Save to apply them.';
