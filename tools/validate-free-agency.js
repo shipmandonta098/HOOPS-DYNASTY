@@ -586,8 +586,8 @@ inTx.slice().sort(function (a, b) { return a.seq - b.seq; }).forEach(function (x
 });
 ok(back === 0, 'no team re-signs a player it cut');
 ok(!inTx.some(function (x) { return x.type === 'signed-free-agent' && x.toTeamIds[0] === sv.userTeamId; }), 'the CPU never signs for the user\'s team');
-var mid = {}; sv.players.forEach(function (p) { mid[p.teamId] = (mid[p.teamId] || 0) + 1; });
-ok(sv.teams.every(function (t) { return mid[t.id] <= size; }), 'no roster above ' + size + ' after the season');
+var mid = {}; sv.players.forEach(function (p) { if (!(p.draft && !p.draft.undrafted && p.draft.year > Y)) mid[p.teamId] = (mid[p.teamId] || 0) + 1; });   // this summer's draftees count from the rollover
+ok(sv.teams.every(function (t) { return mid[t.id] <= size; }), 'no roster above ' + size + ' after the season (before this summer\'s draftees)');
 ok(sv.players.every(function (p) { return p.condition && typeof p.condition.morale === 'number'; }), 'every rostered player (signings and claims included) has a morale');
 ok(valid(sv), 'the save is valid after the season');
 var roll = G.startNextSeason(sv);

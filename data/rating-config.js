@@ -222,7 +222,7 @@
     OVERALL_MEAN: 54, OVERALL_SD: 7,
     NBA_READY_CHANCE: 0.012,    // per prospect: rare 72+ day-one players
     AGE_WEIGHTS: { 19: 30, 20: 26, 21: 22, 22: 16, 23: 6 },
-    POTENTIAL_GROWTH_MEAN: 13, POTENTIAL_GROWTH_SD: 8,
+    POTENTIAL_GROWTH_MEAN: 11, POTENTIAL_GROWTH_SD: 8,
     GENERATIONAL_CHANCE: 0.002  // per prospect: rare 95+ ceiling jump
   };
 

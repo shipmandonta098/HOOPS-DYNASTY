@@ -63,7 +63,7 @@ console.log('  ' + items.length + ' stories ' + JSON.stringify(byCat) + ' import
 
 // --- integrity -----------------------------------------------------------------------------
 var ids = {}, keys = {}, bad = [];
-function playerExists(id) { return [save.players, save.freeAgents || [], save.retiredPlayers || []].some(function (l) { return l.some(function (p) { return p.id === id; }); }); }
+function playerExists(id) { return [save.players, save.freeAgents || [], save.retiredPlayers || [], (save.draft && save.draft.prospects) || []].some(function (l) { return l.some(function (p) { return p.id === id; }); }); }
 function teamExists(id) { return save.teams.some(function (t) { return t.id === id; }); }
 save.news.items.forEach(function (n) {
   if (!N.isValid(n)) bad.push('invalid ' + n.id);
@@ -79,7 +79,7 @@ save.news.items.forEach(function (n) {
 });
 ok(bad.length === 0, 'stories valid, unique, referencing real records' + (bad.length ? ': ' + bad.slice(0, 5).join('; ') : ''));
 ['clutch', 'injury', 'performance', 'team-milestone', 'playoffs', 'championship', 'award'].forEach(function (c) { ok(byCat[c] > 0, 'category ' + c + ': ' + (byCat[c] || 0)); });
-ok(!items.some(function (n) { return N.feedOf(n) === 'draft'; }), 'no draft stories without a draft system');
+ok(items.filter(function (n) { return N.feedOf(n) === 'draft'; }).every(function (n) { return /^story:draft-/.test(n.eventKey); }), 'draft stories come only from the draft system');
 ok(items.length < 1500, 'feed not flooded: ' + items.length + ' stories for ' + Sc.games(save, Y).filter(function (g) { return g.status === 'final'; }).length + ' games');
 
 // --- clutch: synthetic endings --------------------------------------------------------------

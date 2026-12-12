@@ -352,7 +352,7 @@
       }
       var seasonYear = state.seasonYear == null ? save.calendar.seasonYear : state.seasonYear;
       var current = seasonYear === save.calendar.seasonYear;
-      var pool = current ? save.players.concat(save.freeAgents || [], save.retiredPlayers || [])
+      var pool = current ? save.players.concat(save.freeAgents || [], save.retiredPlayers || [], (save.draft && save.draft.prospects) || [])
         : ((save.rosterHistory || []).filter(function (h) { return h.seasonYear === seasonYear; })[0] || { players: [] }).players;
       var player = pool.filter(function (p) { return p.id === state.playerId; })[0];
       var teamById = {};
@@ -384,6 +384,7 @@
             ]),
             el('h2', { class: 'pp-name', id: 'pp-name', tabindex: '-1', text: window.HDPlayerIdentity.fullName(player) }),
             el('p', { class: 'pp-sub', text: player.retired ? window.HDRoster.POSITION_NAMES[player.position] + ' · Retired ' + dateLabel(player.retiredDate)
+              : player.prospect ? 'Draft prospect · ' + player.prospect.year + ' Draft · ' + window.HDRoster.POSITION_NAMES[player.position] + (window.HDDraft ? ' · ' + window.HDDraft.background(player) : '')
               : '#' + player.jerseyNumber + ' · ' + window.HDRoster.POSITION_NAMES[player.position] + (starterAt ? ' · Starter' : ' · Bench') }),
             injuryLine(save, player, current)
           ]),

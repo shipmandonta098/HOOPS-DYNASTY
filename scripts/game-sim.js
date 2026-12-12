@@ -24,9 +24,10 @@
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
       contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js'),
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
-      franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js')
+      franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
+      draft: require('./draft.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -198,6 +199,8 @@
     // 10-day deals that ended, hardship checks, contract notices (before the CPU's moves: spots open up)
     if (d.freeAgency && save.freeAgents) { d.freeAgency.processWaivers(save, next); d.freeAgency.processSheets(save, next); d.freeAgency.processShortTerm(save, next); d.freeAgency.cpuMoves(save, next); }
     updatePhase(save);
+    // the draft (own seeded streams): the lottery on its day, a draft left unheld past draft night is completed
+    if (d.draft && save.draft) d.draft.process(save, next);
     // trades (own seeded stream): proposals expire, CPU offers to you, CPU-to-CPU trades
     if (d.trades && save.trades) d.trades.process(save, next);
     // preseason expectations (award races) follow roster moves until opening night
@@ -317,12 +320,13 @@
   }
 
   /**
-   * Season rollover (a stand-in until the draft exists): archive rosters,
-   * move to the next season's preseason, age players, run the offseason
-   * free agency (HDFreeAgency.offseason: options, expirations, re-signings,
-   * signings from the pool), reset standings and season totals, apply
-   * scheduled rule changes and generate the new schedule. Only once the
-   * season is complete.
+   * Season rollover: the lottery and the draft are held if they haven't been
+   * (HDDraft.completeForRollover), archive rosters, move to the next season's
+   * preseason, age players, run the offseason free agency (HDFreeAgency.offseason:
+   * options, expirations, re-signings, signings from the pool), CPU rosters
+   * trimmed to the maximum and the next draft class revealed (HDDraft.onNewSeason),
+   * reset standings and season totals, apply scheduled rule changes and generate
+   * the new schedule. Only once the season is complete.
    */
   function startNextSeason(save) {
     var d = deps(), Sn = d.season;
@@ -330,12 +334,13 @@
     var oldYear = save.calendar.seasonYear, faDate = Sn.isoDate(oldYear + 1, 6, 30);
     // close the season's books first: last paychecks, luxury tax, playoff / title hype, frozen history
     if (d.franchiseFinance && save.finances) d.franchiseFinance.closeSeason(save, save.calendar.currentDate);
+    var draft = d.draft && save.draft ? d.draft.completeForRollover(save) : null;      // rookies join for next season (not archived with this one)
     d.dynasty.archiveRosters(save);
     var nc = Sn.nextCalendar(save.calendar), Y = nc.seasonYear;
     save.calendar = nc;
     save.players.forEach(function (p) {
       p.age = p.birthDate && Sn.ageOn ? Sn.ageOn(p.birthDate, nc.currentDate) : p.age + 1;
-      if (Number.isInteger(p.experience) && p.teamId) p.experience += 1;
+      if (Number.isInteger(p.experience) && p.teamId && !(p.draft && p.draft.year >= Y)) p.experience += 1;   // this summer's draftees are rookies
     });
     var resigned = 0, freeAgency = null;
     if (save.contracts && d.contracts) {
@@ -354,8 +359,9 @@
     d.schedule.ensure(save);
     if (save.contracts && d.contracts.accrueTo) d.contracts.accrueTo(save, nc.currentDate);
     if (d.awards) d.awards.snapshotExpectation(save, Y);              // the new season's preseason expectations
-    if (d.trades) d.trades.onNewSeason(save);                         // the passed draft's picks lapse; a new horizon year
-    return { started: true, seasonYear: Y, resigned: resigned, freeAgency: freeAgency };
+    if (d.draft && save.draft) d.draft.onNewSeason(save);              // the next class is revealed (free agency trimmed CPU rosters)
+    if (d.trades) d.trades.onNewSeason(save);                         // a new horizon year
+    return { started: true, seasonYear: Y, resigned: resigned, freeAgency: freeAgency, draft: draft };
   }
 
   /* --- news ------------------------------------------------------------------------ */
