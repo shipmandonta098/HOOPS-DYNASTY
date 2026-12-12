@@ -466,6 +466,10 @@
     } },
     { id: 'league', label: 'League', icon: 'league', render: placeholder('League', 'league', 'League-wide leaders, team comparisons and transactions will appear here.') },
     { id: 'front-office', label: 'Front Office', icon: 'office', render: placeholder('Front Office', 'office', 'Trades, free agency, the draft and staff management will live here.') },
+    { id: 'trades', label: 'Trades', icon: 'trade', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'Trades', 'Offers from other general managers, the Trade Finder, your trading block, untouchables and draft picks.'));
+      window.HDTradesUI.render(c, save, ctx);
+    } },
     { id: 'free-agents', label: 'Free Agents', icon: 'signing', render: function (c, save, ctx) { window.HDFreeAgentsUI.render(c, save, ctx); } },
     { id: 'finances', label: 'Finances', icon: 'finances', render: renderFinances },
     { id: 'owner', label: 'Owner', icon: 'owner', render: renderOwner },
@@ -594,6 +598,18 @@
       var left = window.HDSchedule && save.schedule ? window.HDSchedule.gamesOn(save, save.calendar.currentDate).filter(function (g) { return g.status === 'scheduled' || g.status === 'in-progress'; }).length : 0;
       $('[data-gs-sim-note]').textContent = left ? left + (left === 1 ? ' game left today' : ' games left today') : 'No games left today';
       if (typeof renderAdvance === 'function' && advLabel) renderAdvance();
+      // pending trade proposals on the Trades nav item
+      var tradeNav = navList.querySelector('[data-section="trades"]');
+      if (tradeNav) {
+        var pend = ((save.trades && save.trades.proposals) || []).filter(function (p) { return p.status === 'pending' && p.expires >= save.calendar.currentDate; }).length;
+        var badge = tradeNav.querySelector('.gs-nav-badge');
+        if (!pend) { if (badge) badge.remove(); tradeNav.removeAttribute('aria-description'); }
+        else {
+          if (!badge) { badge = el('span', { class: 'gs-nav-badge', 'aria-hidden': 'true' }); tradeNav.appendChild(badge); }
+          badge.textContent = String(pend);
+          tradeNav.setAttribute('aria-description', pend + (pend === 1 ? ' pending trade proposal' : ' pending trade proposals'));
+        }
+      }
     }
 
     /* Advance: the main button advances one day (or, in the preseason, to

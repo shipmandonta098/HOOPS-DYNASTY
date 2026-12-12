@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 35;
+  var SCHEMA_VERSION = 36;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -94,7 +94,8 @@
       leagueStats: dep('HDLeagueStats', './league-stats.js'),
       gameHighs: dep('HDGameHighs', './game-highs.js'),
       tendencies: dep('HDTendencies', './player-tendencies.js'),
-      rosterMod: dep('HDRoster', './roster.js')
+      rosterMod: dep('HDRoster', './roster.js'),
+      trades: dep('HDTrades', './trades.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -133,6 +134,8 @@
     hardshipPlayers: { min: 2, max: 8 },     // players out with qualifying injuries or illnesses
     hardshipGames: { min: 1, max: 10 },      // consecutive team games each has missed
     hardshipDays: { min: 3, max: 42 },       // days each is still expected to be out
+    // Trades (scripts/trades.js): how many future drafts' picks can be traded
+    tradePickYears: { min: 3, max: 7 },
     // Who is generated (heights, names, colleges, portraits...). Set at
     // creation only: changing it would mean regenerating every player.
     playerGender: {
@@ -185,6 +188,7 @@
     hardshipPlayers: 4,
     hardshipGames: 3,
     hardshipDays: 14,
+    tradePickYears: 7,
     playerGender: 'male',
     salaryCap: 141000000,
     luxuryTax: 171300000,
@@ -233,6 +237,8 @@
       v[k] = input[k] != null && input[k] !== '' ? num(input[k]) : DEFAULT_RULES[k];
       if (o[k].indexOf(v[k]) === -1) errors[k] = 'Choose an option for ' + k + '.';
     });
+    v.tradePickYears = input.tradePickYears != null && input.tradePickYears !== '' ? num(input.tradePickYears) : DEFAULT_RULES.tradePickYears;
+    if (!Number.isInteger(v.tradePickYears) || v.tradePickYears < o.tradePickYears.min || v.tradePickYears > o.tradePickYears.max) errors.tradePickYears = 'Tradable future drafts must be ' + o.tradePickYears.min + '–' + o.tradePickYears.max + '.';
     if (errors.quarterMinutes) errors.quarterMinutes = 'Quarter length must be a whole number of minutes, 1–12.';
     if (errors.overtimeMinutes) errors.overtimeMinutes = 'Overtime length must be a whole number of minutes, 1–5.';
     SCHEDULE_CHOICES.forEach(function (k) {
@@ -295,7 +301,7 @@
    * league.pendingRules and take effect when the next season begins.
    *   league.pendingRules = { seasonYear: <start year it applies to>, values: { key: value } }
    */
-  var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays'];
+  var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears'];
   var RULE_TIMING = Object.freeze({
     seasonGames: 'next-season',     // the schedule is set when the regular season starts
     playoffFormat: 'next-season',   // seeding races depend on it
@@ -312,13 +318,16 @@
     // hardship thresholds are checked day by day: a change applies from the next check
     hardshipPlayers: 'anytime',
     hardshipGames: 'anytime',
-    hardshipDays: 'anytime'
+    hardshipDays: 'anytime',
+    // the pick book grows or shrinks from the next check (picks already traded keep their owner)
+    tradePickYears: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffFormat: 'Playoff format', seriesLength: 'Playoff series',
     difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax line',
     quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
-    hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out'
+    hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out',
+    tradePickYears: 'Tradable future drafts'
   });
 
   // True while the regular season or playoffs are under way
@@ -352,6 +361,7 @@
       case 'hardshipPlayers': return value + ' players';
       case 'hardshipGames': return value + (value === 1 ? ' game' : ' games');
       case 'hardshipDays': return value + ' days';
+      case 'tradePickYears': return value + ' drafts';
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
   }
@@ -368,6 +378,8 @@
     if ((key === 'salaryCap' || key === 'luxuryTax') && save.finances && save.finances.config) {
       save.finances.config[key] = value;
     }
+    // the draft-pick book follows the horizon (picks already traded keep their owner)
+    if (key === 'tradePickYears' && x.trades && save.teams) x.trades.ensure(save);
     if (key === 'seasonGames' && Array.isArray(save.owners) && x.ownership.rescaleWinTargets) {
       save.owners.forEach(function (o) { x.ownership.rescaleWinTargets(o, value); });
     }
@@ -505,7 +517,12 @@
         if (!byId[a.playerId] || byId[a.playerId].teamId !== a.from || seenPlayers[a.playerId]) return false;
         seenPlayers[a.playerId] = true; return true;
       }
-      if (a.kind === 'pick') return Number.isInteger(a.year) && Number.isInteger(a.round) && a.round >= 1;
+      if (a.kind === 'pick') {
+        if (!(Number.isInteger(a.year) && Number.isInteger(a.round) && a.round >= 1)) return false;
+        // a pick tracked by the draft-pick book (scripts/trades.js) must be owned by the sender
+        var book = save.draftPicks && save.draftPicks.picks, k = book && a.id && book[a.id];
+        return !(book && a.id && (!k || k.ownerId !== a.from || k.status !== 'active'));
+      }
       if (a.kind === 'cash') return typeof a.amount === 'number' && a.amount >= 0;
       return false;
     });
@@ -518,7 +535,7 @@
     var date = trade.date || save.calendar.currentDate;
     var assets = trade.assets.map(function (a) {
       var out = Object.assign({}, a);
-      if (a.kind === 'pick') out.id = 'pick-' + a.year + '-r' + a.round + '-' + (a.originalTeamId || a.from) + (a.swap ? '-swap' : '');
+      if (a.kind === 'pick' && !out.id) out.id = 'pick-' + a.year + '-r' + a.round + '-' + (a.originalTeamId || a.from) + (a.swap ? '-swap' : '');
       return out;
     });
     var contractIds = [], bonuses = {};
@@ -528,10 +545,20 @@
       var moved = x.contracts.transfer(save, a.playerId, a.to, date, { tradeId: trade.id });
       if (moved) { contractIds.push(moved.contractId); if (moved.bonus) bonuses[a.playerId] = moved.bonus; }
     });
+    // draft-pick ownership moves with the trade (the original team is kept on the pick)
+    var book = save.draftPicks && save.draftPicks.picks;
+    assets.forEach(function (a) {
+      var k = a.kind === 'pick' && book && book[a.id];
+      if (!k) return;
+      k.ownerId = a.to;
+      k.history.push({ date: date, from: a.from, to: a.to, tradeId: trade.id });
+    });
+    // a lineup that lost a player is rebuilt; an intact one is kept
     var involved = {};
     assets.forEach(function (a) { involved[a.from] = true; involved[a.to] = true; });
     Object.keys(involved).forEach(function (tid) {
-      save.lineups[tid] = x.rosterMod.bestLineup(save.players.filter(function (p) { return p.teamId === tid; }));
+      var list = save.players.filter(function (p) { return p.teamId === tid; });
+      if (!save.lineups[tid] || !x.rosterMod.validateLineup(save.lineups[tid], list)) save.lineups[tid] = x.rosterMod.bestLineup(list);
     });
     x.morale.ensure(save);
     var tx = x.transactions.log(save, { type: 'trade', key: key, date: date, assets: assets, contractIds: contractIds,
@@ -861,6 +888,8 @@
     deps().franchiseFinance.ensure(save);
     // Season awards (scripts/awards.js): settings, the season record and the preseason expectations
     deps().awards.snapshotExpectation(save);
+    // Trades (scripts/trades.js): draft-pick book, CPU general managers, the user's trading block
+    deps().trades.ensure(save);
     return save;
   }
 
@@ -1399,6 +1428,15 @@
       (s.rosterHistory || []).forEach(function (h) { (h.players || []).forEach(function (p) { delete p.condition; }); });
       s.schemaVersion = 35;
       return s;
+    },
+    // 35 → 36: trades. The league rules gain the future-pick horizon (7 drafts); every team gets
+    // its first- and second-round picks for those drafts; CPU general managers are named and the
+    // user's trading block / untouchables start empty (scripts/trades.js). No trade is invented.
+    35: function (s) {
+      if (s.league && s.league.rules && !Number.isInteger(s.league.rules.tradePickYears)) s.league.rules.tradePickYears = DEFAULT_RULES.tradePickYears;
+      if (Array.isArray(s.teams) && s.calendar) deps().trades.ensure(s);
+      s.schemaVersion = 36;
+      return s;
     }
   };
 
@@ -1654,6 +1692,7 @@
     req(!d.finances || !d.finances.teams || Object.keys(d.finances.teams).every(function (id) { return deps().franchiseFinance.isValidTeam(d.finances.teams[id]); }),
       'Invalid franchise finances.');
     req(deps().awards.isValid(d), 'Invalid award records.');
+    req(deps().trades.isValid(d), 'Invalid trade data.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */

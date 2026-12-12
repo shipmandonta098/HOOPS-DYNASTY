@@ -1,0 +1,1328 @@
+/* ==========================================================================
+   HOOPS DYNASTY — trades (model: no DOM)
+   Draft-pick ownership, trade valuation, legality, the CPU general managers'
+   decisions and dialogue, incoming proposals, the Trade Finder, CPU-to-CPU
+   trades and trade execution. Players, contracts, payroll, the transaction
+   log, morale and news stay with their own modules: a completed trade goes
+   through HDDynasty.completeTrade (contracts transfer, one transaction record,
+   news), so nothing here duplicates them.
+
+   Stored in the save:
+     save.draftPicks = { version, picks: { [id]: Pick } }
+       Pick = { id: 'pick-<year>-r<round>-<originalTeamId>' (permanent), year (draft year),
+                round, originalTeamId, ownerId, protection: null, status: 'active' | 'lapsed' | 'used',
+                history: [ { date, from, to, tradeId } ] }
+       Every team gets its first- and second-round picks for the next
+       `tradePickYears` drafts (league rule, default 7). The current season's
+       draft is held in late June (HDGameSim.milestones). There is no draft
+       system yet: when a draft passes, its picks are kept as 'lapsed' (no
+       draft was held); a future draft reads ownerId and sets 'used'.
+       Protections: the game can't resolve them without a draft, so every
+       pick is Unprotected and none can be created (CONFIG.protections).
+       Pick swaps aren't supported.
+     save.trades = { version, seed,
+       block: { players: [id], picks: [id], preference, position },   the user's trading block
+       untouchable: [playerId],                                       the user's protected players
+       proposals: [ Proposal ],                                       incoming offers and CPU counteroffers
+       gms: { teamId: { name, lean, aggression, stubborn } },         CPU general managers (fixed per dynasty)
+       teams: { teamId: { dir, since, checked, userOffer, cpuTrade } },  direction and cooldowns
+       declined: [ { sig, date } ], talks: { 'teamId|date': n }, seq }
+       Proposal = { id, teamId, gm, date, expires, kind: 'offer' | 'counter', status: 'pending' |
+         'accepted' | 'declined' | 'expired' | 'invalid' | 'countered', give: [Asset], get: [Asset],
+         message, resolved?, note? }      give = what the user sends, get = what the user receives
+       Asset = { kind: 'player' | 'pick', id }
+     Completed trades are transaction records (type 'trade', key 'trade:<id>').
+
+   Trade window (window): open in the preseason, the regular season through the
+   trade deadline (HDSchedule.keyDates) and after the Finals; closed from the day
+   after the deadline until a champion is crowned.
+
+   Legality (validate), from the league rules and the contracts:
+     · roster: no team over the roster maximum (unless it isn't growing) or under
+       CONFIG.rosterFloor (8, the game's roster floor)
+     · salary matching: a team over the cap after the trade may take back at most
+       125% of the salary it sends out plus 0.07% of the cap (~$100K); under the cap
+       after the trade, anything fits (cap hits of the current season, next season
+       once the Finals are over)
+     · contracts: no-trade clauses; 10-day contracts can't be traded; a player
+       signed as a free agent can't be traded for CONFIG.signedWaitDays (90) days;
+       after the Finals, deals ending that season can't be traded
+     · picks: owned, not lapsed, within the horizon; no team may be left without a
+       first-round pick in two consecutive future drafts (Stepien rule)
+     · the trade window
+   Not implemented (no game mechanic): aprons and hard caps, trade exceptions,
+   aggregation limits, cash in trades, sign-and-trades, pick protections and swaps.
+
+   Valuation (hidden; never shown): value is measured in shares of the salary cap
+   per season. A player's value to a team, for each season he's under contract (up
+   to 5): his projected ability (overall + age curve toward potential, last season's
+   production) as tv(ovr) = 0.15 × e^((ovr − 80) / 8.5) (in line with
+   HDContracts.marketShare up to the mid 80s), scaled by his place in the team's
+   rotation (never below 60%: a good player keeps resale value on a deep bench),
+   positional fit, injuries (current and history) and the rest of the current
+   season, weighted by the team's direction (win-now vs future), minus his salary
+   discounted the same way (non-guaranteed seasons cost only the guaranteed part if
+   he'd be cut; options are exercised the way the holder would), plus a little for
+   Bird / RFA control after the deal, plus an upside tail for players 24 and under
+   (a shrunk ceiling the five-season window can't see). A pick is worth the expected
+   value of its slot from the original team's projected finish (uncertain, more so
+   further out), weighted by the team's direction. Luxury tax added by a trade costs
+   a fraction of the bill (contenders mind it least); relief never counts for more
+   than the salary shed.
+   Team direction: win-now 0–1 from roster strength and record (ranked in the
+   league), roster age and the GM's own lean; contending ≥ 0.62, rebuilding ≤ 0.38.
+   A CPU accepts when its gain plus the GM's mood that day clears a margin set by
+   difficulty (and the GM). The Trade Finder applies the same mood, so a deal it
+   finds is accepted that day; it looks for deals both sides can live with and
+   doesn't throw in sweeteners the CPU doesn't need to.
+   Frequency (process): CPU offers to the user and CPU-to-CPU talks are daily
+   chances (CONFIG.userOfferRate / cpuTradeRate) raised in the offseason, near the
+   deadline and for block items; most talks find nothing. Fresh leagues: 2–6 offers
+   to the user and 5–10 CPU-to-CPU trades before the deadline.
+   ========================================================================== */
+(function (root, factory) {
+  'use strict';
+  var node = typeof module === 'object' && module.exports;
+  var api = factory(function () {
+    return node ? {
+      R: require('./random.js'), Season: require('./season.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
+      FA: require('./free-agency.js'), Schedule: require('./schedule.js'), Roster: require('./roster.js'), Rotations: require('./rotations.js'),
+      Morale: require('./morale.js'), Finance: require('./finance.js'), Injuries: require('./injuries.js'), Dynasty: require('./dynasty.js')
+    } : {
+      R: root.HDRandom, Season: root.HDSeason, Contracts: root.HDContracts, Rules: root.HDContractRules, FA: root.HDFreeAgency,
+      Schedule: root.HDSchedule, Roster: root.HDRoster, Rotations: root.HDRotations, Morale: root.HDMorale, Finance: root.HDFinance,
+      Injuries: root.HDInjuries, Dynasty: root.HDDynasty
+    };
+  });
+  if (node) module.exports = api;
+  else root.HDTrades = api;
+})(typeof self !== 'undefined' ? self : this, function (deps) {
+  'use strict';
+
+  var VERSION = 1;
+  var CONFIG = {
+    pickYears: { min: 3, max: 7, standard: 7 },   // league rule tradePickYears: future drafts whose picks can be traded
+    rounds: 2,
+    protections: ['unprotected'],                  // the only kind the game can resolve (no draft system yet)
+    rosterFloor: 8,
+    cpuRosterFloor: 13,                            // CPU teams don't trade themselves (or you) below this
+    match: { pct: 1.25, padShare: 0.0007 },
+    signedWaitDays: 90,
+    proposalDays: 5,
+    counterDays: 3,
+    maxPending: 3,
+    teamCooldownDays: 21,
+    cpuCooldownDays: 30,
+    repeatDays: 60,
+    talksPerDay: 6,
+    userOfferRate: 0.25,                           // daily chance a CPU GM looks for an offer to the user, before multipliers
+    cpuTradeRate: 0.5,                             // daily chance two CPU GMs talk, before multipliers (most talks find nothing)
+    directionDays: 7,                              // directions are re-read weekly
+    keepResolved: 40,
+    // [absolute, relative to what the CPU gives up] gain a CPU needs, by difficulty (against you)
+    margin: { 'rookie': [-0.008, -0.03], 'pro': [0.004, 0.04], 'all-star': [0.008, 0.08], 'hall-of-fame': [0.015, 0.13] },
+    cpuMargin: [0.002, 0.02]                       // between CPU teams
+  };
+  var PREFERENCES = [
+    { id: 'best', label: 'Best Available Offer' }, { id: 'win-now', label: 'Win-Now Talent' }, { id: 'young', label: 'Young Players' },
+    { id: 'picks', label: 'Draft Picks' }, { id: 'salary', label: 'Salary Relief' }, { id: 'position', label: 'Positional Need' }
+  ];
+  var FINDER_PREFS = [
+    { id: 'any', label: 'Any Return' }, { id: 'players', label: 'Players' }, { id: 'picks', label: 'Draft Picks' }, { id: 'young', label: 'Young Talent' },
+    { id: 'win-now', label: 'Immediate Contributors' }, { id: 'salary', label: 'Salary Relief' }, { id: 'position', label: 'Specific Position' }
+  ];
+  var POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C'];
+  var POS_WORD = { PG: 'point guard', SG: 'shooting guard', SF: 'small forward', PF: 'power forward', C: 'center' };
+  var ISSUES = {
+    'window-closed': 'Trading is closed until the Finals are over.',
+    'teams': 'A trade needs two different teams.',
+    'empty': 'Add at least one player or pick.',
+    'duplicate': 'An asset is listed twice.',
+    'not-on-team': 'is no longer on that roster.',
+    'no-contract': 'has no contract on file.',
+    'ten-day': 'is on a 10-day contract (10-day contracts can’t be traded).',
+    'no-trade': 'has a no-trade clause.',
+    'recently-signed': 'signed as a free agent recently and can’t be traded yet.',
+    'expiring': 'is at the end of his contract (it expires before next season).',
+    'not-owned': 'is no longer owned by that team.',
+    'lapsed': 'is from a draft that has already passed.',
+    'beyond-horizon': 'is beyond the league’s trading horizon for future picks.',
+    'roster-full': 'would go over the roster maximum.',
+    'roster-min': 'would drop below the roster minimum.',
+    'salary-match': 'is over the cap after the trade and would take back more than 125% of the salary it sends out (plus $100K).',
+    'stepien': 'would be left without a first-round pick in two consecutive future drafts.'
+  };
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function uniq(list) { return list.filter(function (v, i) { return v != null && list.indexOf(v) === i; }); }
+  function teamById(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
+  function playerById(save, id) { return (save.players || []).filter(function (p) { return p.id === id; })[0] || null; }
+  function roster(save, teamId) { return (save.players || []).filter(function (p) { return p.teamId === teamId; }); }
+  function cap(save) { return (save.finances && save.finances.config && save.finances.config.salaryCap) || save.league.rules.salaryCap; }
+  function taxLine(save) { return (save.finances && save.finances.config && save.finances.config.luxuryTax) || save.league.rules.luxuryTax; }
+  function today(save) { return save.calendar.currentDate; }
+  function cmp(a, b) { return deps().Season.compareDates(a, b); }
+  function name(p) { return p ? p.firstName + ' ' + p.lastName : 'A player'; }
+  function cityOf(t) { return t ? t.city + ' ' + t.name : 'another team'; }
+
+  /* --- store ------------------------------------------------------------------------------------ */
+
+  function store(save) {
+    if (!save.trades || typeof save.trades !== 'object') save.trades = { version: VERSION };
+    var s = save.trades;
+    if (!s.seed) s.seed = save.id;
+    if (!s.block || typeof s.block !== 'object') s.block = { players: [], picks: [], preference: 'best', position: null };
+    if (!Array.isArray(s.block.players)) s.block.players = [];
+    if (!Array.isArray(s.block.picks)) s.block.picks = [];
+    if (!s.block.preference) s.block.preference = 'best';
+    if (!Array.isArray(s.untouchable)) s.untouchable = [];
+    if (!Array.isArray(s.proposals)) s.proposals = [];
+    if (!s.gms || typeof s.gms !== 'object') s.gms = {};
+    if (!s.teams || typeof s.teams !== 'object') s.teams = {};
+    if (!Array.isArray(s.declined)) s.declined = [];
+    if (!s.talks || typeof s.talks !== 'object') s.talks = {};
+    if (!Number.isInteger(s.seq)) s.seq = 0;
+    return s;
+  }
+  function pickStore(save) {
+    if (!save.draftPicks || typeof save.draftPicks !== 'object') save.draftPicks = { version: VERSION, picks: {} };
+    if (!save.draftPicks.picks) save.draftPicks.picks = {};
+    return save.draftPicks;
+  }
+  function nextId(save, prefix) {
+    var s = store(save);
+    s.seq++;
+    return prefix + '-' + deps().R.hash(s.seed + ':' + prefix + ':' + s.seq + ':' + today(save)).toString(36) + '-' + s.seq;
+  }
+
+  // Future drafts whose picks can be traded (league rule)
+  function pickYears(save) {
+    var v = save.league && save.league.rules && save.league.rules.tradePickYears;
+    return Number.isInteger(v) && v >= CONFIG.pickYears.min && v <= CONFIG.pickYears.max ? v : CONFIG.pickYears.standard;
+  }
+  // The draft of season Y is held on the last Thursday of June of Y + 1 (as HDGameSim.milestones)
+  function draftDate(year) {
+    var Sn = deps().Season, last = Sn.isoDate(year, 6, Sn.daysInMonth(year, 6));
+    return Sn.addDays(last, -(((Sn.weekday(last) - 4) + 7) % 7));
+  }
+  // First draft still ahead: the current season's, unless its date has passed
+  function nextDraft(save) {
+    var D = save.calendar.seasonYear + 1;
+    return cmp(today(save), draftDate(D)) > 0 ? D + 1 : D;
+  }
+  function draftYears(save) {
+    var first = nextDraft(save), n = pickYears(save), out = [];
+    for (var i = 0; i < n; i++) out.push(first + i);
+    return out;
+  }
+  function pickId(year, round, teamId) { return 'pick-' + year + '-r' + round + '-' + teamId; }
+
+  // Creates missing picks for the horizon and lapses picks of drafts that have passed. Idempotent.
+  function ensurePicks(save) {
+    var ps = pickStore(save), first = nextDraft(save);
+    Object.keys(ps.picks).forEach(function (id) {
+      var p = ps.picks[id];
+      if (p.status === 'active' && p.year < first) p.status = 'lapsed';
+    });
+    draftYears(save).forEach(function (y) {
+      (save.teams || []).forEach(function (t) {
+        for (var r = 1; r <= CONFIG.rounds; r++) {
+          var id = pickId(y, r, t.id);
+          if (!ps.picks[id]) ps.picks[id] = { id: id, year: y, round: r, originalTeamId: t.id, ownerId: t.id, protection: null, status: 'active', history: [] };
+        }
+      });
+    });
+    return ps;
+  }
+
+  var GM_FIRST = ['Adrian', 'Beth', 'Calvin', 'Diane', 'Everett', 'Fiona', 'Grant', 'Helena', 'Irving', 'Joanna', 'Kendrick', 'Lorraine', 'Malcolm',
+    'Nadia', 'Oliver', 'Patricia', 'Quentin', 'Renee', 'Stanley', 'Teresa', 'Ulysses', 'Valerie', 'Wesley', 'Yvonne', 'Bernard', 'Celeste', 'Dominic', 'Erica'];
+  var GM_LAST = ['Albright', 'Bancroft', 'Carrington', 'Donnelly', 'Ellison', 'Fitzgerald', 'Garland', 'Hawthorne', 'Ingram', 'Jennings', 'Kimura', 'Langford',
+    'Mercer', 'Novak', 'Oduya', 'Pruitt', 'Quinlan', 'Radcliffe', 'Stratton', 'Thibodeaux', 'Underwood', 'Valdez', 'Wexler', 'Yarbrough', 'Zeller', 'Ashworth'];
+  // A fictional general manager per CPU team (fixed per dynasty): a name and a style
+  function ensureGMs(save) {
+    var s = store(save), used = {};
+    Object.keys(s.gms).forEach(function (id) { used[s.gms[id].name] = true; });
+    (save.teams || []).forEach(function (t) {
+      if (t.id === save.userTeamId || s.gms[t.id]) return;
+      var r = deps().R.rng('trade-gm:' + s.seed + ':' + t.id), nm, guard = 0;
+      do { nm = r.pick(GM_FIRST) + ' ' + r.pick(GM_LAST); } while (used[nm] && guard++ < 50);
+      used[nm] = true;
+      s.gms[t.id] = { name: nm, lean: Math.round((r.next() - 0.5) * 24) / 100, aggression: Math.round((0.6 + r.next() * 0.8) * 100) / 100, stubborn: Math.round(r.next() * 200) / 10000 };
+    });
+    return s.gms;
+  }
+  function gmOf(save, teamId) {
+    if (teamId === save.userTeamId) return { name: save.gm && save.gm.name || 'You', lean: 0, aggression: 1, stubborn: 0, user: true };
+    return ensureGMs(save)[teamId] || { name: 'The general manager', lean: 0, aggression: 1, stubborn: 0 };
+  }
+
+  function ensure(save) {
+    store(save);
+    if (save.teams && save.calendar) { ensurePicks(save); ensureGMs(save); }
+    return save.trades;
+  }
+
+  /* --- calendar ----------------------------------------------------------------------------------- */
+
+  function deadlineOf(save) {
+    var d = deps(), s = d.Schedule.season(save, save.calendar.seasonYear);
+    return s && s.calendar ? d.Schedule.keyDates(s).deadline : null;
+  }
+  /** -> { open, reason, deadline, label, detail } */
+  function tradeWindow(save) {
+    var ph = save.calendar.phase, dl = deadlineOf(save), t = today(save);
+    var passed = !!(dl && cmp(t, dl) > 0);
+    if (ph === 'playoffs') return { open: false, reason: 'playoffs', deadline: dl, deadlinePassed: true, label: 'Closed', detail: 'Trading reopens after the Finals.' };
+    if (ph === 'regular-season' && passed) return { open: false, reason: 'deadline', deadline: dl, deadlinePassed: true, label: 'Closed', detail: 'The trade deadline has passed. Trading reopens after the Finals.' };
+    if (ph === 'offseason') return { open: true, reason: 'offseason', deadline: dl, deadlinePassed: passed, label: 'Open (offseason)', detail: 'Offseason trading is open until next season’s deadline.' };
+    return { open: true, reason: 'open', deadline: dl, deadlinePassed: false, label: 'Open', detail: dl ? 'Trades are allowed through the deadline.' : 'Trades are allowed.' };
+  }
+
+  /* --- context and team profiles ------------------------------------------------------------------- */
+
+  function context(save) {
+    var d = deps(), Sn = d.Season, Y = save.calendar.seasonYear, ph = save.calendar.phase, t = today(save);
+    var s = d.Schedule.season(save, Y), c = s && s.calendar;
+    var f0 = 1, daysLeft = 170, prog = 0;
+    if (ph === 'regular-season' && c) {
+      var total = Math.max(1, Sn.daysBetween(c.opening, c.finale));
+      daysLeft = Math.max(0, Sn.daysBetween(t, c.finale));
+      f0 = clamp(daysLeft / total, 0.05, 1);
+    } else if (ph === 'playoffs') { f0 = 0.05; daysLeft = 0; }
+    if (s && ph !== 'offseason') {
+      var reg = s.games.filter(function (g) { return g.phase === 'regular'; });
+      prog = reg.length ? reg.filter(function (g) { return g.status === 'final'; }).length / reg.length : 0;
+    }
+    var C = { save: save, cap: cap(save), tax: taxLine(save), baseYear: ph === 'offseason' ? Y + 1 : Y, offseason: ph === 'offseason',
+      f0: f0, daysLeft: daysLeft, prog: prog, nextDraft: nextDraft(save), years: pickYears(save), rosterMax: save.league.rules.rosterSize,
+      difficulty: save.league.rules.difficulty || 'pro', lines: {}, vals: {} };
+    C.finCfg = Object.assign({}, d.Finance.DEFAULT_CONFIG || {}, save.finances && save.finances.config || {}, { salaryCap: C.cap, luxuryTax: C.tax });
+    if (!C.finCfg.taxRates) C.finCfg.taxRates = [1.5, 1.75, 2.5, 3.25];
+    if (!C.finCfg.taxBracketSize) C.finCfg.taxBracketSize = 5000000;
+    C.lg = leagueProfile(save, C);
+    return C;
+  }
+
+  function top8(list) { return list.slice().sort(function (a, b) { return b.overall - a.overall; }).slice(0, 8); }
+  function mean(list, f) { return list.length ? list.reduce(function (s, x) { return s + f(x); }, 0) / list.length : 0; }
+
+  function leagueProfile(save, C) {
+    var teams = save.teams || [], N = teams.length, byId = {};
+    var rows = teams.map(function (t) {
+      var r = roster(save, t.id), tp = top8(r), st = save.standings && save.standings[t.id], g = st ? st.wins + st.losses : 0;
+      return { id: t.id, strength: mean(tp, function (p) { return p.overall; }), age: mean(tp, function (p) { return p.age; }), g: g, pct: g ? st.wins / g : 0.5 };
+    });
+    function ranks(key) {
+      var sorted = rows.slice().sort(function (a, b) { return a[key] - b[key]; });
+      var out = {}; sorted.forEach(function (x, i) { out[x.id] = N > 1 ? i / (N - 1) : 0.5; });
+      return out;
+    }
+    var sR = ranks('strength'), pR = ranks('pct');
+    rows.forEach(function (x) {
+      var wr = clamp(x.g / 40, 0, 0.7);
+      x.score = (1 - wr) * sR[x.id] + wr * pR[x.id];
+      var gm = gmOf(save, x.id);
+      var agePush = x.age >= 29 ? 0.08 : x.age <= 25 ? -0.08 : 0;
+      x.wn = clamp(x.score * 1.25 - 0.12 + (gm.lean || 0) + agePush, 0, 1);
+      x.dir = x.wn >= 0.62 ? 'contending' : x.wn <= 0.38 ? 'rebuilding' : 'middle';
+      byId[x.id] = x;
+    });
+    return { N: N, byId: byId };
+  }
+  function direction(save, teamId, C) { C = C || context(save); var x = C.lg.byId[teamId]; return x ? x.dir : 'middle'; }
+
+  // Positions where a team's best player is clearly below its top-8 average
+  function needsOf(list) {
+    var avg = mean(top8(list), function (p) { return p.overall; });
+    return POSITIONS.filter(function (pos) {
+      var best = list.filter(function (p) { return p.position === pos; }).reduce(function (m, p) { return Math.max(m, p.overall); }, 0);
+      return best < avg - 3;
+    });
+  }
+  function teamCtx(save, teamId, C, list) {
+    var x = C.lg.byId[teamId] || { wn: 0.5, dir: 'middle' };
+    var sorted = list.slice().sort(function (a, b) { return b.overall - a.overall; });
+    var rank = {}; sorted.forEach(function (p, i) { rank[p.id] = i; });
+    return { id: teamId, wn: x.wn, dir: x.dir, roster: list, rank: rank, sorted: sorted, needs: needsOf(list) };
+  }
+
+  /* --- valuation (hidden) ------------------------------------------------------------------------- */
+
+  function tv(ovr) { return 0.15 * Math.exp((ovr - 80) / 8.5); }
+  function growth(age) { return age <= 20 ? 3.5 : age <= 22 ? 2.5 : age <= 24 ? 1.5 : age <= 26 ? 0.7 : age <= 29 ? 0 : age <= 31 ? -1 : age <= 33 ? -2 : -3; }
+  var USE = [1, 1, 1, 1, 1, 0.9, 0.85, 0.8, 0.65, 0.6, 0.45, 0.4, 0.3, 0.25, 0.2, 0.15, 0.15];
+  var W_NOW = [1, 0.7, 0.45, 0.3, 0.2], W_LATER = [0.55, 0.8, 0.9, 0.85, 0.75];
+
+  function line(save, p, C) {
+    if (!(p.id in C.lines)) { try { C.lines[p.id] = deps().FA.statLine(save, p); } catch (e) { C.lines[p.id] = null; } }
+    return C.lines[p.id];
+  }
+  function salaryOf(save, p, year) {
+    var K = deps().Contracts, c = K.activeContract(save, p.id), y = c && K.yearFor(c, year);
+    return y && y.optionStatus !== 'declined' ? y.capHit : 0;
+  }
+
+  /**
+   * Value of a player to a team (tp: teamCtx with the roster he'd be on).
+   * -> { net, now, future, cost } (cap shares; never shown)
+   */
+  function playerValue(save, p, tp, C) {
+    var d = deps(), K = d.Contracts, cp = C.cap, c = K.activeContract(save, p.id);
+    var rank = tp.rank[p.id] != null ? tp.rank[p.id] : tp.roster.length;
+    var use0 = USE[Math.min(USE.length - 1, rank)];
+    var ln = line(save, p, C), adj = ln && ln.mpg >= 15 && ln.per != null ? clamp((ln.per - 15) * 0.25, -2.5, 2.5) : 0;
+    var fit = 1;
+    var better = tp.roster.filter(function (q) { return q.id !== p.id && q.position === p.position && q.overall >= p.overall + 2 && tp.rank[q.id] < 8; }).length;
+    if (better >= 2) fit = 0.85; else if (tp.needs.indexOf(p.position) !== -1 && rank < 8) fit = 1.12;
+    var inj = d.Injuries && d.Injuries.status ? d.Injuries.status(save, p) : null;
+    var hist = (p.injuryHistory || []).filter(function (j) { return j.days >= 20 && j.date && Number(String(j.date).slice(0, 4)) >= save.calendar.seasonYear - 2; }).length;
+    var histF = Math.max(0.8, 1 - 0.04 * hist);
+    var wn = tp.wn, costMult = 0.8 + 0.4 * (1 - wn);
+    var o = p.overall, pot = Math.max(p.potential || o, o), age = p.age;
+    var out = { net: 0, now: 0, future: 0, cost: 0 };
+    for (var k = 0; k < 5; k++) {
+      if (k > 0) { var g = growth(age + k - 1); o = g > 0 ? Math.min(pot, o + g) : o + g; }
+      var year = C.baseYear + k, f = k === 0 ? C.f0 : 1;
+      var vf = k === 0 ? Math.min(1, C.f0 + (C.f0 < 1 ? wn * 0.25 : 0)) : 1;
+      if (inj && k === 0) vf *= inj.seasonEnding ? 0 : Math.max(0, 1 - inj.daysLeft / Math.max(1, C.daysLeft || 170));
+      if (inj && k === 1 && inj.daysLeft > (C.daysLeft || 0) + 150) vf *= 0.5;
+      var use = k === 0 ? use0 : 0.5 * use0 + 0.4;
+      var w = wn * W_NOW[k] + (1 - wn) * W_LATER[k];
+      var raw = tv(o + (k === 0 ? adj : adj * 0.5)) * histF * vf;
+      // a good player keeps resale value even buried on a deep bench
+      var val = Math.max(raw * use * (k === 0 ? fit : 1), raw * 0.6);
+      var y = c && K.yearFor(c, year);
+      if (y && y.optionStatus === 'declined') y = null;
+      if (!y) {
+        // after the contract: restricted free agency keeps him (match rights), Bird rights a little
+        if (c && k > 0) {
+          var mkt = K.marketShare(o);
+          var ctl = c.type === 'rookie-scale' ? 0.6 : 0.15;
+          out.future += ctl * Math.max(0, val - mkt) * w;
+          out.net += ctl * Math.max(0, val - mkt) * w;
+        }
+        break;
+      }
+      var sal = y.salary / cp * f;
+      if (y.option === 'team' && y.optionStatus === 'pending' && val < sal) break;              // the team would decline it
+      if (y.option === 'player' && y.optionStatus === 'pending' && K.marketShare(o) > sal * 1.05) break;  // he'd opt out
+      var cost = sal * w * costMult;                                                             // money is discounted like the talent
+      if (y.guarantee !== 'full' && val < sal) {
+        var gtd = K.guaranteedFor(y) / cp * f;
+        if (gtd < sal) { cost = gtd * w * costMult; val = 0; }                            // he'd be waived
+      }
+      if (k === 0) out.now += val * w; else out.future += val * w;
+      out.cost += cost;
+      out.net += val * w - cost;
+    }
+    // the prime a five-year window can't see: young players with real upside (ceilings aren't certain)
+    if (age <= 24 && pot > p.overall) {
+      var ceil = pot - (pot - p.overall) * 0.3, ctl = c && (c.type === 'rookie-scale' || c.years.length - 1 >= 3) ? 1 : 0.6;
+      var tail = 0.6 * Math.max(0, tv(ceil) - K.marketShare(ceil) * 0.5) * ctl * (1 - 0.4 * wn) * histF;
+      out.future += tail; out.net += tail;
+    }
+    return out;
+  }
+
+  function slotValue(slot, round, N) {
+    var x = (slot - 1) * 30 / Math.max(1, N);
+    return round === 1 ? 0.2 * Math.exp(-x / 6.5) + 0.025 : 0.012 * Math.exp(-x / 15) + 0.004;
+  }
+  // Slot distribution for a pick: from the original team's standing, less certain further out
+  function slotDist(save, pick, C) {
+    var N = C.lg.N, x = C.lg.byId[pick.originalTeamId], pct = x ? x.score : 0.5, k = Math.max(0, pick.year - C.nextDraft);
+    var center, sd;
+    if (k === 0 && !C.offseason) { center = 1 + (N - 1) * pct; sd = N * (0.3 - 0.2 * C.prog); }
+    else { var pk = 0.5 + (pct - 0.5) * Math.pow(0.55, k + (C.offseason ? 1 : 0)); center = 1 + (N - 1) * pk; sd = N * Math.min(0.6, 0.32 + 0.08 * k); }
+    sd = Math.max(1.2, sd);
+    var w = [], sum = 0;
+    for (var s = 1; s <= N; s++) { var z = (s - center) / sd, v = Math.exp(-0.5 * z * z); w.push(v); sum += v; }
+    return { center: center, sd: sd, k: k, weights: w.map(function (v) { return v / sum; }) };
+  }
+  function pickValue(save, pick, tp, C) {
+    var dist = slotDist(save, pick, C), N = C.lg.N, e = 0;
+    dist.weights.forEach(function (w, i) { e += w * slotValue(i + 1, pick.round, N); });
+    return e * (0.65 * tp.wn + 1.25 * (1 - tp.wn)) * Math.pow(0.95, dist.k);
+  }
+  /** Display projection: the next draft only. -> { range: [lo, hi] | null, text } */
+  function projection(save, pick, C) {
+    C = C || context(save);
+    if (pick.status !== 'active') return { range: null, text: '—' };
+    var dist = slotDist(save, pick, C), N = C.lg.N;
+    if (dist.k > 0 || C.offseason) return { range: null, text: 'Too early to project' };
+    var spread = Math.max(2, Math.round(dist.sd * 0.6)), off = (pick.round - 1) * N;
+    var lo = clamp(Math.round(dist.center) - spread, 1, N) + off, hi = clamp(Math.round(dist.center) + spread, 1, N) + off;
+    return { range: [lo, hi], text: 'Picks ' + lo + '–' + hi };
+  }
+
+  /* --- assets --------------------------------------------------------------------------------------- */
+
+  function picks(save) { return pickStore(save).picks; }
+  function pickById(save, id) { return picks(save)[id] || null; }
+  function roundWord(r) { return r === 1 ? 'first-round' : 'second-round'; }
+  function pickLabel(save, pick, opts) {
+    var t = teamById(save, pick.originalTeamId), own = opts && opts.ownerId ? opts.ownerId === pick.originalTeamId : pick.ownerId === pick.originalTeamId;
+    return pick.year + ' ' + (pick.round === 1 ? '1st' : '2nd') + ' round' + (own ? '' : ' (' + (t ? t.abbreviation : 'former team') + ')');
+  }
+  function pickPhrase(save, pick, from) {
+    var t = teamById(save, pick.originalTeamId);
+    return (pick.originalTeamId === from ? 'a ' : 'the ' + (t ? t.city : 'former team') + ' ') + pick.year + ' ' + roundWord(pick.round) + ' pick';
+  }
+  function protectionLabel(pick) { return pick.protection ? pick.protection : 'Unprotected'; }
+
+  function playerIssue(save, p, teamId, C) {
+    var d = deps(), K = d.Contracts;
+    if (!p || p.teamId !== teamId) return 'not-on-team';
+    var c = K.activeContract(save, p.id);
+    if (!c) return 'no-contract';
+    if (c.term) return 'ten-day';
+    if (c.clauses && c.clauses.noTrade) return 'no-trade';
+    var live = c.years.filter(function (y) { return y.optionStatus !== 'declined'; });
+    if (C.offseason && (!live.length || live[live.length - 1].seasonYear < C.baseYear)) return 'expiring';
+    if (!c.preDynasty && c.signedDate && d.Season.daysBetween(c.signedDate, today(save)) < CONFIG.signedWaitDays) return 'recently-signed';
+    return null;
+  }
+  function tradableFrom(save, p) {
+    var c = deps().Contracts.activeContract(save, p.id);
+    return c && c.signedDate ? deps().Season.addDays(c.signedDate, CONFIG.signedWaitDays) : null;
+  }
+  function pickIssue(save, pick, teamId, C) {
+    if (!pick || pick.ownerId !== teamId) return 'not-owned';
+    if (pick.status !== 'active' || pick.year < C.nextDraft) return 'lapsed';
+    if (pick.year > C.nextDraft + C.years - 1) return 'beyond-horizon';
+    return null;
+  }
+  function assetIssue(save, a, teamId, C) {
+    return a.kind === 'player' ? playerIssue(save, playerById(save, a.id), teamId, C) : a.kind === 'pick' ? pickIssue(save, pickById(save, a.id), teamId, C) : 'not-owned';
+  }
+  function assetName(save, a, from) {
+    if (a.kind === 'player') { var p = playerById(save, a.id); return p ? name(p) : 'A player'; }
+    var k = pickById(save, a.id); return k ? pickLabel(save, k, { ownerId: from }) : 'A pick';
+  }
+
+  /** Tradable assets a team holds now. -> { players: [{ player, issue }], picks: [{ pick, issue }] } */
+  function assetsOf(save, teamId, C) {
+    C = C || context(save);
+    var players = roster(save, teamId).sort(function (a, b) { return b.overall - a.overall; }).map(function (p) { return { player: p, issue: playerIssue(save, p, teamId, C) }; });
+    var list = Object.keys(picks(save)).map(function (id) { return picks(save)[id]; })
+      .filter(function (k) { return k.ownerId === teamId && k.status === 'active' && k.year >= C.nextDraft; })
+      .sort(function (a, b) { return a.year - b.year || a.round - b.round || (a.originalTeamId === teamId ? -1 : 1); })
+      .map(function (k) { return { pick: k, issue: pickIssue(save, k, teamId, C) }; });
+    return { players: players, picks: list };
+  }
+
+  /* --- legality ------------------------------------------------------------------------------------- */
+
+  function issueText(save, code, subject) {
+    var base = ISSUES[code] || 'This trade isn’t allowed.';
+    return subject ? subject + ' ' + base : base;
+  }
+
+  /**
+   * deal = { teams: [a, b], assets: [{ kind, id, from, to }] }
+   * -> { ok, errors: [{ code, text, teamId?, assetId? }], teams: { id: { salaryIn, salaryOut, payrollBefore, payrollAfter,
+   *      cap, capSpaceAfter, tax, taxBefore, taxAfter, rosterBefore, rosterAfter, rosterMax, overCap } } }
+   */
+  function validate(save, deal, C) {
+    C = C || context(save);
+    var d = deps(), errors = [], W = tradeWindow(save), teams = (deal && deal.teams) || [];
+    function err(code, text, extra) { errors.push(Object.assign({ code: code, text: text }, extra || {})); }
+    if (!W.open) err('window-closed', W.detail);
+    if (teams.length !== 2 || teams[0] === teams[1] || !teamById(save, teams[0]) || !teamById(save, teams[1])) { err('teams', ISSUES.teams); return { ok: false, errors: errors, teams: {} }; }
+    var assets = (deal.assets || []).filter(function (a) { return a && (a.kind === 'player' || a.kind === 'pick'); });
+    if (!assets.length) err('empty', ISSUES.empty);
+    var seen = {};
+    assets.forEach(function (a) {
+      if (seen[a.kind + a.id]) err('duplicate', ISSUES.duplicate);
+      seen[a.kind + a.id] = true;
+      if (teams.indexOf(a.from) === -1 || teams.indexOf(a.to) === -1 || a.from === a.to) { err('teams', ISSUES.teams); return; }
+      var code = assetIssue(save, a, a.from, C);
+      if (code) {
+        var subject = assetName(save, a, a.from);
+        var text = issueText(save, code, subject);
+        if (code === 'recently-signed') { var p = playerById(save, a.id), when = p && tradableFrom(save, p); if (when) text = subject + ' signed recently and can’t be traded until ' + d.Season.formatDate(when, 'long') + '.'; }
+        err(code, text, { teamId: a.from, assetId: a.id });
+      }
+    });
+    var summary = {};
+    teams.forEach(function (tid) {
+      var out = assets.filter(function (a) { return a.from === tid; }), inn = assets.filter(function (a) { return a.to === tid; });
+      var sal = function (list) { return list.filter(function (a) { return a.kind === 'player'; }).reduce(function (s, a) { var p = playerById(save, a.id); return s + (p ? salaryOf(save, p, C.baseYear) : 0); }, 0); };
+      var salaryOut = sal(out), salaryIn = sal(inn);
+      var before = d.Contracts.teamPayroll(save, tid, C.baseYear) || 0, after = before - salaryOut + salaryIn;
+      var rb = roster(save, tid).length, ra = rb - out.filter(function (a) { return a.kind === 'player'; }).length + inn.filter(function (a) { return a.kind === 'player'; }).length;
+      summary[tid] = { salaryIn: salaryIn, salaryOut: salaryOut, payrollBefore: before, payrollAfter: after, cap: C.cap, capSpaceAfter: C.cap - after,
+        tax: C.tax, taxBefore: d.Finance.taxBill(before, C.finCfg), taxAfter: d.Finance.taxBill(after, C.finCfg), rosterBefore: rb, rosterAfter: ra, rosterMax: C.rosterMax, overCap: after > C.cap };
+      var nm = cityOf(teamById(save, tid));
+      if (ra > C.rosterMax && ra > rb) err('roster-full', 'The ' + nm + ' ' + ISSUES['roster-full'], { teamId: tid });
+      if (ra < CONFIG.rosterFloor && ra < rb) err('roster-min', 'The ' + nm + ' ' + ISSUES['roster-min'] + ' (' + CONFIG.rosterFloor + ')', { teamId: tid });
+      if (after > C.cap && salaryIn > salaryOut * CONFIG.match.pct + C.cap * CONFIG.match.padShare) err('salary-match', 'The ' + nm + ' ' + ISSUES['salary-match'], { teamId: tid });
+      if (stepien(save, tid, assets, C)) err('stepien', 'The ' + nm + ' ' + ISSUES.stepien, { teamId: tid });
+    });
+    return { ok: !errors.length, errors: errors, teams: summary };
+  }
+  function firstsByYear(save, tid, assets, C) {
+    var years = {};
+    for (var i = 0; i < C.years; i++) years[C.nextDraft + i] = 0;
+    Object.keys(picks(save)).forEach(function (id) {
+      var k = picks(save)[id];
+      if (k.round !== 1 || k.status !== 'active' || !(k.year in years)) return;
+      var owner = k.ownerId;
+      (assets || []).forEach(function (a) { if (a.kind === 'pick' && a.id === id) owner = a.to; });
+      if (owner === tid) years[k.year]++;
+    });
+    return years;
+  }
+  function stepienBad(years) {
+    var ys = Object.keys(years).map(Number).sort(function (a, b) { return a - b; });
+    for (var i = 1; i < ys.length; i++) if (!years[ys[i]] && !years[ys[i - 1]]) return true;
+    return false;
+  }
+  // Only a trade that creates (or adds to) the gap is blocked
+  function stepien(save, tid, assets, C) {
+    if (!assets.some(function (a) { return a.kind === 'pick' && a.from === tid; })) return false;
+    var after = firstsByYear(save, tid, assets, C);
+    if (!stepienBad(after)) return false;
+    var before = firstsByYear(save, tid, [], C);
+    return !stepienBad(before) || Object.keys(after).some(function (y) { return after[y] < before[y]; });
+  }
+
+  /* --- evaluation (CPU side) ---------------------------------------------------------------------------- */
+
+  function rosterAfter(save, tid, assets) {
+    var outIds = assets.filter(function (a) { return a.kind === 'player' && a.from === tid; }).map(function (a) { return a.id; });
+    var inn = assets.filter(function (a) { return a.kind === 'player' && a.to === tid; }).map(function (a) { return playerById(save, a.id); }).filter(Boolean);
+    return roster(save, tid).filter(function (p) { return outIds.indexOf(p.id) === -1; }).concat(inn);
+  }
+  function assetValue(save, a, tp, C) {
+    if (a.kind === 'player') { var p = playerById(save, a.id); return p ? playerValue(save, p, tp, C) : { net: 0, now: 0, future: 0, cost: 0 }; }
+    var k = pickById(save, a.id), v = k ? pickValue(save, k, tp, C) : 0;
+    return { net: v, now: 0, future: v, cost: 0, pick: v };
+  }
+
+  /**
+   * How a deal looks to one team. -> { delta, vin, vout, tax, inNow, outNow, inCost, picksIn, inAge, salaryIn, salaryOut, top }
+   * (internal: never shown)
+   */
+  function evaluate(save, deal, tid, C) {
+    C = C || context(save);
+    var d = deps(), assets = deal.assets;
+    var before = teamCtx(save, tid, C, roster(save, tid)), after = teamCtx(save, tid, C, rosterAfter(save, tid, assets));
+    var r = { delta: 0, vin: 0, vout: 0, tax: 0, inNow: 0, outNow: 0, inCost: 0, picksIn: 0, inAges: [], salaryIn: 0, salaryOut: 0, top: null, topValue: -1, dir: before.dir, wn: before.wn };
+    assets.forEach(function (a) {
+      if (a.to === tid) {
+        var v = assetValue(save, a, after, C);
+        r.vin += v.net; r.inNow += v.now; r.inCost += v.cost; if (a.kind === 'pick') r.picksIn += v.net;
+        if (a.kind === 'player') { var p = playerById(save, a.id); if (p) { r.inAges.push(p.age); r.salaryIn += salaryOf(save, p, C.baseYear); } }
+      } else if (a.from === tid) {
+        var w = assetValue(save, a, before, C);
+        r.vout += w.net; r.outNow += w.now;
+        if (w.net + w.cost > r.topValue) { r.topValue = w.net + w.cost; r.top = a; }
+        if (a.kind === 'player') { var q = playerById(save, a.id); if (q) r.salaryOut += salaryOf(save, q, C.baseYear); }
+      }
+    });
+    var payroll = d.Contracts.teamPayroll(save, tid, C.baseYear) || 0;
+    var dTax = d.Finance.taxBill(payroll - r.salaryOut + r.salaryIn, C.finCfg) - d.Finance.taxBill(payroll, C.finCfg);
+    // Tax matters, but contenders live with it: a fraction of the bill, and relief never counts for more than the salary shed
+    r.tax = dTax / C.cap * C.f0 * (0.3 + 0.4 * (1 - before.wn));
+    if (r.tax < 0) r.tax = Math.max(r.tax, -Math.max(0, r.salaryOut - r.salaryIn) / C.cap * C.f0);
+    r.delta = r.vin - r.vout - r.tax;
+    return r;
+  }
+  function threshold(save, tid, vout, againstUser, C) {
+    var m = againstUser ? (CONFIG.margin[C.difficulty] || CONFIG.margin.pro) : CONFIG.cpuMargin;
+    var gm = gmOf(save, tid);
+    return m[0] + m[1] * Math.max(0, vout) + (gm.stubborn || 0);
+  }
+  // A little day-to-day noise so the same offer isn't judged to the decimal forever
+  function noise(save, tid) { var r = deps().R.rng('trade-mood:' + store(save).seed + ':' + tid + ':' + today(save)); return (r.next() - 0.5) * 0.006; }
+
+  function positionPhrase(p) {
+    var word = POS_WORD[p.position] || 'player';
+    return (p.age >= 28 ? 'an experienced ' : p.age <= 23 ? 'a young ' : 'a ') + word;
+  }
+  function rejectReason(save, ev, tid, deal) {
+    var C = { cap: cap(save) };
+    var avgAge = ev.inAges.length ? ev.inAges.reduce(function (s, a) { return s + a; }, 0) / ev.inAges.length : null;
+    if (ev.dir === 'rebuilding' && avgAge != null && avgAge >= 28 && ev.picksIn < 0.02) return 'young';
+    if (ev.dir === 'contending' && ev.inNow < ev.outNow * 0.6) return 'now';
+    if ((ev.salaryIn - ev.salaryOut) / C.cap > 0.03 && ev.inCost > Math.max(0.01, ev.vin + ev.inCost) * 0.6) return 'money';
+    return 'value';
+  }
+  var LINES = {
+    young: 'We’d be more interested in acquiring younger talent or future draft capital.',
+    now: 'We’re looking for players who can help us compete immediately.',
+    money: 'Taking on that contract would limit our financial flexibility moving forward.',
+    talks: 'We’ve gone back and forth enough for today. Let’s pick this up another time.',
+    illegal: 'We can’t make that work under the league rules.',
+    accept: 'We’re comfortable with these terms and are prepared to finalize the trade.',
+    acceptRevised: 'We’re comfortable with the revised terms and are prepared to finalize the trade.',
+    acceptOwn: 'We still like this deal. Let’s finalize it.',
+    changed: 'Circumstances have changed on our end, so we’re going to pass on this one.'
+  };
+  function valueLine(save, ev) {
+    if (ev.top && ev.top.kind === 'player') return 'We don’t believe the proposed return reflects his value to our organization.';
+    if (ev.top && ev.top.kind === 'pick') return 'We don’t believe the proposed return reflects the value of that pick to our organization.';
+    return 'We don’t believe the proposed return reflects what we’d be giving up.';
+  }
+
+  /**
+   * The CPU general manager's answer to a deal. -> { accept, reason, message, ev }
+   * opts: { revised: true (a counteroffer), own: true (its own proposal) }
+   */
+  function decide(save, deal, cpuId, opts, C) {
+    C = C || context(save);
+    opts = opts || {};
+    var check = validate(save, deal, C);
+    if (!check.ok) return { accept: false, reason: 'illegal', message: LINES.illegal, errors: check.errors };
+    var other = deal.teams[0] === cpuId ? deal.teams[1] : deal.teams[0];
+    var ev = evaluate(save, deal, cpuId, C);
+    var need = threshold(save, cpuId, ev.vout, other === save.userTeamId, C);
+    if (ev.delta + noise(save, cpuId) >= need) return { accept: true, reason: 'accept', message: opts.own ? LINES.acceptOwn : opts.revised ? LINES.acceptRevised : LINES.accept, ev: ev };
+    if (opts.own) return { accept: false, reason: 'changed', message: LINES.changed, ev: ev };
+    var why = rejectReason(save, ev, cpuId, deal);
+    return { accept: false, reason: why, message: why === 'value' ? valueLine(save, ev) : LINES[why], ev: ev, gap: need - ev.delta };
+  }
+
+  /* --- package search ---------------------------------------------------------------------------------- */
+
+  function sig(teamId, give, get) {
+    var ids = function (l) { return l.map(function (a) { return a.kind + ':' + a.id; }).sort().join(','); };
+    return teamId + '|' + ids(give) + '|' + ids(get);
+  }
+  function makeDeal(a, b, fromA, fromB) {
+    return { teams: [a, b], assets: fromA.map(function (x) { return { kind: x.kind, id: x.id, from: a, to: b }; })
+      .concat(fromB.map(function (x) { return { kind: x.kind, id: x.id, from: b, to: a }; })) };
+  }
+  function combos(n, k) {
+    var out = [];
+    (function rec(start, acc) {
+      if (acc.length) out.push(acc.slice());
+      if (acc.length === k) return;
+      for (var i = start; i < n; i++) { acc.push(i); rec(i + 1, acc); acc.pop(); }
+    })(0, []);
+    return out;
+  }
+  function tradableAssets(save, tid, C, excludeIds, opts) {
+    opts = opts || {};
+    var s = store(save), A = assetsOf(save, tid, C), out = [];
+    A.players.forEach(function (x) {
+      if (x.issue || excludeIds[x.player.id]) return;
+      if (tid === save.userTeamId && s.untouchable.indexOf(x.player.id) !== -1) return;
+      out.push({ kind: 'player', id: x.player.id, player: x.player });
+    });
+    if (!opts.noPicks) A.picks.forEach(function (x) { if (!x.issue && !excludeIds[x.pick.id]) out.push({ kind: 'pick', id: x.pick.id, pick: x.pick }); });
+    return out;
+  }
+  function salaryFor(save, a, C) { return a.kind === 'player' ? salaryOf(save, a.player || playerById(save, a.id), C.baseYear) : 0; }
+  function quickLegal(save, C, seller, buyer, target, pkg, info) {
+    // rosters and salary matching from cached sums (Stepien and the rest: in validate)
+    var pIn = pkg.filter(function (a) { return a.kind === 'player'; }).length, tIn = target.filter(function (a) { return a.kind === 'player'; }).length;
+    var sOut = info.targetSalary, bOut = pkg.reduce(function (s, a) { return s + a.salary; }, 0);
+    var sAfter = info.sellerPay - sOut + bOut, bAfter = info.buyerPay - bOut + sOut;
+    var sRoster = info.sellerRoster - tIn + pIn, bRoster = info.buyerRoster - pIn + tIn;
+    var pad = C.cap * CONFIG.match.padShare;
+    if (sRoster > C.rosterMax && sRoster > info.sellerRoster) return false;
+    if (bRoster > C.rosterMax && bRoster > info.buyerRoster) return false;
+    var floorS = info.sellerUser ? CONFIG.rosterFloor : CONFIG.cpuRosterFloor, floorB = CONFIG.cpuRosterFloor;
+    if (sRoster < Math.min(floorS, info.sellerRoster) || bRoster < Math.min(floorB, info.buyerRoster)) return false;
+    if (sAfter > C.cap && bOut > sOut * CONFIG.match.pct + pad) return false;
+    if (bAfter > C.cap && sOut > bOut * CONFIG.match.pct + pad) return false;
+    return true;
+  }
+
+  /**
+   * The buyer's best package for `target` (the seller's assets). Every candidate keeps both
+   * sides legal; the exact check (validate + evaluate) confirms the best few.
+   * opts: { mode: 'finder' (seller = user) | 'offer' (buyer CPU proposes to the user) | 'cpu' (both CPU),
+   *         pref, position, allowEmpty, maxSize }
+   * -> { pkg: [assets], deal, evBuyer, evSeller } | null
+   */
+  function searchPackage(save, C, seller, buyer, target, opts) {
+    var d = deps(), excl = {};
+    target.forEach(function (a) { excl[a.id] = true; });
+    var cands = tradableAssets(save, buyer, C, excl);
+    var sellerUser = seller === save.userTeamId;
+    var bBefore = teamCtx(save, buyer, C, roster(save, buyer)), sBefore = teamCtx(save, seller, C, roster(save, seller));
+    // seller's view of each candidate (as if added) and the buyer's cost of giving it
+    var sAdd = function (p) { return teamCtx(save, seller, C, roster(save, seller).filter(function (q) { return !target.some(function (t) { return t.id === q.id; }); }).concat([p])); };
+    cands.forEach(function (a) {
+      a.salary = salaryFor(save, a, C);
+      a.vb = assetValue(save, a, bBefore, C).net;
+      a.vs = a.kind === 'player' ? playerValue(save, a.player, sAdd(a.player), C).net : pickValue(save, a.pick, sBefore, C);
+    });
+    var bAfterRoster = roster(save, buyer).concat(target.filter(function (t) { return t.kind === 'player'; }).map(function (t) { return playerById(save, t.id); }).filter(Boolean));
+    var bWith = teamCtx(save, buyer, C, bAfterRoster);
+    var tb = 0, ts = 0, tSal = 0;
+    target.forEach(function (a) {
+      tb += assetValue(save, a, bWith, C).net;
+      ts += assetValue(save, a, sBefore, C).net;
+      tSal += a.kind === 'player' ? salaryOf(save, playerById(save, a.id), C.baseYear) : 0;
+    });
+    var info = { sellerPay: d.Contracts.teamPayroll(save, seller, C.baseYear) || 0, buyerPay: d.Contracts.teamPayroll(save, buyer, C.baseYear) || 0,
+      sellerRoster: roster(save, seller).length, buyerRoster: roster(save, buyer).length, targetSalary: tSal, sellerUser: sellerUser };
+    var thrB = threshold(save, buyer, 0, sellerUser, C), thrS = sellerUser ? 0 : threshold(save, seller, ts, false, C);
+    // keep the most relevant candidates: positive-sum ones first, plus salary filler
+    cands.sort(function (a, b) { return (b.vs - b.vb) - (a.vs - a.vb); });
+    var keep = cands.slice(0, 12);
+    // salary matching: the players whose pay sits nearest the target's (alone or as a pair), plus the biggest contracts
+    var mid = tSal / ((1 + CONFIG.match.pct) / 2);
+    cands.filter(function (a) { return a.kind === 'player'; }).sort(function (a, b) { return Math.abs(a.salary - mid) - Math.abs(b.salary - mid); }).slice(0, 3)
+      .concat(cands.filter(function (a) { return a.kind === 'player'; }).sort(function (a, b) { return Math.abs(a.salary - mid / 2) - Math.abs(b.salary - mid / 2); }).slice(0, 2))
+      .concat(cands.slice().sort(function (a, b) { return b.salary - a.salary; }).slice(0, 2))
+      .forEach(function (a) { if (keep.indexOf(a) === -1) keep.push(a); });
+    var pref = opts.pref || 'any', uUser = sellerUser ? sBefore : null;
+    var list = combos(keep.length, opts.maxSize || 3).map(function (ix) { return ix.map(function (i) { return keep[i]; }); });
+    if (opts.allowEmpty) list.push([]);
+    var scored = [];
+    list.forEach(function (pkg) {
+      if (!quickLegal(save, C, seller, buyer, target, pkg, info)) return;
+      if (!prefOk(save, pkg, pref, opts.position, C, sellerUser ? seller : null, info)) return;
+      var dB = tb - pkg.reduce(function (s, a) { return s + a.vb; }, 0);
+      var dS = pkg.reduce(function (s, a) { return s + a.vs; }, 0) - ts;
+      var needB = thrB + CONFIG.cpuMargin[1] * Math.max(0, pkg.reduce(function (s, a) { return s + a.vb; }, 0));
+      if (dB < needB - 0.002) return;
+      var score;
+      // finder: deals both sides can live with; the CPU doesn't throw in sweeteners it doesn't need to
+      if (opts.mode === 'finder') { if (dS < -Math.max(0.02, 0.6 * Math.abs(ts))) return; score = Math.min(dS, dB - needB) + 0.25 * dS + prefBonus(save, pkg, pref, C, info); }
+      else if (opts.mode === 'offer') { if (dS < -0.1 * Math.abs(ts) - 0.005) return; score = dB + prefBonus(save, pkg, pref, C, info) * 0.5; }
+      else { if (dS < thrS) return; score = Math.min(dB - needB, dS - thrS); }
+      scored.push({ pkg: pkg, score: score });
+    });
+    scored.sort(function (a, b) { return b.score - a.score; });
+    for (var i = 0; i < Math.min(6, scored.length); i++) {
+      var pkg = scored[i].pkg;
+      var deal = makeDeal(seller, buyer, target, pkg);
+      var v = validate(save, deal, C);
+      if (!v.ok) continue;
+      var eb = evaluate(save, deal, buyer, C);
+      if (eb.delta + noise(save, buyer) < threshold(save, buyer, eb.vout, sellerUser, C)) continue;   // the same answer decide() gives today
+      var es = evaluate(save, deal, seller, C);
+      if (opts.mode === 'cpu' && es.delta + noise(save, seller) < threshold(save, seller, es.vout, false, C)) continue;
+      return { pkg: pkg, deal: deal, evBuyer: eb, evSeller: es, check: v };
+    }
+    return null;
+  }
+  function youngPlayer(a) { return a.kind === 'player' && a.player && a.player.age <= 24; }
+  function prefOk(save, pkg, pref, position, C, userId, info) {
+    var hasPlayer = pkg.some(function (a) { return a.kind === 'player'; }), hasPick = pkg.some(function (a) { return a.kind === 'pick'; });
+    switch (pref) {
+      case 'players': return hasPlayer;
+      case 'picks': return hasPick;
+      case 'young': return pkg.some(youngPlayer);
+      case 'win-now': {
+        if (!userId) return hasPlayer;
+        var eighth = roster(save, userId).map(function (p) { return p.overall; }).sort(function (a, b) { return b - a; })[7] || 0;
+        return pkg.some(function (a) { return a.kind === 'player' && a.player.overall >= eighth; });
+      }
+      case 'salary': return pkg.reduce(function (s, a) { return s + a.salary; }, 0) < info.targetSalary;
+      case 'position': return !position || pkg.some(function (a) { return a.kind === 'player' && a.player.position === position; });
+      default: return true;
+    }
+  }
+  function prefBonus(save, pkg, pref, C, info) {
+    switch (pref) {
+      case 'picks': return pkg.filter(function (a) { return a.kind === 'pick'; }).reduce(function (s, a) { return s + a.vs * 0.5; }, 0);
+      case 'young': return pkg.filter(youngPlayer).reduce(function (s, a) { return s + Math.max(0, (a.player.potential || 0) - a.player.overall) * 0.002; }, 0);
+      case 'win-now': return pkg.filter(function (a) { return a.kind === 'player'; }).reduce(function (s, a) { return s + tv(a.player.overall) * 0.3; }, 0);
+      case 'salary': return 3 * (info.targetSalary - pkg.reduce(function (s, a) { return s + a.salary; }, 0)) / C.cap;
+      default: return 0;
+    }
+  }
+
+  /* --- explanations (facts only) -------------------------------------------------------------------- */
+
+  function money(v) { var m = Math.abs(v) / 1e6; return (v < 0 ? '−' : '') + '$' + (m >= 10 ? m.toFixed(1) : m.toFixed(2)).replace(/\.?0+$/, '') + 'M'; }
+  function receives(deal, tid) { return deal.assets.filter(function (a) { return a.to === tid; }); }
+  function sends(deal, tid) { return deal.assets.filter(function (a) { return a.from === tid; }); }
+  function why(save, deal, tid, C, check) {
+    var lines = [], got = receives(deal, tid), sent = sends(deal, tid), x = C.lg.byId[tid] || { dir: 'middle' };
+    var list = rosterAfter(save, tid, deal.assets), tp = teamCtx(save, tid, C, list), before = teamCtx(save, tid, C, roster(save, tid));
+    var players = got.filter(function (a) { return a.kind === 'player'; }).map(function (a) { return playerById(save, a.id); }).filter(Boolean).sort(function (a, b) { return b.overall - a.overall; });
+    var young = players.filter(function (p) { return p.age <= 24; });
+    var gotPicks = got.filter(function (a) { return a.kind === 'pick'; }).map(function (a) { return pickById(save, a.id); }).filter(Boolean);
+    var user = tid === save.userTeamId;
+    if (players.length) {
+      var p = players[0], r = tp.rank[p.id];
+      var role = r < 5 ? 'starter-level ' : r < 8 ? 'rotation ' : '';
+      if (!user && x.dir === 'contending' && r < 8) lines.push('Contending: adds ' + name(p) + ' as an immediate ' + role + (POS_WORD[p.position] || 'player') + '.');
+      else if (!user && x.dir === 'rebuilding' && young.length) lines.push('Rebuilding: adds young talent (' + name(young[0]) + ', ' + young[0].age + ').');
+      else lines.push((user ? 'You add ' : 'Adds ') + name(p) + ' (' + p.position + ', ' + p.overall + ' OVR, age ' + p.age + ')' + (role ? ', a ' + role.trim() + ' player' : '') + '.');
+      if (before.needs.indexOf(p.position) !== -1) lines.push('Fills a need at ' + p.position + '.');
+    }
+    if (gotPicks.length) lines.push((user ? 'You add ' : 'Adds ') + (gotPicks.length === 1 ? 'a ' + gotPicks[0].year + ' ' + roundWord(gotPicks[0].round) + ' pick' : gotPicks.length + ' draft picks') + '.');
+    var s = check && check.teams[tid];
+    if (s) {
+      var diff = s.salaryOut - s.salaryIn;
+      if (diff > C.cap * 0.01) lines.push((user ? 'Saves you ' : 'Saves ') + money(diff) + ' in salary ' + (C.offseason ? 'next season' : 'this season') + '.');
+      else if (-diff > C.cap * 0.01) lines.push('Adds ' + money(-diff) + ' to ' + (user ? 'your ' : '') + 'payroll.');
+      if (s.payrollBefore > s.tax && s.payrollAfter <= s.tax) lines.push('Gets ' + (user ? 'you ' : '') + 'under the luxury tax.');
+      if (s.payrollBefore <= s.tax && s.payrollAfter > s.tax) lines.push('Moves ' + (user ? 'you ' : '') + 'over the luxury tax.');
+    }
+    if (!user && !lines.length && sent.length) lines.push('Moves on from ' + sent.map(function (a) { return assetName(save, a, tid); }).join(' and ') + '.');
+    return lines.slice(0, 3);
+  }
+
+  /* --- Trade Finder --------------------------------------------------------------------------------- */
+
+  /**
+   * Offers for the user's assets. opts: { assets: [{ kind, id }], pref, position, teamId }
+   * -> { offers: [{ teamId, gm, give, get, deal, check, why: { them, you } }], reason? }
+   */
+  function find(save, opts) {
+    var C = context(save), user = save.userTeamId, W = tradeWindow(save);
+    if (!W.open) return { offers: [], reason: W.detail };
+    var target = (opts.assets || []).map(function (a) { return { kind: a.kind, id: a.id }; });
+    if (!target.length) return { offers: [], reason: 'Select at least one player or pick to offer.' };
+    var bad = target.filter(function (a) { return assetIssue(save, a, user, C) || (a.kind === 'player' && store(save).untouchable.indexOf(a.id) !== -1); });
+    if (bad.length) return { offers: [], reason: assetName(save, bad[0], user) + ' can’t be offered right now.' };
+    var teams = (save.teams || []).filter(function (t) { return t.id !== user && (!opts.teamId || t.id === opts.teamId); });
+    var offers = [];
+    teams.forEach(function (t) {
+      var res = searchPackage(save, C, user, t.id, target, { mode: 'finder', pref: opts.pref || 'any', position: opts.position, allowEmpty: opts.pref === 'salary' });
+      if (!res) return;
+      offers.push({ teamId: t.id, gm: gmOf(save, t.id).name, give: target, get: res.pkg.map(function (a) { return { kind: a.kind, id: a.id }; }),
+        deal: res.deal, check: res.check, score: res.evSeller.delta, why: { them: why(save, res.deal, t.id, C, res.check), you: why(save, res.deal, user, C, res.check) } });
+    });
+    offers.sort(function (a, b) { return b.score - a.score; });
+    offers.forEach(function (o) { delete o.score; });
+    return { offers: offers.slice(0, 10) };
+  }
+
+  /* --- user negotiation ----------------------------------------------------------------------------- */
+
+  function talkKey(teamId, date) { return teamId + '|' + date; }
+  function talksLeft(save, teamId) { var s = store(save); return CONFIG.talksPerDay - (s.talks[talkKey(teamId, today(save))] || 0); }
+  function countTalk(save, teamId) {
+    var s = store(save), k = talkKey(teamId, today(save));
+    Object.keys(s.talks).forEach(function (x) { if (x.split('|')[1] !== today(save)) delete s.talks[x]; });
+    s.talks[k] = (s.talks[k] || 0) + 1;
+  }
+
+  // What the CPU would need added (or kept) to say yes
+  function counterFor(save, deal, cpuId, res, C) {
+    var user = save.userTeamId, s = store(save), inDeal = {};
+    deal.assets.forEach(function (a) { inDeal[a.id] = true; });
+    var options = [];
+    var mine = tradableAssets(save, user, C, inDeal).filter(function (a) { return a.kind === 'pick' || s.untouchable.indexOf(a.id) === -1; });
+    var uCtx = teamCtx(save, user, C, roster(save, user));
+    mine.forEach(function (a) {
+      var nd = { teams: deal.teams, assets: deal.assets.concat([{ kind: a.kind, id: a.id, from: user, to: cpuId }]) };
+      options.push({ deal: nd, add: a, cost: assetValue(save, a, uCtx, C).net });
+    });
+    var theirs = sends(deal, cpuId);
+    if (theirs.length > 1 || (theirs.length && sends(deal, user).length)) theirs.forEach(function (a) {
+      var nd = { teams: deal.teams, assets: deal.assets.filter(function (x) { return !(x.id === a.id && x.from === cpuId); }) };
+      if (nd.assets.length) options.push({ deal: nd, remove: a, cost: assetValue(save, a, uCtx, C).net });
+    });
+    // cheapest for the user first; the CPU's direction decides ties toward picks or players
+    var dir = direction(save, cpuId, C);
+    options.sort(function (a, b) {
+      var tilt = function (o) { return o.add ? (dir === 'rebuilding' ? (o.add.kind === 'pick' ? -0.005 : 0) : dir === 'contending' ? (o.add.kind === 'player' ? -0.005 : 0) : 0) : 0; };
+      return (a.cost + tilt(a)) - (b.cost + tilt(b));
+    });
+    for (var i = 0; i < options.length && i < 24; i++) {
+      var o = options[i];
+      if (!validate(save, o.deal, C).ok) continue;
+      var dd = decide(save, o.deal, cpuId, { revised: true }, C);
+      if (!dd.accept) continue;
+      var text = o.add ? 'We would consider moving forward if you included ' + (o.add.kind === 'pick' ? 'your ' + pickById(save, o.add.id).year + ' ' + roundWord(pickById(save, o.add.id).round) + ' pick' : name(playerById(save, o.add.id))) + '.'
+        : 'We could do it if ' + assetName(save, o.remove, cpuId) + ' stayed with us.';
+      return { deal: o.deal, message: text };
+    }
+    return null;
+  }
+
+  function addProposal(save, teamId, give, get, kind, message, days) {
+    var s = store(save), Sn = deps().Season;
+    var p = { id: nextId(save, 'tp'), teamId: teamId, gm: gmOf(save, teamId).name, date: today(save), expires: Sn.addDays(today(save), days || CONFIG.proposalDays),
+      kind: kind, status: 'pending', give: give, get: get, message: message };
+    s.proposals.push(p);
+    return p;
+  }
+  function toAssets(list) { return list.map(function (a) { return { kind: a.kind, id: a.id }; }); }
+
+  /**
+   * The user proposes a deal (Trade Finder, manual construction or a counteroffer).
+   * -> { ok, accepted, message, errors?, counter?: Proposal, deal }
+   * Nothing is executed: an accepted deal is completed with execute() after the user confirms.
+   */
+  function submit(save, deal, opts) {
+    opts = opts || {};
+    var C = context(save), user = save.userTeamId, cpuId = deal.teams[0] === user ? deal.teams[1] : deal.teams[0];
+    if (deal.teams.indexOf(user) === -1 || !teamById(save, cpuId)) return { ok: false, accepted: false, message: ISSUES.teams, errors: [{ code: 'teams', text: ISSUES.teams }] };
+    var s = store(save);
+    var prot = deal.assets.filter(function (a) { return a.kind === 'player' && a.from === user && s.untouchable.indexOf(a.id) !== -1; });
+    if (prot.length) return { ok: false, accepted: false, message: name(playerById(save, prot[0].id)) + ' is untouchable. Remove his protection first.', errors: [{ code: 'untouchable', text: 'Remove untouchable status first.' }] };
+    var v = validate(save, deal, C);
+    if (!v.ok) return { ok: false, accepted: false, message: LINES.illegal, errors: v.errors, check: v };
+    if (talksLeft(save, cpuId) <= 0) return { ok: true, accepted: false, message: LINES.talks, reason: 'talks', check: v };
+    countTalk(save, cpuId);
+    var res = decide(save, deal, cpuId, { revised: !!opts.revised }, C);
+    if (res.accept) return { ok: true, accepted: true, message: res.message, deal: deal, check: v };
+    var counter = counterFor(save, deal, cpuId, res, C);
+    var out = { ok: true, accepted: false, message: res.message, reason: res.reason, check: v };
+    if (counter) {
+      var give = toAssets(sends(counter.deal, user)), get = toAssets(receives(counter.deal, user));
+      // one standing counteroffer per team
+      s.proposals.forEach(function (p) { if (p.teamId === cpuId && p.kind === 'counter' && p.status === 'pending') { p.status = 'countered'; p.resolved = today(save); } });
+      out.counter = addProposal(save, cpuId, give, get, 'counter', res.message + ' ' + counter.message, CONFIG.counterDays);
+    }
+    if (opts.fromProposalId) {
+      var src = s.proposals.filter(function (p) { return p.id === opts.fromProposalId; })[0];
+      if (src && src.status === 'pending' && src.kind === 'offer') { src.status = 'countered'; src.resolved = today(save); }
+    }
+    return out;
+  }
+
+  function proposalDeal(save, p) { return makeDeal(save.userTeamId, p.teamId, p.give, p.get); }
+  /** -> { actionable, reason } (expired, already answered, or no longer valid) */
+  function proposalState(save, p, C) {
+    if (p.status !== 'pending') return { actionable: false, reason: p.status };
+    if (cmp(today(save), p.expires) > 0) return { actionable: false, reason: 'expired' };
+    var v = validate(save, proposalDeal(save, p), C);
+    if (!v.ok) return { actionable: false, reason: 'invalid', errors: v.errors, check: v };
+    return { actionable: true, check: v };
+  }
+  function proposals(save, opts) {
+    var s = store(save), C = context(save);
+    return s.proposals.slice().sort(function (a, b) { return cmp(b.date, a.date) || (b.id > a.id ? 1 : -1); }).map(function (p) {
+      return { proposal: p, state: proposalState(save, p, C), deal: proposalDeal(save, p) };
+    }).filter(function (x) { return !opts || !opts.pending || x.state.actionable; });
+  }
+
+  /**
+   * Answer a stored proposal. action: 'accept' | 'decline'
+   * -> { ok, completed?, message, transaction?, errors? }
+   */
+  function respond(save, proposalId, action) {
+    var s = store(save), p = s.proposals.filter(function (x) { return x.id === proposalId; })[0];
+    if (!p) return { ok: false, message: 'That proposal no longer exists.' };
+    var C = context(save), st = proposalState(save, p, C);
+    if (!st.actionable) {
+      if (p.status === 'pending') { p.status = st.reason === 'expired' ? 'expired' : 'invalid'; p.resolved = today(save); }
+      return { ok: false, message: st.reason === 'expired' ? 'This proposal has expired.' : 'This proposal is no longer valid.', errors: st.errors };
+    }
+    if (action === 'decline') {
+      p.status = 'declined'; p.resolved = today(save);
+      s.declined.push({ sig: sig(p.teamId, p.give, p.get), date: today(save) });
+      s.declined = s.declined.slice(-80);
+      return { ok: true, message: 'You declined the offer from the ' + cityOf(teamById(save, p.teamId)) + '.' };
+    }
+    var deal = proposalDeal(save, p);
+    var dd = decide(save, deal, p.teamId, { own: true }, C);
+    if (!dd.accept) { p.status = 'invalid'; p.resolved = today(save); return { ok: false, message: dd.message, errors: dd.errors }; }
+    var r = execute(save, deal, { source: p.kind === 'counter' ? 'counter' : 'proposal' });
+    if (!r.completed) return { ok: false, message: r.message || 'The trade couldn’t be completed.', errors: r.errors };
+    p.status = 'accepted'; p.resolved = today(save); p.txId = r.transaction && r.transaction.id;
+    return { ok: true, completed: true, message: 'Trade completed with the ' + cityOf(teamById(save, p.teamId)) + '.', transaction: r.transaction, rotationsReset: r.rotationsReset };
+  }
+
+  /* --- execution ----------------------------------------------------------------------------------- */
+
+  /**
+   * Completes a validated two-team trade atomically (everything is checked before anything moves).
+   * -> { completed, transaction?, reason?, message?, errors?, rotationsReset: [teamId] }
+   */
+  function execute(save, deal, opts) {
+    opts = opts || {};
+    var d = deps(), C = context(save);
+    var v = validate(save, deal, C);
+    if (!v.ok) return { completed: false, reason: 'invalid', message: v.errors[0].text, errors: v.errors };
+    var id = opts.id || nextId(save, 'tr');
+    // headline player first (news and the transaction text lead with him)
+    var assets = deal.assets.slice().sort(function (a, b) {
+      if (a.kind !== b.kind) return a.kind === 'player' ? -1 : 1;
+      if (a.kind === 'player') return playerById(save, b.id).overall - playerById(save, a.id).overall;
+      var pa = pickById(save, a.id), pb = pickById(save, b.id); return pa.year - pb.year || pa.round - pb.round;
+    }).map(function (a) {
+      if (a.kind === 'player') return { kind: 'player', playerId: a.id, from: a.from, to: a.to };
+      var k = pickById(save, a.id);
+      return { kind: 'pick', id: k.id, year: k.year, round: k.round, originalTeamId: k.originalTeamId, from: a.from, to: a.to, protection: null };
+    });
+    var traded = assets.filter(function (a) { return a.kind === 'player'; }).map(function (a) { return { p: playerById(save, a.playerId), to: a.to }; });
+    var r = d.Dynasty.completeTrade(save, { id: id, assets: assets, date: today(save), source: opts.source || null });
+    if (!r.completed) return { completed: false, reason: r.reason, message: 'The trade couldn’t be completed (' + r.reason + ').' };
+    // the user's designations follow his roster
+    var s = store(save), user = save.userTeamId;
+    s.block.players = s.block.players.filter(function (pid) { var p = playerById(save, pid); return p && p.teamId === user; });
+    s.untouchable = s.untouchable.filter(function (pid) { var p = playerById(save, pid); return p && p.teamId === user; });
+    s.block.picks = s.block.picks.filter(function (kid) { var k = pickById(save, kid); return k && k.ownerId === user; });
+    // rotations that no longer add up go back to the coach's default
+    var reset = [];
+    deal.teams.forEach(function (tid) {
+      if (save.rotations && save.rotations[tid] && d.Rotations) {
+        var rot = d.Rotations.get(save, tid);
+        if (!d.Rotations.validate(save, tid, rot).valid) { d.Rotations.reset(save, tid); reset.push(tid); }
+      }
+    });
+    // morale: the traded players react (a requested trade is welcome)
+    if (d.Morale && d.Morale.recordEvent) traded.forEach(function (x) {
+      var p = x.p, c = p.condition || {}, requested = !!(c.tradeRequestAt && cmp(c.tradeRequestAt, d.Season.isoDate(save.calendar.seasonYear, 7, 1)) >= 0);
+      var calm = ['leader', 'professional', 'easygoing'].indexOf(p.personality) !== -1;
+      var contender = direction(save, x.to, C) === 'contending';
+      var delta = requested ? 6 : (calm ? -2 : -4) + (contender && p.personality === 'competitor' ? 3 : 0);
+      d.Morale.recordEvent(save, { id: 'trade:' + id + ':' + p.id, playerId: p.id, teamId: x.to, kind: 'roster', delta: delta,
+        reason: requested ? 'Got the trade he asked for.' : 'Adjusting after being traded.', date: today(save), expires: d.Season.addDays(today(save), 30) });
+    });
+    if (d.Morale && d.Morale.ensureState) d.Morale.ensureState(save);
+    // proposals that used these assets can't go ahead any more
+    s.proposals.forEach(function (p) {
+      if (p.status !== 'pending') return;
+      if (!validate(save, proposalDeal(save, p), C).ok) { p.status = 'invalid'; p.resolved = today(save); }
+    });
+    deal.teams.forEach(function (tid) { if (tid !== user) { var t = s.teams[tid] || (s.teams[tid] = {}); t.cpuTrade = today(save); } });
+    trim(save);
+    return { completed: true, transaction: r.transaction, rotationsReset: reset, id: id };
+  }
+  function trim(save) {
+    var s = store(save), done = s.proposals.filter(function (p) { return p.status !== 'pending'; });
+    if (done.length > CONFIG.keepResolved) {
+      var drop = done.slice(0, done.length - CONFIG.keepResolved).map(function (p) { return p.id; });
+      s.proposals = s.proposals.filter(function (p) { return drop.indexOf(p.id) === -1; });
+    }
+  }
+
+  /* --- the user's designations ------------------------------------------------------------------------ */
+
+  /**
+   * status: 'block' | 'untouchable' | null. A player can't be both: setting one clears the other.
+   * Protecting a player withdraws pending offers that ask for him. Picks can only go on the block. -> { ok, status, cleared? }
+   */
+  function setStatus(save, asset, status) {
+    var s = store(save), user = save.userTeamId;
+    if (asset.kind === 'player') {
+      var p = playerById(save, asset.id);
+      if (!p || p.teamId !== user) return { ok: false };
+      var wasU = s.untouchable.indexOf(p.id) !== -1, wasB = s.block.players.indexOf(p.id) !== -1;
+      s.untouchable = s.untouchable.filter(function (x) { return x !== p.id; });
+      s.block.players = s.block.players.filter(function (x) { return x !== p.id; });
+      if (status === 'block') s.block.players.push(p.id);
+      if (status === 'untouchable') {
+        s.untouchable.push(p.id);
+        // offers asking for him are withdrawn: he's no longer available
+        s.proposals.forEach(function (q) {
+          if (q.status === 'pending' && q.give.some(function (a) { return a.kind === 'player' && a.id === p.id; })) { q.status = 'invalid'; q.resolved = today(save); q.note = 'untouchable'; }
+        });
+      }
+      return { ok: true, status: status || null, cleared: status === 'block' && wasU ? 'untouchable' : status === 'untouchable' && wasB ? 'block' : null };
+    }
+    var k = pickById(save, asset.id);
+    if (!k || k.ownerId !== user || status === 'untouchable') return { ok: false };
+    s.block.picks = s.block.picks.filter(function (x) { return x !== k.id; });
+    if (status === 'block') s.block.picks.push(k.id);
+    return { ok: true, status: status || null };
+  }
+  function statusOf(save, asset) {
+    var s = store(save);
+    if (asset.kind === 'player') return s.untouchable.indexOf(asset.id) !== -1 ? 'untouchable' : s.block.players.indexOf(asset.id) !== -1 ? 'block' : null;
+    return s.block.picks.indexOf(asset.id) !== -1 ? 'block' : null;
+  }
+  function setPreference(save, pref, position) {
+    var s = store(save);
+    if (!PREFERENCES.some(function (p) { return p.id === pref; })) return false;
+    s.block.preference = pref;
+    s.block.position = pref === 'position' && POSITIONS.indexOf(position) !== -1 ? position : null;
+    return true;
+  }
+
+  /* --- daily processing: CPU offers and CPU-to-CPU trades -------------------------------------------- */
+
+  function weightedPick(r, list, w) {
+    var total = list.reduce(function (s, x) { return s + w(x); }, 0);
+    if (total <= 0) return null;
+    var x = r.next() * total;
+    for (var i = 0; i < list.length; i++) { x -= w(list[i]); if (x <= 0) return list[i]; }
+    return list[list.length - 1];
+  }
+  function recentlyChanged(save, tid, date) { var t = store(save).teams[tid]; return !!(t && t.since && deps().Season.daysBetween(t.since, date) <= 30); }
+  function activity(save, date) {
+    var d = deps(), ph = save.calendar.phase, dl = deadlineOf(save), m = 1;
+    if (ph === 'offseason' || ph === 'preseason') m *= 1.6;
+    if (ph === 'regular-season' && dl) { var left = d.Season.daysBetween(date, dl); if (left >= 0 && left <= 14) m *= 2.2; }
+    return m;
+  }
+  function updateDirections(save, date, C) {
+    var s = store(save), Sn = deps().Season;
+    (save.teams || []).forEach(function (t) {
+      var x = s.teams[t.id] || (s.teams[t.id] = {});
+      if (x.checked && Sn.daysBetween(x.checked, date) < CONFIG.directionDays) return;
+      var dir = C.lg.byId[t.id] ? C.lg.byId[t.id].dir : 'middle';
+      if (x.dir && x.dir !== dir) x.since = date;
+      x.dir = dir; x.checked = date;
+    });
+  }
+  function openingLine(save, cpuId, target, fromBlock) {
+    var a = target[0];
+    if (a.kind === 'player') {
+      var p = playerById(save, a.id);
+      if (fromBlock) return 'We noticed ' + name(p) + ' is available. Would you consider this package?';
+      return 'We’re interested in adding ' + positionPhrase(p) + ' to our rotation. Would you consider this package?';
+    }
+    return fromBlock ? 'We noticed that pick is available. Would you consider this package?' : 'We’d like to add some draft capital. Would you consider this package?';
+  }
+
+  function userOffer(save, date, C, r) {
+    var s = store(save), user = save.userTeamId, Sn = deps().Season;
+    var pending = s.proposals.filter(function (p) { return p.status === 'pending' && p.kind === 'offer'; }).length;
+    if (pending >= CONFIG.maxPending) return null;
+    var teams = (save.teams || []).filter(function (t) {
+      if (t.id === user) return false;
+      var x = s.teams[t.id];
+      return !(x && x.userOffer && Sn.daysBetween(x.userOffer, date) < CONFIG.teamCooldownDays);
+    });
+    var cpu = weightedPick(r, teams, function (t) { var g = gmOf(save, t.id); return g.aggression * (recentlyChanged(save, t.id, date) ? 2 : 1); });
+    if (!cpu) return null;
+    var mine = tradableAssets(save, user, C, {});
+    if (!mine.length) return null;
+    var cCtx = teamCtx(save, cpu.id, C, roster(save, cpu.id)), uCtx = teamCtx(save, user, C, roster(save, user));
+    var scored = mine.map(function (a) {
+      var vIn = a.kind === 'player' ? playerValue(save, a.player, teamCtx(save, cpu.id, C, roster(save, cpu.id).concat([a.player])), C).net : pickValue(save, a.pick, cCtx, C);
+      var vOut = assetValue(save, a, uCtx, C).net;
+      var onBlock = statusOf(save, a) === 'block';
+      return { a: a, gain: vIn - vOut + (onBlock ? 0.02 : 0), vIn: vIn, block: onBlock };
+    }).filter(function (x) { return x.vIn > 0.01; }).sort(function (a, b) { return b.gain - a.gain; }).slice(0, 4);
+    // try a few of his targets (the block and the best fits first) before giving up for the day
+    var order = [], pool = scored.slice();
+    while (pool.length && order.length < 3) {
+      var x = weightedPick(r, pool, function (y) { return (y.block ? 4 : 1) * Math.max(0.001, y.gain + 0.03); });
+      order.push(x); pool.splice(pool.indexOf(x), 1);
+    }
+    order.sort(function (a, b) { return (b.gain > 0) - (a.gain > 0); });
+    var pref = s.block.preference || 'best', res = null, pickT = null, target = null;
+    var map = { 'best': 'any', 'win-now': 'win-now', 'young': 'young', 'picks': 'picks', 'salary': 'salary', 'position': 'position' };
+    for (var i = 0; i < order.length && !res; i++) {
+      pickT = order[i]; target = [{ kind: pickT.a.kind, id: pickT.a.id }];
+      res = searchPackage(save, C, user, cpu.id, target, { mode: 'offer', pref: pickT.block ? map[pref] : 'any', position: s.block.position });
+    }
+    if (!res) return null;
+    var get = toAssets(res.pkg), signature = sig(cpu.id, target, get);
+    if (s.declined.some(function (x) { return x.sig === signature && Sn.daysBetween(x.date, date) < CONFIG.repeatDays; })) return null;
+    if (s.proposals.some(function (p) { return p.status === 'pending' && sig(p.teamId, p.give, p.get) === signature; })) return null;
+    var t = s.teams[cpu.id] || (s.teams[cpu.id] = {});
+    t.userOffer = date;
+    return addProposal(save, cpu.id, target, get, 'offer', openingLine(save, cpu.id, target, pickT.block));
+  }
+
+  function cpuTrade(save, date, C, r) {
+    var s = store(save), user = save.userTeamId, Sn = deps().Season;
+    var teams = (save.teams || []).filter(function (t) {
+      if (t.id === user) return false;
+      var x = s.teams[t.id];
+      return !(x && x.cpuTrade && Sn.daysBetween(x.cpuTrade, date) < CONFIG.cpuCooldownDays);
+    });
+    var buyer = weightedPick(r, teams, function (t) { var g = gmOf(save, t.id); return g.aggression * (recentlyChanged(save, t.id, date) ? 2 : 1) * (needsOf(roster(save, t.id)).length ? 1.3 : 1); });
+    if (!buyer) return null;
+    var sellers = r.shuffle(teams.filter(function (t) { return t.id !== buyer.id; })).slice(0, 6);
+    var bCtx = teamCtx(save, buyer.id, C, roster(save, buyer.id));
+    for (var i = 0; i < sellers.length; i++) {
+      var seller = sellers[i], sCtx = teamCtx(save, seller.id, C, roster(save, seller.id));
+      var cands = tradableAssets(save, seller.id, C, {}).map(function (a) {
+        var vIn = a.kind === 'player' ? playerValue(save, a.player, teamCtx(save, buyer.id, C, roster(save, buyer.id).concat([a.player])), C).net : pickValue(save, a.pick, bCtx, C);
+        return { a: a, gain: vIn - assetValue(save, a, sCtx, C).net, vIn: vIn };
+      }).filter(function (x) { return x.vIn > 0.015 && x.gain > 0.01; }).sort(function (a, b) { return b.gain - a.gain; }).slice(0, 2);
+      for (var j = 0; j < cands.length; j++) {
+        var target = [{ kind: cands[j].a.kind, id: cands[j].a.id }];
+        var res = searchPackage(save, C, seller.id, buyer.id, target, { mode: 'cpu', maxSize: 3 });
+        if (!res) continue;
+        var done = execute(save, res.deal, { source: 'cpu' });
+        if (done.completed) return done;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Daily (HDGameSim.advanceDay, own seeded stream): expire and revalidate proposals, re-read
+   * team directions weekly, and maybe a CPU offer to the user and a CPU-to-CPU trade.
+   * -> { offer: Proposal | null, trade: result | null }
+   */
+  function process(save, date) {
+    if (!save.teams || !save.calendar) return { offer: null, trade: null };
+    ensure(save);
+    date = date || today(save);
+    var s = store(save), W = tradeWindow(save), C = null;
+    s.proposals.forEach(function (p) {
+      if (p.status !== 'pending') return;
+      if (cmp(date, p.expires) > 0) { p.status = 'expired'; p.resolved = date; }
+    });
+    var out = { offer: null, trade: null };
+    if (!W.open) return out;
+    var r = deps().R.rng('trade-day:' + s.seed + ':' + date);
+    var m = activity(save, date);
+    var blockBoost = s.block.players.length || s.block.picks.length ? 1.5 : 1;
+    var wantOffer = r.chance(Math.min(0.6, CONFIG.userOfferRate * m * blockBoost));
+    var wantTrade = r.chance(Math.min(0.8, CONFIG.cpuTradeRate * m));
+    var weekly = Object.keys(s.teams).length === 0 || (save.teams || []).some(function (t) { var x = s.teams[t.id]; return !x || !x.checked || deps().Season.daysBetween(x.checked, date) >= CONFIG.directionDays; });
+    if (weekly || wantOffer || wantTrade) { C = context(save); updateDirections(save, date, C); }
+    if (wantOffer) out.offer = userOffer(save, date, C, r);
+    if (wantTrade) { out.trade = cpuTrade(save, date, C, r); }
+    s.proposals.forEach(function (p) {
+      if (p.status === 'pending' && !validate(save, proposalDeal(save, p), C || (C = context(save))).ok) { p.status = 'invalid'; p.resolved = date; }
+    });
+    trim(save);
+    return out;
+  }
+
+  /** At the season rollover: lapse the old draft, add the new horizon year, close old proposals. */
+  function onNewSeason(save) {
+    ensure(save);
+    store(save).proposals.forEach(function (p) { if (p.status === 'pending') { p.status = 'expired'; p.resolved = today(save); } });
+    return save;
+  }
+
+  /* --- read helpers for the UI ---------------------------------------------------------------------- */
+
+  /** -> { pending, block, untouchable, capSpace, payroll, cap, deadline, window } */
+  function overview(save) {
+    var s = store(save), d = deps(), C = context(save), user = save.userTeamId;
+    var pay = d.Contracts.teamPayroll(save, user, C.baseYear);
+    return { pending: proposals(save, { pending: true }).length, block: s.block.players.length + s.block.picks.length, untouchable: s.untouchable.length,
+      payroll: pay, cap: C.cap, capSpace: pay == null ? null : C.cap - pay, tax: C.tax, baseYear: C.baseYear, deadline: deadlineOf(save), window: tradeWindow(save),
+      roster: roster(save, user).length, rosterMax: C.rosterMax };
+  }
+  /** The user's picks: owned (original and acquired) and outgoing obligations. */
+  function pickBook(save) {
+    var C = context(save), user = save.userTeamId, all = Object.keys(picks(save)).map(function (id) { return picks(save)[id]; });
+    var row = function (k) { return { pick: k, issue: pickIssue(save, k, k.ownerId, C), projection: projection(save, k, C) }; };
+    var sortBy = function (a, b) { return a.pick.year - b.pick.year || a.pick.round - b.pick.round; };
+    return {
+      owned: all.filter(function (k) { return k.ownerId === user && k.status === 'active'; }).map(row).sort(sortBy),
+      outgoing: all.filter(function (k) { return k.status === 'active' && k.ownerId !== user && (k.originalTeamId === user || k.history.some(function (h) { return h.from === user; })); }).map(row).sort(sortBy),
+      horizon: C.years, nextDraft: C.nextDraft
+    };
+  }
+  /** Completed trades (newest first) from the transaction log. */
+  function history(save, opts) {
+    var items = ((save.transactions && save.transactions.items) || []).filter(function (t) { return t.type === 'trade' && !t.preDynasty; });
+    if (opts && opts.teamId) items = items.filter(function (t) { return t.fromTeamIds.concat(t.toTeamIds).indexOf(opts.teamId) !== -1; });
+    return items.slice().sort(function (a, b) { return cmp(b.date || '', a.date || '') || b.seq - a.seq; }).slice(0, (opts && opts.limit) || 30);
+  }
+
+  function isValid(save) {
+    var s = save.trades, k = save.draftPicks;
+    if (s !== undefined) {
+      if (!s || typeof s !== 'object' || !s.block || !Array.isArray(s.block.players) || !Array.isArray(s.block.picks) || !Array.isArray(s.untouchable) || !Array.isArray(s.proposals)) return false;
+      if (s.untouchable.some(function (id) { return s.block.players.indexOf(id) !== -1; })) return false;
+      if (!s.proposals.every(function (p) { return p && typeof p.id === 'string' && typeof p.teamId === 'string' && Array.isArray(p.give) && Array.isArray(p.get) && typeof p.status === 'string'; })) return false;
+    }
+    if (k !== undefined) {
+      if (!k || typeof k !== 'object' || !k.picks || typeof k.picks !== 'object') return false;
+      if (!Object.keys(k.picks).every(function (id) { var p = k.picks[id]; return p && p.id === id && Number.isInteger(p.year) && (p.round === 1 || p.round === 2) && typeof p.originalTeamId === 'string' && typeof p.ownerId === 'string' && Array.isArray(p.history); })) return false;
+    }
+    return true;
+  }
+
+  return {
+    VERSION: VERSION, CONFIG: CONFIG, PREFERENCES: PREFERENCES, FINDER_PREFS: FINDER_PREFS, POSITIONS: POSITIONS, POS_WORD: POS_WORD, ISSUES: ISSUES,
+    ensure: ensure, ensurePicks: ensurePicks, pickYears: pickYears, draftDate: draftDate, nextDraft: nextDraft, draftYears: draftYears, pickId: pickId,
+    gmOf: gmOf, tradeWindow: tradeWindow, deadlineOf: deadlineOf, context: context, direction: direction,
+    picks: picks, pickById: pickById, pickLabel: pickLabel, pickPhrase: pickPhrase, protectionLabel: protectionLabel, projection: projection,
+    assetsOf: assetsOf, playerIssue: playerIssue, pickIssue: pickIssue, assetName: assetName, tradableFrom: tradableFrom, salaryOf: salaryOf,
+    validate: validate, decide: decide, evaluate: evaluate, find: find, submit: submit, respond: respond, execute: execute,
+    proposals: proposals, proposalState: proposalState, proposalDeal: proposalDeal, makeDeal: makeDeal, why: why,
+    setStatus: setStatus, statusOf: statusOf, setPreference: setPreference, talksLeft: talksLeft,
+    process: process, onNewSeason: onNewSeason, overview: overview, pickBook: pickBook, history: history, isValid: isValid
+  };
+});
