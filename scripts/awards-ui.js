@@ -297,7 +297,7 @@
         Aw.ALL.forEach(function (k) { input.enabled[k] = form.elements['en-' + k].checked; if (form.elements['g-' + k]) { input.games[k] = form.elements['g-' + k].value; input.mpg[k] = form.elements['m-' + k].value; } });
         var r = Aw.validateSettings(input);
         if (!r.valid) { status.textContent = 'Check the highlighted values: ' + Object.keys(r.errors).map(function (k) { return r.errors[k]; })[0]; return; }
-        var copy = JSON.parse(JSON.stringify(save));
+        var copy = window.HDDynasty.editableCopy(save);
         Aw.setSettings(copy, r.values);
         window.HDSaves.update(copy).then(function () {
           save = copy;

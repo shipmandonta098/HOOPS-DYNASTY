@@ -188,7 +188,7 @@
       var act = b.getAttribute('data-cp-act');
       var status = body.querySelector('[data-cp-status]');
       function commit(mutate, done) {
-        var copy = JSON.parse(JSON.stringify(save));
+        var copy = window.HDDynasty.editableCopy(save);
         var res = mutate(copy);
         if (res === false || (res && res.done === false)) { status.textContent = 'That couldn’t be done' + (res && res.reason === 'no-assistant' ? ': there’s no assistant to take over.' : '.'); return; }
         opts.onChange(copy).then(function () {

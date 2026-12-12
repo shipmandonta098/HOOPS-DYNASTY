@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 34;
+  var SCHEMA_VERSION = 35;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -1393,6 +1393,12 @@
       }
       s.schemaVersion = 34;
       return s;
+    },
+    // 34 → 35: archived rosters drop the players' live workload / energy log (never read for a past season)
+    34: function (s) {
+      (s.rosterHistory || []).forEach(function (h) { (h.players || []).forEach(function (p) { delete p.condition; }); });
+      s.schemaVersion = 35;
+      return s;
     }
   };
 
@@ -1700,8 +1706,88 @@
       lineups: clone(d.lineups),
       coaches: d.coaches ? clone(d.coaches.byTeam) : null
     };
+    snap.players.forEach(function (p) { delete p.condition; });   // the live workload / energy log means nothing for a past season
     d.rosterHistory = (d.rosterHistory || []).filter(function (h) { return h.seasonYear !== snap.seasonYear; }).concat([snap]);
     return d;
+  }
+
+  /* --- Completed seasons: stored apart, shared between working copies --------------------
+     A completed season's archived rosters (rosterHistory), league statistics
+     (leagueStats.seasons[Y]) and schedule (schedule.seasons[Y]) never change after the
+     rollover. The save manager stores them as separate records written once (splitArchive /
+     joinArchive), and editableCopy() deep-copies only the live part of a save, sharing those
+     seasons by reference, so saving and editing cost the same in season 10 as in season 1.
+     Code must never write to a completed season's records. */
+  function coldYear(d, y) { return d.calendar && Number(y) < d.calendar.seasonYear; }
+  function coldParts(d) {
+    var parts = [];
+    (d.rosterHistory || []).forEach(function (h) { if (coldYear(d, h.seasonYear)) parts.push({ key: 'rh:' + h.seasonYear, data: h }); });
+    [['ls', d.leagueStats], ['sc', d.schedule]].forEach(function (x) {
+      var seasons = x[1] && x[1].seasons;
+      if (seasons) Object.keys(seasons).forEach(function (y) { if (coldYear(d, y)) parts.push({ key: x[0] + ':' + y, data: seasons[y] }); });
+    });
+    return parts;
+  }
+  // The save without its completed seasons (a shallow shell: shares everything else)
+  function hotShell(d) {
+    var sh = Object.assign({}, d);
+    if (Array.isArray(d.rosterHistory)) sh.rosterHistory = d.rosterHistory.filter(function (h) { return !coldYear(d, h.seasonYear); });
+    ['leagueStats', 'schedule'].forEach(function (k) {
+      if (!d[k] || !d[k].seasons) return;
+      var seasons = {};
+      Object.keys(d[k].seasons).forEach(function (y) { if (!coldYear(d, y)) seasons[y] = d[k].seasons[y]; });
+      sh[k] = Object.assign({}, d[k], { seasons: seasons });
+    });
+    return sh;
+  }
+  /** -> { hot, parts: [{ key: 'rh:2025' | 'ls:2025' | 'sc:2025', data }] } (hot.coldParts lists the keys) */
+  function splitArchive(d) {
+    var parts = coldParts(d), hot = hotShell(d);
+    hot.coldParts = parts.map(function (x) { return x.key; });
+    return { hot: hot, parts: parts };
+  }
+  /** The full save from splitArchive's pieces (parts: { key: data }) */
+  function joinArchive(hot, parts) {
+    var d = Object.assign({}, hot), keys = d.coldParts || [];
+    delete d.coldParts;
+    if (!keys.length) return d;
+    var rh = [];
+    keys.forEach(function (k) {
+      var data = parts[k], kind = k.slice(0, 2), y = k.slice(3);
+      if (data == null) throw new Error('Missing archived season data (' + k + ')');
+      if (kind === 'rh') rh.push(data);
+      else {
+        var key = kind === 'ls' ? 'leagueStats' : 'schedule';
+        d[key] = Object.assign({}, d[key]);
+        var seasons = {};
+        seasons[y] = data;
+        d[key].seasons = Object.assign(seasons, d[key].seasons);
+      }
+    });
+    d.rosterHistory = rh.concat(d.rosterHistory || []).sort(function (a, b) { return a.seasonYear - b.seasonYear; });
+    ['leagueStats', 'schedule'].forEach(function (k) {     // seasons in year order, as stored
+      if (!d[k] || !d[k].seasons) return;
+      var sorted = {};
+      Object.keys(d[k].seasons).sort(function (a, b) { return a - b; }).forEach(function (y) { sorted[y] = d[k].seasons[y]; });
+      d[k].seasons = sorted;
+    });
+    return d;
+  }
+  /** A deep copy to edit / simulate on: the live part is copied, completed seasons are shared. */
+  function editableCopy(d) {
+    if (!d || !d.calendar) return clone(d);
+    var out = clone(hotShell(d));
+    if (Array.isArray(d.rosterHistory)) {
+      var hot = out.rosterHistory, j = 0;
+      out.rosterHistory = d.rosterHistory.map(function (h) { return coldYear(d, h.seasonYear) ? h : hot[j++]; });
+    }
+    ['leagueStats', 'schedule'].forEach(function (k) {
+      if (!d[k] || !d[k].seasons) return;
+      var seasons = {};
+      Object.keys(d[k].seasons).forEach(function (y) { seasons[y] = coldYear(d, y) ? d[k].seasons[y] : out[k].seasons[y]; });
+      out[k].seasons = seasons;
+    });
+    return out;
   }
 
   function userTeam(d) {
@@ -1855,6 +1941,9 @@
     rosterSeasons: rosterSeasons,
     rosterFor: rosterFor,
     archiveRosters: archiveRosters,
+    splitArchive: splitArchive,
+    joinArchive: joinArchive,
+    editableCopy: editableCopy,
     defaultDate: defaultDate,
     nextSeasonCalendar: nextSeasonCalendar,
     summarize: summarize,

@@ -101,7 +101,7 @@
       projRev.textContent = pr ? usd(pr.ticketRevenue) : '—';
     }
     function savePrice() {
-      var copy = JSON.parse(JSON.stringify(save));
+      var copy = window.HDDynasty.editableCopy(save);
       var p = FF().setTicketPrice(copy, user, +slider.value);
       window.HDSaves.update(copy).then(function () {
         save = copy;

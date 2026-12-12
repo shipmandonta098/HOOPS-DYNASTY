@@ -39,7 +39,7 @@
       scroller: function () { return document.querySelector('.gs-main'); },
       userTeamId: save.userTeamId,
       onSave: function (team) {
-        var copy = JSON.parse(JSON.stringify(current));
+        var copy = window.HDDynasty.editableCopy(current);
         var res = D().updateTeam(copy, team);
         view.teamId = team.id;
         if (!res.ok) return { ok: false, errors: res.errors };

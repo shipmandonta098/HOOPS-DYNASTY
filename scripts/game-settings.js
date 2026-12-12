@@ -280,7 +280,7 @@
       }
       var key = b.getAttribute('data-cancel');
       if (key) {
-        var copy = JSON.parse(JSON.stringify(save));
+        var copy = window.HDDynasty.editableCopy(save);
         Dy.cancelPendingRule(copy, key);
         persist(copy, 'Scheduled ' + Dy.RULE_LABELS[key].toLowerCase() + ' change cancelled.');
       }
@@ -295,7 +295,7 @@
         if (first) first.focus();
         return;
       }
-      var copy = JSON.parse(JSON.stringify(save));
+      var copy = window.HDDynasty.editableCopy(save);
       var res = Dy.changeRules(copy, values());
       if (!res.ok && res.needsConfirmation) {
         // in season: a game-length change asks first, then applies from the next game
@@ -304,7 +304,7 @@
           gl.overtime + '-minute overtime?\n\nIt applies from the next game. Games already played or in progress keep their length and stats. ' +
           (gl.quarter !== was.quarter ? 'Saved rotations are scaled to the new ' + gl.pool + '-minute pool for you to review.' : ''));
         if (!ok) { status.textContent = 'Game length not changed.'; return; }
-        copy = JSON.parse(JSON.stringify(save));
+        copy = window.HDDynasty.editableCopy(save);
         res = Dy.changeRules(copy, values(), { confirmGameLength: true });
       }
       if (!res.ok) {
