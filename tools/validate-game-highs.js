@@ -124,7 +124,7 @@ var before = JSON.stringify(save.gameHighs), anyRec = save.gameLog.games[Object.
 ok(!GH.recordGame(save, anyRec).recorded && JSON.stringify(save.gameHighs) === before, 'recording a game twice changes nothing');
 
 // profile table: career row, leaders, traded player
-var P = save.players.filter(function (p) { return p.id === mover.id; })[0];
+var P = save.players.concat(save.freeAgents || [], save.retiredPlayers || []).filter(function (p) { return p.id === mover.id; })[0];   // his deal may have expired at the rollover
 var tbl = GH.playerTable(save, P, 'regular');
 var r1 = tbl.rows.filter(function (r) { return r.seasonYear === Y; })[0];
 ok(r1 && r1.team === '2TM' && r1.teams.length === 2, 'traded player season shows 2TM (' + (r1 && r1.team) + ')');
