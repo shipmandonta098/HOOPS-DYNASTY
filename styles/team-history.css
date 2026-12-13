@@ -1,0 +1,48 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Team History (scripts/team-history-ui.js)
+   Tables reuse the profile stats table (.cs-wrap / .cs-table, career-stats.css).
+   ========================================================================== */
+.th-root { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
+.th-root > .hd-panel { min-width: 0; padding: 1rem 1.1rem; }
+.th-bar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: flex-end; }
+.th-field { min-width: min(100%, 18rem); }
+.th-h { margin: 0 0 0.6rem; }
+.th-empty { margin: 0; color: var(--text-muted); font-size: 0.875rem; }
+
+/* Franchise header: compact, one card */
+.th-head { display: grid; grid-template-columns: minmax(14rem, 1fr) 2fr; gap: 1rem 1.5rem; align-items: start; border-left: 0.25rem solid var(--th-team, var(--border-strong)); min-width: 0; }
+.th-id { display: flex; gap: 0.9rem; align-items: center; min-width: 0; }
+.th-logo { width: 4.5rem; height: 4.5rem; object-fit: contain; flex: none; }
+.th-id-text { min-width: 0; }
+.th-name { margin: 0; font-family: var(--font-display); font-size: 1.375rem; font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
+.th-sub { margin: 0.2rem 0 0; font-size: 0.8125rem; color: var(--text-muted); }
+.th-swatches { display: flex; gap: 0.3rem; margin-top: 0.5rem; }
+.th-swatch { width: 1.1rem; height: 1.1rem; border-radius: 0.25rem; border: 1px solid var(--border-strong); }
+.th-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.15rem 1.25rem; margin: 0; font-size: 0.8125rem; }
+.th-fact { min-width: 0; }
+.th-facts dt, .th-facts dd { margin: 0; }
+.th-facts dt { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); padding-top: 0.35rem; }
+.th-facts dd { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* Championships */
+.th-champ-list { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.th-champ { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.4rem 0.75rem; border: 1px solid var(--award-gold); border-radius: var(--radius); background: var(--award-gold-bg); font-size: 0.8125rem; }
+.th-champ-season { font-weight: 800; color: var(--award-gold); font-variant-numeric: tabular-nums; }
+.th-champ-detail { color: var(--text-soft); }
+.th-trophy { color: var(--trophy); }
+.th-trophy svg { width: 1rem; height: 1rem; display: block; }
+
+/* Season table */
+.th-season { display: table-cell; white-space: nowrap; }
+.th-season > * + * { margin-left: 0.3rem; }
+.th-season .th-trophy { display: inline-block; vertical-align: -0.15rem; }
+.th-live { padding: 0.05rem 0.4rem; border-radius: 999px; border: 1px solid var(--accent); font-size: 0.625rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent-text); }
+.th-row.is-champion td, .th-row.is-champion .cs-sticky { box-shadow: inset 0 0 0 9999px var(--award-gold-bg); }
+.th-row.is-champion .cs-sticky { color: var(--award-gold); font-weight: 800; box-shadow: inset 3px 0 0 var(--award-gold), inset 0 0 0 9999px var(--award-gold-bg); }
+.th-row.is-champion .th-result { color: var(--award-gold); font-weight: 800; }
+.th-result.is-missed, .th-result.is-none { color: var(--text-muted); }
+.th-legend { margin: 0.6rem 0 0; font-size: 0.75rem; color: var(--text-muted); }
+
+@media (max-width: 52rem) {
+  .th-head { grid-template-columns: 1fr; }
+}

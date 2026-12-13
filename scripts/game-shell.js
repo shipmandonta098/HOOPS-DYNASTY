@@ -464,6 +464,10 @@
       c.appendChild(sectionHeader(save, 'Awards', 'The season’s award races, top 10 for each award, and the final results once the regular season ends.'));
       window.HDAwardsUI.render(c, save, ctx);
     } },
+    { id: 'team-history', label: 'Team History', icon: 'history', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'Team History', 'Every franchise’s seasons in this league: records, ratings, coaches, general managers, playoff runs and championships.'));
+      window.HDTeamHistoryUI.render(c, save, ctx);
+    } },
     { id: 'league', label: 'League', icon: 'league', render: placeholder('League', 'league', 'League-wide leaders, team comparisons and transactions will appear here.') },
     { id: 'front-office', label: 'GM Office', icon: 'office', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'GM Office', 'Your standing with the owner, the cap, the trading block, the decisions waiting on you, your mandates and the team’s direction.'));
