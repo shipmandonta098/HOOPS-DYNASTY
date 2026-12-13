@@ -448,7 +448,7 @@
    *    threshold points = PTS − TSA × (Tm PTS/TSA − 0.33) and TSA = FGA + 0.44 × FTA.
    *  · Adjusted points: PTS + TSA × (1.00 − Tm PTS/TSA), the "constant points per adjusted shot attempt"
    *    that brings the team to a 1.00 points/TSA baseline (fits the page's LeBron 2017 34.9 → 30.4).
-   *  · Team rating = net points per 100 possessions (not schedule-adjusted: the game has no SRS)
+   *  · Team rating = net points per 100 possessions (not schedule-adjusted; HDSRS (srs.js) is the schedule-adjusted rating, not used here so these stats stay as they were)
    *    + 0.175 × average lead. OBPM's rating = offensive points per 100 vs. the league + half the lead term.
    *  · Average lead is measured from the play-by-play of games that recorded it (0 when none did).
    */
