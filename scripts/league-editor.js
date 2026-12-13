@@ -1,8 +1,8 @@
 /* ==========================================================================
    HOOPS DYNASTY — Customize League dialog (New Dynasty → Select Franchise)
    Lists every team in the league being set up, with Edit and Delete, and a
-   Add Team view (ready-made expansion franchises, or a custom team built
-   from scratch) and a full team editor: city (+ Relocate), team name, abbreviation, division,
+   Add Team view (default teams deleted earlier, ready-made expansion
+   franchises, or a custom team built from scratch) and a full team editor: city (+ Relocate), team name, abbreviation, division,
    population (drives market size), arena name & capacity, primary and
    secondary logos (upload from the device or an image URL), and colors.
 
@@ -232,35 +232,37 @@
         el('span', { class: 'hd-icon', 'aria-hidden': 'true', html: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>' }),
         el('span', { text: 'All teams' })
       ]));
-      var avail = T.availableExpansion(teams);
+      var defs = T.availableDefaults(teams);
       var room = T.LIMITS.maxTeams - teams.length;
+      var list = catalogList();
       body.appendChild(el('div', { class: 'le-intro' }, [
-        el('p', { class: 'le-lead', text: 'Add a ready-made expansion franchise, or build a team from scratch. You can edit any team after adding it.' }),
+        el('p', { class: 'le-lead', text: 'Add ' + (defs.length ? 'back a default team you deleted, or ' : '') + 'a ready-made expansion franchise, or build a team from scratch. You can edit any team after adding it.' }),
         el('p', { class: 'le-counts', role: 'status', text: (notice ? notice + ' ' : '') + teams.length + ' teams in the league · room for ' + room + ' more' })
       ]));
       body.appendChild(el('div', { class: 'le-list-actions' }, [
         el('button', { class: 'hd-btn', type: 'button', 'data-le-custom': '', disabled: room < 1, text: 'Create a custom team' }),
-        avail.length > 1 ? el('button', { class: 'hd-btn', type: 'button', 'data-le-add-all': '', disabled: room < avail.length,
-          title: room < avail.length ? 'Not enough room for all of them' : null, text: 'Add all ' + avail.length }) : null
+        list.length > 1 ? el('button', { class: 'hd-btn', type: 'button', 'data-le-add-all': '', disabled: room < list.length,
+          title: room < list.length ? 'Not enough room for all of them' : null, text: 'Add all ' + list.length }) : null
       ]));
-      body.appendChild(el('h3', { class: 'hd-eyebrow le-division-title', text: 'Expansion franchises (' + avail.length + ')' }));
-      if (!avail.length) {
+      body.appendChild(el('h3', { class: 'hd-eyebrow le-division-title', text: (defs.length ? 'Available franchises' : 'Expansion franchises') + ' (' + list.length + ')' }));
+      if (!list.length) {
         body.appendChild(el('p', { class: 'le-empty', text: 'Every expansion franchise is already in the league.' }));
         return;
       }
       var ul = el('ul', { class: 'le-rows' });
-      avail.forEach(function (f) {
-        var div = F.division(f.division);
+      list.forEach(function (c) {
+        var f = c.f, div = F.division(f.division);
         var shared = T.sameMarket(f, teams);
-        var li = el('li', { class: 'le-row', 'data-exp': f.id, style: { '--team-primary': f.colors.primary } }, [
+        var li = el('li', { class: 'le-row', 'data-cat': c.kind + ':' + f.id, style: { '--team-primary': f.colors.primary } }, [
           el('img', { class: 'le-row-logo', src: f.logo.src, alt: '', width: 40, height: 40, decoding: 'async' }),
           el('span', { class: 'le-row-main' }, [
             el('span', { class: 'le-row-name', text: f.fullName }),
             el('span', { class: 'le-row-meta', text: f.abbreviation + ' · ' + div.name + ' · ' + marketLabel(f.population) + ' market (' + fmt(f.population) + ') · ' + f.arena.name })
           ]),
           el('span', { class: 'le-row-actions' }, [
-            el('button', { class: 'hd-btn is-primary', type: 'button', 'data-le-add-exp': f.id, 'aria-label': 'Add the ' + f.fullName, disabled: room < 1, text: 'Add' })
+            el('button', { class: 'hd-btn is-primary', type: 'button', 'data-le-add-cat': c.kind + ':' + f.id, 'aria-label': 'Add the ' + f.fullName, disabled: room < 1, text: 'Add' })
           ]),
+          c.kind === 'def' ? el('span', { class: 'le-row-note', text: 'Default team (deleted from this league).' }) : null,
           shared.length ? el('span', { class: 'le-row-note', text: 'Shares its market with the ' + shared.map(T.fullName).join(' and ') + '.' }) : null
         ]);
         ul.appendChild(li);
@@ -268,10 +270,18 @@
       body.appendChild(ul);
     }
 
-    // Adds expansion franchise `id`. If it clashes with the league (e.g. its
-    // name or abbreviation is already used), opens it in the editor instead.
-    function addExpansion(id) {
-      var x = T.expansionTeam(id, teams);
+    // Franchises that can be added: deleted default teams first, then expansion ones
+    function catalogList() {
+      return T.availableDefaults(teams).map(function (f) { return { kind: 'def', f: f }; })
+        .concat(T.availableExpansion(teams).map(function (f) { return { kind: 'exp', f: f }; }));
+    }
+    function catalogTeam(kind, id, list) { return kind === 'def' ? T.defaultTeam(id, list) : T.expansionTeam(id, list); }
+
+    // Adds a catalog franchise (a deleted default team or an expansion one). If it
+    // clashes with the league (e.g. its name or abbreviation is already used),
+    // opens it in the editor instead.
+    function addCatalog(kind, id) {
+      var x = catalogTeam(kind, id, teams);
       if (!x) return null;
       if (Object.keys(x.errors).length) { renderEdit(null, x.team); return 'edit'; }
       commit(teams.concat([x.team]));
@@ -675,27 +685,27 @@
         renderEdit(null, T.newCustomTeam(firstDiv.id));
         return;
       }
-      if ((id = b.getAttribute('data-le-add-exp'))) {
-        var added = addExpansion(id);
+      if ((id = b.getAttribute('data-le-add-cat'))) {
+        var cut = id.indexOf(':'), added = addCatalog(id.slice(0, cut), id.slice(cut + 1));
         if (added && added !== 'edit') {
           renderAdd(T.fullName(added) + ' added to the ' + F.division(added.division).name + '.');
-          var nextBtn = body.querySelector('[data-le-add-exp]') || body.querySelector('[data-le-back]');
+          var nextBtn = body.querySelector('[data-le-add-cat]') || body.querySelector('[data-le-back]');
           nextBtn.focus({ preventScroll: true });
         }
         return;
       }
       if (b.hasAttribute('data-le-add-all')) {
         var count = 0, clash = null;
-        T.availableExpansion(teams).forEach(function (f) {
+        catalogList().forEach(function (c) {
           if (clash || teams.length >= T.LIMITS.maxTeams) return;
-          var x = T.expansionTeam(f.id, teams);
+          var x = catalogTeam(c.kind, c.f.id, teams);
           if (Object.keys(x.errors).length) { clash = x.team; return; }
           teams = teams.concat([x.team]);
           count++;
         });
         commit(teams);
         if (clash) { renderEdit(null, clash); return; }
-        renderList(null, count + ' expansion team' + (count === 1 ? '' : 's') + ' added.');
+        renderList(null, count + ' team' + (count === 1 ? '' : 's') + ' added.');
         body.querySelector('[data-le-done]').focus({ preventScroll: true });
         return;
       }

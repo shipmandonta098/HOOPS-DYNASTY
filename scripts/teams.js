@@ -1,7 +1,8 @@
 /* ==========================================================================
    HOOPS DYNASTY — league team editing model
    Used by New Dynasty → Select Franchise → Customize (edit / delete /
-   relocate teams) and by the dynasty initializer, which validates the
+   relocate teams; Add Team offers deleted default teams and expansion
+   franchises) and by the dynasty initializer, which validates the
    edited list before it builds a league.
 
    An editable team (plain object, never the frozen catalog entry):
@@ -80,14 +81,17 @@
 
   function defaultLeague() { return F.FRANCHISES.map(fromFranchise); }
 
-  /* --- expansion --------------------------------------------------------- */
+  /* --- adding catalog teams (deleted defaults, expansion) ------------------ */
 
-  // Expansion franchises not yet in `list`
-  function availableExpansion(list) {
+  function missingFrom(catalog, list) {
     var have = {};
     (list || []).forEach(function (t) { have[t.id] = true; });
-    return F.EXPANSION.filter(function (f) { return !have[f.id]; });
+    return catalog.filter(function (f) { return !have[f.id]; });
   }
+  // Default (founding) franchises not in `list`: the ones deleted in Customize
+  function availableDefaults(list) { return missingFrom(F.FRANCHISES, list); }
+  // Expansion franchises not yet in `list`
+  function availableExpansion(list) { return missingFrom(F.EXPANSION, list); }
 
   // Teams in `list` that share a city with `team` (e.g. a second Oklahoma City club)
   function sameMarket(team, list) {
@@ -100,9 +104,12 @@
    * abbreviation is already taken in this league, a unique one is suggested.
    * @returns {{ team, errors }} errors = validateTeam() against `list`
    */
-  function expansionTeam(id, list) {
+  function expansionTeam(id, list) { return catalogTeam(F.EXPANSION, id, list); }
+  /** The same for a deleted default franchise (its catalog identity, as in a new league). */
+  function defaultTeam(id, list) { return catalogTeam(F.FRANCHISES, id, list); }
+  function catalogTeam(catalog, id, list) {
     var f = F.byId(id);
-    if (!f || F.EXPANSION.indexOf(f) === -1) return null;
+    if (!f || catalog.indexOf(f) === -1) return null;
     var t = fromFranchise(f);
     var taken = (list || []).some(function (o) { return String(o.abbreviation).toUpperCase() === t.abbreviation; });
     if (taken) t.abbreviation = suggestAbbreviation(t.city, list, t.id);
@@ -265,11 +272,13 @@
     return { valid: unique.length === 0, errors: unique };
   }
 
-  // True when `list` differs from the default league
+  // True when `list` differs from the default league (order doesn't matter: a deleted
+  // default team added back unchanged is the default league again)
   function isCustomized(list) {
-    var def = defaultLeague();
-    if (!list || list.length !== def.length) return true;
-    return list.some(function (t, i) { return JSON.stringify(normalize(t)) !== JSON.stringify(normalize(def[i])); });
+    var def = {};
+    defaultLeague().forEach(function (t) { def[t.id] = JSON.stringify(normalize(t)); });
+    if (!list || list.length !== Object.keys(def).length) return true;
+    return list.some(function (t) { return def[t.id] !== JSON.stringify(normalize(t)); });
   }
 
   return {
@@ -278,7 +287,9 @@
     fullName: fullName,
     fromFranchise: fromFranchise,
     defaultLeague: defaultLeague,
+    availableDefaults: availableDefaults,
     availableExpansion: availableExpansion,
+    defaultTeam: defaultTeam,
     expansionTeam: expansionTeam,
     newCustomTeam: newCustomTeam,
     sameMarket: sameMarket,
