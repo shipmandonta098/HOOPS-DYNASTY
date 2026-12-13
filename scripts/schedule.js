@@ -870,7 +870,8 @@
     var g = Geo.forTeam(t);
     return { fullName: t.fullName, city: t.city, name: t.name, abbreviation: t.abbreviation, logo: t.logo, secondaryLogo: t.secondaryLogo || null,
       colors: { primary: t.colors.primary, secondary: t.colors.secondary, tertiary: t.colors.tertiary },
-      conference: t.conference, division: t.division || null, geo: { lat: g.lat, lon: g.lon, tz: g.tz, region: g.region } };
+      conference: t.conference, division: t.division || null, geo: { lat: g.lat, lon: g.lon, tz: g.tz, region: g.region },
+      arena: t.arena && t.arena.name ? { name: t.arena.name, capacity: t.arena.capacity || null } : null };
   }
 
   function store(save) {

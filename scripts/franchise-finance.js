@@ -296,6 +296,7 @@
     var att = seatsFor(save, g.homeId, share), cap = capacity(save, g.homeId);
     var gate = playoffs ? Math.round(att * price * MODEL.playoffPrice) : Math.round(att * price);
     home.games[g.id] = 1;
+    g.attendance = att;                       // the game's own record (Team History schedule); not read back here
     if (playoffs) { home.playoffHomeGames++; home.playoffAttendance += att; book(save, g.homeId, 'revenue', 'playoffs', gate); }
     else {
       home.homeGames++; home.attendance += att; home.capacityTotal += cap; home.priceSum += price; home.ticketRevenue += gate;

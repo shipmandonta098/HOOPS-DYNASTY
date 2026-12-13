@@ -286,5 +286,8 @@
     draw();
   }
 
-  window.HDPlayoffsUI = { render: render };
+  // Open on a given season next time the section renders (Team History's bracket link)
+  function showSeason(save, Y) { state = { saveId: save.id, year: save.calendar.seasonYear, season: Y }; }
+
+  window.HDPlayoffsUI = { render: render, showSeason: showSeason };
 })();

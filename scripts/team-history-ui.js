@@ -11,13 +11,29 @@
      empty state when there are none.
    - Season by season: newest first, sortable, scrolls sideways with the
      season column pinned; * marks a playoff appearance, champions in gold,
-     the current season marked in progress.
+     the current season marked in progress. Season labels and championship
+     chips open that season's overview.
+
+   Season Overview (model: scripts/team-season.js), with Back and previous /
+   next season:
+   - Season info: record and finishes, coaches with their records, GM, owner,
+     team ratings with league ranks, expected W–L, preseason projection,
+     arena, attendance, result; for the current season the last and next game.
+   - Roster: everyone rostered or appearing (traded, waived and retired
+     players too), tagged joined / left / did not play; ratings from the
+     season's snapshot.
+   - Player statistics with this franchise: Per Game, Totals, Per 36,
+     Advanced, Game Highs; competition picker; league leaders marked.
+   - Team statistics: traditional, advanced, opponent; ranks and league average.
+   - Schedule (games open the read-only game detail), postseason (play-in
+     apart, link to the bracket), transactions and finances.
    ========================================================================== */
 (function () {
   'use strict';
 
   var dom = window.HDDom, el = dom.el;
   function TH() { return window.HDTeamHistory; }
+  function TS() { return window.HDTeamSeason; }
   function Sn() { return window.HDSeason; }
   var state = null;
 
@@ -99,7 +115,7 @@
       list.length ? el('ul', { class: 'th-champ-list' }, list.map(function (c) {
         return el('li', { class: 'th-champ' }, [
           dom.icon('trophy', 'th-trophy'),
-          el('span', { class: 'th-champ-season', text: c.label }),
+          el('button', { class: 'th-champ-season th-link', type: 'button', 'data-th-season': String(c.seasonYear), title: 'Open the ' + c.label + ' season', text: c.label }),
           el('span', { class: 'th-champ-detail', text: c.opponent ? 'def. ' + c.opponent.fullName + (c.score ? ' ' + c.score : '') : 'League Finals' })
         ]);
       })) : el('p', { class: 'th-empty', text: 'No league championships yet. Titles appear here once they’re won.' })
@@ -127,7 +143,7 @@
         if (i === 0) {
           return el('th', { scope: 'row', class: 'cs-sticky is-text th-season' }, [
             r.champion ? dom.icon('trophy', 'th-trophy') : null,
-            el('span', { text: r.label + (r.playoffs ? '*' : '') }),
+            el('button', { class: 'th-link', type: 'button', 'data-th-season': String(r.seasonYear), title: 'Open the ' + r.label + ' season', text: r.label + (r.playoffs ? '*' : '') }),
             r.current && r.inProgress ? el('span', { class: 'th-live', text: 'In progress' }) : null
           ]);
         }
@@ -146,14 +162,293 @@
     ]);
   }
 
+  /* --- Season Overview ------------------------------------------------------------------ */
+
+  // Same number formats as the Stats section
+  function fmt(v, f, mode) {
+    if (v == null || typeof v === 'number' && !isFinite(v)) return '—';
+    if (f === 'text') return String(v);
+    var whole = mode === 'totals';
+    switch (f) {
+      case 'int': return String(Math.round(v));
+      case 'n': case 'min': return whole ? Math.round(v).toLocaleString('en-US') : v.toFixed(1);
+      case 'pct': return (100 * v).toFixed(1);
+      case 'pct3': return v.toFixed(3).replace(/^0/, '');
+      case 'd1': return v.toFixed(1);
+      case 'd2': return v.toFixed(2);
+      case 'd3': return v.toFixed(3).replace(/^(-?)0/, '$1');
+      case 'signed': case 'signed1': { var r = whole ? Math.round(v) : Math.round(v * 10) / 10; return (r > 0 ? '+' : r < 0 ? '−' : '') + (whole ? String(Math.abs(r)) : Math.abs(r).toFixed(1)); }
+      default: return String(v);
+    }
+  }
+  function money(v) { return v == null ? '—' : window.HDFinance.money(v); }
+  function int(v) { return v == null ? '—' : Math.round(v).toLocaleString('en-US'); }
+  function rk(r, of) { return r ? ordinal(r) + (of ? ' of ' + of : '') : null; }
+  function date(iso) { return iso ? window.HDSeason.formatDate(iso, 'medium') : '—'; }
+  var TYPE_LABELS = { regular: 'Regular Season', 'play-in': 'Play-In', playoffs: 'Playoffs', preseason: 'Preseason' };
+  var PTABLES = [['perGame', 'Per Game'], ['totals', 'Totals'], ['per36', 'Per 36'], ['advanced', 'Advanced'], ['highs', 'Game Highs']];
+  var GH_COMP = { regular: 'regular', playoffs: 'playoffs', 'play-in': 'playin', preseason: 'preseason' };
+
+  function panel(id, title, kids, extra) {
+    return el('section', { class: 'hd-panel th-sec', 'aria-labelledby': 'th-' + id + '-h' }, [
+      el('div', { class: 'th-sec-head' }, [el('h2', { class: 'hd-eyebrow th-h', id: 'th-' + id + '-h', text: title })].concat(extra || []))
+    ].concat(kids));
+  }
+  function scroller(label, table) { return el('div', { class: 'cs-wrap', tabindex: '0', role: 'region', 'aria-label': label + ' (scrolls sideways)' }, [table]); }
+  function playerBtn(id, name, Y) {
+    return el('button', { class: 'th-link pp-trigger', type: 'button', 'data-player-id': id, 'data-season': String(Y), 'aria-haspopup': 'dialog', text: name });
+  }
+  function gameBtn(id, text, title) { return el('button', { class: 'th-link', type: 'button', 'data-th-game': id, title: title || 'Open the game', text: text }); }
+  function typePicker(name, types, current) {
+    return el('div', { class: 'hd-segmented th-seg', role: 'radiogroup', 'aria-label': 'Competition' }, types.map(function (t) {
+      return el('label', null, [el('input', { type: 'radio', name: name, value: t, checked: t === current, 'data-th-type': name }), el('span', { text: TYPE_LABELS[t] || t })]);
+    }));
+  }
+  function teamLabel(idn) { return idn ? idn.fullName : 'Unknown team'; }
+  function gameText(g) {
+    if (!g.final) return (g.home ? 'vs ' : '@ ') + (g.opponent ? g.opponent.abbreviation : '—');
+    return (g.won ? 'W ' : 'L ') + g.us + '–' + g.them + (g.ot ? (g.ot > 1 ? ' (' + g.ot + 'OT)' : ' (OT)') : '') + ' ' + (g.home ? 'vs ' : '@ ') + (g.opponent ? g.opponent.abbreviation : '—');
+  }
+
+  function seasonHead(save, o) {
+    var idn = o.identity, c = idn.colors || {}, row = o.row, v = o.values, r = o.ranks, n = o.teams;
+    function stat(label, val, key, title) { return el('div', { class: 'th-fact', title: title || null }, [el('dt', { text: label }), el('dd', null, [el('span', { text: val }), r[key] ? el('span', { class: 'th-rank', text: ' (' + ordinal(r[key]) + ')' }) : null])]); }
+    var coachList = o.coaches.length ? el('dd', { class: 'th-list' }, o.coaches.map(function (x) {
+      return el('span', null, [el('button', { class: 'th-link pp-trigger', type: 'button', 'data-coach-id': x.id, 'aria-haspopup': 'dialog', text: x.name + (x.interim ? ' (interim)' : '') }),
+        el('span', { class: 'th-muted', text: ' ' + x.w + '–' + x.l + (x.pw + x.pl ? ', playoffs ' + x.pw + '–' + x.pl : '') })]);
+    })) : el('dd', { text: '—' });
+    var facts = [
+      fact('Record', row.gp ? row.w + '–' + row.l + ' (' + fmtPct(row.pct) + ')' : '—'),
+      fact('Conference', row.confRank ? rk(row.confRank, row.confSize) + ', ' + row.confName : null),
+      fact('Division', row.divRank ? rk(row.divRank, row.divSize) + ', ' + row.divName : null),
+      fact('League', o.leagueRank ? rk(o.leagueRank, n) : null),
+      el('div', { class: 'th-fact' }, [el('dt', { text: o.coaches.length > 1 ? 'Head coaches' : 'Head coach' }), coachList]),
+      fact('General manager', names(o.gms)),
+      fact('Owner', o.owner ? o.owner.name : null),
+      stat('PPG', d1(v.ppg), 'ppg'), stat('Opp PPG', d1(v.oppPpg), 'oppPpg'), stat('Avg margin', signed(v.mov, 1), 'mov'),
+      stat('SRS', signed(v.srs, 2), 'srs', row.srsProvisional ? 'Provisional: the regular season isn’t over' : 'Simple Rating System: average margin adjusted for opponents'),
+      stat('Pace', d1(v.pace), 'pace'), stat('ORtg', d1(v.offRtg), 'offRtg'), stat('DRtg', d1(v.defRtg), 'defRtg'), stat('NRtg', signed(v.netRtg, 1), 'netRtg'),
+      fact('Expected W–L', row.expW != null ? row.expW + '–' + row.expL : null),
+      fact('Preseason projection', o.projection ? o.projection.wins + ' wins' : null),
+      fact('Arena', o.arena ? o.arena.name + (o.arena.capacity ? ' (' + int(o.arena.capacity) + ')' : '') : null),
+      fact('Attendance', o.attendance ? int(o.attendance.total) + ' (' + int(o.attendance.average) + ' per game' + (o.attendance.rank ? ', ' + ordinal(o.attendance.rank) : '') + ')' : null),
+      fact('Postseason', row.result ? row.result.label : null)
+    ];
+    if (o.current) {
+      facts.push(el('div', { class: 'th-fact' }, [el('dt', { text: 'Last game' }), el('dd', null, [o.lastGame ? gameBtn(o.lastGame.id, gameText(o.lastGame) + ', ' + date(o.lastGame.date)) : el('span', { text: '—' })])]));
+      facts.push(el('div', { class: 'th-fact' }, [el('dt', { text: 'Next game' }), el('dd', null, [o.nextGame ? gameBtn(o.nextGame.id, gameText(o.nextGame) + ', ' + date(o.nextGame.date)) : el('span', { text: '—' })])]));
+    }
+    return el('section', { class: 'hd-panel th-head', style: hex(c.primary) ? { '--th-team': c.primary } : null, 'aria-label': 'Season overview' }, [
+      el('div', { class: 'th-id' }, [
+        idn.logo ? el('img', { class: 'th-logo', src: idn.logo, alt: '', width: 72, height: 72 }) : null,
+        el('div', { class: 'th-id-text' }, [
+          el('h2', { class: 'th-name', text: o.label + ' ' + idn.fullName }),
+          el('p', { class: 'th-sub', text: [row.champion ? 'League champions' : null, o.current && row.inProgress ? 'Season in progress' : null].filter(Boolean).join(' · ') || ' ' })
+        ])
+      ]),
+      el('dl', { class: 'th-facts' }, facts)
+    ]);
+  }
+
+  function rosterPanel(save, tid, Y) {
+    var rows = TS().roster(save, tid, Y), R = window.HDRoster, Bio = window.HDPlayerBio;
+    var head = [['Player', 'is-text cs-sticky'], ['#', '', 'Jersey number with this franchise'], ['Pos', 'is-text'], ['Age', '', 'Age that season'], ['Ht'], ['Wt'],
+      ['Nat', 'is-text', 'Nationality'], ['College / program', 'is-text'], ['Exp', '', 'Seasons of league experience (R = rookie)'], ['OVR', '', 'Overall rating at the season’s snapshot'], ['POT', '', 'Potential at the season’s snapshot'],
+      ['G', '', 'Games with this franchise (regular season + postseason)'], ['GS', '', 'Games started']];
+    var table = el('table', { class: 'cs-table th-table' }, [
+      el('thead', null, [el('tr', null, head.map(function (h) { return el('th', { scope: 'col', class: 'cs-th ' + (h[1] || ''), title: h[2] || null, text: h[0] }); }))]),
+      el('tbody', null, rows.map(function (r) {
+        var tags = [r.joined ? 'Joined during season' : null, r.left ? 'Left during season' : null, !r.played ? 'Did not play' : null, r.retired ? 'Retired' : null].filter(Boolean);
+        return el('tr', { class: 'cs-row' + (r.played ? '' : ' th-dnp') }, [
+          el('th', { scope: 'row', class: 'cs-sticky is-text' }, [el('span', { class: 'th-player' }, [
+            r.portrait ? dom.portrait(r.portrait, { className: 'th-portrait' }) : null,
+            el('span', null, [playerBtn(r.id, r.name, Y)].concat(tags.map(function (t) { return el('span', { class: 'th-tag', text: t }); })))
+          ])]),
+          el('td', { text: r.jersey == null ? '—' : String(r.jersey) }),
+          el('td', { class: 'is-text', text: r.position || '—' }),
+          el('td', { text: r.age == null ? '—' : String(r.age) }),
+          el('td', { text: r.heightIn ? R.heightLabel(r.heightIn) : '—' }),
+          el('td', { text: r.weightLb ? r.weightLb + ' lb' : '—' }),
+          el('td', { class: 'is-text', title: r.nationality ? Bio.countryName(r.nationality) : null, text: r.nationality ? Bio.countryName(r.nationality) : '—' }),
+          el('td', { class: 'is-text', title: r.pathway ? window.HDPlayerIdentity.pathwayLabel(r.player) : null, text: r.college || (r.pathway ? window.HDPlayerIdentity.pathwayLabel(r.player) : '—') }),
+          el('td', { text: r.experience == null ? '—' : Bio.experienceLabel(r.experience) }),
+          el('td', { text: r.overall == null ? '—' : String(r.overall) }),
+          el('td', { text: r.potential == null ? '—' : String(r.potential) }),
+          el('td', { text: String(r.games) }),
+          el('td', { text: String(r.starts) })
+        ]);
+      }))
+    ]);
+    return panel('roster', 'Roster', rows.length ? [scroller('Roster', table),
+      el('p', { class: 'th-legend', text: 'Everyone on the roster at any point of the season, plus anyone who played for the franchise. Ratings, age and experience are from the season’s roster snapshot; “—” where none was kept.' })]
+      : [el('p', { class: 'th-empty', text: 'No roster on record for this season.' })]);
+  }
+
+  function playerStatsPanel(save, tid, Y, types) {
+    var type = types.indexOf(state.pType) !== -1 ? state.pType : types[0], kind = state.pTable, kids = [];
+    var seg = el('div', { class: 'hd-segmented th-seg', role: 'radiogroup', 'aria-label': 'Table' }, PTABLES.map(function (t) {
+      return el('label', null, [el('input', { type: 'radio', name: 'th-ptable', value: t[0], checked: t[0] === kind, 'data-th-ptable': '' }), el('span', { text: t[1] })]);
+    }));
+    if (!type) return panel('pstats', 'Player statistics', [el('p', { class: 'th-empty', text: 'No games played yet this season.' })]);
+    if (kind === 'highs') {
+      var GH = window.HDGameHighs, rows = TS().gameHighs(save, tid, Y, GH_COMP[type]);
+      var table = el('table', { class: 'cs-table th-table' }, [
+        el('thead', null, [el('tr', null, [el('th', { scope: 'col', class: 'cs-th is-text cs-sticky', text: 'Player' })].concat(GH.STATS.map(function (s) { return el('th', { scope: 'col', class: 'cs-th', title: s[2], text: s[1] }); })))]),
+        el('tbody', null, rows.map(function (r) {
+          return el('tr', { class: 'cs-row' }, [el('th', { scope: 'row', class: 'cs-sticky is-text' }, [playerBtn(r.id, r.name, Y)])].concat(GH.STATS.map(function (s) {
+            var c = r.cells[s[0]];
+            if (!c || c.value == null) return el('td', { title: c && c.other ? 'Set with another team that season' : null, text: '—' });
+            var txt = s[0] === 'mp' ? c.value.toFixed(1).replace(/\.0$/, '') : String(c.value);
+            return el('td', { title: c.count > 1 ? 'Reached in ' + c.count + ' games' : null }, [c.gameIds && c.gameIds.length ? gameBtn(c.gameIds[0], txt + (c.count > 1 ? ' ×' + c.count : ''), 'Open the game') : el('span', { text: txt })]);
+          })));
+        }))
+      ]);
+      kids = rows.length ? [scroller('Game highs', table), el('p', { class: 'th-legend', text: 'Single-game highs in games for this franchise. A player traded during the season shows “—” where his high came with another team. ×N: reached in N games (the first opens).' })]
+        : [el('p', { class: 'th-empty', text: 'No game highs on record for this competition.' })];
+    } else {
+      var res = TS().playerStats(save, tid, Y, type, kind), mode = TS().TABLES[kind][1];
+      var cols = res.columns;
+      var t2 = el('table', { class: 'cs-table th-table' }, [
+        el('thead', null, [el('tr', null, [el('th', { scope: 'col', class: 'cs-th is-text cs-sticky', text: 'Player' })].concat(cols.map(function (c) { return el('th', { scope: 'col', class: 'cs-th' + (c.fmt === 'text' ? ' is-text' : ''), title: c.title, text: c.label }); })))]),
+        el('tbody', null, res.rows.map(function (r) {
+          return el('tr', { class: 'cs-row' }, [el('th', { scope: 'row', class: 'cs-sticky is-text' }, [playerBtn(r.id, r.name, Y)])].concat(cols.map(function (c) {
+            var lead = r.leads && r.leads[c.id];
+            return el('td', { class: (c.fmt === 'text' ? 'is-text' : '') + (lead ? ' cs-lead' : ''), title: lead ? 'Led the league' : null, text: fmt(r.v[c.id], c.fmt, mode) });
+          })));
+        }))
+      ]);
+      kids = res.rows.length ? [scroller('Player statistics', t2), el('p', { class: 'th-legend', text: 'Production with this franchise only. Bold: led the league (players who spent the whole season here).' })]
+        : [el('p', { class: 'th-empty', text: 'No statistics on record for this competition.' })];
+    }
+    return panel('pstats', 'Player statistics', [el('div', { class: 'th-tools' }, [typePicker('th-ptype', types, type), seg])].concat(kids));
+  }
+
+  function teamStatsPanel(save, tid, Y, types) {
+    var type = types.indexOf(state.tType) !== -1 ? state.tType : types[0];
+    if (!type) return panel('tstats', 'Team statistics', [el('p', { class: 'th-empty', text: 'No games played yet this season.' })]);
+    var blocks = [['traditional', 'Traditional (per game)'], ['advanced', 'Advanced'], ['opponent', 'Opponent (per game)']].map(function (b) {
+      var res = TS().teamStats(save, tid, Y, type, b[0]);
+      if (!res.team) return null;
+      var cols = res.columns.filter(function (c) { return c.id !== 'gp' && c.id !== 'w' && c.id !== 'l'; });
+      var t = el('table', { class: 'cs-table th-table th-tstats' }, [
+        el('thead', null, [el('tr', null, [el('th', { scope: 'col', class: 'cs-th is-text cs-sticky', text: '' })].concat(cols.map(function (c) { return el('th', { scope: 'col', class: 'cs-th', title: c.title, text: c.label }); })))]),
+        el('tbody', null, [
+          el('tr', { class: 'cs-row' }, [el('th', { scope: 'row', class: 'cs-sticky is-text', text: 'Team' })].concat(cols.map(function (c) { return el('td', { text: fmt(res.team.v[c.id], c.fmt, 'perGame') }); }))),
+          el('tr', { class: 'cs-row th-rankrow' }, [el('th', { scope: 'row', class: 'cs-sticky is-text', text: 'League rank' })].concat(cols.map(function (c) { return el('td', { text: res.ranks[c.id] ? ordinal(res.ranks[c.id]) : '—' }); }))),
+          el('tr', { class: 'cs-row th-avgrow' }, [el('th', { scope: 'row', class: 'cs-sticky is-text', text: 'League average' })].concat(cols.map(function (c) { return el('td', { text: fmt(res.league[c.id], c.fmt, 'perGame') }); })))
+        ])
+      ]);
+      return el('div', { class: 'th-block' }, [el('h3', { class: 'th-h3', text: b[1] }), scroller(b[1], t)]);
+    }).filter(Boolean);
+    return panel('tstats', 'Team statistics', [el('div', { class: 'th-tools' }, [typePicker('th-ttype', types, type)])].concat(blocks.length ? blocks : [el('p', { class: 'th-empty', text: 'No statistics on record for this competition.' })],
+      [el('p', { class: 'th-legend', text: 'Ranks among all ' + (blocks.length ? TS().teamStats(save, tid, Y, type, 'traditional').teams : '') + ' teams (1st = best; for allowed stats, fewest). League average weights each team by games, shooting percentages by attempts and ratings by possessions.' })]));
+  }
+
+  function schedulePanel(save, tid, Y) {
+    var games = TS().schedule(save, tid, Y);
+    var phases = { preseason: 'Preseason', regular: 'Regular season', 'play-in': 'Play-In', playoffs: 'Playoffs', finals: 'Finals' };
+    var t = el('table', { class: 'cs-table th-table' }, [
+      el('thead', null, [el('tr', null, [['Date', 'is-text cs-sticky'], ['Type', 'is-text'], ['', 'is-text', 'Home or away'], ['Opponent', 'is-text'], ['Result', 'is-text'], ['Score'], ['OT'], ['Record', '', 'Running record (regular season, postseason apart)'], ['Attendance']].map(function (h) {
+        return el('th', { scope: 'col', class: 'cs-th ' + (h[1] || ''), title: h[2] || null, text: h[0] });
+      }))]),
+      el('tbody', null, games.map(function (g) {
+        return el('tr', { class: 'cs-row' + (g.won === true ? ' th-win' : g.won === false ? ' th-loss' : '') }, [
+          el('th', { scope: 'row', class: 'cs-sticky is-text' }, [gameBtn(g.id, date(g.date))]),
+          el('td', { class: 'is-text', text: phases[g.phase] || g.phase }),
+          el('td', { class: 'is-text', text: g.neutral ? 'N' : g.home ? 'vs' : '@' }),
+          el('td', { class: 'is-text', text: teamLabel(g.opponent) }),
+          el('td', { class: 'is-text', text: g.final ? (g.won ? 'W' : 'L') : g.status === 'in-progress' ? 'In progress' : '—' }),
+          el('td', { text: g.final ? g.us + '–' + g.them : '—' }),
+          el('td', { text: g.ot ? (g.ot > 1 ? g.ot + 'OT' : 'OT') : '' }),
+          el('td', { text: g.record || '—' }),
+          el('td', { text: g.attendance == null ? '—' : int(g.attendance) })
+        ]);
+      }))
+    ]);
+    return panel('sched', 'Schedule and results', games.length ? [scroller('Schedule', t), el('p', { class: 'th-legend', text: 'Games open the read-only game detail. Attendance is recorded per game from this version on; earlier games show “—”.' })]
+      : [el('p', { class: 'th-empty', text: 'No games on record.' })]);
+  }
+
+  function postseasonPanel(save, tid, Y) {
+    var p = TS().postseason(save, tid, Y);
+    function series(x) {
+      return el('li', { class: 'th-series' + (x.won ? ' is-won' : x.won === false ? ' is-lost' : '') }, [
+        el('div', { class: 'th-series-head' }, [
+          el('strong', { text: x.name }),
+          el('span', { text: ' vs ' + (x.oppSeed ? '(' + x.oppSeed + ') ' : '') + teamLabel(x.opponent) + ' · ' }),
+          el('span', { class: 'th-series-score', text: (x.won ? 'Won ' : x.won === false ? 'Lost ' : 'Tied ') + x.w + '–' + x.l + (x.won == null ? ' (in progress)' : '') })
+        ]),
+        x.games.length ? el('ol', { class: 'th-series-games' }, x.games.map(function (g, i) { return el('li', null, [g.final ? gameBtn(g.id, 'G' + (i + 1) + ': ' + gameText(g)) : el('span', { class: 'th-muted', text: 'G' + (i + 1) + ': ' + date(g.date) })]); })) : null
+      ]);
+    }
+    var kids = [];
+    if (p.seed) kids.push(el('p', { class: 'th-sub', text: 'Seed: ' + ordinal(p.seed) + ' in the ' + (o_conf(save, tid, Y) || 'conference') }));
+    if (p.playIn.length) kids.push(el('h3', { class: 'th-h3', text: 'Play-In' }), el('ul', { class: 'th-series-list' }, p.playIn.map(series)));
+    if (p.series.length) kids.push(el('h3', { class: 'th-h3', text: 'Playoffs' }), el('ul', { class: 'th-series-list' }, p.series.map(series)));
+    if (!p.playIn.length && !p.series.length) kids.push(el('p', { class: 'th-empty', text: 'No postseason games this season.' }));
+    var link = el('button', { class: 'hd-btn th-bracket', type: 'button', 'data-th-bracket': String(Y), text: 'View the bracket' });
+    return panel('post', 'Postseason', kids, [link]);
+  }
+  function o_conf(save, tid, Y) { var s = save.schedule.seasons[Y], c = s.teams[tid] && s.teams[tid].conference; var L = window.HDStandings.compute(save, Y).conferences || []; var x = L.filter(function (k) { return k.id === c; })[0]; return x ? x.name : null; }
+
+  function transactionsPanel(save, tid, Y) {
+    var list = TS().transactions(save, tid, Y);
+    return panel('tx', 'Transactions', list.length ? [el('ul', { class: 'th-tx-list' }, list.map(function (x) {
+      var t = x.tx, pid = t.playerIds[0];
+      return el('li', { class: 'th-tx' }, [
+        el('span', { class: 'th-tx-date', text: date(t.date) }),
+        el('span', { class: 'th-tx-text' }, [playerBtn(pid, t.playerNames && t.playerNames[pid] || 'Player', Y), el('span', { text: ': ' })].concat(x.segments.map(function (s) {
+          return s.player && s.player !== pid ? playerBtn(s.player, s.text, Y) : el('span', { text: s.text });
+        })))
+      ]);
+    }))] : [el('p', { class: 'th-empty', text: 'No transactions on record for this season.' })]);
+  }
+
+  function financesPanel(save, tid, Y) {
+    var f = TS().finances(save, tid, Y);
+    if (!f) return panel('fin', 'Finances', [el('p', { class: 'th-empty', text: 'No finances on record for this season.' })]);
+    function sum(o) { return o ? Object.keys(o).reduce(function (a, k) { return a + (o[k] || 0); }, 0) : null; }
+    var rev = sum(f.revenue), exp = sum(f.expenses);
+    var items = [['Opening cash', money(f.openingCash)], ['Revenue', money(rev)], ['Expenses', money(exp)], ['Net', money(rev != null && exp != null ? rev - exp : null)],
+      ['Closing cash', f.closed ? money(f.closingCash) : 'Season open'], ['Payroll', money(f.payroll)], ['Minimum payroll', money(f.salaryFloor)], ['Salary cap', money(f.salaryCap)],
+      ['Luxury tax line', money(f.luxuryTax)], ['Tax paid', money(f.taxPaid)], ['Average attendance', f.homeGames ? int(f.attendance / f.homeGames) : '—'],
+      ['Ticket revenue', money(f.ticketRevenue != null ? f.ticketRevenue : f.revenue && f.revenue.tickets)], ['Hype', f.hype == null ? '—' : String(Math.round(f.hype))]];
+    return panel('fin', 'Finances', [el('dl', { class: 'th-facts th-fin' }, items.map(function (x) { return fact(x[0], x[1]); })),
+      f.closed ? null : el('p', { class: 'th-legend', text: 'The season is still open: figures to date.' })]);
+  }
+
+  function seasonView(root, save) {
+    var tid = state.teamId, Y = state.seasonYear, o = TS().overview(save, tid, Y);
+    if (!o) { state.seasonYear = null; return false; }
+    var types = window.HDLeagueStats.types(save, Y);
+    var t = (save.teams || []).filter(function (x) { return x.id === tid; })[0];
+    root.appendChild(el('nav', { class: 'th-bar th-nav', 'aria-label': 'Season navigation' }, [
+      el('button', { class: 'hd-btn', type: 'button', 'data-th-back': '', text: '← ' + (t ? t.fullName : 'Franchise') + ' history' }),
+      el('div', { class: 'th-prevnext' }, [
+        el('button', { class: 'hd-btn', type: 'button', 'data-th-season': o.prev == null ? '' : String(o.prev), disabled: o.prev == null, 'aria-label': 'Previous season', text: '‹ ' + (o.prev == null ? 'Previous' : window.HDSeason.label(o.prev)) }),
+        el('button', { class: 'hd-btn', type: 'button', 'data-th-season': o.next == null ? '' : String(o.next), disabled: o.next == null, 'aria-label': 'Next season', text: (o.next == null ? 'Next' : window.HDSeason.label(o.next)) + ' ›' })
+      ])
+    ]));
+    root.appendChild(seasonHead(save, o));
+    root.appendChild(rosterPanel(save, tid, Y));
+    root.appendChild(playerStatsPanel(save, tid, Y, types));
+    root.appendChild(teamStatsPanel(save, tid, Y, types.filter(function (x) { return x !== 'preseason'; }).length ? types.filter(function (x) { return x !== 'preseason'; }) : types));
+    root.appendChild(schedulePanel(save, tid, Y));
+    root.appendChild(postseasonPanel(save, tid, Y));
+    root.appendChild(transactionsPanel(save, tid, Y));
+    root.appendChild(financesPanel(save, tid, Y));
+    return true;
+  }
+
   function render(container, save, ctx) {
-    if (!state || state.saveId !== save.id) state = { saveId: save.id, teamId: save.userTeamId, sort: { key: 'seasonYear', dir: 'desc' } };
+    if (!state || state.saveId !== save.id) state = { saveId: save.id, teamId: save.userTeamId, sort: { key: 'seasonYear', dir: 'desc' }, seasonYear: null, pType: 'regular', pTable: 'perGame', tType: 'regular' };
     if (!(save.teams || []).some(function (t) { return t.id === state.teamId; })) state.teamId = save.userTeamId;
     var root = el('div', { class: 'th-root' });
     container.appendChild(root);
 
     function draw() {
       root.textContent = '';
+      if (state.seasonYear != null && seasonView(root, save)) return;
       var list = TH().franchises(save), ov = TH().overview(save, state.teamId);
       root.appendChild(el('div', { class: 'th-bar' }, [
         el('div', { class: 'hd-field th-field' }, [
@@ -171,12 +466,29 @@
     }
 
     root.addEventListener('change', function (e) {
+      var tp = e.target.getAttribute && e.target.getAttribute('data-th-type');
+      if (tp) { if (tp === 'th-ptype') state.pType = e.target.value; else state.tType = e.target.value; draw(); var f1 = root.querySelector('[name="' + tp + '"]:checked'); if (f1) f1.focus(); return; }
+      if (e.target.hasAttribute && e.target.hasAttribute('data-th-ptable')) { state.pTable = e.target.value; draw(); var f2 = root.querySelector('[name="th-ptable"]:checked'); if (f2) f2.focus(); return; }
       var s = e.target.closest('[data-th-team]');
       if (!s) return;
       state.teamId = s.value; draw();
       var f = root.querySelector('#th-team'); if (f) f.focus();
     });
+    function top() { var f = root.querySelector('.th-nav button, #th-team'); if (f) { f.focus({ preventScroll: true }); var sc = root.closest('.gs-main'); if (sc) sc.scrollTop = 0; window.scrollTo(0, 0); } }
     root.addEventListener('click', function (e) {
+      var x;
+      if ((x = e.target.closest('[data-th-season]'))) {
+        var y = Number(x.getAttribute('data-th-season'));
+        if (x.getAttribute('data-th-season') === '' || !isFinite(y)) return;
+        state.seasonYear = y; draw(); top(); return;
+      }
+      if (e.target.closest('[data-th-back]')) { state.seasonYear = null; draw(); top(); return; }
+      if ((x = e.target.closest('[data-th-game]'))) { window.HDScheduleUI.openGame(save, x.getAttribute('data-th-game'), null); return; }
+      if ((x = e.target.closest('[data-th-bracket]'))) {
+        if (window.HDPlayoffsUI && window.HDPlayoffsUI.showSeason) window.HDPlayoffsUI.showSeason(save, Number(x.getAttribute('data-th-bracket')));
+        if (ctx && ctx.go) ctx.go('playoffs');
+        return;
+      }
       var b = e.target.closest('[data-th-sort]');
       if (!b) return;
       var k = b.getAttribute('data-th-sort'), col = COLS.filter(function (c) { return c[0] === k; })[0];
