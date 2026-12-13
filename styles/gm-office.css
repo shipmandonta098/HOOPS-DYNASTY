@@ -1,0 +1,112 @@
+/* ==========================================================================
+   HOOPS DYNASTY — GM Office section (scripts/gm-office-ui.js)
+   Cards on theme tokens; the fired banner reuses Trades (.tr-banner).
+   ========================================================================== */
+
+.gm-root { display: grid; gap: 1rem; }
+.gm-glance { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+.gm-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
+.gm-col { display: grid; gap: 1rem; min-width: 0; }
+@media (max-width: 60rem) { .gm-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.gm-card { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; padding: 1rem 1.1rem; }
+.gm-card-title { margin: 0; }
+.gm-sub-title { margin: 0.4rem 0 0; }
+.gm-section-title { margin: 0.25rem 0 0; }
+.gm-msg { margin: 0; min-height: 1.2em; font-size: 0.8125rem; font-weight: 600; color: var(--text-soft); }
+.gm-msg:empty { display: none; }
+.gm-sub, .gm-empty { margin: 0; font-size: 0.8125rem; line-height: 1.45; color: var(--text-soft); }
+.gm-empty { color: var(--text-muted); }
+.gm-warn { margin: 0; padding: 0.5rem 0.65rem; border-radius: var(--radius); border: 1px solid var(--border-strong); font-size: 0.8125rem; font-weight: 600; line-height: 1.4; color: var(--text); }
+.gm-warn.is-hot { border-color: var(--rating-poor); }
+.gm-link { align-self: flex-start; padding: 0; border: 0; background: none; font: inherit; font-size: 0.8125rem; font-weight: 700; color: var(--accent-text); cursor: pointer; text-decoration: underline; text-underline-offset: 0.15em; min-height: var(--tap, 2.75rem); }
+.gm-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.gm-approval-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
+.gm-big { font-family: var(--font-display); font-size: 1.75rem; font-weight: 800; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; }
+.gm-pill { padding: 0.15rem 0.55rem; border-radius: 999px; border: 1px solid var(--border-strong); font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-soft); white-space: nowrap; }
+.gm-pill.is-good { border-color: var(--rating-elite); color: var(--rating-elite); }
+.gm-pill.is-warn { border-color: var(--rating-below); color: var(--rating-below); }
+.gm-pill.is-hot, .gm-pill.is-ultimatum { border-color: var(--rating-poor); color: var(--rating-poor); }
+.gm-sec.is-good { color: var(--rating-elite); }
+.gm-sec.is-warn { color: var(--rating-below); }
+.gm-sec.is-hot, .gm-sec.is-ultimatum { color: var(--rating-poor); }
+
+/* approval meter */
+.gm-meter { position: relative; height: 0.75rem; border-radius: 999px; background: var(--surface-raised); border: 1px solid var(--border); overflow: visible; }
+.gm-meter-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--rating-average); }
+.gm-meter.is-good .gm-meter-fill { background: var(--rating-elite); }
+.gm-meter.is-warn .gm-meter-fill { background: var(--rating-below); }
+.gm-meter.is-hot .gm-meter-fill, .gm-meter.is-ultimatum .gm-meter-fill { background: var(--rating-poor); }
+.gm-meter-mark { position: absolute; top: -0.2rem; bottom: -0.2rem; width: 0.125rem; margin-left: -0.0625rem; background: var(--text-muted); }
+.gm-meter-mark.is-target { width: 0.5rem; margin-left: -0.25rem; border-radius: 999px; background: var(--text); border: 0.125rem solid var(--surface); }
+.gm-parts, .gm-kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.3rem 0.75rem; margin: 0; font-size: 0.8125rem; }
+.gm-parts dt, .gm-kv dt { color: var(--text-soft); min-width: 0; }
+.gm-parts dd, .gm-kv dd { margin: 0; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
+.gm-root .is-good { color: var(--rating-elite); }
+.gm-root .is-bad { color: var(--rating-poor); }
+
+/* cap bar */
+.gm-capbar { position: relative; height: 0.75rem; margin: 0.9rem 0 0.2rem; border-radius: 999px; background: var(--surface-raised); border: 1px solid var(--border); }
+.gm-capbar-fill { position: absolute; inset: 0 auto 0 0; max-width: 100%; border-radius: 999px; background: var(--rating-elite); }
+.gm-capbar-fill.is-warn { background: var(--rating-below); }
+.gm-capbar-fill.is-hot { background: var(--rating-poor); }
+.gm-capbar-line { position: absolute; top: -0.9rem; bottom: -0.2rem; width: 0.125rem; margin-left: -0.0625rem; background: var(--text-muted); }
+.gm-capbar-line span { position: absolute; top: -0.1rem; right: 0.25rem; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); white-space: nowrap; }
+.gm-capbar-line.is-tax span { right: auto; left: 0.25rem; }
+
+/* trading block carousel */
+.gm-badge { padding: 0.25rem 0.6rem; border-radius: 999px; border: 1px solid var(--border-strong); background: none; font: inherit; font-size: 0.75rem; font-weight: 800; color: var(--text-soft); cursor: pointer; min-height: 2rem; }
+.gm-badge.is-on { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.gm-badge:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gm-carousel { display: flex; gap: 0.4rem; margin: 0; padding: 0 0 0.35rem; list-style: none; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
+.gm-carousel:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gm-slot { flex: 1 0 6.5rem; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.6rem 0.65rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); scroll-snap-align: start; min-width: 0; }
+.gm-slot.is-empty { align-items: center; justify-content: center; min-height: 5.5rem; border-style: dashed; background: none; font-size: 0.75rem; font-weight: 700; color: var(--text-muted); }
+.gm-slot-name { padding: 0; border: 0; background: none; font: inherit; font-size: 0.8125rem; font-weight: 800; color: var(--text); text-align: left; cursor: pointer; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; overflow-wrap: anywhere; }
+.gm-slot-name:hover { text-decoration: underline; }
+.gm-slot-meta { font-size: 0.6875rem; color: var(--text-muted); }
+.gm-slot-row { display: flex; align-items: center; justify-content: space-between; gap: 0.35rem; font-size: 0.75rem; font-weight: 700; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+
+/* inbox */
+.gm-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.gm-chip { padding: 0.3rem 0.7rem; border-radius: 999px; border: 1px solid var(--border-strong); background: none; font: inherit; font-size: 0.75rem; font-weight: 700; color: var(--text-soft); cursor: pointer; min-height: 2.25rem; }
+.gm-chip.is-on { border-color: var(--accent); color: var(--accent-text); background: var(--surface-raised); }
+.gm-chip:disabled { opacity: 0.45; cursor: default; }
+.gm-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gm-items { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.gm-item { display: flex; gap: 0.75rem; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; padding: 0.65rem 0.75rem; border: 1px solid var(--border); border-left: 0.2rem solid var(--border-strong); border-radius: var(--radius); background: var(--surface-raised); }
+.gm-item.is-action { border-left-color: var(--accent); }
+.gm-item.is-warn { border-left-color: var(--rating-below); }
+.gm-item-main { flex: 1 1 15rem; min-width: 0; }
+.gm-item-title { margin: 0; font-size: 0.875rem; font-weight: 800; color: var(--text); line-height: 1.35; }
+.gm-item-kind { display: inline-block; margin-right: 0.4rem; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.gm-item-text { margin: 0.2rem 0 0; font-size: 0.8125rem; color: var(--text-soft); line-height: 1.45; }
+.gm-item-date { margin: 0.2rem 0 0; font-size: 0.6875rem; color: var(--text-muted); }
+.gm-item-actions { display: flex; gap: 0.35rem; flex: 0 0 auto; }
+
+/* owner and mandates */
+.gm-mandates, .gm-reviews { display: grid; gap: 0.45rem; margin: 0; padding: 0; list-style: none; }
+.gm-reviews li { font-size: 0.8125rem; color: var(--text-soft); }
+.gm-mandate { display: flex; gap: 0.6rem; align-items: flex-start; }
+.gm-mstatus { flex: 0 0 5.5rem; padding: 0.15rem 0.4rem; border-radius: var(--radius); border: 1px solid var(--border-strong); font-size: 0.625rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; text-align: center; color: var(--text-soft); }
+.gm-mandate.is-met .gm-mstatus, .gm-mandate.is-on-track .gm-mstatus { border-color: var(--rating-elite); color: var(--rating-elite); }
+.gm-mandate.is-at-risk .gm-mstatus { border-color: var(--rating-below); color: var(--rating-below); }
+.gm-mandate.is-failed .gm-mstatus { border-color: var(--rating-poor); color: var(--rating-poor); }
+.gm-mtext { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--text); }
+.gm-mdetail { margin: 0.1rem 0 0; font-size: 0.75rem; color: var(--text-soft); }
+
+/* direction */
+.gm-seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr)); gap: 0.35rem; }
+.gm-seg-btn { padding: 0.5rem 0.6rem; border-radius: var(--radius); border: 1px solid var(--border-strong); background: none; font: inherit; font-size: 0.8125rem; font-weight: 800; color: var(--text-soft); cursor: pointer; min-height: var(--tap, 2.75rem); }
+.gm-seg-btn.is-on { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.gm-seg-btn:disabled { opacity: 0.45; cursor: default; }
+.gm-seg-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* fired: job offers */
+.gm-offers { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+.gm-offer { display: flex; gap: 0.9rem; align-items: center; flex-wrap: wrap; padding: 0.9rem 1rem; border-left: 0.25rem solid var(--team-primary); }
+.gm-offer-logo { width: 3rem; height: 3rem; object-fit: contain; flex: 0 0 auto; }
+.gm-offer-main { flex: 1 1 16rem; min-width: 0; }
+.gm-offer-name { margin: 0; font-size: 1rem; font-weight: 800; color: var(--text); }
+.gm-offer-meta { margin: 0.15rem 0 0; font-size: 0.8125rem; color: var(--text-soft); line-height: 1.4; }
