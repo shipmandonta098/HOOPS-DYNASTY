@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 37;
+  var SCHEMA_VERSION = 38;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -96,7 +96,8 @@
       tendencies: dep('HDTendencies', './player-tendencies.js'),
       rosterMod: dep('HDRoster', './roster.js'),
       trades: dep('HDTrades', './trades.js'),
-      draft: dep('HDDraft', './draft.js')
+      draft: dep('HDDraft', './draft.js'),
+      gmOffice: dep('HDGMOffice', './gm-office.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -893,6 +894,7 @@
     deps().trades.ensure(save);
     // The draft (scripts/draft.js): the class of the season's draft
     deps().draft.ensure(save);
+    deps().gmOffice.ensure(save);
     return save;
   }
 
@@ -1448,6 +1450,14 @@
       if (Array.isArray(s.teams) && s.teams.length && s.calendar) deps().draft.ensure(s);
       s.schemaVersion = 37;
       return s;
+    },
+    // 37 → 38: the GM Office (scripts/gm-office.js). save.gmOffice is created with the GM's
+    // contract (from the dynasty's first season, four seasons), the auto direction and this
+    // season's mandates. Owner approval is the owner's existing confidence, unchanged here.
+    37: function (s) {
+      if (Array.isArray(s.teams) && s.teams.length && s.calendar && s.userTeamId) deps().gmOffice.ensure(s);
+      s.schemaVersion = 38;
+      return s;
     }
   };
 
@@ -1705,6 +1715,7 @@
     req(deps().awards.isValid(d), 'Invalid award records.');
     req(deps().trades.isValid(d), 'Invalid trade data.');
     req(deps().draft.isValid(d), 'Invalid draft data.');
+    req(deps().gmOffice.isValid(d), 'Invalid GM Office data.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */

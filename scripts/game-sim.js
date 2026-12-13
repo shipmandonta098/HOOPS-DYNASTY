@@ -25,9 +25,10 @@
       contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js'),
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
-      draft: require('./draft.js')
+      draft: require('./draft.js'),
+      gmOffice: require('./gm-office.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, gmOffice: root.HDGMOffice };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -181,6 +182,8 @@
   /** Finish today, then move to the next day (phases, contracts, pruning). */
   function advanceDay(save) {
     var d = deps();
+    // a fired GM must accept a new job before the calendar moves (HDGMOffice)
+    if (d.gmOffice && d.gmOffice.blocked(save)) return { played: 0, date: today(save), blocked: true };
     var played = simulateDay(save);
     var next = d.season.addDays(today(save), 1);
     // practice injuries and illness for teams that didn't play today; injuries that have healed by tomorrow
@@ -203,6 +206,8 @@
     if (d.draft && save.draft) d.draft.process(save, next);
     // trades (own seeded stream): proposals expire, CPU offers to you, CPU-to-CPU trades
     if (d.trades && save.trades) d.trades.process(save, next);
+    // the GM Office: owner approval after your games, Hot Seat warnings, the season review (no randomness)
+    if (d.gmOffice && save.gmOffice) d.gmOffice.process(save, next);
     // preseason expectations (award races) follow roster moves until opening night
     if (d.awards && save.calendar.phase !== 'playoffs' && save.calendar.phase !== 'offseason') d.awards.snapshotExpectation(save);
     d.log.prune(save, next);
@@ -227,7 +232,7 @@
     var d = deps(), g = d.schedule.get(save, gameId);
     if (!canSimulateUntil(save, g)) return { advanced: 0, reason: g ? g.status : 'not-found' };
     var days = 0, played = 0;
-    while (d.season.compareDates(today(save), g.date) < 0 && days < 400) { played += advanceDay(save).played; days++; }
+    while (d.season.compareDates(today(save), g.date) < 0 && days < 400) { var a = advanceDay(save); if (a.blocked) break; played += a.played; days++; }
     // the game's own date is now current: it and that day's other games are left to play
     return { advanced: days, played: played, date: today(save) };
   }
@@ -315,7 +320,7 @@
   function advanceTo(save, date, opts) {
     opts = opts || {};
     var Sn = deps().season, days = 0, played = 0;
-    while (Sn.compareDates(today(save), date) < 0 && days < (opts.maxDays || 400)) { played += advanceDay(save).played; days++; }
+    while (Sn.compareDates(today(save), date) < 0 && days < (opts.maxDays || 400)) { var a = advanceDay(save); if (a.blocked) break; played += a.played; days++; }
     return { days: days, played: played, date: today(save) };
   }
 
@@ -331,6 +336,10 @@
   function startNextSeason(save) {
     var d = deps(), Sn = d.season;
     if (!seasonComplete(save)) return { started: false, reason: 'season-in-progress' };
+    if (d.gmOffice && save.gmOffice) {
+      d.gmOffice.process(save, save.calendar.currentDate);          // the season review, if it hasn't run yet
+      if (d.gmOffice.blocked(save)) return { started: false, reason: 'gm-fired' };
+    }
     var oldYear = save.calendar.seasonYear, faDate = Sn.isoDate(oldYear + 1, 6, 30);
     // close the season's books first: last paychecks, luxury tax, playoff / title hype, frozen history
     if (d.franchiseFinance && save.finances) d.franchiseFinance.closeSeason(save, save.calendar.currentDate);
@@ -361,6 +370,7 @@
     if (d.awards) d.awards.snapshotExpectation(save, Y);              // the new season's preseason expectations
     if (d.draft && save.draft) d.draft.onNewSeason(save);              // the next class is revealed (free agency trimmed CPU rosters)
     if (d.trades) d.trades.onNewSeason(save);                         // a new horizon year
+    if (d.gmOffice && save.gmOffice) d.gmOffice.onNewSeason(save);    // the new season's mandates
     return { started: true, seasonYear: Y, resigned: resigned, freeAgency: freeAgency, draft: draft };
   }
 

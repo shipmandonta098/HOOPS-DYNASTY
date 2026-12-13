@@ -90,11 +90,12 @@
       R: require('./random.js'), Season: require('./season.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
       FA: require('./free-agency.js'), Schedule: require('./schedule.js'), Roster: require('./roster.js'), Rotations: require('./rotations.js'),
       Morale: require('./morale.js'), Finance: require('./finance.js'), Injuries: require('./injuries.js'), Dynasty: require('./dynasty.js'),
-      Draft: require('./draft.js')
+      Draft: require('./draft.js'),
+      GMO: require('./gm-office.js')
     } : {
       R: root.HDRandom, Season: root.HDSeason, Contracts: root.HDContracts, Rules: root.HDContractRules, FA: root.HDFreeAgency,
       Schedule: root.HDSchedule, Roster: root.HDRoster, Rotations: root.HDRotations, Morale: root.HDMorale, Finance: root.HDFinance,
-      Injuries: root.HDInjuries, Dynasty: root.HDDynasty, Draft: root.HDDraft
+      Injuries: root.HDInjuries, Dynasty: root.HDDynasty, Draft: root.HDDraft, GMO: root.HDGMOffice
     };
   });
   if (node) module.exports = api;
@@ -313,7 +314,7 @@
   function mean(list, f) { return list.length ? list.reduce(function (s, x) { return s + f(x); }, 0) / list.length : 0; }
 
   function leagueProfile(save, C) {
-    var teams = save.teams || [], N = teams.length, byId = {};
+    var teams = save.teams || [], N = teams.length, byId = {}, GMO = deps().GMO;
     var rows = teams.map(function (t) {
       var r = roster(save, t.id), tp = top8(r), st = save.standings && save.standings[t.id], g = st ? st.wins + st.losses : 0;
       return { id: t.id, strength: mean(tp, function (p) { return p.overall; }), age: mean(tp, function (p) { return p.age; }), g: g, pct: g ? st.wins / g : 0.5 };
@@ -331,6 +332,8 @@
       var agePush = x.age >= 29 ? 0.08 : x.age <= 25 ? -0.08 : 0;
       x.wn = clamp(x.score * 1.25 - 0.12 + (gm.lean || 0) + agePush, 0, 1);
       x.dir = x.wn >= 0.62 ? 'contending' : x.wn <= 0.38 ? 'rebuilding' : 'middle';
+      var lean = GMO && GMO.tradeLean ? GMO.tradeLean(save, x.id) : null;   // the user's declared direction (GM Office)
+      if (lean) { x.wn = lean.wn; x.dir = lean.dir; }
       byId[x.id] = x;
     });
     return { N: N, byId: byId };

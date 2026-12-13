@@ -413,7 +413,7 @@
       ]),
       el('section', { class: 'hd-panel gs-panel', 'aria-label': 'Owner confidence' }, [
         UI.confidenceMeter(owner.confidence),
-        el('p', { class: 'gs-muted', text: 'Confidence will respond to results, spending and progress toward these objectives in a future update.' })
+        el('p', { class: 'gs-muted', text: 'Confidence is your owner approval: it follows results against expectations, payroll and your season mandates (GM Office).' })
       ])
     ]));
     container.appendChild(UI.expectations(owner));
@@ -465,7 +465,10 @@
       window.HDAwardsUI.render(c, save, ctx);
     } },
     { id: 'league', label: 'League', icon: 'league', render: placeholder('League', 'league', 'League-wide leaders, team comparisons and transactions will appear here.') },
-    { id: 'front-office', label: 'Front Office', icon: 'office', render: placeholder('Front Office', 'office', 'Staff management will live here.') },
+    { id: 'front-office', label: 'GM Office', icon: 'office', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'GM Office', 'Your standing with the owner, the cap, the trading block, the decisions waiting on you, your mandates and the team’s direction.'));
+      window.HDGMOfficeUI.render(c, save, ctx);
+    } },
     { id: 'trades', label: 'Trades', icon: 'trade', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'Trades', 'Offers from other general managers, the Trade Finder, your trading block, untouchables and draft picks.'));
       window.HDTradesUI.render(c, save, ctx);
@@ -699,6 +702,8 @@
 
     function runAdvance(target) {
       if (running || !Sim()) return;
+      // fired: a new job comes first (GM Office)
+      if (window.HDGMOffice && window.HDGMOffice.blocked(save)) { show('front-office', true); $('[data-gs-sim-note]').textContent = 'You’ve been fired: accept a job offer in the GM Office to keep playing.'; return; }
       if (target.kind === 'season') {
         var nextLabel = window.HDSeason.label(save.calendar.seasonYear + 1);
         // your expiring contracts that weren't extended become free agents at the rollover
@@ -724,7 +729,7 @@
         return 'The ' + (t ? t.city + ' ' + t.name : 'another team') + ' made an offer sheet to ' + r.player.firstName + ' ' + r.player.lastName + ' (decide by ' + window.HDSeason.formatDate(r.sheet.decides, 'medium') + ').';
       }).join('\n') + '\n\nIf you advance past the deadline without matching, he joins that team. Decide in Free Agents → Offer Sheets.\n\nAdvance anyway?')) return;
       var copy = window.HDDynasty.editableCopy(save);
-      var played = 0, days = 0, rolled = null, newSheet = false, draftNight = false;
+      var played = 0, days = 0, rolled = null, newSheet = false, draftNight = false, firedNow = false;
       var note = $('[data-gs-sim-note]');
       function done(err) {
         running = null;
@@ -732,8 +737,10 @@
         return window.HDSaves.update(copy).then(function () {
           save = copy;
           renderChrome(); renderNews();
+          if (firedNow || (rolled && rolled.reason === 'gm-fired')) active = 'front-office';
           show(active);
           var bits = [];
+          if (firedNow || (rolled && rolled.reason === 'gm-fired')) bits.push('You’ve been fired. Pick your next job in the GM Office');
           if (rolled && rolled.started) {
             bits.push('Welcome to ' + window.HDSeason.label(rolled.seasonYear));
             var fx = rolled.freeAgency || {};
@@ -751,7 +758,7 @@
       if (target.kind === 'day') {
         advanceBtn.disabled = true;
         var had1 = pendingSheets(copy).length;
-        try { played = Sim().advanceDay(copy).played; days = 1; } catch (err) { advanceBtn.disabled = false; done(err); return; }
+        try { played = Sim().advanceDay(copy).played; days = 1; firedNow = !!(window.HDGMOffice && window.HDGMOffice.blocked(copy)); } catch (err) { advanceBtn.disabled = false; done(err); return; }
         newSheet = pendingSheets(copy).length > had1;
         done().then(function () { advanceBtn.disabled = false; });
         return;
@@ -768,7 +775,10 @@
           var t0 = Date.now();
           while (!running.stop && !finished() && Date.now() - t0 < 60 && days < 800) {
             var had = pendingSheets(copy).length;
-            played += Sim().advanceDay(copy).played; days++;
+            var adv = Sim().advanceDay(copy);
+            if (adv.blocked) { firedNow = true; running.stop = true; break; }   // stop: fired at the season review
+            played += adv.played; days++;
+            if (window.HDGMOffice && window.HDGMOffice.blocked(copy)) { firedNow = true; running.stop = true; }
             if (pendingSheets(copy).length > had) { newSheet = true; running.stop = true; }   // stop: a decision for you
             var dpx = target.kind !== 'season' ? draftPending(copy) : null;
             if (dpx && dpx.mine && dpx.ready && copy.calendar.currentDate === dpx.date) { draftNight = true; running.stop = true; }   // stop: draft night
