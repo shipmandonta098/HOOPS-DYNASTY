@@ -25,6 +25,8 @@
          them out; not a no-trade clause).
    - Build a Trade: both rosters and pick lists, the legality check with every
      warning, the financial impact for both teams, Submit Trade Proposal.
+     explore(teamId, playerId) (the Watch List's Explore Trade) opens it on the
+     next render with that team and that player asked for.
    - Every change is made on a copy of the save and persisted (HDSaves.update,
      ctx.replaceSave). Names open profiles (delegated [data-player-id]).
 
@@ -60,9 +62,10 @@
     ]);
   }
   function ratingCell(v) { return el('td', null, [v == null ? el('span', { class: 'st-muted', text: '—' }) : window.HDRatings.el(v)]); }
+  function wstar(kind, id, label, node) { var U = window.HDWatchListUI; return U ? U.withStar(kind, id, label, node) : node; }   // the Watch List star (watchlist-ui.js)
   function lock(title) { return el('span', { class: 'tr-lock', title: title || 'Untouchable', 'aria-label': title || 'Untouchable' }, [dom.icon('lock')]); }
   function nameButton(p) {
-    return el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': p.id, 'aria-haspopup': 'dialog', title: name(p) }, [el('span', { class: 'st-name', text: name(p) })]);
+    return wstar('player', p.id, name(p), el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': p.id, 'aria-haspopup': 'dialog', title: name(p) }, [el('span', { class: 'st-name', text: name(p) })]));
   }
   function playerCell(p, extra, locked) {
     return el('th', { scope: 'row', class: 'st-col-id tr-col-name' }, [
@@ -189,6 +192,13 @@
 
   function render(container, save, ctx) {
     if (!state || state.saveId !== save.id) state = defaults(save);
+    // the Watch List's Explore Trade: the builder with that player asked for
+    if (pendingExplore) {
+      state.tab = 'finder';
+      state.builder = { teamId: pendingExplore.teamId, mine: {}, theirs: {}, fromProposalId: null, reply: null };
+      state.builder.theirs[pendingExplore.playerId] = 'player';
+      pendingExplore = null;
+    }
     var user = save.userTeamId;
     var root = el('div', { class: 'st-root fa-root tr-root' });
     container.appendChild(root);
@@ -693,5 +703,7 @@
     draw();
   }
 
-  window.HDTradesUI = { render: render };
+  var pendingExplore = null;
+  function explore(teamId, playerId) { if (teamId && playerId) pendingExplore = { teamId: teamId, playerId: playerId }; }
+  window.HDTradesUI = { render: render, explore: explore };
 })();

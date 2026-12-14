@@ -384,7 +384,10 @@
               team ? el('img', { src: team.logo, alt: '', width: 18, height: 18 }) : null,
               el('span', { text: (team ? team.fullName : '') + (season && !current ? ' · ' + season.seasonLabel : '') })
             ]),
-            el('h2', { class: 'pp-name', id: 'pp-name', tabindex: '-1', text: window.HDPlayerIdentity.fullName(player) }),
+            el('div', { class: 'wt-name-row' }, [
+              el('h2', { class: 'pp-name', id: 'pp-name', tabindex: '-1', text: window.HDPlayerIdentity.fullName(player) }),
+              window.HDWatchListUI ? window.HDWatchListUI.star('player', player.id, window.HDPlayerIdentity.fullName(player), { className: 'is-large' }) : null
+            ]),
             el('p', { class: 'pp-sub', text: player.retired ? window.HDRoster.POSITION_NAMES[player.position] + ' · Retired ' + dateLabel(player.retiredDate)
               : player.prospect ? 'Draft prospect · ' + player.prospect.year + ' Draft · ' + window.HDRoster.POSITION_NAMES[player.position] + (window.HDDraft ? ' · ' + window.HDDraft.background(player) : '')
               : '#' + player.jerseyNumber + ' · ' + window.HDRoster.POSITION_NAMES[player.position] + (starterAt ? ' · Starter' : ' · Bench') }),

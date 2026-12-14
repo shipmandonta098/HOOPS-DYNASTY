@@ -12,6 +12,7 @@
   'use strict';
 
   var dom = window.HDDom, el = dom.el;
+  function wstar(kind, id, label, node) { var U = window.HDWatchListUI; return U ? U.withStar(kind, id, label, node) : node; }   // the Watch List star (watchlist-ui.js)
   function A() { return window.HDAwards; }
   function S() { return window.HDSeason; }
   var state = { year: null, sort: {} };
@@ -94,7 +95,7 @@
     var body = rows.map(function (r) {
       var win = final && r.rank === 1;
       var nameCell = player
-        ? el('button', { class: 'aw-name pp-trigger', type: 'button', 'data-player-id': r.id, 'data-season': String(Y), 'aria-haspopup': 'dialog', text: r.name })
+        ? wstar('player', r.id, r.name, el('button', { class: 'aw-name pp-trigger', type: 'button', 'data-player-id': r.id, 'data-season': String(Y), 'aria-haspopup': 'dialog', text: r.name }))
         : coach ? el('button', { class: 'aw-name pp-trigger', type: 'button', 'data-coach-id': r.id, 'aria-haspopup': 'dialog', text: r.name + (r.interim ? ' (interim)' : '') })
           : el('span', { class: 'aw-name', text: r.name ? r.name + (r.user ? ' (you)' : '') : 'Front office' });
       var cells = [

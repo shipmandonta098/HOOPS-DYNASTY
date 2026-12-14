@@ -58,7 +58,8 @@
       el('span', { text: label || (t ? t.fullName : '—') })
     ]);
   }
-  function playerBtn(id, name) { return el('button', { class: 'lg-link pp-trigger', type: 'button', 'data-player-id': id, 'aria-haspopup': 'dialog', text: name }); }
+  function wstar(kind, id, label, node) { var U = window.HDWatchListUI; return U ? U.withStar(kind, id, label, node) : node; }   // the Watch List star (watchlist-ui.js)
+  function playerBtn(id, name) { return wstar('player', id, name, el('button', { class: 'lg-link pp-trigger', type: 'button', 'data-player-id': id, 'aria-haspopup': 'dialog', text: name })); }
   function panel(id, title, kids, action) {
     return el('section', { class: 'hd-panel lg-panel', 'aria-labelledby': 'lg-' + id + '-h' }, [
       el('div', { class: 'lg-panel-head' }, [el('h2', { class: 'hd-eyebrow lg-h', id: 'lg-' + id + '-h', text: title }), action || null])
@@ -218,7 +219,7 @@
       return true;
     });
     var cols = [
-      ['team', 'Team', 'Franchise', function (r) { return r.fullName; }, function (r) { return teamBtn(r.team, r.id); }, true],
+      ['team', 'Team', 'Franchise', function (r) { return r.fullName; }, function (r) { return wstar('team', r.id, r.fullName, teamBtn(r.team, r.id)); }, true],
       ['city', 'City', 'City', function (r) { return r.city; }, function (r) { return r.city || '—'; }, true],
       ['conf', 'Conf', 'Conference', function (r) { return r.conferenceName; }, function (r) { return (r.conferenceName || '—').replace(/ Conference$/, ''); }, true],
       ['div', 'Div', 'Division', function (r) { return r.divisionName; }, function (r) { return (r.divisionName || '—').replace(/ Division$/, ''); }, true],

@@ -1,0 +1,131 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Watch List (scripts/watchlist-ui.js) and the Watch List star
+   Theme tokens only. Tables reuse .st-table / .st-scroll (stats.css); sub-tabs
+   reuse .sc-tabs (schedule.css). The filled star uses the award gold, which each
+   theme tunes for contrast.
+   ========================================================================== */
+
+/* the star (every screen) */
+.wt-star { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 1.75rem; height: 1.75rem; padding: 0; margin: 0;
+  border: 0; border-radius: 999px; background: none; color: var(--text-muted); cursor: pointer; vertical-align: middle; }
+.wt-star svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.wt-star:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.wt-star:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.wt-star[aria-pressed="true"] { color: var(--award-gold); }
+.wt-star[aria-pressed="true"] svg { fill: currentColor; }
+.wt-with-star { display: inline-flex; align-items: center; gap: 0.15rem; min-width: 0; max-width: 100%; }
+.wt-with-star > :first-child { min-width: 0; }
+.wt-star.is-large { width: 2.25rem; height: 2.25rem; }
+.wt-star.is-large svg { width: 1.4rem; height: 1.4rem; }
+@media (pointer: coarse) { .wt-star { width: 2.25rem; height: 2.25rem; } }
+
+/* the section */
+.wt-root { display: grid; gap: 1rem; min-width: 0; }
+.wt-tabs { margin-top: -0.25rem; }
+.wt-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 1.25rem; height: 1.25rem; margin-left: 0.4rem; padding: 0 0.3rem;
+  border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 0.6875rem; font-weight: 800; }
+.wt-msg { margin: 0; min-height: 1.2em; font-size: 0.8125rem; font-weight: 600; color: var(--text-soft); }
+.wt-msg:empty { display: none; }
+.wt-sm { min-height: 2rem; padding: 0.25rem 0.65rem; font-size: 0.8125rem; }
+@media (pointer: coarse) { .wt-sm { min-height: var(--tap); } }
+.wt-sub { font-size: 0.75rem; color: var(--text-soft); overflow-wrap: anywhere; }
+.wt-sub:empty { display: none; }
+
+/* at a glance */
+.wt-stats { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+.wt-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; min-width: 0; padding: 0.65rem 0.75rem; text-align: left;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); color: var(--text); font: inherit; cursor: pointer; }
+.wt-stat:hover { border-color: var(--text-muted); }
+.wt-stat:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wt-stat-label { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.wt-stat-value { font-family: var(--font-display); font-size: 1.5rem; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.wt-stat-sub { font-size: 0.75rem; color: var(--text-soft); }
+
+/* tables */
+.wt-filters { align-items: flex-end; }
+.wt-table .wt-col-star { width: 2.25rem; padding: 0 0.15rem 0 0.35rem; text-align: center; }
+.wt-table .wt-col-name { min-width: 13rem; text-align: left; }
+.wt-table tbody tr.is-selected > * { background: color-mix(in srgb, var(--focus) 12%, var(--surface)); }
+.wt-id { display: flex; align-items: center; gap: 0.55rem; min-width: 0; }
+.wt-id-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.wt-portrait { width: 1.9rem; height: 1.9rem; flex: none; }
+.wt-logo { width: 1.75rem; height: 1.75rem; object-fit: contain; flex: none; }
+.wt-table th, .wt-table td { height: 2.75rem; }
+.wt-chips { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; max-width: 18rem; white-space: normal; }
+.wt-chip { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.1rem 0.5rem; border: 1px solid var(--border-strong); border-radius: 999px;
+  font-size: 0.6875rem; font-weight: 700; color: var(--text-soft); white-space: nowrap; }
+.wt-chip.is-custom { border-style: dashed; color: var(--text); }
+.wt-chip-x { border: 0; background: none; padding: 0 0.15rem; color: var(--text-muted); font: inherit; font-size: 0.875rem; line-height: 1; cursor: pointer; }
+.wt-chip-x:hover, .wt-chip-x:focus-visible { color: var(--text); }
+.wt-status { display: inline-block; padding: 0.1rem 0.45rem; border: 1px solid var(--border); border-radius: var(--radius); font-size: 0.75rem; font-weight: 700; color: var(--text-soft); }
+.wt-status.is-hot { border-color: color-mix(in srgb, var(--rating-great) 60%, var(--border)); color: var(--text); background: color-mix(in srgb, var(--rating-great) 12%, transparent); }
+.wt-status.is-maybe { border-style: dashed; color: var(--text); }
+.wt-status.is-off { color: var(--text-muted); }
+.wt-hurt { color: var(--text); font-weight: 700; }
+.wt-neg { color: var(--accent-text); }
+.wt-col-latest { max-width: 16rem; }
+.wt-latest { display: block; overflow: hidden; text-overflow: ellipsis; }
+.wt-archive > summary { cursor: pointer; font-weight: 700; padding: 0.35rem 0; }
+.wt-archive-list { list-style: none; margin: 0.25rem 0 0; padding: 0; display: grid; gap: 0.25rem; }
+.wt-archive-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+
+/* manage panel */
+.wt-manage { display: grid; gap: 0.9rem; padding: 1rem 1.1rem; min-width: 0; }
+.wt-manage-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0.1rem 0.75rem; }
+.wt-manage-title { margin: 0; font-family: var(--font-display); font-size: 1.25rem; overflow-wrap: anywhere; }
+.wt-manage-head .wt-sub { grid-column: 1; }
+.wt-close { grid-column: 2; grid-row: 1 / span 2; }
+.wt-fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 0.5rem; min-width: 0; }
+.wt-fieldset > legend { padding: 0; margin-bottom: 0.4rem; }
+.wt-cat-grid { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.wt-toggle { min-height: 2rem; padding: 0.25rem 0.7rem; border: 1px solid var(--border-strong); border-radius: 999px; background: none; color: var(--text-soft);
+  font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
+.wt-toggle:hover { color: var(--text); border-color: var(--text-muted); }
+.wt-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wt-toggle.is-on { border-color: var(--award-gold); color: var(--text); background: var(--award-gold-bg); }
+@media (pointer: coarse) { .wt-toggle { min-height: var(--tap); } }
+.wt-inline-form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.wt-inline-form .hd-input { flex: 1 1 12rem; min-width: 0; max-width: 22rem; }
+.wt-note-form { display: grid; gap: 0.4rem; }
+.wt-note { width: 100%; min-height: 4.5rem; resize: vertical; font: inherit; }
+.wt-note-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.wt-compare { display: grid; gap: 0.4rem; min-width: 0; overflow-x: auto; }
+.st-table.wt-compare-table { width: auto; min-width: min(100%, 24rem); max-width: 40rem; }
+.wt-compare-table th:first-child { text-align: left; }
+.wt-compare-table tr.is-changed > td:last-child { font-weight: 800; color: var(--text); }
+.wt-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+/* alerts */
+.wt-alerts { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.wt-alert { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.25rem 0.75rem; align-items: start; padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.wt-alert.is-unread { border-color: var(--border-strong); background: var(--surface-raised); }
+.wt-dot { width: 0.55rem; height: 0.55rem; margin-top: 0.4rem; border-radius: 999px; background: transparent; }
+.wt-alert.is-unread .wt-dot { background: var(--accent); }
+.wt-alert-main { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.wt-alert-meta { margin: 0; font-size: 0.75rem; color: var(--text-muted); }
+.wt-alert-head { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 700; text-align: left; overflow-wrap: anywhere; }
+button.wt-alert-head { cursor: pointer; }
+button.wt-alert-head:hover { text-decoration: underline; }
+button.wt-alert-head:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wt-alert.is-unread .wt-alert-head { font-weight: 800; }
+.wt-alert-detail { margin: 0; font-size: 0.875rem; color: var(--text-soft); line-height: 1.4; overflow-wrap: anywhere; }
+.wt-alert-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; justify-content: flex-end; }
+.wt-check { display: inline-flex; align-items: center; gap: 0.4rem; min-height: var(--tap); font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.wt-check input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+.wt-more { justify-self: start; }
+.wt-empty { padding: 1rem 1.1rem; display: grid; gap: 0.4rem; }
+.wt-empty-title { margin: 0; font-size: 1.0625rem; }
+.wt-empty p { margin: 0; color: var(--text-soft); line-height: 1.45; }
+
+@media (max-width: 640px) {
+  .wt-alert { grid-template-columns: auto minmax(0, 1fr); }
+  .wt-alert-actions { grid-column: 2; justify-content: flex-start; }
+  .wt-table .wt-col-name { min-width: 10rem; }
+  .wt-stat-value { font-size: 1.25rem; }
+}
+
+/* a heading with its star (player profile, Team History, roster) */
+.wt-name-row { display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
+.wt-name-row > h2 { min-width: 0; }
+.gs-roster-star { display: inline-flex; align-items: center; align-self: flex-end; }

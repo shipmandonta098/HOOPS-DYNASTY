@@ -14,6 +14,7 @@
   'use strict';
 
   var dom = window.HDDom, el = dom.el;
+  function wstar(kind, id, label, node) { var U = window.HDWatchListUI; return U ? U.withStar(kind, id, label, node) : node; }   // the Watch List star (watchlist-ui.js)
   function ST() { return window.HDStandings; }
 
   var COLS = [
@@ -79,12 +80,12 @@
       var tr = el('tr', { class: (mine ? 'is-user ' : '') + (i % 2 ? 'is-alt' : ''), style: mine && r.colors ? { '--tc': dom.hex(r.colors.primary) } : null }, [
         el('td', { class: 'sd-col-rk' }, [rank == null ? '—' : String(rank)]),
         el('th', { scope: 'row', class: 'sd-col-team' }, [
-          el('button', { class: 'sd-team', type: 'button', 'data-sd-team': id, title: 'Open the ' + r.name }, [
+          wstar('team', id, r.name, el('button', { class: 'sd-team', type: 'button', 'data-sd-team': id, title: 'Open the ' + r.name }, [
             el('img', { src: badge(save, st.seasonYear, id, r), alt: '', width: 24, height: 24, decoding: 'async' }),
             r.clinch && !st.provisional ? el('span', { class: 'sd-clinch sd-clinch-' + r.clinch, title: ST().LEGEND[r.clinch], text: r.clinch }) : null,
             el('span', { class: 'sd-name', text: r.name }),
             el('span', { class: 'sd-abbr', text: r.abbr })
-          ])
+          ]))
         ]),
         el('td', { text: rec(r) }),
         el('td', { text: ST().fmtPct(r.pct) }),

@@ -82,6 +82,13 @@
     var mine = el('button', { class: 'hd-btn is-quiet gs-roster-mine', type: 'button', text: 'My Team' });
     // the franchise's history (Team History): every screen that opens a team page leads here too
     var history = el('button', { class: 'hd-btn is-quiet gs-roster-history', type: 'button', text: 'Franchise history' });
+    // the Watch List star for the team on screen
+    var starHost = el('span', { class: 'gs-roster-star' });
+    function drawStar() {
+      starHost.textContent = '';
+      var t = (save.teams || []).filter(function (x) { return x.id === rosterView.teamId; })[0];
+      if (t && window.HDWatchListUI) starHost.appendChild(window.HDWatchListUI.star('team', t.id, t.fullName, { className: 'is-large' }));
+    }
 
     container.appendChild(el('div', { class: 'gs-roster-tools' }, [
       el('div', { class: 'gs-roster-field gs-roster-field-team' }, [
@@ -93,7 +100,8 @@
         el('div', { class: 'hd-select-wrap' }, [seasonSelect])
       ]),
       mine,
-      history
+      history,
+      starHost
     ]));
     container.appendChild(el('p', { class: 'gs-roster-hint', id: 'gs-roster-season-hint',
       text: seasons.length > 1 ? 'Past seasons show each roster as it stood at season’s end.' : 'Past seasons will appear here as your dynasty moves through each season.' }));
@@ -105,6 +113,7 @@
       rosterView.teamId = teamSelect.value;
       rosterView.seasonYear = Number(seasonSelect.value);
       mine.hidden = rosterView.teamId === save.userTeamId;
+      drawStar();
       renderRosterBody(body, save, ctx);
     }
     teamSelect.addEventListener('change', update);
@@ -270,6 +279,7 @@
                 el('button', { class: 'gs-player-name pp-trigger', type: 'button', 'data-player-id': p.id,
                   'data-season': String(rosterView.seasonYear), 'aria-haspopup': 'dialog',
                   'aria-label': 'View profile: ' + window.HDPlayerIdentity.fullName(p), text: window.HDPlayerIdentity.fullName(p) }),
+                window.HDWatchListUI ? window.HDWatchListUI.star('player', p.id, window.HDPlayerIdentity.fullName(p)) : null,
                 morale ? window.HDMoraleUI.icon(morale[p.id], { className: 'gs-morale' }) : null,
                 captainId === p.id ? el('span', { class: 'lr-c-badge', title: 'Team captain', 'aria-label': 'Team captain', text: 'C' }) : null,
                 injuryTag(p)
@@ -477,6 +487,7 @@
       c.appendChild(sectionHeader(save, 'Trades', 'Offers from other general managers, the Trade Finder, your trading block, untouchables and draft picks.'));
       window.HDTradesUI.render(c, save, ctx);
     } },
+    { id: 'watchlist', label: 'Watch List', icon: 'star', render: function (c, save, ctx) { window.HDWatchListUI.render(c, save, ctx); } },
     { id: 'draft', label: 'Draft', icon: 'draft', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'Draft', 'Prospects and the Big Board, the mock draft, the draft order and lottery, draft night and every past draft.'));
       window.HDDraftUI.render(c, save, ctx);
@@ -611,18 +622,23 @@
       $('[data-gs-sim-note]').textContent = left ? left + (left === 1 ? ' game left today' : ' games left today') : 'No games left today';
       if (typeof renderAdvance === 'function' && advLabel) renderAdvance();
       // pending trade proposals on the Trades nav item
-      var tradeNav = navList.querySelector('[data-section="trades"]');
-      if (tradeNav) {
-        var pend = ((save.trades && save.trades.proposals) || []).filter(function (p) { return p.status === 'pending' && p.expires >= save.calendar.currentDate; }).length;
-        var badge = tradeNav.querySelector('.gs-nav-badge');
-        if (!pend) { if (badge) badge.remove(); tradeNav.removeAttribute('aria-description'); }
-        else {
-          if (!badge) { badge = el('span', { class: 'gs-nav-badge', 'aria-hidden': 'true' }); tradeNav.appendChild(badge); }
-          badge.textContent = String(pend);
-          tradeNav.setAttribute('aria-description', pend + (pend === 1 ? ' pending trade proposal' : ' pending trade proposals'));
-        }
-      }
+      var pend = ((save.trades && save.trades.proposals) || []).filter(function (p) { return p.status === 'pending' && p.expires >= save.calendar.currentDate; }).length;
+      navBadge('trades', pend, pend === 1 ? ' pending trade proposal' : ' pending trade proposals');
+      // unread Watch List alerts
+      var unread = window.HDWatchList && save.watchlist ? window.HDWatchList.unreadCount(save) : 0;
+      navBadge('watchlist', unread, unread === 1 ? ' unread Watch List alert' : ' unread Watch List alerts');
     }
+    function navBadge(sectionId, n, what) {
+      var item = navList.querySelector('[data-section="' + sectionId + '"]');
+      if (!item) return;
+      var badge = item.querySelector('.gs-nav-badge');
+      if (!n) { if (badge) badge.remove(); item.removeAttribute('aria-description'); return; }
+      if (!badge) { badge = el('span', { class: 'gs-nav-badge', 'aria-hidden': 'true' }); item.appendChild(badge); }
+      badge.textContent = n > 99 ? '99+' : String(n);
+      item.setAttribute('aria-description', n + what);
+    }
+    // the Watch List star on every screen: it changes the live save in place and saves it
+    if (window.HDWatchListUI) window.HDWatchListUI.configure({ save: function () { return save; }, changed: function () { if (save) renderChrome(); } });
 
     /* Advance: the main button advances one day (or, in the preseason, to
        opening night); the menu jumps to a week, a month or a milestone of
