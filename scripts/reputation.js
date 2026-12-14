@@ -23,6 +23,10 @@
             adds askAdjust(trust) to what a client will take: (CONFIG.agentBase − trust) ×
             CONFIG.askPerPoint (trust 0 → +9%, base 60 → 0, 100 → −6%). Free-agent offers,
             offer sheets and extensions alike.
+            Hostile (trust under CONFIG.hostileBelow): the agent refuses to negotiate with the
+            user's team at all (refuses(): HDFreeAgency canSign / shortCheck / extensionCheck /
+            convertCheck answer 'agent-refuses'); buyouts stay open. Only the new-season drift
+            brings the agent back (24 → about 35 a season later).
    GM RELATIONS (per CPU team)
      hurt:  a lowball trade proposal (rejected with a value gap over CONFIG.lowballGap).
      help:  completing a trade with them.
@@ -35,7 +39,7 @@
 
      HDReputation.ensure(save) / isValid(store)
      HDReputation.agentTrust(save, agentId)   gmRelation(save, teamId)
-     HDReputation.askAdjust(save, player)     gmMargin(save, teamId)   callWeight(save, teamId)
+     HDReputation.askAdjust(save, player)     refuses(save, teamId, player)     gmMargin(save, teamId)   callWeight(save, teamId)
      HDReputation.record(save, who, id, kind, extra)      (the hooks below call it)
      HDReputation.onOffer / onSigned / onExtended / onRelease / onBuyout / onTraded / onProposal / onTrade
      HDReputation.overview(save) -> { score, label, agents: [...], gms: [...], log }
@@ -60,6 +64,7 @@
   var VERSION = 1;
   var CONFIG = {
     agentBase: 60, gmBase: 50,
+    hostileBelow: 25,                 // under this an agent won't negotiate with the user's team (the 'Hostile' label)
     askPerPoint: 0.0015,              // ask change per trust point below the base
     marginPerPoint: 0.00012,          // trade margin per relation point below the base (pro margin is 0.004 + 0.04·value)
     callWeight: [0.5, 1.5],           // offer-call weight at relation 0 and 100
@@ -109,10 +114,16 @@
     var id = agentIdOf(save, p);
     return id ? (CONFIG.agentBase - agentTrust(save, id)) * CONFIG.askPerPoint : 0;
   }
+  /** True when the player's agent won't negotiate with this team (the user's, at Hostile trust). */
+  function refuses(save, teamId, p) {
+    if (!save.reputation || !p || teamId !== save.userTeamId) return false;
+    var id = agentIdOf(save, p);
+    return !!id && agentTrust(save, id) < CONFIG.hostileBelow;
+  }
   function gmMargin(save, teamId) { return save.reputation ? (CONFIG.gmBase - gmRelation(save, teamId)) * CONFIG.marginPerPoint : 0; }
   function callWeight(save, teamId) { var w = CONFIG.callWeight; return save.reputation ? w[0] + (w[1] - w[0]) * gmRelation(save, teamId) / 100 : 1; }
 
-  function label(v) { return v >= 80 ? 'Excellent' : v >= 65 ? 'Good' : v >= 45 ? 'Neutral' : v >= 25 ? 'Strained' : 'Hostile'; }
+  function label(v) { return v >= 80 ? 'Excellent' : v >= 65 ? 'Good' : v >= 45 ? 'Neutral' : v >= CONFIG.hostileBelow ? 'Strained' : 'Hostile'; }
 
   /**
    * Records one event. who: 'agent' | 'gm'; id: agentId | teamId. extra: { player, key, text }.
@@ -181,7 +192,7 @@
     (save.players || []).forEach(function (p) { if (p.teamId === save.userTeamId) { var id = agentIdOf(save, p); if (id) (clients[id] = clients[id] || []).push(p); } });
     var ag = agents.map(function (a) {
       var r = s.agents[a.id], t = r ? r.trust : CONFIG.agentBase;
-      return { id: a.id, name: a.name, trust: t, label: label(t), ask: (CONFIG.agentBase - t) * CONFIG.askPerPoint, clients: clients[a.id] || [], events: r ? r.events.slice() : [] };
+      return { id: a.id, name: a.name, trust: t, label: label(t), refuses: t < CONFIG.hostileBelow, ask: (CONFIG.agentBase - t) * CONFIG.askPerPoint, clients: clients[a.id] || [], events: r ? r.events.slice() : [] };
     });
     var gms = (save.teams || []).filter(function (t) { return t.id !== save.userTeamId; }).map(function (t) {
       var r = s.gms[t.id], v = r ? r.rel : CONFIG.gmBase, g = T && T.gmOf ? T.gmOf(save, t.id) : null;
@@ -203,7 +214,7 @@
   }
 
   return { VERSION: VERSION, CONFIG: CONFIG, ensure: ensure, isValid: isValid, agentTrust: agentTrust, gmRelation: gmRelation, label: label,
-    askAdjust: askAdjust, gmMargin: gmMargin, callWeight: callWeight, record: record,
+    askAdjust: askAdjust, refuses: refuses, gmMargin: gmMargin, callWeight: callWeight, record: record,
     onOffer: onOffer, onSigned: onSigned, onExtended: onExtended, onRelease: onRelease, onBuyout: onBuyout, onTraded: onTraded,
     onProposal: onProposal, onTrade: onTrade, overview: overview, onNewSeason: onNewSeason };
 });

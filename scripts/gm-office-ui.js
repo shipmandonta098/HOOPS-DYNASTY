@@ -96,10 +96,10 @@
         el('strong', { class: 'gm-big', text: ov.score == null ? '—' : String(ov.score) }),
         el('span', { class: 'gm-pill' + relLevel(ov.score), text: 'GM reputation · ' + ov.label })
       ]));
-      kids.push(el('p', { class: 'gm-sub', text: 'Your standing with the league’s agents and general managers (the average of every relationship below). Lowballing, cutting players before their guarantee dates, buyouts and flipping new signings cost agent trust; signing and extending their clients earns it. Lowball trade proposals cost a GM’s goodwill; completed trades earn it. Everything drifts ' + Math.round(C.drift * 100) + '% back toward neutral each new season.' }));
+      kids.push(el('p', { class: 'gm-sub', text: 'Your standing with the league’s agents and general managers (the average of every relationship below). Lowballing, cutting players before their guarantee dates, buyouts and flipping new signings cost agent trust; signing and extending their clients earns it. A Hostile agent (under ' + C.hostileBelow + ') won’t negotiate with you at all. Lowball trade proposals cost a GM’s goodwill; completed trades earn it. Everything drifts ' + Math.round(C.drift * 100) + '% back toward neutral each new season.' }));
       // agents: the ones with clients on your roster or a history with you first
       var ag = ov.agents.slice().sort(function (a, b) { return (b.clients.length ? 1 : 0) - (a.clients.length ? 1 : 0) || a.trust - b.trust || (a.name < b.name ? -1 : 1); });
-      var mainAg = ag.filter(function (a) { return a.clients.length || a.events.length; });
+      var mainAg = ag.filter(function (a) { return a.clients.length || a.events.length || a.refuses; });
       var showAg = state.allAgents ? ag : mainAg;
       kids.push(el('h3', { class: 'hd-eyebrow gm-sub-title', text: 'Agents' }));
       kids.push(showAg.length ? el('ul', { class: 'gm-rels' }, showAg.map(function (a) {
@@ -109,7 +109,7 @@
             el('span', { class: 'gm-rel-val', text: a.label + ' · ' + Math.round(a.trust) })
           ]),
           relBar(a.trust, a.name + ' trust'),
-          el('p', { class: 'gm-rel-meta', text: (a.clients.length ? 'Your clients: ' + a.clients.map(function (p) { return Id().fullName(p); }).join(', ') : 'No clients on your roster') + (Math.abs(a.ask) >= 0.0005 ? ' · clients ask you ' + pctText(a.ask, 'more', 'less') : '') }),
+          el('p', { class: 'gm-rel-meta', text: (a.clients.length ? 'Your clients: ' + a.clients.map(function (p) { return Id().fullName(p); }).join(', ') : 'No clients on your roster') + (a.refuses ? ' · won’t negotiate with you' : Math.abs(a.ask) >= 0.0005 ? ' · clients ask you ' + pctText(a.ask, 'more', 'less') : '') }),
           lastEvent(a.events) ? el('p', { class: 'gm-rel-meta', text: lastEvent(a.events) }) : null
         ]);
       })) : el('p', { class: 'gm-empty', text: 'No agent has dealt with you yet.' }));

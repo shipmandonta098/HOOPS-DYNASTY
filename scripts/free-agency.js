@@ -704,6 +704,7 @@
     var held = sheetLoad(save, teamId);
     var talk = store(save).talks[playerId + '|' + teamId];
     if (talk && talk.until && deps().Season.compareDates(save.calendar.currentDate, talk.until) < 0) return { ok: false, reason: 'cooldown', until: talk.until };
+    if (Rep() && Rep().refuses(save, teamId, p)) return { ok: false, reason: 'agent-refuses' };              // a hostile agent (scripts/reputation.js)
     var release = opts.releaseId && roster(save, teamId).some(function (q) { return q.id === opts.releaseId; }) ? opts.releaseId : null;
     if (!opts.ignoreRoster && roster(save, teamId).length + held.count - (release ? 1 : 0) >= rosterMax(save)) return { ok: false, reason: 'roster-full' };
     var dm = demand(save, p, opts.line);
@@ -1474,6 +1475,7 @@
     if (!expiringContract(save, p)) return { ok: false, reason: 'not-expiring' };
     var talk = store(save).talks[playerId + '|' + teamId];
     if (talk && talk.until && deps().Season.compareDates(save.calendar.currentDate, talk.until) < 0) return { ok: false, reason: 'cooldown', until: talk.until };
+    if (Rep() && Rep().refuses(save, teamId, p)) return { ok: false, reason: 'agent-refuses' };              // a hostile agent (scripts/reputation.js)
     var dm = demand(save, p, opts.line);
     if (!(salary >= dm.minimum)) return { ok: false, reason: 'below-minimum', minimum: dm.minimum };
     if (salary > dm.maximum) return { ok: false, reason: 'above-maximum', maximum: dm.maximum };
@@ -1668,6 +1670,7 @@
     if (st.type === 'RFA' && st.rightsTeamId !== teamId) return { ok: false, reason: 'rfa' };
     var talk = store(save).talks[playerId + '|' + teamId];
     if (talk && talk.until && d.Season.compareDates(date, talk.until) < 0) return { ok: false, reason: 'cooldown', until: talk.until };
+    if (Rep() && Rep().refuses(save, teamId, p)) return { ok: false, reason: 'agent-refuses' };              // a hostile agent (scripts/reputation.js)
     if (save.calendar.phase !== 'regular-season') return { ok: false, reason: 'phase' };
     var opens = d.Rules.tenDayOpens(Y), prior = tenDayCount(save, teamId, playerId);
     if (kind === '10-day' && d.Season.compareDates(date, opens) < 0) return { ok: false, reason: 'too-early', opens: opens };
@@ -1788,6 +1791,7 @@
     var d = deps(), p = roster(save, teamId).filter(function (q) { return q.id === playerId; })[0];
     var c = p && d.Contracts.activeContract(save, playerId);
     if (!c || !c.term || c.teamId !== teamId) return { ok: false, reason: 'not-ten-day' };
+    if (Rep() && Rep().refuses(save, teamId, p)) return { ok: false, reason: 'agent-refuses' };              // a hostile agent (scripts/reputation.js)
     var dm = demand(save, p, opts.line);
     if (!(salary >= dm.minimum)) return { ok: false, reason: 'below-minimum', minimum: dm.minimum };
     if (salary > dm.maximum) return { ok: false, reason: 'above-maximum', maximum: dm.maximum };
