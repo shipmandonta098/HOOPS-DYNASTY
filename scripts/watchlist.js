@@ -14,13 +14,17 @@
        alerts:  [Alert],                 newest last, capped at CONFIG.maxAlerts
        nextAlert,                        alert id counter
        txSeq,                            the last transaction (seq) already read
-       seen:    { [playerId]: State } }  last observed state of each watched player
+       seen:    { [playerId]: State },   last observed state of each watched player
+       intel:   { [id]: IntelState },    what the analysis alerts last saw (players; 'team:<id>' for teams)
+       cool:    { [key]: date },         alert cooldowns (CONFIG.cooldown days per kind)
+       prefs:   { frequency } }          notification frequency (FREQUENCIES)
      Entry = { id, added (in-game date), seasonYear, categories: [id], labels: [string],
                note, notedAt, muted, archived (retirement date) | null,
                snap }                    what the player or team looked like when added
                                          (written once, never regenerated)
      Alert = { id 'wa-<n>', key (dedupe), date (in-game), seasonYear, kind 'player'|'team',
-               entityId, category, headline, detail, read }
+               entityId, category, importance 1-3, headline, detail, read }
+                                         (alerts from before importance existed count as 2)
      State = { injury (injury id | null), request (trade-request date | null),
                finalYear (season of a final-year alert | null), eligible (bool | null), teamId }
 
@@ -32,6 +36,17 @@
        estimate, the return date), clearance to return, a new trade request (the same
        record HDMorale writes; low morale alone is never called a request), the start of a
        contract's final season, and the end of the waiting period after a signing (HDTrades).
+     · the analysis in HDWatchIntel, only when it changes (see that module for the methods):
+       hot / cold streaks, breakout, slump, regression risk, role changes (starting lineup,
+       minutes), career milestones reached (the news thresholds), a place in an official
+       award-race snapshot (#1, entering the top 5), mood dropping to Unhappy, a role
+       complaint (the user's own players only: CPU complaints are private), and a CPU
+       team's official strategy changing. Signals start quiet: the first look at a player
+       records the current state without alerting. Repeats wait out CONFIG.cooldown.
+   Notification frequency (prefs.frequency) decides which alerts are delivered (counted in
+   the badge and shown by default); the rest are held, never deleted:
+     'all' every alert at once · 'significant' importance 2+ · 'daily' the morning after ·
+     'weekly' the next Monday digest · 'muted' none (the feed still lists them on request).
    Muted entries keep their place but produce no alerts. Nothing is invented: a field the
    game doesn't track is shown as "—" by the UI.
 
@@ -56,11 +71,11 @@
       Season: require('./season.js'), Tx: require('./transactions.js'), Contracts: require('./contracts.js'),
       Injuries: require('./injuries.js'), Trades: require('./trades.js'), CareerStats: require('./career-stats.js'),
       Standings: require('./standings.js'), Power: require('./power-rankings.js'), Roster: require('./roster.js'),
-      Morale: require('./morale.js'), Draft: require('./draft.js'), LS: require('./league-stats.js')
+      Morale: require('./morale.js'), Draft: require('./draft.js'), LS: require('./league-stats.js'), Intel: require('./watchlist-intel.js')
     } : {
       Season: root.HDSeason, Tx: root.HDTransactions, Contracts: root.HDContracts, Injuries: root.HDInjuries,
       Trades: root.HDTrades, CareerStats: root.HDCareerStats, Standings: root.HDStandings, Power: root.HDPowerRankings,
-      Roster: root.HDRoster, Morale: root.HDMorale, Draft: root.HDDraft, LS: root.HDLeagueStats
+      Roster: root.HDRoster, Morale: root.HDMorale, Draft: root.HDDraft, LS: root.HDLeagueStats, Intel: root.HDWatchIntel
     };
   });
   if (node) module.exports = api;
@@ -69,7 +84,14 @@
   'use strict';
 
   var VERSION = 1;
-  var CONFIG = { maxAlerts: 500, maxNote: 1000, maxLabel: 24, maxLabels: 40 };
+  var CONFIG = { maxAlerts: 500, maxNote: 1000, maxLabel: 24, maxLabels: 40,
+    cooldown: { streak: 21, trend: 30, role: 14, award: 14, mood: 21, direction: 21 } };
+  var FREQUENCIES = [
+    { id: 'all', label: 'All alerts' }, { id: 'significant', label: 'Significant only' }, { id: 'daily', label: 'Daily digest' },
+    { id: 'weekly', label: 'Weekly digest' }, { id: 'muted', label: 'Muted' }
+  ];
+  var FREQ_IDS = FREQUENCIES.map(function (f) { return f.id; });
+  var IMPORTANCE = [{ id: 1, label: 'Minor' }, { id: 2, label: 'Notable' }, { id: 3, label: 'Major' }];
   var cache = null;
   function deps() { return cache || (cache = depsOf()); }
 
@@ -105,7 +127,10 @@
     { id: 'contract', label: 'Contracts & Free Agency' },
     { id: 'injury', label: 'Injuries' },
     { id: 'roster', label: 'Roster Moves' },
-    { id: 'morale', label: 'Trade Requests' },
+    { id: 'morale', label: 'Morale & Trade Requests' },
+    { id: 'performance', label: 'Performance & Role' },
+    { id: 'milestone', label: 'Milestones & Awards' },
+    { id: 'outlook', label: 'Team Strategy' },
     { id: 'draft', label: 'Draft' },
     { id: 'retirement', label: 'Retirement' }
   ];
@@ -137,6 +162,10 @@
     if (!Number.isInteger(w.nextAlert) || w.nextAlert < 1) w.nextAlert = 1;
     if (!Number.isInteger(w.txSeq) || w.txSeq < 0) w.txSeq = maxSeq(save);   // history before the list existed isn't news
     if (!isObj(w.seen)) w.seen = {};
+    if (!isObj(w.intel)) w.intel = {};
+    if (!isObj(w.cool)) w.cool = {};
+    if (!isObj(w.prefs)) w.prefs = {};
+    if (FREQ_IDS.indexOf(w.prefs.frequency) === -1) w.prefs.frequency = 'all';
     return w;
   }
   function validEntry(e, cats) {
@@ -146,6 +175,8 @@
   function isValid(w) {
     if (!isObj(w) || !isObj(w.players) || !isObj(w.teams) || !Array.isArray(w.labels) || !Array.isArray(w.alerts) || !isObj(w.seen)) return false;
     if (!Number.isInteger(w.nextAlert) || !Number.isInteger(w.txSeq)) return false;
+    if (w.prefs !== undefined && (!isObj(w.prefs) || FREQ_IDS.indexOf(w.prefs.frequency) === -1)) return false;
+    if ((w.intel !== undefined && !isObj(w.intel)) || (w.cool !== undefined && !isObj(w.cool))) return false;
     if (!Object.keys(w.players).every(function (k) { return validEntry(w.players[k], PCAT) && w.players[k].id === k; })) return false;
     if (!Object.keys(w.teams).every(function (k) { return validEntry(w.teams[k], TCAT) && w.teams[k].id === k; })) return false;
     return w.alerts.every(function (a) { return isObj(a) && typeof a.id === 'string' && typeof a.key === 'string' && (a.kind === 'player' || a.kind === 'team') && typeof a.headline === 'string'; });
@@ -182,7 +213,8 @@
     var CS = deps().CareerStats;
     if (!CS || !save.careerStats) return null;
     var rows = CS.playerRows(save, pid, 'regular').rows || [];
-    var r = rows.filter(function (x) { return x.seasonYear === Y && (x.kind === 'season' || x.kind === 'combined'); })[0];
+    rows = rows.filter(function (x) { return x.seasonYear === Y && (x.kind === 'season' || x.kind === 'combined'); });
+    var r = rows.filter(function (x) { return x.kind === 'combined'; })[0] || rows[0];   // traded: the season's combined line
     return r ? r.line : null;
   }
   function statsOf(save, pid, Y) {
@@ -439,7 +471,7 @@
     var w = ensure(save);
     if (w.alerts.some(function (x) { return x.key === a.key; })) return null;
     var alert = { id: 'wa-' + w.nextAlert++, key: a.key, date: a.date || today(save), seasonYear: seasonOfDate(save, a.date || today(save)),
-      kind: a.kind, entityId: a.entityId, category: a.category, headline: a.headline, detail: a.detail || '', read: false };
+      kind: a.kind, entityId: a.entityId, category: a.category, importance: a.importance || 2, headline: a.headline, detail: a.detail || '', read: false };
     w.alerts.push(alert);
     if (w.alerts.length > CONFIG.maxAlerts) w.alerts.splice(0, w.alerts.length - CONFIG.maxAlerts);
     return alert;
@@ -459,10 +491,11 @@
     fresh.sort(function (a, b) { return a.seq - b.seq; });
     fresh.forEach(function (tx) {
       var type = Tx.TYPES[tx.type], cat = (type && TX_ALERT[type.category]) || 'roster', covered = {};
+      var imp = cat === 'trade' || cat === 'retirement' ? 3 : 2;
       tx.playerIds.forEach(function (pid) {
         if (!live(w, 'player', pid)) return;
         var text = Tx.textOf(Tx.describe(save, tx, pid));
-        var a = push(save, { key: 'tx:' + tx.id + ':' + pid, date: tx.date, kind: 'player', entityId: pid, category: cat,
+        var a = push(save, { key: 'tx:' + tx.id + ':' + pid, date: tx.date, kind: 'player', entityId: pid, category: cat, importance: imp,
           headline: playerNameIn(save, tx, pid) + ': ' + ((type && type.label) || 'Transaction'), detail: text });
         if (a) out.push(a);
         covered[pid] = true;
@@ -472,7 +505,7 @@
         if (!live(w, 'team', tid)) return;
         var pid = tx.playerIds[0];
         var text = pid ? playerNameIn(save, tx, pid) + ': ' + Tx.textOf(Tx.describe(save, tx, pid)) : ((type && type.label) || 'Transaction');
-        var a = push(save, { key: 'tx:' + tx.id + ':' + tid, date: tx.date, kind: 'team', entityId: tid, category: cat,
+        var a = push(save, { key: 'tx:' + tx.id + ':' + tid, date: tx.date, kind: 'team', entityId: tid, category: cat, importance: imp,
           headline: (teamName(save, tid) || (tx.teamNames && tx.teamNames[tid]) || 'Team') + ': ' + ((type && type.label) || 'Transaction'), detail: text });
         if (a) out.push(a);
       });
@@ -491,42 +524,182 @@
       w.seen[pid] = now;
       if (!now || e.muted || e.archived) return;
       var p = f.player, nm = fullName(p);
-      function add2(key, cat, headline, detail) { var a = push(save, { key: key + ':' + pid, date: date, kind: 'player', entityId: pid, category: cat, headline: nm + ': ' + headline, detail: detail }); if (a) out.push(a); }
+      function add2(key, cat, headline, detail, imp) { var a = push(save, { key: key + ':' + pid, date: date, kind: 'player', entityId: pid, category: cat, importance: imp || 2, headline: nm + ': ' + headline, detail: detail }); if (a) out.push(a); }
       if (now.injury && now.injury !== was.injury) {
         var inj = injuryOf(save, p);
-        add2('injury:' + now.injury, 'injury', 'Injured', 'Out with ' + inj.phrase + (inj.seasonEnding ? ' — expected to miss the rest of the season.' : ' — ' + inj.estimate + ' (expected back ' + fmt(inj.returnDate) + ').'));
+        add2('injury:' + now.injury, 'injury', 'Injured', 'Out with ' + inj.phrase + (inj.seasonEnding ? ' — expected to miss the rest of the season.' : ' — ' + inj.estimate + ' (expected back ' + fmt(inj.returnDate) + ').'), inj.seasonEnding || deps().Season.daysBetween(date, inj.returnDate) > 30 ? 3 : 2);
       } else if (!now.injury && was.injury && now.where === 'roster' && was.where === 'roster') {
         add2('healthy:' + was.injury, 'injury', 'Cleared to return', 'Back from injury and available to play.');
       }
-      if (now.request && now.request !== was.request) add2('request:' + now.request, 'morale', 'Trade request', 'Asked to be traded on ' + fmt(now.request) + '.');
+      if (now.request && now.request !== was.request) add2('request:' + now.request, 'morale', 'Trade request', 'Asked to be traded on ' + fmt(now.request) + '.', 3);
       if (now.finalYear && now.finalYear !== was.finalYear && was.where) {
         var k = contractOf(save, pid);
-        add2('final-year:' + now.finalYear, 'contract', 'Final contract season', 'Entering the last season of the contract' + (k && k.faStatus ? ' — ' + (k.faStatus === 'RFA' ? 'restricted' : 'unrestricted') + ' free agent in the ' + k.faYear + ' offseason.' : '.'));
+        add2('final-year:' + now.finalYear, 'contract', 'Final contract season', 'Entering the last season of the contract' + (k && k.faStatus ? ' — ' + (k.faStatus === 'RFA' ? 'restricted' : 'unrestricted') + ' free agent in the ' + k.faYear + ' offseason.' : '.'), 1);
       }
-      if (now.eligible === true && was.eligible === false && now.teamId === was.teamId) add2('tradable:' + date, 'trade', 'Now trade-eligible', 'The waiting period after signing has ended.');
+      if (now.eligible === true && was.eligible === false && now.teamId === was.teamId) add2('tradable:' + date, 'trade', 'Now trade-eligible', 'The waiting period after signing has ended.', 1);
     });
     return out;
   }
-  /** Daily (HDGameSim.advanceDay): new alerts from transactions and state changes. -> [Alert] */
+  function cooled(w, key, date, days) {
+    var last = w.cool[key];
+    if (last && deps().Season.daysBetween(last, date) < days) return false;
+    w.cool[key] = date;
+    return true;
+  }
+  var SIGNAL_ALERT = {   // signal id -> [category, cooldown kind, importance]
+    hot: ['performance', 'streak', 1], cold: ['performance', 'streak', 1], breakout: ['performance', 'trend', 2],
+    slump: ['performance', 'trend', 2], regression: ['performance', 'trend', 1]
+  };
+  /** Analysis alerts (HDWatchIntel): only on a change, after the first look; with cooldowns. */
+  function fromIntel(save, date) {
+    var w = ensure(save), I = deps().Intel, out = [], CD = CONFIG.cooldown;
+    if (!I) return out;
+    var idx = null, Y = save.calendar.seasonYear;
+    function emit(kind, id, key, cat, imp, headline, detail) {
+      var a = push(save, { key: key, date: date, kind: kind, entityId: id, category: cat, importance: imp, headline: headline, detail: detail });
+      if (a) out.push(a);
+    }
+    Object.keys(w.players).forEach(function (pid) {
+      var e = w.players[pid], f = findPlayer(save, pid);
+      if (!f || f.where !== 'roster' || e.archived) { delete w.intel[pid]; return; }
+      var p = f.player, nm = fullName(p), st = w.intel[pid], first = !st;
+      idx = idx || I.index(save, Y);
+      var gp = (idx[pid] || []).length;
+      var mood = I.morale(save, p), ms = I.reached(save, pid);
+      var ranks = {}, awardDate = null;
+      I.awardRanks(save, pid, Y).forEach(function (r) { ranks[r.award] = r.rank; awardDate = r.date; });
+      var races = save.awards && save.awards.seasons && save.awards.seasons[Y] && save.awards.seasons[Y].races;
+      var raceDate = races ? Object.keys(races).map(function (k) { return races[k].date; }).sort().pop() || null : null;
+      if (first) st = w.intel[pid] = { y: Y, gp: -1, sig: {}, role: null, ms: ms, mood: mood && mood.mood ? mood.mood.id : null,
+        complaint: mood ? mood.complaintAt : null, raceDate: raceDate, ranks: ranks };
+      if (st.y !== Y) { st.y = Y; st.gp = 0; st.sig = {}; st.role = null; st.ranks = {}; st.raceDate = null; }
+      var quiet = first || e.muted;
+      // performance (only after a new game since the last look)
+      if (gp !== st.gp) {
+        var tr = I.trends(save, pid, idx, p.age), now = {};
+        tr.signals.forEach(function (sg) {
+          now[sg.id] = true;
+          var m = SIGNAL_ALERT[sg.id];
+          if (quiet || st.sig[sg.id] || !m || !cooled(w, sg.id + ':' + pid, date, CD[m[1]])) return;
+          emit('player', pid, 'sig:' + sg.id + ':' + pid + ':' + date, m[0], m[2], nm + ': ' + sg.label, sg.detail);
+        });
+        st.sig = now;
+        var r = I.role(save, pid, idx, p.teamId), ch = r && r.change;
+        if (ch && ch !== st.role && !quiet && cooled(w, 'role:' + ch + ':' + pid, date, CD.role)) {
+          emit('player', pid, 'role:' + ch + ':' + pid + ':' + date, 'performance', ch === 'starter' || ch === 'bench' ? 2 : 1, nm + ': ' + r.label, r.detail);
+        }
+        st.role = ch || null;
+        st.gp = gp;
+      }
+      // milestones reached
+      Object.keys(ms).forEach(function (k) {
+        if (!quiet && ms[k] > (st.ms[k] || 0)) {
+          var where = I.fullHistory(save, p) ? ' career ' : ' in the league: ';
+          emit('player', pid, 'milestone:' + pid + ':' + k + ':' + ms[k], 'milestone', 2, nm + ': ' + ms[k].toLocaleString('en-US') + ' ' + MILESTONE_NAMES[k],
+            'Reached ' + ms[k].toLocaleString('en-US') + where + MILESTONE_NAMES[k] + ' (regular season and playoffs' + (I.fullHistory(save, p) ? '' : ', games in this league only') + ').');
+        }
+      });
+      st.ms = ms;
+      // award races (a new official snapshot)
+      if (raceDate && raceDate !== st.raceDate) {
+        I.awardRanks(save, pid, Y).forEach(function (rk) {
+          var prev = st.ranks[rk.award];
+          if (quiet) return;
+          if (rk.rank === 1 && prev !== 1 && cooled(w, 'award1:' + rk.award + ':' + pid, date, CD.award)) {
+            emit('player', pid, 'award:' + rk.award + ':1:' + pid + ':' + rk.date, 'milestone', 3, nm + ': Leads the ' + rk.label + ' race', 'First in the ' + fmt(rk.date) + ' ' + rk.label + ' race update.');
+          } else if (rk.rank <= 5 && rk.rank > 1 && (prev == null || prev > 5) && cooled(w, 'award5:' + rk.award + ':' + pid, date, CD.award)) {
+            emit('player', pid, 'award:' + rk.award + ':5:' + pid + ':' + rk.date, 'milestone', 2, nm + ': Top 5 in the ' + rk.label + ' race', I.ordinal(rk.rank) + ' in the ' + fmt(rk.date) + ' ' + rk.label + ' race update.');
+          }
+        });
+        st.ranks = ranks;
+        st.raceDate = raceDate;
+      }
+      // morale (visible mood; complaints only for the user's own players)
+      var moodId = mood && mood.mood ? mood.mood.id : null;
+      if (!quiet && moodId === 'low' && st.mood && st.mood !== 'low' && cooled(w, 'mood:' + pid, date, CD.mood)) {
+        emit('player', pid, 'mood:' + pid + ':' + date, 'morale', 2, nm + ': Unhappy', 'Morale fell to ' + mood.value + ' (' + mood.mood.label + ')' + (mood.concern ? ' — biggest concern: ' + mood.concern.label.toLowerCase() + '.' : '.'));
+      }
+      st.mood = moodId;
+      var cmp = mood ? mood.complaintAt : null;
+      if (!quiet && cmp && cmp !== st.complaint && p.teamId === save.userTeamId) {
+        emit('player', pid, 'complaint:' + pid + ':' + cmp, 'morale', 2, nm + ': Complained about playing time', 'Raised the issue of playing time with the coaching staff on ' + fmt(cmp) + '.');
+      }
+      st.complaint = cmp;
+    });
+    // teams: the official CPU strategy changing
+    var T = deps().Trades, C = null;
+    Object.keys(w.teams).forEach(function (tid) {
+      var e = w.teams[tid], key = 'team:' + tid;
+      if (!T || !save.trades || tid === save.userTeamId || !teamById(save, tid)) return;
+      C = C || T.context(save);
+      var dir = T.direction(save, tid, C), st = w.intel[key];
+      if (st && st.dir !== dir && !e.muted && cooled(w, 'dir:' + tid, date, CD.direction)) {
+        emit('team', tid, 'dir:' + tid + ':' + date, 'outlook', 2, teamName(save, tid) + ': Now ' + DIR_LABEL[dir].toLowerCase(),
+          'The front office’s official direction changed from ' + DIR_LABEL[st.dir].toLowerCase() + ' to ' + DIR_LABEL[dir].toLowerCase() + '.');
+      }
+      w.intel[key] = { dir: dir };
+    });
+    return out;
+  }
+  var MILESTONE_NAMES = { pts: 'points', trb: 'rebounds', ast: 'assists' };
+
+  /** Daily (HDGameSim.advanceDay): new alerts from transactions, state changes and the analysis. -> [Alert] */
   function process(save, date) {
     if (!save.watchlist) return [];
     date = date || today(save);
     var a = fromTransactions(save);
-    return a.concat(fromState(save, date));
+    a = a.concat(fromState(save, date));
+    return a.concat(fromIntel(save, date));
+  }
+
+  /* --- notification frequency --------------------------------------------------- */
+
+  function importanceOf(a) { return a.importance || 2; }
+  /** When an alert is delivered under a frequency: its date, the next day, or the next Monday. */
+  function deliveryDate(a, freq) {
+    var S = deps().Season;
+    if (freq === 'daily') return S.addDays(a.date, 1);
+    if (freq === 'weekly') { var d = S.addDays(a.date, 1); while (S.weekday(d) !== 1) d = S.addDays(d, 1); return d; }
+    return a.date;
+  }
+  function delivered(save, a, freq, now) {
+    freq = freq || ensure(save).prefs.frequency;
+    if (freq === 'muted') return false;
+    if (freq === 'significant') return importanceOf(a) >= 2;
+    return deliveryDate(a, freq) <= (now || today(save));
+  }
+  function setFrequency(save, freq) {
+    if (FREQ_IDS.indexOf(freq) === -1) return false;
+    ensure(save).prefs.frequency = freq;
+    return true;
+  }
+  /** Held back by the frequency setting: { count, next (date of the next digest) | null } */
+  function held(save) {
+    var w = ensure(save), freq = w.prefs.frequency, now = today(save), next = null;
+    var list = w.alerts.filter(function (a) { return !delivered(save, a, freq, now); });
+    if (freq === 'daily' || freq === 'weekly') list.forEach(function (a) { var d = deliveryDate(a, freq); if (!next || d < next) next = d; });
+    return { count: list.length, unread: list.filter(function (a) { return !a.read; }).length, next: next, frequency: freq };
   }
 
   function alerts(save, opts) {
     opts = opts || {};
-    var w = ensure(save);
+    var w = ensure(save), now = today(save);
     return w.alerts.filter(function (a) {
       if (opts.category && opts.category !== 'all' && a.category !== opts.category) return false;
       if (opts.kind && a.kind !== opts.kind) return false;
       if (opts.unread && a.read) return false;
       if (opts.entityId && a.entityId !== opts.entityId) return false;
+      if (opts.importance && importanceOf(a) < opts.importance) return false;
+      if (opts.delivered && !delivered(save, a, null, now)) return false;
       return true;
     }).slice().reverse();
   }
-  function unreadCount(save) { return ((save.watchlist && save.watchlist.alerts) || []).filter(function (a) { return !a.read; }).length; }
+  /** Unread alerts the frequency setting has delivered (the badge). */
+  function unreadCount(save) {
+    if (!save.watchlist) return 0;
+    var w = ensure(save), now = today(save);
+    return w.alerts.filter(function (a) { return !a.read && delivered(save, a, w.prefs.frequency, now); }).length;
+  }
   function markRead(save, id, read) {
     var a = ensure(save).alerts.filter(function (x) { return x.id === id; })[0];
     if (!a) return false;
@@ -559,12 +732,12 @@
   }
 
   return {
-    VERSION: VERSION, CONFIG: CONFIG, PLAYER_CATEGORIES: PLAYER_CATEGORIES, TEAM_CATEGORIES: TEAM_CATEGORIES, ALERT_CATEGORIES: ALERT_CATEGORIES,
+    VERSION: VERSION, CONFIG: CONFIG, FREQUENCIES: FREQUENCIES, IMPORTANCE: IMPORTANCE, PLAYER_CATEGORIES: PLAYER_CATEGORIES, TEAM_CATEGORIES: TEAM_CATEGORIES, ALERT_CATEGORIES: ALERT_CATEGORIES,
     TRADE_STATUS: TRADE_STATUS,
     ensure: ensure, isValid: isValid, findPlayer: findPlayer, isWatched: isWatched, add: add, remove: remove, toggle: toggle,
     setCategories: setCategories, toggleCategory: toggleCategory, addLabel: addLabel, removeLabel: removeLabel, setNote: setNote, setMuted: setMuted,
     playerRow: playerRow, teamRow: teamRow, tradeStatus: tradeStatus, compare: compare, standingsOf: standingsOf, powerOf: powerOf, ratingsOf: ratingsOf,
-    process: process, alerts: alerts, unreadCount: unreadCount, markRead: markRead, markAllRead: markAllRead, removeAlert: removeAlert,
+    process: process, alerts: alerts, unreadCount: unreadCount, delivered: delivered, setFrequency: setFrequency, held: held, markRead: markRead, markAllRead: markAllRead, removeAlert: removeAlert,
     overview: overview
   };
 });

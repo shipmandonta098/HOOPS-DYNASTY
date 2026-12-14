@@ -14,6 +14,11 @@
      G alert feed: newest first, filters, read / unread, mark all read, remove, cap; overview counts
      H simulation: daily processing over real days, save stays valid, game results unchanged
        (the Watch List draws no random numbers)
+     I analysis (HDWatchIntel) on synthetic box scores: windows, baselines, polarity, hot / cold,
+       breakout (age / minutes rule), slump, short samples, role changes; analysis alerts start
+       quiet, fire once per change, respect cooldowns; milestones, award races, a CPU team's
+       official strategy; team outlook (official vs projection) and the matchup
+     J notification frequency: all / significant / daily / weekly / muted, held alerts, validation
    Usage: node tools/validate-watchlist.js [seed]
 */
 'use strict';
@@ -29,6 +34,7 @@ var T = require('../scripts/trades.js');
 var K = require('../scripts/contracts.js');
 var S = require('../scripts/season.js');
 var W = require('../scripts/watchlist.js');
+var I = require('../scripts/watchlist-intel.js');
 
 var fails = 0;
 function ok(c, m) { console.log((c ? '  PASS ' : '  FAIL ') + m); if (!c) fails++; }
@@ -244,6 +250,136 @@ console.log('H) simulation');
   ok(JSON.stringify(a.transactions.items.map(function (t) { return t.key; })) === JSON.stringify(b.transactions.items.map(function (t) { return t.key; })), 'same transactions');
   ok(!valid(b), 'valid with 40 players and every team watched ' + valid(b));
   console.log('    28 days: ' + tA + ' ms without, ' + tB + ' ms with 40 players + ' + b.teams.length + ' teams watched (' + b.watchlist.alerts.length + ' alerts)');
+})();
+
+console.log('I) analysis');
+(function () {
+  var s = clone(base), opp = cpuTeams[1].id, gameN = 0;
+  var players = roster(s, cpu).slice(0, 4).map(function (p) { return p.id; });
+  // one synthetic regular-season game for a player: [min, pts, fg, fga, ft, fta, orb, drb, ast, tov, starter]
+  function game(pid, day, x) {
+    var id = 'syn-' + (++gameN), date = S.addDays('2026-11-01', day);
+    var row = [x[0] * 60, x[1], x[2], x[3], 0, 0, x[4], x[5], x[6], x[7], x[8], 0, 0, x[9], 1, 0];
+    s.gameLog.games[id] = { id: id, date: date, seasonYear: Y, phase: 'regular', teams: [{ id: cpu, players: [[pid, 'X', 'G', x[10] ? 1 : 0]] }, { id: opp, players: [] }], box: [[row], []] };
+  }
+  //            min pts fg fga orb drb ast stl blk tov starter
+  var AVG =    [30, 15, 6, 13, 1,  4,  3,  1,  0,  2,  1];
+  var HOT =    [30, 30, 12, 18, 1, 6,  5,  1,  1,  2,  1];
+  var COLD =   [30,  5, 2, 13, 0,  2,  1,  0,  0,  4,  1];
+  var BENCH =  [14,  6, 2,  5, 0,  2,  1,  0,  0,  1,  0];
+  var BIG =    [32, 22, 9, 15, 2,  6,  4,  1,  1,  2,  1];
+  var a = players[0], b = players[1], c = players[2], d = players[3], i;
+  for (i = 0; i < 15; i++) { game(a, i, AVG); game(b, i, AVG); game(c, i, BENCH); }
+  for (i = 0; i < 4; i++) game(d, i, AVG);
+  var idx = I.index(s);
+  var t0 = I.trends(s, a, idx, 25);
+  ok(t0.gp === 15 && t0.windows[0].line.g === 5 && t0.windows[2].line === null && t0.baseline5 && t0.baseline5.source === 'season' && t0.baseline === null && t0.signals.length === 0,
+    'steady player: windows (L20 empty with 15 GP), last-5 baseline from earlier games, none yet for last 10 (5 earlier games), no signals');
+  var td = I.trends(s, d, idx, 25);
+  ok(!td.enough && td.signals.length === 0 && td.windows[1].line === null, 'short sample (4 GP): no baseline, no claims');
+  ok(I.role(s, d, idx, cpu) === null, 'role needs 10 games');
+  for (i = 15; i < 20; i++) { game(a, i, HOT); game(b, i, COLD); game(c, i, BIG); }
+  idx = I.index(s);
+  var ta = I.trends(s, a, idx, 25), tb = I.trends(s, b, idx, 25), tc = I.trends(s, c, idx, 24), tc30 = I.trends(s, c, idx, 31);
+  ok(ta.signals.some(function (x) { return x.id === 'hot'; }) && ta.deltas.l5.pts.dir === 'up' && ta.deltas.l5.pts.good, 'hot streak: last 5 up, points marked better');
+  ok(tb.signals.some(function (x) { return x.id === 'cold'; }) && tb.deltas.l5.tov && tb.deltas.l5.tov.dir === 'up' && !tb.deltas.l5.tov.good, 'cold streak; more turnovers marked worse (polarity)');
+  ok(ta.baseline5.games === 15 && /15 GP/.test(ta.signals[0].detail), 'baseline excludes the window (15 earlier games) and says so');
+  var ro = I.role(s, c, idx, cpu);
+  ok(ro && ro.change === 'starter' && ro.recent.starts === 5 && ro.prior.starts === 0, 'role: moved into the starting lineup (5 of 5 after 0 of 10)');
+  ok(I.role(s, c, idx, opp) === null, 'role counts games for the current team only');
+  for (i = 20; i < 25; i++) game(c, i, BIG);
+  idx = I.index(s);
+  tc = I.trends(s, c, idx, 24); tc30 = I.trends(s, c, idx, 31);
+  ok(tc.signals.some(function (x) { return x.id === 'breakout'; }), 'breakout: last 10 well above the earlier baseline on more minutes (age 24)');
+  ok(tc30.signals.some(function (x) { return x.id === 'breakout'; }), 'breakout at 31 still counts when minutes rose 4+ a game');
+  for (i = 20; i < 30; i++) game(b, i, COLD);
+  idx = I.index(s);
+  tb = I.trends(s, b, idx, 25);
+  ok(tb.signals.some(function (x) { return x.id === 'slump'; }), 'slump: last 10 well below the earlier baseline');
+  ok(Object.keys(I.trends(s, 'pl-nobody', idx).deltas).length === 0, 'player without games: no deltas');
+
+  // analysis alerts
+  W.add(s, 'player', a); W.add(s, 'player', c);
+  var A0 = W.process(s, s.calendar.currentDate).filter(function (x) { return /^(sig|role|milestone|award|mood|dir):/.test(x.key); });
+  ok(A0.length === 0 && s.watchlist.intel[a] && s.watchlist.intel[a].sig.hot, 'first look is quiet (state recorded, no alerts)');
+  s.watchlist.intel[a].sig = {}; s.watchlist.intel[a].gp = 0;   // as if the streak started after the first look
+  var A1 = W.process(s, s.calendar.currentDate).filter(function (x) { return x.key.indexOf('sig:hot:' + a) === 0; });
+  ok(A1.length === 1 && A1[0].importance === 1 && A1[0].category === 'performance', 'hot streak alert (minor, performance)');
+  s.watchlist.intel[a].gp = 0;
+  ok(!W.process(s, s.calendar.currentDate).some(function (x) { return x.key.indexOf('sig:hot:' + a) === 0; }), 'a streak still running is not reported again');
+  s.watchlist.intel[a].sig = {}; s.watchlist.intel[a].gp = 0;
+  ok(!W.process(s, S.addDays(s.calendar.currentDate, 3)).some(function (x) { return x.key.indexOf('sig:hot:' + a) === 0; }), 'cooldown: a new streak 3 days later stays quiet');
+  s.watchlist.intel[a].sig = {}; s.watchlist.intel[a].gp = 0;
+  ok(W.process(s, S.addDays(s.calendar.currentDate, 30)).some(function (x) { return x.key.indexOf('sig:hot:' + a) === 0; }), 'after the cooldown it is reported again');
+  // milestones (career totals, regular season + playoffs)
+  var cs = s.careerStats.players[a] || (s.careerStats.players[a] = []);
+  var stint = { competition: 'regular', seasonYear: Y - 3, teamId: cpu, pts: 9990, orb: 0, drb: 0, ast: 0 };
+  cs.push(stint);
+  W.process(s, s.calendar.currentDate);
+  stint.pts = 10005;
+  var ms = W.process(s, s.calendar.currentDate).filter(function (x) { return x.key === 'milestone:' + a + ':pts:10000'; });
+  ok(ms.length === 1 && /10,000 points/.test(ms[0].headline), 'milestone reached: ' + (ms[0] && ms[0].headline));
+  stint.pts = 9990;
+  var near = I.milestones(s, a, I.trends(s, a, I.index(s), 25)).filter(function (m) { return m.stat === 'pts'; })[0];
+  ok(near && near.next === 10000 && near.approaching && near.gamesAway >= 1, 'milestone approaching: ' + (near && near.remaining) + ' to go, ~' + (near && near.gamesAway) + ' games');
+  cs.pop();
+  // award races
+  s.awards.seasons[Y] = s.awards.seasons[Y] || {};
+  s.awards.seasons[Y].races = { MVP: { date: S.addDays(s.calendar.currentDate, -2), final: false, rows: [{ id: a, rank: 7 }] } };
+  W.process(s, s.calendar.currentDate);
+  s.awards.seasons[Y].races.MVP = { date: s.calendar.currentDate, final: false, rows: [{ id: a, rank: 1 }] };
+  var aw = W.process(s, s.calendar.currentDate).filter(function (x) { return x.category === 'milestone' && x.entityId === a; });
+  ok(aw.length === 1 && aw[0].importance === 3 && /Leads the/.test(aw[0].headline), 'award race: new #1 (major) — ' + (aw[0] && aw[0].headline));
+  ok(I.awardRanks(s, a)[0].rank === 1 && I.awardRanks(s, c).length === 0, 'award ranks from the official snapshot only');
+  // a CPU team's official strategy
+  W.add(s, 'team', cpu);
+  W.process(s, s.calendar.currentDate);
+  var real = s.watchlist.intel['team:' + cpu].dir;
+  s.watchlist.intel['team:' + cpu].dir = real === 'rebuilding' ? 'contending' : 'rebuilding';
+  var dir = W.process(s, s.calendar.currentDate).filter(function (x) { return x.category === 'outlook'; });
+  ok(dir.length === 1 && dir[0].kind === 'team', 'official strategy change reported: ' + (dir[0] && dir[0].headline));
+  ok(!valid(s), 'save valid after analysis alerts ' + valid(s));
+
+  // teams
+  var ctx = I.teamContext(base), o = I.outlook(base, cpu, ctx), ou = I.outlook(base, user, ctx);
+  ok(o.official && I.DIRECTION[o.official.id] && o.early && !o.projection && !o.market, 'outlook before 10 games: official strategy, projection "too early"');
+  ok(ou.user && !ou.official, 'user team: no "official strategy" claim');
+  var mu = I.matchup(base, cpu, ctx);
+  ok(mu && mu.series.w === 0 && mu.series.l === 0 && mu.rows.length === I.MATCHUP.length && I.matchup(base, user, ctx) === null, 'matchup: empty series before games, user team has none');
+  var mid = clone(simmed || base);
+  if (simmed) {
+    var c2 = I.teamContext(mid), anyProj = mid.teams.some(function (t) { var x = I.outlook(mid, t.id, c2); return x.projection && I.PROJECTION[x.projection.id]; });
+    var gp = I.matchup(mid, cpu, c2);
+    ok(anyProj || mid.teams.every(function (t) { return I.outlook(mid, t.id, c2).early; }), 'projections appear once teams have 10 games');
+    ok(gp.rows.every(function (r) { return r.them == null || (r.themRank >= 1 && r.themRank <= mid.teams.length); }), 'matchup ranks within the league');
+  }
+})();
+
+console.log('J) notification frequency');
+(function () {
+  var s = clone(base), w = W.ensure(s), today = s.calendar.currentDate;
+  ok(w.prefs.frequency === 'all', 'default: all alerts');
+  w.alerts = []; w.nextAlert = 1;
+  function mk(key, date, imp) { w.alerts.push({ id: 'wa-' + w.nextAlert++, key: key, date: date, seasonYear: Y, kind: 'player', entityId: 'x', category: 'performance', importance: imp, headline: key, detail: '', read: false }); }
+  mk('old-minor', S.addDays(today, -10), 1); mk('old-major', S.addDays(today, -10), 3); mk('today-minor', today, 1); mk('today-notable', today, 2);
+  w.alerts.push({ id: 'wa-legacy', key: 'legacy', date: today, seasonYear: Y, kind: 'player', entityId: 'x', category: 'trade', headline: 'legacy', detail: '', read: false });
+  ok(W.unreadCount(s) === 5 && W.held(s).count === 0, 'all: 5 delivered');
+  W.setFrequency(s, 'significant');
+  ok(W.unreadCount(s) === 3 && W.held(s).count === 2, 'significant: minor alerts held (alerts from before importance count as notable)');
+  W.setFrequency(s, 'daily');
+  ok(W.unreadCount(s) === 2 && W.held(s).next === S.addDays(today, 1), 'daily: today’s alerts arrive tomorrow');
+  W.setFrequency(s, 'weekly');
+  var h = W.held(s);
+  ok(S.weekday(h.next) === 1 && W.alerts(s, { delivered: true }).length === W.unreadCount(s), 'weekly: next digest on a Monday (' + h.next + ')');
+  W.setFrequency(s, 'muted');
+  ok(W.unreadCount(s) === 0 && W.alerts(s, {}).length === 5, 'muted: no badge, alerts still kept');
+  ok(W.setFrequency(s, 'hourly') === false && s.watchlist.prefs.frequency === 'muted', 'unknown frequency refused');
+  ok(W.alerts(s, { importance: 3 }).length === 1 && W.alerts(s, { importance: 2 }).length === 3, 'importance filter');
+  ok(W.isValid(s.watchlist) && !valid(s), 'valid with preferences');
+  var bad = clone(s.watchlist); bad.prefs.frequency = 'sometimes';
+  ok(!W.isValid(bad), 'bad frequency rejected');
+  var old = clone(s.watchlist); delete old.prefs; delete old.intel; delete old.cool;
+  ok(W.isValid(old), 'a PR1 store (no prefs / intel / cooldowns) is still valid');
 })();
 
 console.log((fails ? fails + ' FAILED' : 'ALL PASS') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');

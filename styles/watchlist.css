@@ -118,7 +118,45 @@ button.wt-alert-head:focus-visible { outline: 2px solid var(--focus); outline-of
 .wt-empty-title { margin: 0; font-size: 1.0625rem; }
 .wt-empty p { margin: 0; color: var(--text-soft); line-height: 1.45; }
 
+/* --- PR2: signals, injury tracker, analysis ------------------------------------------------- */
+.wt-signal { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.1rem 0.45rem; border: 1px solid var(--border); border-radius: var(--radius);
+  font-size: 0.6875rem; font-weight: 700; color: var(--text); white-space: nowrap; }
+.wt-signal-icon { font-weight: 800; }
+.wt-signal.is-up { border-color: color-mix(in srgb, var(--rating-great) 60%, var(--border)); background: color-mix(in srgb, var(--rating-great) 12%, transparent); }
+.wt-signal.is-down { border-color: color-mix(in srgb, var(--rating-poor) 60%, var(--border)); background: color-mix(in srgb, var(--rating-poor) 12%, transparent); }
+.wt-signal.is-maybe { border-style: dashed; }
+.wt-signal.is-info { color: var(--text-soft); }
+.wt-signal-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.wt-signal-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
+.wt-signal-detail { font-size: 0.8125rem; color: var(--text-soft); flex: 1 1 16rem; }
+.wt-panel-title { margin: 0 0 0.5rem; font-family: var(--font-display); font-size: 1rem; }
+.wt-injuries { margin-bottom: 0.75rem; }
+.wt-inj-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.5rem 1rem; }
+.wt-inj { padding: 0.5rem 0.6rem; border-left: 3px solid var(--rating-poor); background: var(--surface-raised); border-radius: var(--radius); }
+.wt-inj-who { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+.wt-inj-what { margin: 0.2rem 0 0.1rem; font-size: 0.8125rem; }
+.wt-intel-wrap { display: grid; gap: 1rem; margin-top: 1rem; }
+.wt-intel { display: grid; gap: 0.4rem; min-width: 0; }
+.wt-intel p { margin: 0; }
+.wt-trend-table { max-width: 56rem; }
+.wt-intel .st-scroll:has(.wt-compare-table) { width: fit-content; max-width: 100%; }
+.wt-trend-table td.wt-better { font-weight: 700; color: var(--text); background: color-mix(in srgb, var(--rating-great) 12%, transparent); }
+.wt-trend-table td.wt-worse { font-weight: 700; color: var(--text); background: color-mix(in srgb, var(--rating-poor) 12%, transparent); }
+.wt-arrow { margin-left: 0.2rem; font-size: 0.625rem; }
+.wt-plain-list { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; font-size: 0.875rem; }
+.wt-plain-list li.is-near strong { text-decoration: underline; text-decoration-color: var(--award-gold); text-underline-offset: 0.2em; }
+.wt-dl { display: grid; grid-template-columns: minmax(9rem, max-content) 1fr; gap: 0.3rem 1rem; margin: 0; font-size: 0.875rem; }
+.wt-dl dt { font-weight: 700; color: var(--text-soft); }
+.wt-dl dd { margin: 0; overflow-wrap: anywhere; }
+.wt-imp { margin-left: 0.4rem; padding: 0 0.35rem; border: 1px solid var(--border-strong); border-radius: var(--radius); font-size: 0.6875rem; font-weight: 800; }
+.wt-imp.is-major { color: var(--text); border-color: var(--accent); }
+.wt-imp.is-minor, .wt-imp.is-held { color: var(--text-muted); border-style: dashed; }
+.wt-freq { align-items: flex-end; }
+.wt-freq-note { flex: 1 1 18rem; margin: 0; }
+
 @media (max-width: 640px) {
+  .wt-dl { grid-template-columns: 1fr; gap: 0.1rem; }
+  .wt-dl dd { margin-bottom: 0.4rem; }
   .wt-alert { grid-template-columns: auto minmax(0, 1fr); }
   .wt-alert-actions { grid-column: 2; justify-content: flex-start; }
   .wt-table .wt-col-name { min-width: 10rem; }
