@@ -15,7 +15,7 @@
        persist(save) -> Promise   // store the updated dynasty
      })
    The Summary tab (period scores, leaders, stat comparison, game information,
-   notable events) is built by HDGameSummary from the same revealed events and
+   notable events: discipline, injuries, clutch plays) is built by HDGameSummary from the same revealed events and
    box score as the other tabs, so it never shows a play before it happens.
    Styles: styles/watch-live.css
    ========================================================================== */
@@ -496,16 +496,16 @@
         el('dl', { class: 'wl-facts wl-sum-facts' }, facts.map(function (f) { return el('div', null, [el('dt', { text: f[0] }), el('dd', { text: f[1] })]); }))
       ]);
 
-      // notable (disciplinary) events
+      // notable events: discipline, injuries, clutch plays (HDGameSummary)
       var notable = el('section', { class: 'wl-card wl-sum-notes', 'aria-label': 'Notable game events' }, [
         el('h3', { class: 'wl-card-title', text: 'Notable Events' }),
         !events ? el('p', { class: 'wl-note', text: 'Unavailable: this game kept its box score only, without play-by-play.' })
-          : !sum.notable.length ? el('p', { class: 'wl-note', text: 'No notable disciplinary events.' })
+          : !sum.notable.length ? el('p', { class: 'wl-note', text: 'No notable events yet.' })
           : el('ol', { class: 'wl-sum-events' }, sum.notable.map(function (n) {
             return el('li', null, [
               el('span', { class: 'wl-sum-when', text: n.label + ' · ' + n.clock }),
               el('img', { src: badge(n.team), alt: '', width: 18, height: 18 }),
-              el('span', { class: 'wl-sum-ev' }, [el('span', { class: 'wl-sum-type', text: n.type }), document.createTextNode(n.text)])
+              el('span', { class: 'wl-sum-ev' }, [el('span', { class: 'wl-sum-type is-' + (n.kind || 'discipline'), text: n.type }), document.createTextNode(n.text)])
             ]);
           }))
       ]);
