@@ -1,6 +1,7 @@
 /* ==========================================================================
    HOOPS DYNASTY — Watch List section + the Watch List star (scripts/watchlist-ui.js)
-   Model: scripts/watchlist.js (HDWatchList). Styles: styles/watchlist.css.
+   Model: scripts/watchlist.js (HDWatchList), analysis: scripts/watchlist-intel.js
+   (HDWatchIntel). Styles: styles/watchlist.css.
 
    The star (star(kind, id, name)): an outlined star when not watched, a filled
    gold one when watched. Any screen can place one next to a player or team; a
@@ -9,13 +10,20 @@
    the live save, and a callback to refresh the nav badge.
 
    The section: overview counters, then sub-tabs
-     Players            the watched players' table (sortable; category / label filter;
-                        retired players archived below), and a Manage panel for the
-                        selected one: categories, custom labels, note, mute, remove,
-                        "when added vs now", Explore Trade / View Profile
-     Teams              the watched teams' table and the same Manage panel
-     Activity & Alerts  newest first; category / players-teams / unread filters,
-                        mark read / unread, mark all read, mute the source, remove
+     Players            the injury tracker (watched players who are out), the watched
+                        players' table (sortable; category / label filter; SIGNALS =
+                        trend and role signals, icon + text; retired players archived
+                        below), and a Manage panel for the selected one: categories,
+                        custom labels, note, mute, remove, "when added vs now", recent
+                        form (last 5 / 10 / 20 / season / last season with changes
+                        marked ▲ / ▼ and better / worse in words), signals, role,
+                        milestones, award races, morale, Explore Trade / View Profile
+     Teams              the watched teams' table (with the analytical projection) and
+                        the Manage panel: outlook (official strategy kept apart from the
+                        analysis), team mood, the matchup with the user's team
+     Activity & Alerts  notification frequency; newest first; category / players-teams /
+                        importance / unread filters, held alerts on request, mark read /
+                        unread, mark all read, mute the source, remove
    Every value comes from the model; anything the game doesn't track shows "—".
    ========================================================================== */
 (function () {
@@ -23,6 +31,7 @@
 
   var dom = window.HDDom, el = dom.el;
   function W() { return window.HDWatchList; }
+  function I() { return window.HDWatchIntel; }
   function Sn() { return window.HDSeason; }
   var STAR = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.4l2.3 4.8 5.2.7-3.8 3.6.9 5.2L10 14.2l-4.6 2.5.9-5.2-3.8-3.6 5.2-.7Z"/></svg>';
   var TABS = [['players', 'Players'], ['teams', 'Teams'], ['alerts', 'Activity & Alerts']];
@@ -99,6 +108,17 @@
     return c ? c.label : id;
   }
   var STATUS_TONE = { request: 'is-hot', block: 'is-hot', opportunity: 'is-maybe', ineligible: 'is-off', untouchable: 'is-off' };
+  // trend / role signals: icon + short text (never colour alone)
+  var SIGNAL = {
+    hot: ['▲', 'Hot', 'is-up'], cold: ['▼', 'Cold', 'is-down'], breakout: ['↑', 'Breakout', 'is-up'], slump: ['↓', 'Slump', 'is-down'],
+    regression: ['!', 'Regression risk', 'is-maybe'], starter: ['→', 'Into starting lineup', 'is-info'], bench: ['←', 'To the bench', 'is-info'],
+    'minutes-up': ['+', 'Minutes up', 'is-info'], 'minutes-down': ['−', 'Minutes down', 'is-info']
+  };
+  function signalChip(id, detail) {
+    var m = SIGNAL[id] || ['•', id, ''];
+    return el('span', { class: 'wt-signal ' + m[2], title: detail || null }, [el('span', { class: 'wt-signal-icon', 'aria-hidden': 'true', text: m[0] }), el('span', { text: m[1] })]);
+  }
+  function importanceLabel(n) { var x = W().IMPORTANCE.filter(function (i) { return i.id === (n || 2); })[0]; return x ? x.label : ''; }
   // compare-row values
   function cmpValue(key, v) {
     if (v == null) return '—';
@@ -113,7 +133,7 @@
   var state = null;
   function defaults(save) {
     return { saveId: save.id, tab: 'players', filter: '', sort: { key: 'added', dir: 'desc' }, tsort: { key: 'added', dir: 'desc' },
-      selected: null, alerts: { category: 'all', kind: '', unread: false, shown: PAGE } };
+      selected: null, alerts: { category: 'all', kind: '', unread: false, importance: '', held: false, shown: PAGE } };
   }
 
   /* --- the section ------------------------------------------------------------------------------- */
@@ -234,6 +254,7 @@
       { key: 'ts', label: 'TS%', title: 'True shooting percentage' }, { key: 'per', label: 'PER', title: 'Player efficiency rating' }, { key: 'bpm', label: 'BPM', title: 'Box plus/minus' },
       { key: 'salary', label: 'SALARY' }, { key: 'exp', label: 'THRU', cls: 'st-col-text', title: 'Last season of the contract' },
       { key: 'fa', label: 'FREE AGENCY', cls: 'st-col-text' }, { key: 'morale', label: 'MORALE' }, { label: 'INJURY', cls: 'st-col-text' },
+      { key: 'signals', label: 'SIGNALS', cls: 'st-col-text', title: 'Trend and role signals from recent box scores (see a player’s Manage panel for the method)' },
       { key: 'status', label: 'TRADE STATUS', cls: 'st-col-text' }, { label: 'CATEGORIES', cls: 'st-col-text' }, { label: 'LATEST', cls: 'st-col-text' },
       { key: 'added', label: 'ADDED', cls: 'st-col-text' }, { label: '', cls: 'st-col-text' }
     ];
@@ -245,7 +266,7 @@
         case 'gp': return st.gp == null ? null : st.gp; case 'mpg': return st.mpg; case 'ppg': return st.ppg; case 'rpg': return st.rpg; case 'apg': return st.apg;
         case 'ts': return st.ts; case 'per': return st.per; case 'bpm': return st.bpm; case 'salary': return c.salary == null ? null : c.salary;
         case 'exp': return c.lastSeason == null ? null : c.lastSeason; case 'fa': return c.faYear == null ? null : c.faYear;
-        case 'morale': return r.morale ? r.morale.value : null; case 'status': return r.tradeLabel || null; case 'added': return r.entry ? r.entry.added : null;
+        case 'morale': return r.morale ? r.morale.value : null; case 'signals': return r.signals && r.signals.length ? r.signals.length : null; case 'status': return r.tradeLabel || null; case 'added': return r.entry ? r.entry.added : null;
       }
       return null;
     }
@@ -273,6 +294,7 @@
         el('td', { class: 'st-col-text', text: c ? (c.faStatus || '—') + ' ' + c.faYear + (c.options && c.options.length ? ' (option)' : '') : '—' }),
         el('td', { title: r.morale ? r.morale.mood : null, text: r.morale ? String(r.morale.value) : '—' }),
         el('td', { class: 'st-col-text' + (inj ? ' wt-hurt' : ''), title: inj ? inj.text + ' · back ' + date(inj.returnDate) : null, text: inj ? (inj.seasonEnding ? 'Out for season' : 'Out · ' + date(inj.returnDate)) : '—' }),
+        el('td', { class: 'st-col-text' }, r.signals && r.signals.length ? [el('span', { class: 'wt-chips' }, r.signals.map(function (x) { return signalChip(x.id, x.detail); }))] : [el('span', { class: 'st-muted', text: '—' })]),
         el('td', { class: 'st-col-text' }, [el('span', { class: 'wt-status ' + (STATUS_TONE[r.tradeStatus] || ''), title: r.issue ? r.issue.text : r.tradeStatus === 'opportunity' ? 'Analysis, not a confirmed availability' : null, text: r.tradeLabel })]),
         el('td', { class: 'st-col-text' }, [chips('player', e)]),
         latestCell(r.latest),
@@ -282,13 +304,24 @@
     }
     function playersView(s) {
       var w = s.watchlist, ids = Object.keys(w.players);
-      if (!ids.length) return [emptyPanel('No players on your Watch List yet', 'Tap the star next to any player — on a roster, in Free Agents, the Trade Finder, the Draft board, stat leaders, award races, the injury report or a player profile — to follow him here.')];
-      var rows = ids.map(function (id) { return W().playerRow(s, id); });
+      if (!ids.length) return [emptyPanel('No players on your Watch List yet', 'Tap the star next to any player — on a roster, in Free Agents, the Trade Finder, the Draft board, stat leaders, award races, the injury report or a player profile — to follow them here.')];
+      var idx = I().index(s);
+      var rows = ids.map(function (id) {
+        var r = W().playerRow(s, id);
+        r.signals = [];
+        if (r.player && r.where === 'roster' && !r.entry.archived) {
+          r.signals = I().trends(s, id, idx, r.player.age).signals;
+          var ro = I().role(s, id, idx, r.player.teamId);
+          if (ro && ro.change) r.signals = r.signals.concat([{ id: ro.change, label: ro.label, detail: ro.detail }]);
+        }
+        return r;
+      });
       var activeRows = rows.filter(function (r) { return !r.entry.archived && passes(r.entry); });
       var retired = rows.filter(function (r) { return r.entry.archived && passes(r.entry); });
       var sort = state.sort;
       activeRows.sort(function (a, b) { return cmp(pSortVal(a, sort.key), pSortVal(b, sort.key), sort.dir) || a.name.localeCompare(b.name); });
-      var out = [filterBar(s, 'player', activeRows.length + (activeRows.length === 1 ? ' player' : ' players'))];
+      var out = [injuryTracker(s, rows.filter(function (r) { return !r.entry.archived && r.injury && r.player; })),
+        filterBar(s, 'player', activeRows.length + (activeRows.length === 1 ? ' player' : ' players'))];
       out.push(activeRows.length ? scroll('Watched players', el('table', { class: 'st-table wt-table' }, [
         el('caption', { class: 'hd-visually-hidden', text: 'Watched players' }),
         el('thead', null, [sortHead(PCOLS, sort, 'data-wt-sort')]), el('tbody', null, activeRows.map(function (r, i) { return playerRowEl(s, r, i); }))
@@ -305,6 +338,23 @@
       return out;
     }
 
+    function injuryTracker(s, hurt) {
+      if (!hurt.length) return null;
+      hurt.sort(function (a, b) { return (a.injury.seasonEnding ? 1 : 0) - (b.injury.seasonEnding ? 1 : 0) || (a.injury.returnDate < b.injury.returnDate ? -1 : 1); });
+      return el('section', { class: 'hd-panel wt-injuries', 'aria-labelledby': 'wt-inj-title' }, [
+        el('h2', { class: 'wt-panel-title', id: 'wt-inj-title', text: 'Injury tracker' }),
+        el('ul', { class: 'wt-inj-list' }, hurt.map(function (r) {
+          var tr = I().injuryTrack(s, r.player), inj = r.injury, t = teamOf(s, r.teamId);
+          return el('li', { class: 'wt-inj' }, [
+            el('div', { class: 'wt-inj-who' }, [teamBadge(t), el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': r.id, 'aria-haspopup': 'dialog', text: r.name })]),
+            el('p', { class: 'wt-inj-what', text: inj.text.charAt(0).toUpperCase() + inj.text.slice(1) + (inj.seasonEnding ? ' · out for the season' : ' · ' + inj.estimate + ', expected back ' + date(inj.returnDate)) }),
+            el('p', { class: 'wt-sub', text: 'Out since ' + date(r.player.injury.date) + ' · ' + (tr.gamesMissed == null ? '—' : tr.gamesMissed + (tr.gamesMissed === 1 ? ' game' : ' games') + ' missed') +
+              ' · ' + tr.thisSeason + (tr.thisSeason === 1 ? ' injury' : ' injuries') + ' this season' })
+          ]);
+        }))
+      ]);
+    }
+
     /* --- Teams --------------------------------------------------------------------------------- */
     var TCOLS = [
       { label: '', cls: 'wt-col-star' }, { key: 'name', label: 'Team', cls: 'st-col-id wt-col-name' }, { key: 'w', label: 'W-L', cls: 'st-col-text' },
@@ -312,6 +362,7 @@
       { key: 'power', label: 'POWER', title: 'Power ranking' }, { key: 'ortg', label: 'ORTG' }, { key: 'drtg', label: 'DRTG' }, { key: 'net', label: 'NET' }, { key: 'pace', label: 'PACE' },
       { key: 'ovr', label: 'OVR', title: 'Team overall' }, { key: 'payroll', label: 'PAYROLL' }, { key: 'space', label: 'CAP SPACE' },
       { key: 'dir', label: 'DIRECTION', cls: 'st-col-text', title: 'The team’s official direction (its GM’s strategy)' },
+      { key: 'proj', label: 'PROJECTION', cls: 'st-col-text', title: 'Analysis from the standings and net rating — not the team’s own plan' },
       { label: 'CATEGORIES', cls: 'st-col-text' }, { label: 'LATEST', cls: 'st-col-text' }, { key: 'added', label: 'ADDED', cls: 'st-col-text' }, { label: '', cls: 'st-col-text' }
     ];
     function tSortVal(r, k) {
@@ -319,7 +370,7 @@
         case 'name': return r.name; case 'w': return r.w == null ? null : r.w - r.l; case 'conf': return r.confRank == null ? null : -r.confRank;
         case 'power': return r.power == null ? null : -r.power; case 'ortg': return r.ortg; case 'drtg': return r.drtg == null ? null : -r.drtg;
         case 'net': return r.net; case 'pace': return r.pace; case 'ovr': return r.ovr; case 'payroll': return r.payroll; case 'space': return r.capSpace;
-        case 'dir': return r.directionLabel || null; case 'added': return r.entry ? r.entry.added : null;
+        case 'dir': return r.directionLabel || null; case 'proj': return r.outlook && r.outlook.projection ? ['lottery', 'fringe', 'playoff', 'contender'].indexOf(r.outlook.projection.id) : null; case 'added': return r.entry ? r.entry.added : null;
       }
       return null;
     }
@@ -327,7 +378,8 @@
       var w = s.watchlist, ids = Object.keys(w.teams);
       if (!ids.length) return [emptyPanel('No teams on your Watch List yet', 'Tap the star next to a team — in Standings, a team’s roster page, Team History or League → Teams — to follow it here.')];
       var memo = { standings: W().standingsOf(s, s.calendar.seasonYear), power: W().powerOf(s), ratings: W().ratingsOf(s) };
-      var rows = ids.map(function (id) { return W().teamRow(s, id, memo); }).filter(function (r) { return passes(r.entry); });
+      var ictx = I().teamContext(s);
+      var rows = ids.map(function (id) { var r = W().teamRow(s, id, memo); if (!r.missing) r.outlook = I().outlook(s, id, ictx); return r; }).filter(function (r) { return passes(r.entry); });
       var sort = state.tsort;
       rows.sort(function (a, b) { return cmp(tSortVal(a, sort.key), tSortVal(b, sort.key), sort.dir) || a.name.localeCompare(b.name); });
       var out = [filterBar(s, 'team', rows.length + (rows.length === 1 ? ' team' : ' teams'))];
@@ -348,6 +400,8 @@
             el('td', { text: d1(r.ortg) }), el('td', { text: d1(r.drtg) }), el('td', { text: signed(r.net) }), el('td', { text: d1(r.pace) }),
             rating(r.ovr), el('td', { text: money(r.payroll) }), el('td', { class: r.capSpace != null && r.capSpace < 0 ? 'wt-neg' : null, text: money(r.capSpace) }),
             el('td', { class: 'st-col-text', text: r.user ? 'Your team' : dash(r.directionLabel) }),
+            el('td', { class: 'st-col-text', title: r.outlook && r.outlook.projection ? r.outlook.projection.detail : null,
+              text: r.outlook && r.outlook.projection ? r.outlook.projection.label + (r.outlook.market && r.outlook.market.id !== 'hold' ? ' · ' + r.outlook.market.label.toLowerCase() : '') : r.outlook && r.outlook.early ? 'Too early' : '—' }),
             el('td', { class: 'st-col-text' }, [chips('team', r.entry)]), latestCell(r.latest), el('td', { class: 'st-col-text', text: date(r.entry.added) }),
             el('td', { class: 'st-col-text' }, [el('button', { class: 'hd-btn wt-sm', type: 'button', 'data-wt-manage': 'team:' + r.id, 'aria-label': 'Manage ' + r.name, text: 'Manage' })])
           ]);
@@ -424,16 +478,120 @@
             }))
           ])
         ]) : el('p', { class: 'st-muted', text: 'No comparison available (not in the league any more).' }),
+        kind === 'player' ? playerIntel(s, id) : teamIntel(s, id),
         el('div', { class: 'wt-actions' }, actions)
       ]);
+    }
+
+    /* --- analysis (HDWatchIntel) ----------------------------------------------------------------- */
+    function block(title, kids) { return el('section', { class: 'wt-intel' }, [el('h3', { class: 'hd-eyebrow', text: title })].concat(kids)); }
+    function fmtStat(key, v) {
+      if (v == null) return '—';
+      if (key === 'ts' || key === 'tpPct') return (v * 100).toFixed(1);
+      return v.toFixed(1);
+    }
+    function trendTable(tr) {
+      var cols = I().STATS;
+      return scroll('Recent form', el('table', { class: 'st-table wt-trend-table' }, [
+        el('caption', { class: 'hd-visually-hidden', text: 'Recent form: per game, with changes against the baseline marked' }),
+        el('thead', null, [el('tr', null, [el('th', { scope: 'col', class: 'st-col-text', text: 'SPAN' }), el('th', { scope: 'col', text: 'GP' })].concat(cols.map(function (c) {
+          return el('th', { scope: 'col', title: c[0] === 'gmsc36' ? 'Game Score per 36 minutes' : c[0] === 'usg36' ? 'Usage: field-goal attempts + 0.44 × free-throw attempts + turnovers, per 36 minutes' : null, text: c[1] });
+        })))]),
+        el('tbody', null, tr.windows.map(function (w) {
+          var d = tr.deltas[w.id] || {};
+          if (!w.line) return el('tr', null, [el('th', { scope: 'row', class: 'st-col-text', text: w.label }), el('td', { colspan: String(cols.length + 1), class: 'st-col-text st-muted', text: w.id === 'last' ? 'No games last season' : 'Not enough games yet' })]);
+          return el('tr', null, [el('th', { scope: 'row', class: 'st-col-text', text: w.label }), el('td', { text: String(w.line.g) })].concat(cols.map(function (c) {
+            var x = d[c[0]], v = fmtStat(c[0], w.line[c[0]]);
+            if (!x) return el('td', { text: v });
+            var word = (x.dir === 'up' ? 'up' : 'down') + ', ' + (x.good ? 'better' : 'worse');
+            return el('td', { class: x.good ? 'wt-better' : 'wt-worse', title: word }, [el('span', { text: v }), el('span', { class: 'wt-arrow', 'aria-hidden': 'true', text: x.dir === 'up' ? '▲' : '▼' }), el('span', { class: 'hd-visually-hidden', text: ' (' + word + ')' })]);
+          })));
+        }))
+      ]));
+    }
+    function playerIntel(s, id) {
+      var f = W().findPlayer(s, id);
+      if (!f || f.where !== 'roster') return null;
+      var p = f.player, idx = I().index(s), tr = I().trends(s, id, idx, p.age), ro = I().role(s, id, idx, p.teamId);
+      var kids = [];
+      var base = tr.baseline || tr.baseline5;
+      kids.push(block('Recent form', [
+        trendTable(tr),
+        el('p', { class: 'wt-sub', text: base ? '▲ / ▼ mark a meaningful change against ' + base.label.toLowerCase() + ' (' + base.games + ' GP) — the season row compares with last season. GMSC/36 is Game Score per 36 minutes, so playing time doesn’t inflate it.'
+          : 'Not enough games for a baseline yet (' + I().CONFIG.baselineMin + ' earlier games this season or last season).' })
+      ]));
+      var sig = tr.signals.slice();
+      if (ro && ro.change) sig.push({ id: ro.change, label: ro.label, detail: ro.detail });
+      kids.push(block('Signals', [sig.length ? el('ul', { class: 'wt-signal-list' }, sig.map(function (x) { return el('li', null, [signalChip(x.id), el('span', { class: 'wt-signal-detail', text: x.detail })]); }))
+        : el('p', { class: 'st-muted', text: tr.enough ? 'No streak, trend or role change right now.' : 'Not enough games to judge form yet.' }),
+        ro ? el('p', { class: 'wt-sub', text: 'Role, last ' + ro.recent.g + ': ' + ro.recent.starts + ' starts, ' + ro.recent.mpg.toFixed(1) + ' MPG · ' + ro.prior.g + ' before: ' + ro.prior.starts + ' starts, ' + ro.prior.mpg.toFixed(1) + ' MPG.' }) : null]));
+      var ms = I().milestones(s, id, tr).filter(function (m) { return m.inView; });
+      if (ms.length) kids.push(block('Career milestones', [el('ul', { class: 'wt-plain-list' }, ms.map(function (m) {
+        return el('li', { class: m.approaching ? 'is-near' : null }, [
+          el('strong', { text: m.next.toLocaleString('en-US') + ' ' + m.label }),
+          el('span', { text: ': ' + m.total.toLocaleString('en-US') + ' so far, ' + m.remaining.toLocaleString('en-US') + ' to go' + (m.gamesAway == null ? '' : ' (about ' + m.gamesAway + (m.gamesAway === 1 ? ' game' : ' games') + ' at the current pace)') + (m.approaching ? ' — approaching' : '') })
+        ]);
+      })), el('p', { class: 'wt-sub', text: 'Regular season and playoffs' + (I().fullHistory(s, p) ? '.' : ', games in this league only.') })]));
+      var aw = I().awardRanks(s, id);
+      kids.push(block('Award races', aw.length ? [el('ul', { class: 'wt-plain-list' }, aw.map(function (a) {
+        return el('li', null, [el('strong', { text: a.label }), el('span', { text: ': ' + I().ordinal(a.rank) + (a.final ? ' (final)' : ' as of ' + date(a.date)) })]);
+      }))] : [el('p', { class: 'st-muted', text: 'Not in the top 10 of any official race update this season.' })]));
+      var m = I().morale(s, p);
+      if (m) {
+        var lines = [el('p', null, [el('strong', { text: String(m.value) }), el('span', { text: ' · ' + (m.mood ? m.mood.label : '—') })])];
+        if (m.concern) lines.push(el('p', { class: 'wt-sub', text: 'Biggest concern: ' + m.concern.label + (m.concern.detail ? ' — ' + m.concern.detail : '') }));
+        if (m.trend.length) lines.push(el('p', { class: 'wt-sub', text: 'Recent changes: ' + m.trend.map(function (x) { return (x.delta > 0 ? '+' : '') + x.delta + (x.why ? ' (' + x.why.toLowerCase() + ')' : '') + ' ' + date(x.date); }).join(' · ') }));
+        if (p.teamId === s.userTeamId && m.complaintAt) lines.push(el('p', { class: 'wt-sub', text: 'Last complained about playing time ' + date(m.complaintAt) + '.' }));
+        kids.push(block('Morale', lines));
+      }
+      return el('div', { class: 'wt-intel-wrap' }, kids);
+    }
+    function teamIntel(s, id) {
+      if (!teamOf(s, id)) return null;
+      var ctx = I().teamContext(s), o = I().outlook(s, id, ctx), kids = [];
+      var rows = [];
+      if (o.user) rows.push(['Official strategy', 'Your team']);
+      else rows.push(['Official strategy', o.official ? o.official.label : '—', 'The team’s own front-office direction']);
+      rows.push(['Projection (analysis)', o.projection ? o.projection.label : o.early ? 'Too early (fewer than ' + I().CONFIG.outlookGp + ' games)' : '—', o.projection ? o.projection.detail : null]);
+      if (o.market) rows.push(['Trade market (analysis)', o.market.label, o.market.detail]);
+      kids.push(block('Outlook', [el('dl', { class: 'wt-dl' }, rows.reduce(function (acc, r) {
+        return acc.concat([el('dt', { text: r[0] }), el('dd', null, [el('span', { text: r[1] }), r[2] ? el('span', { class: 'wt-sub', text: ' ' + r[2] }) : null])]);
+      }, []))]));
+      var tm = I().teamMorale(s, id);
+      if (tm) kids.push(block('Team mood', [el('p', { text: 'Average ' + tm.average + ' · ' + tm.counts.high + ' happy, ' + tm.counts.mid + ' content or concerned, ' + tm.counts.low + ' unhappy (' + tm.players + ' players)' })]));
+      var mu = I().matchup(s, id, ctx);
+      if (mu) {
+        var mine = window.HDDynasty.userTeam(s);
+        var head = [el('p', { text: 'Season series: ' + (mu.played ? (mu.series.w + '-' + mu.series.l + ' (your record)') : 'not played yet') +
+          ' · Next meeting: ' + (mu.next ? date(mu.next.date) + (mu.next.home ? ' at home' : ' away') : '—') })];
+        if (mu.paceGap != null) head.push(el('p', { class: 'wt-sub', text: 'Pace mismatch: they play ' + Math.abs(mu.paceGap).toFixed(1) + ' possessions a game ' + (mu.paceGap > 0 ? 'faster' : 'slower') + ' than you.' }));
+        function rk(n) { return n == null ? '' : ' (' + I().ordinal(n) + ')'; }
+        function v(key, x) { return x == null ? '—' : key === 'tpar' || key === 'efg' ? (x * 100).toFixed(1) + '%' : key === 'netRtg' ? signed(x) : x.toFixed(1); }
+        head.push(scroll('Matchup', el('table', { class: 'st-table wt-compare-table' }, [
+          el('caption', { class: 'hd-visually-hidden', text: 'Team style versus your team, with league ranks' }),
+          el('thead', null, [el('tr', null, [el('th', { scope: 'col', class: 'st-col-text', text: '' }), el('th', { scope: 'col', text: (teamOf(s, id).abbreviation || 'THEM') }), el('th', { scope: 'col', text: (mine && mine.abbreviation) || 'YOU' })])]),
+          el('tbody', null, mu.rows.map(function (r) { return el('tr', null, [el('th', { scope: 'row', class: 'st-col-text', text: r.label }), el('td', { text: v(r.key, r.them) + rk(r.themRank) }), el('td', { text: v(r.key, r.us) + rk(r.usRank) })]); }))
+        ])));
+        head.push(el('p', { class: 'wt-sub', text: 'League ranks of ' + mu.teams + ' (1st = best; for pace, fastest).' }));
+        kids.push(block('Matchup with your team', head));
+      }
+      return el('div', { class: 'wt-intel-wrap' }, kids);
     }
 
     /* --- Activity & Alerts --------------------------------------------------------------------- */
     function alertsView(s) {
       var f = state.alerts;
-      var list = W().alerts(s, { category: f.category, kind: f.kind || null, unread: f.unread });
-      var total = s.watchlist.alerts.length, unread = W().unreadCount(s);
-      var out = [el('div', { class: 'st-filters wt-filters' }, [
+      var list = W().alerts(s, { category: f.category, kind: f.kind || null, unread: f.unread, importance: f.importance ? Number(f.importance) : null, delivered: !f.held });
+      var total = s.watchlist.alerts.length, unread = W().unreadCount(s), held = W().held(s), freq = s.watchlist.prefs.frequency;
+      var out = [el('div', { class: 'st-filters wt-filters wt-freq' }, [
+        el('div', { class: 'hd-field st-field' }, [
+          el('label', { class: 'hd-label', for: 'wt-freq', text: 'Notifications' }),
+          el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: 'wt-freq', 'data-wt-freq': '1' }, W().FREQUENCIES.map(function (o) { return el('option', { value: o.id, text: o.label, selected: o.id === freq }); }))])
+        ]),
+        el('p', { class: 'wt-sub wt-freq-note', text: {
+          all: 'Every alert counts toward the badge as soon as it happens.', significant: 'Only notable and major alerts count toward the badge; minor ones (streaks, small role shifts) stay in the feed.',
+          daily: 'Alerts are delivered the morning after, as one daily batch.', weekly: 'Alerts are delivered each Monday as a weekly digest.', muted: 'Nothing counts toward the badge. Alerts are still recorded.' }[freq] })
+      ]), el('div', { class: 'st-filters wt-filters' }, [
         el('div', { class: 'hd-field st-field' }, [
           el('label', { class: 'hd-label', for: 'wt-acat', text: 'Category' }),
           el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: 'wt-acat', 'data-wt-aset': 'category' }, W().ALERT_CATEGORIES.map(function (c) { return el('option', { value: c.id, text: c.label, selected: c.id === f.category }); }))])
@@ -442,11 +600,17 @@
           el('label', { class: 'hd-label', for: 'wt-akind', text: 'About' }),
           el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: 'wt-akind', 'data-wt-aset': 'kind' }, [['', 'Players & teams'], ['player', 'Players'], ['team', 'Teams']].map(function (o) { return el('option', { value: o[0], text: o[1], selected: o[0] === f.kind }); }))])
         ]),
+        el('div', { class: 'hd-field st-field' }, [
+          el('label', { class: 'hd-label', for: 'wt-aimp', text: 'Importance' }),
+          el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: 'wt-aimp', 'data-wt-aset': 'importance' }, [['', 'Any'], ['2', 'Notable and major'], ['3', 'Major only']].map(function (o) { return el('option', { value: o[0], text: o[1], selected: o[0] === f.importance }); }))])
+        ]),
         el('label', { class: 'wt-check' }, [el('input', { type: 'checkbox', 'data-wt-aset': 'unread', checked: f.unread }), el('span', { text: 'Unread only' })]),
+        el('label', { class: 'wt-check' }, [el('input', { type: 'checkbox', 'data-wt-aset': 'held', checked: f.held }), el('span', { text: 'Include held alerts' })]),
         el('button', { class: 'hd-btn', type: 'button', 'data-wt-allread': '1', disabled: unread ? null : true, text: 'Mark all read' })
       ])];
-      if (!total) { out.push(emptyPanel('No alerts yet', 'Alerts appear as things happen to the players and teams you watch: trades, signings, releases, injuries and returns, trade requests, contract milestones and retirements. Each is dated in game time.')); return out; }
-      out.push(el('p', { class: 'st-count', text: list.length + (list.length === 1 ? ' alert' : ' alerts') + ' · ' + unread + ' unread' }));
+      if (!total) { out.push(emptyPanel('No alerts yet', 'Alerts appear as things happen to the players and teams you watch: trades, signings, releases, injuries and returns, trade requests, hot and cold streaks, role changes, milestones, award-race moves, contract milestones and retirements. Each is dated in game time.')); return out; }
+      out.push(el('p', { class: 'st-count', text: list.length + (list.length === 1 ? ' alert' : ' alerts') + ' · ' + unread + ' unread' +
+        (held.count && !f.held ? ' · ' + held.count + ' held by your notification setting' + (held.next ? ' (next delivery ' + date(held.next) + ')' : '') : '') }));
       if (!list.length) { out.push(el('p', { class: 'st-muted', text: 'No alerts match these filters.' })); return out; }
       out.push(el('ol', { class: 'wt-alerts' }, list.slice(0, f.shown).map(function (a) {
         var e = (a.kind === 'team' ? s.watchlist.teams : s.watchlist.players)[a.entityId];
@@ -457,7 +621,9 @@
         return el('li', { class: 'wt-alert' + (a.read ? '' : ' is-unread') }, [
           el('span', { class: 'wt-dot', 'aria-hidden': 'true' }),
           el('div', { class: 'wt-alert-main' }, [
-            el('p', { class: 'wt-alert-meta' }, [el('time', { datetime: a.date, text: date(a.date) }), el('span', { text: ' · ' + (cat ? cat.label : a.category) }), a.read ? null : el('span', { class: 'hd-visually-hidden', text: ' · unread' })]),
+            el('p', { class: 'wt-alert-meta' }, [el('time', { datetime: a.date, text: date(a.date) }), el('span', { text: ' · ' + (cat ? cat.label : a.category) }),
+              (a.importance || 2) !== 2 ? el('span', { class: 'wt-imp is-' + (a.importance === 3 ? 'major' : 'minor'), text: importanceLabel(a.importance) }) : null,
+              f.held && !W().delivered(s, a) ? el('span', { class: 'wt-imp is-held', text: 'Held' }) : null, a.read ? null : el('span', { class: 'hd-visually-hidden', text: ' · unread' })]),
             link,
             a.detail ? el('p', { class: 'wt-alert-detail', text: a.detail }) : null
           ]),
@@ -516,9 +682,10 @@
     root.addEventListener('change', function (ev) {
       var t = ev.target, k;
       if (t.hasAttribute('data-wt-filter')) { state.filter = t.value; draw('#wt-filter'); return; }
+      if (t.hasAttribute('data-wt-freq')) { var fq = t.value; commit(function (s) { return W().setFrequency(s, fq); }, 'Notification setting saved.', '#wt-freq'); return; }
       if ((k = t.getAttribute('data-wt-aset'))) {
-        state.alerts[k] = k === 'unread' ? t.checked : t.value; state.alerts.shown = PAGE;
-        draw(k === 'unread' ? '[data-wt-aset="unread"]' : '[data-wt-aset="' + k + '"]');
+        state.alerts[k] = k === 'unread' || k === 'held' ? t.checked : t.value; state.alerts.shown = PAGE;
+        draw('[data-wt-aset="' + k + '"]');
       }
     });
     root.addEventListener('submit', function (ev) {
