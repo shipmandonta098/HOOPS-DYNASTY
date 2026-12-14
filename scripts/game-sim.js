@@ -367,6 +367,12 @@
       d.gmOffice.process(save, save.calendar.currentDate);          // the season review, if it hasn't run yet
       if (d.gmOffice.blocked(save)) return { started: false, reason: 'gm-fired' };
     }
+    // an expansion season whose league can't be scheduled (e.g. an odd number of teams with an odd
+    // season length): nothing changes until the league structure is fixed (Expansion → Realignment)
+    if (d.expansion && save.expansion) {
+      var blockers = d.expansion.seasonBlockers(save, save.calendar.seasonYear + 1);
+      if (blockers.length) return { started: false, reason: 'expansion-structure', issues: blockers };
+    }
     var oldYear = save.calendar.seasonYear, faDate = Sn.isoDate(oldYear + 1, 6, 30);
     // close the season's books first: last paychecks, luxury tax, playoff / title hype, frozen history
     if (d.franchiseFinance && save.finances) d.franchiseFinance.closeSeason(save, save.calendar.currentDate);
@@ -375,6 +381,7 @@
     d.dynasty.archiveRosters(save);
     var nc = Sn.nextCalendar(save.calendar), Y = nc.seasonYear;
     save.calendar = nc;
+    if (d.expansion && save.expansion) d.expansion.applyRealignment(save, Y);      // a planned realignment, before the schedule is made
     save.players.forEach(function (p) {
       p.age = p.birthDate && Sn.ageOn ? Sn.ageOn(p.birthDate, nc.currentDate) : p.age + 1;
       if (Number.isInteger(p.experience) && p.teamId && !(p.draft && p.draft.year >= Y)) p.experience += 1;   // this summer's draftees are rookies

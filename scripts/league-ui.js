@@ -334,7 +334,7 @@
     if (r.kind === 'staff') {
       var tid = r.teamIds[0], who = r.person.coachId ? el('button', { class: 'lg-link pp-trigger', type: 'button', 'data-coach-id': r.person.coachId, 'aria-haspopup': 'dialog', text: r.person.name }) : el('strong', { text: r.person.name + (r.person.user ? ' (you)' : '') });
       return el('span', null, [who, el('span', { text: ' ' + STAFF_VERB[r.type] + ' ' }), el('button', { class: 'lg-link', type: 'button', 'data-lg-team': tid, text: r.teamNames[tid] || 'a franchise' }),
-        el('span', { text: r.type === 'gm-departed' && r.person.reason === 'not-renewed' ? ' (contract not renewed).' : '.' })]);
+        el('span', { text: r.type === 'gm-departed' && r.person.reason === 'not-renewed' ? ' (contract not renewed).' : r.type === 'gm-departed' && r.person.reason === 'expansion' ? ' (to run an expansion franchise).' : '.' })]);
     }
     var t = r.tx, pid = t.playerIds[0], TX = window.HDTransactions;
     var segs = TX.describe(save, t, pid);

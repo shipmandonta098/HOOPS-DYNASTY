@@ -468,8 +468,20 @@
       result.errors = { playoffFormat: 'This format needs ' + fmt.teamsPerConference + ' teams per conference; the ' + conferenceName(save, short[0]) + ' has ' + sizes[short[0]] + '.' };
       return result;
     }
-    // expansion rules are frozen once an expansion's protection period has opened (scripts/expansion.js)
+    // every game needs two teams: an odd number of teams can't play an odd season length, now or
+    // after an approved expansion (scripts/expansion.js)
     var X = deps().expansion;
+    if (want.seasonGames % 2) {
+      var sizes2 = currentSeasonStarted(save) ? [] : [{ n: save.teams.length, Y: save.calendar.seasonYear }];
+      if (X && save.expansion) X.incoming(save).forEach(function (f) { sizes2.push({ n: X.projectedSize(save, f.inaugural), Y: f.inaugural }); });
+      else sizes2.push({ n: save.teams.length, Y: save.calendar.seasonYear + 1 });
+      var odd = sizes2.filter(function (z) { return z.n % 2; })[0];
+      if (odd) {
+        result.errors = { seasonGames: 'A league of ' + odd.n + ' teams' + (odd.n !== save.teams.length ? ' (from ' + seasonLabel(odd.Y) + ', after expansion)' : '') + ' can’t play a ' + want.seasonGames + '-game season: every game needs two teams. Choose an even season length.' };
+        return result;
+      }
+    }
+    // expansion rules are frozen once an expansion's protection period has opened (scripts/expansion.js)
     if (X && save.expansion && X.overview(save).status.key === 'processing') {
       var frozen = RULE_KEYS.filter(function (k) { return /^expansion/.test(k) && want[k] !== save.league.rules[k]; });
       if (frozen.length) { result.errors = {}; result.errors[frozen[0]] = 'Expansion rules are frozen while an expansion is under way.'; return result; }
@@ -2145,7 +2157,7 @@
     completeTrade: completeTrade,
     retirePlayer: retirePlayer,
     validateSetup: validateSetup,
-    RULE_OPTIONS: RULE_OPTIONS,
+    RULE_OPTIONS: RULE_OPTIONS, divisionsFor: divisionsFor,
     RULE_KEYS: RULE_KEYS,
     RULE_TIMING: RULE_TIMING,
     RULE_LABELS: RULE_LABELS,

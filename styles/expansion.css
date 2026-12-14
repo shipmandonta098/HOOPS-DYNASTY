@@ -102,6 +102,28 @@
 .xp-ann-facts dt { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
 .xp-ann-facts dd { margin: 0.1rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
 
+/* franchise control */
+.xp-control { display: grid; gap: 0.5rem; padding-top: 0.25rem; border-top: 1px solid var(--border); }
+.xp-control-head { font-weight: 800; color: var(--text); }
+.xp-choices { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.xp-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2rem; min-height: var(--tap); padding: 0.6rem 0.75rem; text-align: left;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.xp-choice:hover:not(:disabled) { border-color: var(--border-strong); }
+.xp-choice:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.xp-choice.is-on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.xp-choice:disabled { cursor: not-allowed; opacity: 0.7; }
+.xp-choice-title { font-weight: 800; overflow-wrap: anywhere; }
+
+/* realignment */
+.xp-warn.is-block { border-color: var(--rating-poor); }
+.xp-warn.is-block .hd-icon { color: var(--rating-poor); }
+.xp-moves { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.xp-moves li { display: flex; flex-wrap: wrap; gap: 0.25rem 0.6rem; align-items: baseline; }
+.xp-team { display: inline-flex; align-items: center; gap: 0.45rem; min-width: 0; }
+.xp-team .xp-logo { width: 1.4rem; height: 1.4rem; }
+.xp-div-select { min-width: 11rem; }
+.xp-div-select .hd-select { min-height: 2.25rem; padding-top: 0.2rem; padding-bottom: 0.2rem; }
+
 @media (max-width: 40rem) {
   .xp-card { grid-template-columns: auto minmax(0, 1fr); }
   .xp-card-actions, .xp-card > .xp-tag { grid-column: 1 / -1; justify-content: flex-start; justify-self: start; }

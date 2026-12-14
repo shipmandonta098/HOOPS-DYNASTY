@@ -743,9 +743,11 @@
           save = copy;
           renderChrome(); renderNews();
           if (firedNow || (rolled && rolled.reason === 'gm-fired')) active = 'front-office';
+          if (rolled && rolled.reason === 'expansion-structure') active = 'expansion';
           show(active);
           var bits = [];
           if (firedNow || (rolled && rolled.reason === 'gm-fired')) bits.push('You’ve been fired. Pick your next job in the GM Office');
+          if (rolled && rolled.reason === 'expansion-structure') bits.push('The new season can’t start yet: ' + rolled.issues[0].text + ' Fix it in Expansion → Realignment');
           if (rolled && rolled.started) {
             bits.push('Welcome to ' + window.HDSeason.label(rolled.seasonYear));
             var fx = rolled.freeAgency || {};

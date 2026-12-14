@@ -11,6 +11,8 @@
      save.expansion = { version, nextId,
        franchises: [Franchise],          in creation order (canceled ones kept, marked)
        drafts: { [S]: Draft },            each expansion offseason (S = the inaugural season)
+       realign: { [S]: { divisions: { teamId: divisionId }, by: 'suggested'|'user', date, applied?, moves? } },
+                                          a planned realignment for season S (applied at the rollover into S)
        history: [{ season, date, franchiseIds, selections, shortfall }] }   completed expansion drafts
      Franchise = {
        id,                 permanent franchise id 'xp-<n>' (also its team id once it joins)
@@ -23,7 +25,8 @@
        status,             'draft' (being set up) | 'approved' (incoming) | 'canceled' | 'joined'
        created, approved, canceled,      in-game dates (null until they happen)
        joined,             the day it joined the league (the expansion draft's day)
-       announced           the approval announcement has been shown
+       announced,          the approval announcement has been shown
+       userControl         the user takes control of it on its expansion-draft day (setControl)
      }
      Draft = { season, status: 'protection' | 'ready' | 'in-progress' | 'complete',
        finalsEnd, opened (protection period), date (expansion draft), frozen, started, completed,
@@ -34,7 +37,8 @@
        order: [franchise id] | null,      every selection's team (alternate or snake)
        selections: [{ overall, round, pick, teamId, playerId, fromTeamId, name, position, age, ovr, pot,
                       salary, years, contractId, date, auto }],
-       losses: { teamId: n }, shortfall }
+       losses: { teamId: n }, shortfall,
+       control: { franchiseId, from, date } | null }   the user taking over a new franchise (date: the switch)
 
    The expansion offseason (process, daily from HDGameSim.advanceDay; completeForRollover):
      · protection opens the day after the Finals: CPU lists are submitted at once (suggest);
@@ -53,6 +57,25 @@
        and placed by expansionRookie (rookieSlot), the rookie draft, free agency (CPU rosters
        refill to the roster size) and the new season (HDGameSim.startNextSeason processes a
        pending expansion first).
+   Franchise control (setControl, until the protection period opens): the user stays (CPU GMs make
+   the selections) or takes over one incoming franchise. Then the team being left gets its staff's
+   protected list (the user never exposes players to their own new team), and on draft day, once the
+   new teams join, HDGMOffice.takeExpansion moves the user (a CPU GM runs the old team; career
+   history, reviews and standing are kept) and the user makes that franchise's selections.
+
+   League structure (structure / suggestRealignment / setRealignment / applyRealignment):
+     · season S's league = today's teams + the franchises joining by then, with the planned moves;
+       checks: HDSchedule.validateConfig (an odd number of teams can't play an odd season length;
+       the season must fit the calendar), each conference large enough for the playoff format, no
+       empty division, and a warning when conferences (or divisions within one) are more than a
+       team apart. League Rules refuse an odd season length for an odd (projected) league, and
+       HDGameSim.startNextSeason holds the rollover while a blocking issue remains (seasonBlockers).
+     · the suggestion evens conferences, then divisions, on top of the planned moves; the team
+       that moves is the one whose home (HDGeo) is nearest the receiving group.
+     · the plan takes effect at the rollover into S, before S's schedule is generated; completed
+       seasons keep their own alignment (each season's schedule stores its teams' conference and
+       division). Between seasons a single team can still move in Team Management.
+
    CPU decisions (no Math.random; seeded streams per save):
      · protection (keepScore): current ability, upside weighed by age, decline after 29, the
        contract (an overpaid deal can be exposed; an expiring one matters less for a veteran,
@@ -112,6 +135,9 @@
      HDExpansion.simNext(save, opts) / simRemaining(save, opts) / finish(save, S)
      HDExpansion.joiningIds(save, D) / blocksLottery(save, D) / lotteryDay(save, D) / rookieSlot(...)
      HDExpansion.tradeFreeze(save)
+     HDExpansion.setControl(save, id, on) / controlView(save, S)
+     HDExpansion.projectedTeams(save, S, withPlan) / structure(save, S) / seasonBlockers(save, S) / realignSeasons(save)
+     HDExpansion.suggestRealignment(save, S) / setRealignment(save, S, divisions|null, by) / applyRealignment(save, S)
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -121,11 +147,12 @@
       Teams: require('./teams.js'), F: require('../data/franchises.js'), Season: require('./season.js'),
       Contracts: require('./contracts.js'), News: require('./news.js'), R: require('./random.js'), Dynasty: require('./dynasty.js'),
       Trades: require('./trades.js'), Tx: require('./transactions.js'), Roster: require('./roster.js'), Morale: require('./morale.js'),
-      Rotations: require('./rotations.js'), Identity: require('./player-identity.js')
+      Rotations: require('./rotations.js'), Identity: require('./player-identity.js'), GMO: require('./gm-office.js'), Schedule: require('./schedule.js'),
+      Geo: require('../data/geo.js')
     } : {
       Teams: root.HDTeams, F: root.HDFranchises, Season: root.HDSeason, Contracts: root.HDContracts, News: root.HDNews, R: root.HDRandom,
       Dynasty: root.HDDynasty, Trades: root.HDTrades, Tx: root.HDTransactions, Roster: root.HDRoster, Morale: root.HDMorale,
-      Rotations: root.HDRotations, Identity: root.HDPlayerIdentity
+      Rotations: root.HDRotations, Identity: root.HDPlayerIdentity, GMO: root.HDGMOffice, Schedule: root.HDSchedule, Geo: root.HDGeo
     };
   });
   if (node) module.exports = api;
@@ -172,6 +199,7 @@
     if (!Array.isArray(x.franchises)) x.franchises = [];
     if (!Array.isArray(x.history)) x.history = [];
     if (!x.drafts || typeof x.drafts !== 'object' || Array.isArray(x.drafts)) x.drafts = {};
+    if (!x.realign || typeof x.realign !== 'object' || Array.isArray(x.realign)) x.realign = {};
     return x;
   }
   var STATUSES = ['draft', 'approved', 'canceled', 'joined'];
@@ -182,6 +210,7 @@
       var d = x.drafts[k];
       return !d || DRAFT_STATUSES.indexOf(d.status) === -1 || !Array.isArray(d.teams) || !Array.isArray(d.selections) || !d.lists || typeof d.lists !== 'object';
     }))) return false;
+    if (x.realign != null && (typeof x.realign !== 'object' || Object.keys(x.realign).some(function (k) { var a = x.realign[k]; return !a || !a.divisions || typeof a.divisions !== 'object'; }))) return false;
     var ids = {};
     return x.franchises.every(function (f) {
       if (!f || typeof f.id !== 'string' || ids[f.id] || STATUSES.indexOf(f.status) === -1 || !Number.isInteger(f.inaugural) || !f.team || typeof f.team !== 'object') return false;
@@ -407,6 +436,8 @@
     f.status = 'approved';
     f.approved = today(save);
     var a = announcement(save, id);
+    // not a refusal (a second franchise can even the league out): the season's schedule check
+    var warnings = structure(save, f.inaugural).issues.filter(function (i) { return i.kind === 'schedule'; }).map(function (i) { return i.text; });
     var N = deps().News;
     if (N) N.record(save, { type: 'story', key: 'expansion-approved:' + f.id, importance: 4, data: {
       category: 'franchise', importance: 4, teamIds: [], playerIds: [],
@@ -414,7 +445,7 @@
       details: [a.city + (f.region ? ', ' + f.region : '') + ' · ' + a.conference + ' · ' + a.division, 'Arena: ' + f.team.arenaName + ' (' + Number(f.team.arenaCapacity).toLocaleString('en-US') + ' seats)',
         'Inaugural season: ' + a.inauguralLabel, 'League size: ' + a.sizeFrom + ' → ' + a.sizeTo + ' teams']
     } });
-    return { ok: true, errors: {}, announcement: a };
+    return { ok: true, errors: {}, announcement: a, warnings: warnings };
   }
 
   /** Withdraw a franchise: a draft is deleted, an approved one is canceled (kept on record, with news). */
@@ -601,9 +632,14 @@
     var dr = x.drafts[S] = { season: S, status: 'protection', finalsEnd: t.finalsEnd, opened: opened, date: t.expansionDraft || draftDay(save, S, opened),
       rules: { protect: r.expansionProtect, maxLoss: r.expansionMaxLoss, picks: r.expansionPicks, order: r.expansionOrder, rookie: r.expansionRookie },
       teams: teams, lists: {}, pool: null, order: null, selections: [], losses: {}, started: null, completed: null, shortfall: 0 };
+    // the user taking over a new franchise: dropped if the GM has just been fired (the job offers decide)
+    var take = controlFor(save, S, teams);
+    if (take && deps().GMO && deps().GMO.blocked(save)) { take.userControl = false; take = null; }
+    if (take) dr.control = { franchiseId: take.id, from: save.userTeamId, date: null };
     existingTeams(save, S).forEach(function (tm) {
       var ids = suggest(save, tm.id, S, dr.rules.protect);
-      dr.lists[tm.id] = tm.id === save.userTeamId ? { ids: ids, confirmed: false, by: 'suggested', date: null } : { ids: ids, confirmed: true, by: 'cpu', date: opened };
+      // the team the user is leaving gets its list from its staff (the user can't expose players to themselves)
+      dr.lists[tm.id] = tm.id === save.userTeamId && !take ? { ids: ids, confirmed: false, by: 'suggested', date: null } : { ids: ids, confirmed: true, by: 'cpu', date: opened };
     });
     var names = teams.map(function (id) { return deps().Teams.fullName(byId(save, id).team); });
     news(save, 'expansion-protection:' + S, 3, 'The expansion protection period is open.',
@@ -634,6 +670,12 @@
       d.Dynasty.addTeam(save, team, { joined: date });
       f.status = 'joined'; f.joined = date;
     });
+    // the user takes over a new franchise: a CPU GM runs the old team from today (HDGMOffice.takeExpansion)
+    if (dr.control && !dr.control.date && teamById(save, dr.control.franchiseId)) {
+      var moved = d.GMO ? d.GMO.takeExpansion(save, dr.control.franchiseId) : { ok: false };
+      if (moved.ok) dr.control.date = date;
+      else { dr.control = null; dr.teams.forEach(function (id) { var f = byId(save, id); if (f) f.userControl = false; }); }
+    }
     // the exposed players (lists apply to the players still on each team)
     var pool = [];
     existingTeams(save, S).forEach(function (tm) {
@@ -737,7 +779,10 @@
     if (save.lineups) {
       var left = roster(save, from);
       if (!save.lineups[from] || !d.Roster.validateLineup(save.lineups[from], left)) save.lineups[from] = d.Roster.bestLineup(left);
+      var mine = roster(save, to);                                      // the new team has a lineup from its fifth player on
+      if (mine.length >= 5 && (!save.lineups[to] || !d.Roster.validateLineup(save.lineups[to], mine))) save.lineups[to] = d.Roster.bestLineup(mine);
     }
+    if (d.Morale && save.morale) d.Morale.ensure(save);                 // a selected captain: both teams get a valid one
     if (save.rotations && save.rotations[from] && d.Rotations && !d.Rotations.validate(save, from, d.Rotations.get(save, from)).valid) d.Rotations.reset(save, from);
     if (save.trades) {
       if (save.trades.block) save.trades.block.players = (save.trades.block.players || []).filter(function (id) { return id !== p.id; });
@@ -837,6 +882,202 @@
     return { ran: true };
   }
 
+  /* --- franchise control ----------------------------------------------------------------------- */
+
+  // The incoming franchise of season S the user will run (at most one), or null
+  function controlFor(save, S, ids) {
+    var list = ids ? ids.map(function (id) { return byId(save, id); }) : incoming(save).filter(function (f) { return f.inaugural === S; });
+    return list.filter(function (f) { return f && f.userControl; })[0] || null;
+  }
+  /**
+   * The user's choice for an incoming franchise's season: run it (on = true; the user leaves the
+   * current team on expansion-draft day and makes its selections) or stay (on = false; its CPU
+   * GM drafts). Open until the protection period opens. -> { ok, reason, message }
+   */
+  function setControl(save, id, on) {
+    var f = byId(save, id);
+    if (!f || f.status !== 'approved') return { ok: false, reason: 'not-approved', message: 'Only an approved franchise can be taken over.' };
+    if (locked(save, f)) return { ok: false, reason: 'processing', message: 'The ' + f.team.city + ' expansion is already being processed: the choice is final.' };
+    if (on && deps().GMO && deps().GMO.blocked(save)) return { ok: false, reason: 'fired', message: 'Accept a job in the GM Office first.' };
+    incoming(save).forEach(function (o) { if (o.userControl && (o.id === id || on)) o.userControl = false; });
+    if (on) f.userControl = true;
+    return { ok: true };
+  }
+  /** Who the user runs from each upcoming expansion season on. */
+  function controlView(save, S) {
+    var dr = draftOf(save, S), f = dr ? (dr.control ? byId(save, dr.control.franchiseId) : null) : controlFor(save, S);
+    return { season: S, franchise: f, from: dr && dr.control ? dr.control.from : save.userTeamId, moved: !!(dr && dr.control && dr.control.date),
+      open: !dr && incoming(save).some(function (o) { return o.inaugural === S && !locked(save, o); }) };
+  }
+
+  /* --- league structure: realignment and the schedule ------------------------------------------- */
+
+  // The rules season S will be played under (scheduled changes included)
+  function rulesFor(save, S) { return S > save.calendar.seasonYear ? deps().Dynasty.nextSeasonRules(save) : save.league.rules; }
+  // The league of season S: today's teams and the franchises joining by then (plan: season S's realignment applied)
+  function projectedTeams(save, S, plan) {
+    var G = deps().Geo, out = save.teams.map(function (t) {
+      return { id: t.id, city: t.city, fullName: t.fullName, abbreviation: t.abbreviation, logo: t.logo, colors: t.colors, conference: t.conference, division: t.division, incoming: false };
+    });
+    incoming(save).forEach(function (f) {
+      if (f.inaugural <= S && !teamById(save, f.id)) out.push({ id: f.id, city: f.team.city, fullName: deps().Teams.fullName(f.team), abbreviation: f.team.abbreviation, logo: f.team.logo,
+        colors: f.team.colors, conference: f.team.conference, division: f.team.division, incoming: true });
+    });
+    var map = plan ? planOf(save, S) : null;
+    out.forEach(function (t) {
+      t.current = t.division;
+      if (map && map[t.id] && divisionById(map[t.id])) { t.division = map[t.id]; t.conference = divisionById(map[t.id]).conference; }
+      t.geo = G.forTeam({ city: t.city, division: t.division, conference: t.conference });
+    });
+    return out;
+  }
+  function divisionById(id) { return deps().F.DIVISIONS.filter(function (d) { return d.id === id; })[0] || null; }
+  function planOf(save, S) { var a = store(save).realign[S]; return a && !a.applied ? a.divisions : null; }
+  // Teams per conference the playoff format(s) in force need
+  function playoffNeed(save, S) {
+    var O = deps().Dynasty.RULE_OPTIONS.playoffFormat, a = O[save.league.rules.playoffFormat], b = O[rulesFor(save, S).playoffFormat];
+    return Math.max(a ? a.teamsPerConference : 0, b ? b.teamsPerConference : 0, deps().Teams.LIMITS.minPerConference);
+  }
+
+  /**
+   * Season S's league structure with the planned realignment: conference and division sizes,
+   * and what stands in the way of its schedule. issues: [{ kind, severity: 'block' | 'warn', text }]
+   *   'schedule'   HDSchedule.validateConfig fails (an odd number of teams with an odd season length,
+   *                or a season that doesn't fit the calendar): a season length has to change (League Rules)
+   *   'conference' a conference below the playoff format's size
+   *   'empty'      a division without a team
+   *   'balance'    conferences, or divisions within one, more than one team apart (a realignment is suggested)
+   */
+  function structure(save, S) {
+    var F = deps().F, teams = projectedTeams(save, S, true), r = rulesFor(save, S), issues = [];
+    var confs = F.CONFERENCES.map(function (c) {
+      var divs = F.DIVISIONS.filter(function (d) { return d.conference === c.id; }).map(function (d) {
+        return { id: d.id, name: d.name, shortName: d.shortName, teams: teams.filter(function (t) { return t.division === d.id; }) };
+      });
+      return { id: c.id, name: c.name, shortName: c.shortName, size: teams.filter(function (t) { return t.conference === c.id; }).length, divisions: divs };
+    });
+    deps().Schedule.validateConfig(teams, r).forEach(function (text) { issues.push({ kind: 'schedule', severity: 'block', text: text }); });
+    var need = playoffNeed(save, S);
+    confs.forEach(function (c) {
+      if (c.size < need) issues.push({ kind: 'conference', severity: 'block', text: 'The ' + c.name + ' would have ' + c.size + ' teams; the playoff format needs ' + need + '.' });
+      c.divisions.forEach(function (d) { if (!d.teams.length) issues.push({ kind: 'empty', severity: 'block', text: 'The ' + d.name + ' would have no teams.' }); });
+    });
+    var sizes = confs.map(function (c) { return c.size; });
+    if (Math.max.apply(null, sizes) - Math.min.apply(null, sizes) > 1) issues.push({ kind: 'balance', severity: 'warn', text: 'The conferences would be uneven (' + confs.map(function (c) { return c.shortName + ' ' + c.size; }).join(', ') + ').' });
+    confs.forEach(function (c) {
+      var ds = c.divisions.map(function (d) { return d.teams.length; });
+      if (Math.max.apply(null, ds) - Math.min.apply(null, ds) > 1) issues.push({ kind: 'balance', severity: 'warn', text: 'The ' + c.name + '’s divisions would be uneven (' + c.divisions.map(function (d) { return d.shortName + ' ' + d.teams.length; }).join(', ') + ').' });
+    });
+    var a = store(save).realign[S];
+    return { season: S, label: label(S), teams: teams.length, seasonGames: Number(r.seasonGames), conferences: confs, issues: issues,
+      blocked: issues.some(function (i) { return i.severity === 'block'; }), plan: a ? { by: a.by, date: a.date, applied: a.applied || null, moves: moves(save, S) } : null,
+      editable: !(a && a.applied) && S > save.calendar.seasonYear };
+  }
+  // The planned moves of season S: [{ teamId, fullName, from, to }]
+  function moves(save, S) {
+    var a = store(save).realign[S];
+    if (!a) return [];
+    if (a.applied) return (a.moves || []).slice();
+    return projectedTeams(save, S, true).filter(function (t) { return t.division !== t.current; }).map(function (t) { return { teamId: t.id, fullName: t.fullName, from: t.current, to: t.division }; });
+  }
+
+  /**
+   * A balanced alignment for season S with as few moves as possible, on top of the moves already
+   * planned: conferences within one team of each other first, then each conference's divisions;
+   * the team that moves is the one whose home is nearest the receiving group (HDGeo).
+   * -> { teamId: divisionId } (every move from today's alignment, the planned ones included)
+   */
+  function suggestRealignment(save, S) {
+    var F = deps().F, G = deps().Geo, teams = projectedTeams(save, S, true), out = {};
+    teams.forEach(function (t) { if (t.division !== t.current) out[t.id] = t.division; });
+    function centre(list, div) {
+      if (!list.length) return G.forTeam({ city: '', division: div, conference: (divisionById(div) || {}).conference });
+      return { lat: list.reduce(function (s, t) { return s + t.geo.lat; }, 0) / list.length, lon: list.reduce(function (s, t) { return s + t.geo.lon; }, 0) / list.length };
+    }
+    function move(t, div) { t.division = div; t.conference = divisionById(div).conference; out[t.id] = div; }
+    function pick(cands, toC, fromC) {
+      return cands.map(function (t) { return { t: t, v: G.miles(t.geo, toC) - G.miles(t.geo, fromC) }; })
+        .sort(function (a, b) { return a.v - b.v || (a.t.id < b.t.id ? -1 : 1); })[0].t;
+    }
+    function smallest(divs) { return divs.slice().sort(function (a, b) { return teams.filter(function (t) { return t.division === a.id; }).length - teams.filter(function (t) { return t.division === b.id; }).length || (a.id < b.id ? -1 : 1); })[0]; }
+    for (var guard = 0; guard < 60; guard++) {
+      var cs = F.CONFERENCES.map(function (c) { return { c: c, list: teams.filter(function (t) { return t.conference === c.id; }) }; }).sort(function (a, b) { return b.list.length - a.list.length; });
+      if (cs[0].list.length - cs[cs.length - 1].list.length <= 1) break;
+      var big = cs[0], small = cs[cs.length - 1], to = smallest(F.DIVISIONS.filter(function (d) { return d.conference === small.c.id; }));
+      move(pick(big.list, centre(small.list), centre(big.list)), to.id);
+    }
+    F.CONFERENCES.forEach(function (c) {
+      var divs = F.DIVISIONS.filter(function (d) { return d.conference === c.id; });
+      for (var g2 = 0; g2 < 60; g2++) {
+        var ds = divs.map(function (d) { return { d: d, list: teams.filter(function (t) { return t.division === d.id; }) }; }).sort(function (a, b) { return b.list.length - a.list.length || (a.d.id < b.d.id ? -1 : 1); });
+        var hi = ds[0], lo = ds[ds.length - 1];
+        if (hi.list.length - lo.list.length <= 1) break;
+        move(pick(hi.list, centre(lo.list, lo.d.id), centre(hi.list, hi.d.id)), lo.d.id);
+      }
+    });
+    teams.forEach(function (t) { if (out[t.id] && out[t.id] === t.current) delete out[t.id]; });
+    return out;
+  }
+
+  /**
+   * Plan season S's realignment (applied at the rollover into S, before its schedule is made).
+   * divisions: { teamId: divisionId } for the teams that move (null clears the plan).
+   * Only between approval and the rollover; past seasons never change. -> { ok, errors }
+   */
+  function setRealignment(save, S, divisions, by) {
+    var x = store(save);
+    if (!(S > save.calendar.seasonYear)) return { ok: false, errors: { plan: 'A realignment can only be planned for a coming season.' } };
+    if (x.realign[S] && x.realign[S].applied) return { ok: false, errors: { plan: 'The ' + label(S) + ' realignment has already taken effect.' } };
+    if (!divisions) { delete x.realign[S]; return { ok: true, errors: {} }; }
+    var ids = {}, clean = {};
+    projectedTeams(save, S, false).forEach(function (t) { ids[t.id] = t; });
+    var bad = Object.keys(divisions).filter(function (id) { return !ids[id] || !divisionById(divisions[id]); });
+    if (bad.length) return { ok: false, errors: { plan: 'Unknown team or division in the realignment.' } };
+    Object.keys(divisions).forEach(function (id) { if (divisions[id] !== ids[id].division) clean[id] = divisions[id]; });
+    var prev = x.realign[S];
+    x.realign[S] = { divisions: clean, by: by === 'suggested' ? 'suggested' : 'user', date: today(save) };
+    var st = structure(save, S), hard = st.issues.filter(function (i) { return i.kind === 'conference' || i.kind === 'empty'; });
+    if (hard.length) { if (prev) x.realign[S] = prev; else delete x.realign[S]; return { ok: false, errors: { plan: hard[0].text } }; }
+    if (!Object.keys(clean).length) delete x.realign[S];
+    return { ok: true, errors: {} };
+  }
+
+  /**
+   * The rollover into season S (HDGameSim.startNextSeason, before the schedule is generated):
+   * the planned realignment takes effect. Earlier seasons keep their own snapshot of each
+   * team's conference and division (HDSchedule season teams), so history doesn't change.
+   */
+  function applyRealignment(save, S) {
+    var x = store(save), a = x.realign[S];
+    if (!a || a.applied) return { applied: false };
+    var list = moves(save, S), done = [];
+    list.forEach(function (m) {
+      var t = teamById(save, m.teamId), d = divisionById(m.to);
+      if (!t || !d) return;
+      t.division = d.id; t.conference = d.conference; done.push(m);
+    });
+    save.league.conferences.forEach(function (c) { c.teamIds = save.teams.filter(function (t) { return t.conference === c.id; }).map(function (t) { return t.id; }); });
+    if (save.league.divisions) save.league.divisions = deps().Dynasty.divisionsFor(save.teams);
+    a.applied = today(save); a.moves = done;
+    if (done.length) news(save, 'expansion-realign:' + S, 3, 'The ' + save.league.name + ' realigns for ' + label(S) + '.',
+      done.map(function (m) { return 'The ' + m.fullName + ' move to the ' + divisionById(m.to).name + ' (' + deps().F.conference(divisionById(m.to).conference).name + ').'; }).join(' '),
+      done.map(function (m) { return m.teamId; }));
+    return { applied: true, moves: done };
+  }
+  /** Coming seasons with a new franchise joining (or joined and not yet begun): the ones a realignment can be planned for. */
+  function realignSeasons(save) {
+    var Y = save.calendar.seasonYear, out = [];
+    incoming(save).forEach(function (f) { if (f.inaugural > Y && out.indexOf(f.inaugural) === -1) out.push(f.inaugural); });
+    Object.keys(store(save).drafts).map(Number).forEach(function (S) { if (S > Y && out.indexOf(S) === -1) out.push(S); });
+    return out.sort(function (a, b) { return a - b; });
+  }
+  /** What stops the rollover into season S (expansion seasons only): the blocking structure issues. */
+  function seasonBlockers(save, S) {
+    var x = store(save);
+    if (!x.drafts[S] && !incoming(save).some(function (f) { return f.inaugural === S; }) && !x.realign[S]) return [];
+    return structure(save, S).issues.filter(function (i) { return i.severity === 'block'; });
+  }
+
   /* --- the rookie draft and the lottery (scripts/draft.js) --------------------------------------- */
 
   /** New franchises in draft D's order (they joined for season D), in expansion-draft order. */
@@ -919,6 +1160,8 @@
     setProtected: setProtected, confirmProtected: confirmProtected, protectionWarnings: protectionWarnings, protectionTable: protectionTable,
     openProtection: openProtection, freeze: freeze, available: available, current: current, start: start, select: select,
     simNext: simNext, simRemaining: simRemaining, finish: finish, process: process, completeForRollover: completeForRollover,
-    joiningIds: joiningIds, blocksLottery: blocksLottery, lotteryDay: lotteryDay, rookieSlot: rookieSlot, tradeFreeze: tradeFreeze, existingTeams: existingTeams
+    joiningIds: joiningIds, blocksLottery: blocksLottery, lotteryDay: lotteryDay, rookieSlot: rookieSlot, tradeFreeze: tradeFreeze, existingTeams: existingTeams,
+    setControl: setControl, controlView: controlView, projectedTeams: projectedTeams, structure: structure, suggestRealignment: suggestRealignment,
+    setRealignment: setRealignment, applyRealignment: applyRealignment, seasonBlockers: seasonBlockers, realignSeasons: realignSeasons
   };
 });

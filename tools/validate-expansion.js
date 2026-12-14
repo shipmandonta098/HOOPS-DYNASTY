@@ -12,6 +12,12 @@
        rule changes are refused once the protection period opens; after the lottery the earliest
        inaugural season moves a year out
      E save / load: validateDynasty, migration from 44 (store + default rules), bad store rejected
+     F–I (PR2) protection lists, the expansion draft, the lottery and rookie draft, automatic paths
+     J (PR3) franchise control (stay / take over: the old team's list by its staff, the switch on
+       draft day, user selections, GM history), realignment (suggested / manual plans, refusals,
+       applied at the rollover before the schedule, past seasons untouched), the schedule check
+       (odd teams × odd season length refused in League Rules and holding the rollover), and the
+       new season's schedule (every team its full season, home and away split, no self-games)
    Usage: node tools/validate-expansion.js [seed]
 */
 'use strict';
@@ -135,6 +141,7 @@ console.log('C) approve, edit, cancel, rules');
 
 console.log('D) calendar and lottery gating');
 var atProtection;       // the approved save on the day the protection period opens (sections F–I)
+var beforeProtection;   // the same save the day before (section J: the control choice is still open)
 (function () {
   var s = clone(approvedSave), f = X.incoming(s)[0], DY = Y + 1;
   var t = X.timeline(s, f.inaugural);
@@ -149,7 +156,7 @@ var atProtection;       // the approved save on the day the protection period op
   G.advanceTo(s, Sn.addDays(DR.lotteryDate(DY), 7));
   ok(!s.draft.years[DY].lottery, 'expansion year: no lottery in May');
   ok(X.earliestInaugural(s) === Y + 1 && !X.locked(s, f), 'until the protection period, ' + label(Y + 1) + ' stays open and the franchise editable');
-  var n = 0; while (!X.draftOf(s, DY) && n++ < 90) G.advanceDay(s);
+  var n = 0; while (!X.draftOf(s, DY) && n++ < 90) { var snap = clone(s); G.advanceDay(s); if (X.draftOf(s, DY)) beforeProtection = snap; }
   var dr = X.draftOf(s, DY);
   t = X.timeline(s, DY);
   ok(!!dr && s.calendar.currentDate === t.protectionOpens && t.protectionOpens === Sn.addDays(t.finalsEnd, 1), 'protection opens the day after the Finals: ' + t.finalsEnd + ' → ' + t.protectionOpens);
@@ -327,6 +334,88 @@ console.log('I) automatic paths and shortfall');
   var s4 = clone(atProtection), d4 = X.draftOf(s4, DY); d4.rules.order = 'snake';
   G.advanceTo(s4, Sn.addDays(d4.date, 1));
   ok(d4.selections.slice(0, 4).map(function (x) { return x.teamId; }).join() === [d4.teams[0], d4.teams[1], d4.teams[1], d4.teams[0]].join(), 'snake order: A B B A');
+})();
+
+console.log('J) franchise control, realignment, the schedule');
+(function () {
+  var DY = Y + 1, s = clone(approvedSave), fs = X.incoming(s);
+  ok(X.setControl(s, fs[0].id, true).ok && X.controlView(s, DY).franchise.id === fs[0].id, 'take control of the ' + fs[0].team.city + ' franchise (choice stored)');
+  X.setControl(s, fs[1].id, true);
+  ok(!fs[0].userControl && fs[1].userControl, 'one franchise at a time');
+  X.setControl(s, fs[1].id, false);
+  ok(!X.controlView(s, DY).franchise, 'stay with the current team');
+  var dft = X.create(s, {}).franchise;
+  ok(X.setControl(s, dft.id, true).reason === 'not-approved', 'an unapproved franchise can’t be taken over');
+  X.cancel(s, dft.id);
+  // realignment
+  var st = X.structure(s, DY);
+  ok(st.teams === 32 && !st.blocked && st.seasonGames === 82, 'structure for ' + label(DY) + ': ' + st.teams + ' teams, ' + st.conferences.map(function (c) { return c.shortName + ' ' + c.size; }).join(', '));
+  fs.forEach(function (f) { var tm = clone(f.team); tm.division = 'atlantic'; X.update(s, f.id, tm, null); });
+  st = X.structure(s, DY);
+  ok(st.issues.filter(function (i) { return i.kind === 'balance'; }).length === 2 && !st.blocked, 'both new teams in the Atlantic: ' + st.issues.map(function (i) { return i.text; }).join(' '));
+  var sug = X.suggestRealignment(s, DY);
+  ok(X.setRealignment(s, DY, sug, 'suggested').ok && !X.structure(s, DY).issues.length, 'suggested realignment balances it: ' + X.structure(s, DY).plan.moves.map(function (m) { return m.fullName + ' ' + m.from + '→' + m.to; }).join(', '));
+  ok(!X.setRealignment(s, Y, sug).ok, 'no realignment of the current season');
+  var empty = {}; X.projectedTeams(s, DY, true).forEach(function (t) { if (t.division === 'pacific') empty[t.id] = 'northwest'; });
+  var before = JSON.stringify(s.expansion.realign[DY]);
+  var bad = X.setRealignment(s, DY, Object.assign({}, sug, empty), 'user');
+  ok(!bad.ok && /Pacific Division would have no teams/.test(bad.errors.plan) && JSON.stringify(s.expansion.realign[DY]) === before, 'emptying a division refused, plan kept');
+  ok(!valid(s), 'save validates with a plan ' + valid(s));
+  // the schedule: an odd league can't play an odd season length
+  var o = clone(approvedSave); X.cancel(o, X.incoming(o)[1].id);
+  var ch = D.changeRules(o, rulesWith(o, { seasonGames: 41 }));
+  ok(!ch.ok && /31 teams/.test(ch.errors.seasonGames || ''), 'League Rules: ' + ch.errors.seasonGames);
+  ok(D.changeRules(clone(approvedSave), rulesWith(approvedSave, { seasonGames: 41 })).ok, '32 teams can play 41 games');
+  o.league.rules.seasonGames = 41;
+  ok(X.structure(o, DY).blocked && X.seasonBlockers(o, DY)[0].kind === 'schedule', 'structure check blocks: ' + X.seasonBlockers(o, DY)[0].text);
+  var hold = clone(atProtection);
+  hold.expansion.franchises.push(Object.assign(clone(X.incoming(hold)[0]), { id: 'xp-99', status: 'approved', userControl: false }));
+  hold.league.rules.seasonGames = 41;
+  var r0 = G.startNextSeason(hold);
+  ok(!r0.started && r0.reason === 'expansion-structure' && hold.calendar.seasonYear === Y && X.draftOf(hold, DY).status === 'protection', 'the rollover waits (' + (r0.issues && r0.issues[0].text) + '), nothing changed');
+  // taking over a new franchise through its expansion draft
+  var t = clone(beforeProtection), f0 = X.incoming(t)[0], old = t.userTeamId;
+  ok(X.setControl(t, f0.id, true).ok, 'the choice is open the day before the protection period');
+  G.advanceDay(t);
+  var dr = X.draftOf(t, DY);
+  ok(dr && dr.control && dr.control.franchiseId === f0.id && dr.lists[old].by === 'cpu' && dr.lists[old].confirmed, 'protection: the team being left gets its staff’s list');
+  ok(X.setControl(t, f0.id, false).reason === 'processing' && X.setProtected(t, []).reason === 'confirmed', 'the choice and that list are final');
+  G.advanceTo(t, dr.date);
+  var humans = t.teams.filter(function (x) { return x.control === 'human'; }).map(function (x) { return x.id; });
+  var h = t.gmOffice.history;
+  ok(t.userTeamId === f0.id && humans.join() === f0.id && t.gmOffice.contract.teamId === f0.id && h[h.length - 2].teamId === old && h[h.length - 2].end === 'expansion' && h[h.length - 1].reason === 'expansion',
+    'draft day: the user runs the ' + f0.team.name + ', a CPU GM the old team; GM history kept (' + h.length + ' jobs)');
+  ok(news(t, /^gm-expansion:/).length === 1 && !valid(t), 'news story, save validates ' + valid(t));
+  X.start(t);
+  var mid = '', n = 0, cur;
+  while ((cur = X.current(t, DY)) && !cur.user && n++ < 5) X.simNext(t);
+  var best0 = X.available(t, DY)[0];
+  ok(X.simNext(t).stopped === 'user' && X.select(t, best0.id, {}).reason === 'user-pick', 'on the clock: the simulation stops and only the user picks');
+  while ((cur = X.current(t, DY)) && n++ < 40) {
+    if (cur.user) X.select(t, X.available(t, DY).sort(function (a, b) { return b.overall - a.overall; })[0].id, { user: true });
+    else X.simNext(t);
+    if (!mid) mid = valid(t);
+  }
+  var mine = dr.selections.filter(function (x) { return x.teamId === f0.id; });
+  ok(dr.status === 'complete' && mine.length === 12 && mine.every(function (x) { return !x.auto; }), 'the user made all 12 selections');
+  ok(!mid && !valid(t), 'every step of the draft validates ' + mid + valid(t));
+  // the rollover: realignment first, then the new schedule
+  var mover = t.teams.filter(function (x) { return x.division === 'atlantic' && x.id !== old; })[0];
+  ok(X.setRealignment(t, DY, { [mover.id]: 'central' }, 'user').ok, 'plan: ' + mover.fullName + ' to the Central');
+  var r = G.startNextSeason(t), sc = t.schedule.seasons[DY], prev = t.schedule.seasons[Y];
+  ok(r.started && t.calendar.seasonYear === DY && t.userTeamId === f0.id, 'new season started with the user on the ' + f0.team.name);
+  ok(mover.division === 'central' && sc.teams[mover.id].division === 'central' && prev.teams[mover.id].division === 'atlantic' && t.league.divisions.filter(function (d) { return d.id === 'central'; })[0].teamIds.indexOf(mover.id) !== -1,
+    'realignment applied before the schedule; ' + label(Y) + ' keeps its alignment');
+  ok(news(t, /^expansion-realign:/).length === 1, 'realignment news');
+  var g = {}, home = {}, self = 0;
+  sc.games.filter(function (x) { return x.phase === 'regular'; }).forEach(function (x) { if (x.homeId === x.awayId) self++; g[x.homeId] = (g[x.homeId] || 0) + 1; g[x.awayId] = (g[x.awayId] || 0) + 1; home[x.homeId] = (home[x.homeId] || 0) + 1; });
+  var ids = Object.keys(g);
+  ok(ids.length === 32 && ids.every(function (id) { return g[id] === 82 && home[id] === 41; }) && !self, 'schedule: 32 teams, 82 games each, 41 at home, no self-games');
+  ok(!valid(t), 'save validates ' + valid(t));
+  // an odd league: 31 teams play their full season
+  var odd = clone(approvedSave); X.cancel(odd, X.incoming(odd)[1].id);
+  var teams31 = X.projectedTeams(odd, DY, true);
+  ok(require('../scripts/schedule.js').validateConfig(teams31, odd.league.rules).length === 0, '31 teams × 82 games is a valid configuration');
 })();
 
 console.log((fails ? fails + ' FAILED' : 'ALL PASS') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
