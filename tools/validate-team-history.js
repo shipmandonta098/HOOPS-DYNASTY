@@ -20,6 +20,11 @@
        adds up to the season's attendance, the arena snapshot
      H roster stints and game highs on hand-made data: trades, waivers, re-signings, retirement,
        a player who arrives mid-season, a traded player's highs split by team
+     I franchise coaches, GMs and awards (HDFranchiseHistory): every game credited once (coaches' and
+       GMs' records add up to the franchise's, regular season and playoffs), a coach fired mid-season and
+       his interim split by date, the champion's coach and GM credited with the title, the user's GM
+       tenure vs the CPU GM on both teams, awards only when recorded with the franchise (COTY / EOTY
+       counted for the right person); franchise leaders / records are checked in validate-league §I
    Usage: node tools/validate-team-history.js [seed]
 */
 'use strict';
@@ -338,6 +343,46 @@ console.log('H) roster stints and game highs (hand-made)');
   ok(hC.cells.ast.value === 9 && hA.cells.ast.value === null, '… and 9 ast with C');
   ok(hA.cells.stl.value === 3 && hC.cells.stl.value === 3 && hA.cells.stl.gameIds[0] === 'g2030-R1' && hC.cells.stl.gameIds[0] === 'g2030-R2', 'a high reached with both: each team links its own game');
   ok(hA.traded && TS.gameHighs(sv, 'B', Y, 'regular').length === 0, 'traded flag; nothing for a team he never played for');
+})();
+
+console.log('I) franchise coaches, GMs and awards');
+(function () {
+  var FH = require('../scripts/franchise-history.js'), Y1 = Y0 + 1, champ = S.season(save, Y0).postseason.champion;
+  var sumOk = true, gmOk = true;
+  save.teams.forEach(function (t) {
+    var h = TH.overview(save, t.id).header, cs = FH.coaches(save, t.id), gs = FH.executives(save, t.id);
+    var cw = 0, cl = 0, cp = 0, gw = 0, gl = 0;
+    cs.forEach(function (c) { cw += c.w; cl += c.l; cp += c.pw + c.pl; });
+    gs.forEach(function (g) { gw += g.w; gl += g.l; });
+    if (cw !== h.w || cl !== h.l || cp !== h.playoffW + h.playoffL) sumOk = false;
+    if (gw !== h.w || gl !== h.l) gmOk = false;
+  });
+  ok(sumOk, 'every franchise: its coaches’ records add up to its regular-season and playoff records');
+  ok(gmOk, 'every franchise: its GMs’ records add up to its regular-season record');
+  var victim = save.teams.filter(function (t) { return TH.seasonRow(save, t.id, Y1).coaches.length === 2; })[0];
+  var vc = FH.coaches(save, victim.id), stints = TS.coachStints(save, victim.id, TS.windowOf(S.season(save, Y1))), recs = TS.coachRecords(save, victim.id, Y1, stints);
+  var head = vc.filter(function (c) { return c.id === recs[0].id; })[0], interim = vc.filter(function (c) { return c.id === recs[1].id; })[0];
+  var y0rec = TS.coachRecords(save, victim.id, Y0, TS.coachStints(save, victim.id, TS.windowOf(S.season(save, Y0))))[0];
+  ok(vc.length === 2 && interim.current && !head.current && head.seasons === 2 && interim.seasons === 1, 'fired coach: two seasons, ended; interim: current, one season');
+  ok(head.w === y0rec.w + recs[0].w && head.l === y0rec.l + recs[0].l && interim.w === recs[1].w && interim.l === recs[1].l, 'records split on the firing date (' + head.w + '–' + head.l + ' / ' + interim.w + '–' + interim.l + ')');
+  var cc = FH.coaches(save, champ), cg = FH.executives(save, champ);
+  ok(cc.reduce(function (a, c) { return a + c.titles; }, 0) === 1 && cg.reduce(function (a, g) { return a + g.titles; }, 0) === 1 && cc.filter(function (c) { return c.titles; })[0].playoffs === 1, 'champion: its coach and GM credited with the title and a playoff appearance');
+  ok(save.teams.filter(function (t) { return t.id !== champ; }).every(function (t) { return FH.coaches(save, t.id).every(function (c) { return !c.titles; }); }), 'no title for anyone else');
+  var uo = FH.executives(save, userOld), fn = FH.executives(save, firedTo);
+  var you = uo.filter(function (g) { return g.user; })[0], cpu = uo.filter(function (g) { return !g.user; })[0], st0 = ST.compute(save, Y0).teams[userOld];
+  ok(you && cpu && !you.current && cpu.current && you.seasons === 1 && you.w === st0.w && you.l === st0.l && cpu.name === save.trades.gms[userOld].name, 'old team: you for ' + you.w + '–' + you.l + ', then its CPU GM (current)');
+  ok(fn.length === 2 && fn[0].user && fn[0].current && !fn[1].user && fn[1].fromSeason === fn[1].toSeason, 'new team: you now, its CPU GM before');
+  // awards: only those recorded with the franchise, credited to the right person
+  var sv = JSON.parse(JSON.stringify(save)), other = sv.teams.filter(function (t) { return t.id !== champ; })[0].id, coachId = cc[0].id;
+  var star = sv.players.filter(function (p) { return p.teamId === champ; })[0];
+  sv.awards.seasons[Y0] = Object.assign(sv.awards.seasons[Y0] || {}, { finalized: true, finalDate: S.season(sv, Y0).games.filter(function (g) { return g.phase === 'regular'; }).map(function (g) { return g.date; }).sort().pop(),
+    winners: { MVP: { award: 'MVP', kind: 'player', id: star.id, name: 'Star', teamId: champ }, MIP: { award: 'MIP', kind: 'player', id: 'x', name: 'Elsewhere', teamId: other },
+      COTY: { award: 'COTY', kind: 'coach', id: coachId, name: 'Coach', teamId: champ }, EOTY: { award: 'EOTY', kind: 'executive', id: null, name: sv.gm.name, teamId: userOld, user: true } } });
+  var aw = FH.awards(sv, champ);
+  ok(aw.length === 2 && aw.some(function (a) { return a.award === 'MVP' && a.id === star.id; }) && aw.some(function (a) { return a.award === 'COTY'; }) && !aw.some(function (a) { return a.award === 'MIP'; }), 'franchise awards: MVP and COTY here, an award won elsewhere left out');
+  ok(FH.coaches(sv, champ).filter(function (c) { return c.id === coachId; })[0].coty === 1, 'COTY counted for that coach');
+  ok(FH.executives(sv, userOld).filter(function (g) { return g.user; })[0].eoty === 1 && FH.executives(sv, userOld).filter(function (g) { return !g.user; })[0].eoty === 0, 'EOTY counted for you, not the CPU GM');
+  ok(FH.awards(sv, firedTo).length === 0, 'nothing for a franchise without awards');
 })();
 
 console.log((fails ? fails + ' FAILED' : 'ALL PASS') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + 's)');

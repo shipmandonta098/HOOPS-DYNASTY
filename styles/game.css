@@ -245,7 +245,7 @@
   text-transform: uppercase;
   color: var(--text-muted);
 }
-.gs-roster-mine { min-height: var(--tap); }
+.gs-roster-mine, .gs-roster-history { min-height: var(--tap); }
 .gs-roster-mine[hidden] { display: none; }
 .gs-roster-hint { margin: 0.5rem 0 0; font-size: 0.75rem; color: var(--text-muted); }
 
@@ -325,7 +325,7 @@
   .gs-roster th, .gs-roster td { padding: 0.5rem 0.6rem; }
   .gs-roster .gs-player-portrait { display: none; }    /* keeps the pinned column narrow */
   .gs-roster-field, .gs-roster-field-team { flex: 1 1 100%; max-width: none; }
-  .gs-roster-mine { flex: 1 1 100%; }
+  .gs-roster-mine, .gs-roster-history { flex: 1 1 100%; }
 }
 
 /* --- League News ticker: stays at the bottom of the screen while the

@@ -406,6 +406,6 @@
       .map(function (t) { return { tx: t, segments: TX.describe(save, t, t.playerIds[0]) }; });
   }
 
-  return { overview: overview, roster: roster, playerStats: playerStats, gameHighs: gameHighs, teamStats: teamStats, schedule: schedule,
+  return { coachStints: coachStints, coachRecords: coachRecords, windowOf: windowOf, overview: overview, roster: roster, playerStats: playerStats, gameHighs: gameHighs, teamStats: teamStats, schedule: schedule,
     postseason: postseason, transactions: transactions, finances: finances, attendance: attendance, stints: stints, TABLES: TABLES };
 });

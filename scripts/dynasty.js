@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 41;
+  var SCHEMA_VERSION = 42;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -1486,6 +1486,14 @@
       deps().leagueRecords.ensure(s);
       if (s.schedule && s.schedule.seasons) deps().leagueRecords.backfill(s);
       s.schemaVersion = 41;
+      return s;
+    },
+    // 41 → 42: franchise single-game records (Team History). save.leagueRecords.teams keeps each
+    // franchise's own best games (store version 2), filled from the same sources; seasons whose box
+    // scores were already pruned go in teamsPartial. The league book is left as it was.
+    41: function (s) {
+      deps().leagueRecords.backfillTeams(s);
+      s.schemaVersion = 42;
       return s;
     }
   };
