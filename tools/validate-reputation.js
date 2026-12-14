@@ -9,7 +9,10 @@
      D GM relations: lowball proposals (once a day per team), completed trades; the margin a GM
        needs for the user's deals follows the relation; CPU-to-CPU deals unaffected; call weight
      E new season: drift toward the baseline, keys cleared, once per season
-     F overview, save / load, migration from 43, determinism (no random draws)
+     G overview, save / load, migration from 43, determinism (no random draws)
+     F hostile agents: under CONFIG.hostileBelow the agent refuses the user's team (offers,
+       extensions, 10-day checks; reason 'agent-refuses'); CPU teams and other agents unaffected;
+       buyouts stay open; the next season's drift reopens talks
    Usage: node tools/validate-reputation.js [seed]
 */
 'use strict';
@@ -171,7 +174,48 @@ var rolled;
   rolled = s;
 })();
 
-console.log('F) overview, save / load');
+console.log('F) hostile agents refuse to negotiate');
+(function () {
+  var s = withSpot(clone(base)), p = bestFA(s), ag = agentOf(s, p), dm = FA.demand(s, p);
+  ok(!RP.refuses(s, user, p) && FA.canSign(s, user, p.id, dm.salary, dm.years).reason !== 'agent-refuses', 'trust 60: talks open');
+  s.reputation.agents[ag] = { trust: RP.CONFIG.hostileBelow, events: [] };
+  ok(!RP.refuses(s, user, p) && RP.label(RP.CONFIG.hostileBelow) === 'Strained', 'trust ' + RP.CONFIG.hostileBelow + ' (Strained): still talks');
+  s.reputation.agents[ag].trust = RP.CONFIG.hostileBelow - 0.1;
+  ok(RP.refuses(s, user, p) && RP.label(s.reputation.agents[ag].trust) === 'Hostile', 'under ' + RP.CONFIG.hostileBelow + ' (Hostile): refuses');
+  var c = FA.canSign(s, user, p.id, dm.maximum, dm.years);
+  ok(!c.ok && c.reason === 'agent-refuses', 'free-agent offer check: ' + c.reason);
+  var before = JSON.stringify(s.reputation), r = FA.offer(s, user, p.id, { salary: dm.maximum, years: dm.years });
+  ok(!r.accepted && p.teamId !== user && JSON.stringify(s.reputation) === before, 'max offer refused (' + (r.reason || '?') + '), and no trust change for asking');
+  var av = FA.available(s, user).find(function (x) { return x.player.id === p.id; });
+  ok(av && av.check.reason === 'agent-refuses', 'free-agent list marks him: ' + (av && av.check.reason));
+  var sh = FA.shortCheck(s, user, p.id, '10-day');
+  ok(!sh.ok && sh.reason === 'agent-refuses', '10-day check: ' + sh.reason);
+  ok(FA.canSign(s, cpu, p.id, dm.salary, dm.years).reason !== 'agent-refuses' && !RP.refuses(s, cpu, p), 'CPU teams still deal with him');
+  var other = s.freeAgents.find(function (x) { return agentOf(s, x) !== ag; });
+  ok(!other || !RP.refuses(s, user, other), 'other agents’ clients unaffected');
+  // extension of a hostile agent's client on the user's roster
+  var s2 = clone(base), ex = FA.expiring(s2, user).filter(function (x) { return x.willing && x.check && x.check.ok; })[0];
+  if (ex) {
+    s2.reputation.agents[agentOf(s2, ex.player)] = { trust: 10, events: [] };
+    var ec = FA.extensionCheck(s2, user, ex.player.id, ex.demand.maximum, ex.demand.years);
+    var eo = FA.extensionOffer(s2, user, ex.player.id, { salary: ex.demand.maximum, years: ex.demand.years, role: ex.role });
+    ok(!ec.ok && ec.reason === 'agent-refuses' && !eo.accepted, 'extension refused (' + ec.reason + ' / ' + eo.reason + ')');
+  } else ok(true, 'no extension candidate on this roster');
+  // buyouts stay open: they get the client paid and out
+  var s3 = clone(base), q = roster(s3, user).sort(function (a, b) { return b.age - a.age; })[0];
+  s3.reputation.agents[agentOf(s3, q)] = { trust: 10, events: [] };
+  var bt = FA.buyoutTerms(s3, user, q.id);
+  ok(bt.reason !== 'agent-refuses', 'buyout terms still offered (' + (bt.ok === false ? bt.reason : 'ok') + ')');
+  ok(!valid(s), 'save validates');
+  // the next season's drift reopens talks (E left this agent at 20 → drifted)
+  var rs = clone(rolled), drifted = Math.round((20 + (RP.CONFIG.agentBase - 20) * RP.CONFIG.drift) * 10) / 10;
+  var aid = Object.keys(rs.reputation.agents).find(function (k) { return rs.reputation.agents[k].trust === drifted; });
+  var rp = aid && rs.players.concat(rs.freeAgents || []).find(function (x) { return agentOf(rs, x) === aid; });
+  ok(!!rp && drifted >= RP.CONFIG.hostileBelow && !RP.refuses(rs, user, rp), 'trust 20 drifts to ' + drifted + ' next season: talks reopen');
+  ok(RP.overview(s).agents.find(function (a) { return a.id === ag; }).refuses === true, 'overview flags the agent');
+})();
+
+console.log('G) overview, save / load');
 (function () {
   var s = clone(rolled), ov = RP.overview(s);
   ok(ov.agents.length === FA.agents(s).length && ov.gms.length === s.teams.length - 1 && typeof ov.score === 'number', 'overview: ' + ov.agents.length + ' agents, ' + ov.gms.length + ' GMs, reputation ' + ov.score + ' (' + ov.label + ')');

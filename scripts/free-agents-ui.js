@@ -61,6 +61,7 @@
     'sheet-pending': 'He’s signed an offer sheet; his team is deciding whether to match.',
     'sheet-option': 'Offer sheets can’t include options.',
     'cooldown': 'He’s stopped talking to your team for now.',
+    'agent-refuses': 'The agent won’t take your calls: trust in you is Hostile. It only recovers as relations drift back toward neutral at the next new season.',
     'roster-full': 'Your roster is full. Release a player to make room.',
     'below-minimum': 'The offer is below the league minimum for his experience.',
     'above-maximum': 'The offer is above the league maximum for his experience.',
@@ -525,8 +526,8 @@
             el('td', { class: sorted('yrs'), text: String(r.demand.years) }),
             el('td', { class: 'st-col-text', text: FA().roleLabel(r.role) }),
             el('td', { class: 'fa-col-act' }, [el('button', { class: 'hd-btn is-primary fa-negotiate', type: 'button', 'data-fa-negotiate': p.id,
-              disabled: r.check.reason === 'sheet-pending', title: r.check.reason === 'sheet-pending' ? REASONS['sheet-pending'] : rfaOther ? 'Offer sheet: ' + (rights ? rights.city + ' ' + rights.name : 'his team') + ' can match' : 'Negotiate with ' + name(p),
-              'aria-label': (rfaOther ? 'Offer sheet to ' : 'Negotiate with ') + name(p), text: r.check.reason === 'sheet-pending' ? 'Sheet pending' : rfaOther ? 'Offer Sheet' : 'Negotiate' })])
+              disabled: r.check.reason === 'sheet-pending', title: r.check.reason === 'sheet-pending' || r.check.reason === 'agent-refuses' ? REASONS[r.check.reason] : rfaOther ? 'Offer sheet: ' + (rights ? rights.city + ' ' + rights.name : 'his team') + ' can match' : 'Negotiate with ' + name(p),
+              'aria-label': (rfaOther ? 'Offer sheet to ' : 'Negotiate with ') + name(p), text: r.check.reason === 'sheet-pending' ? 'Sheet pending' : r.check.reason === 'agent-refuses' ? 'Won’t talk' : rfaOther ? 'Offer Sheet' : 'Negotiate' })])
           ]);
         }))
       ]);
@@ -735,7 +736,7 @@
         if (releaseField) releaseField.hidden = tk === 'hardship';
         var tc = typeChecks[tk === 'standard' ? '10-day' : tk];
         typeNote.textContent = !canType ? '' : tk !== 'standard' ? '' : ['10-day', 'hardship'].map(function (k) {
-          var c = typeChecks[k]; return c && !c.ok ? (k === 'hardship' ? 'Hardship 10-day: ' : '10-day: ') + (REASONS[c.reason] || c.reason) : null;
+          var c = typeChecks[k]; return c && !c.ok && c.reason !== 'agent-refuses' ? (k === 'hardship' ? 'Hardship 10-day: ' : '10-day: ') + (REASONS[c.reason] || c.reason) : null;
         }).filter(Boolean).join(' ');
         void tc;
         armed = false; submit.textContent = sheet ? 'Make offer sheet' : 'Make offer';
@@ -1060,6 +1061,7 @@
     var R = window.HDReputation;
     if (!R || !save.reputation || !agent) return null;
     var t = R.agentTrust(save, agent.id), a = Math.round((R.CONFIG.agentBase - t) * R.CONFIG.askPerPoint * 1000) / 10;
+    if (t < R.CONFIG.hostileBelow) return el('p', { class: 'fa-agent-title fa-agent-trust is-hostile', text: 'Trust in you: Hostile (' + Math.round(t) + ') · won’t negotiate with your team' });
     return el('p', { class: 'fa-agent-title fa-agent-trust', text: 'Trust in you: ' + R.label(t) + ' (' + Math.round(t) + ')' + (a > 0 ? ' · clients ask you ' + a + '% more' : a < 0 ? ' · clients ask you ' + (-a) + '% less' : '') });
   }
 

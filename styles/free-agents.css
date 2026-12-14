@@ -132,3 +132,4 @@
 .fa-tenday { margin-top: 0.25rem; }
 .fa-opt-tag.is-pg { color: var(--opt-pg); }
 .fa-opt-tag.is-ng { color: var(--opt-ng); }
+.fa-agent-trust.is-hostile { color: var(--rating-poor); font-weight: 700; }
