@@ -859,6 +859,7 @@
         section('Demands', [el('div', { class: 'fa-agent' }, [
           el('p', { class: 'fa-agent-name', text: agent.name }),
           el('p', { class: 'fa-agent-title', text: 'Player Agent — Representing ' + name(p) }),
+          trustLine(save, agent),
           el('p', { class: 'fa-sat-text', text: '“' + FA().agentOpening(save, p) + '”' })
         ]), el('dl', { class: 'fa-terms fa-demands' }, [
           el('div', null, [el('dt', { text: 'Asking salary' }), el('dd', { text: money(dm.salary) })]),
@@ -1054,6 +1055,14 @@
     ]);
   }
 
+  // The agent's trust in the user GM (scripts/reputation.js), or null without reputation data
+  function trustLine(save, agent) {
+    var R = window.HDReputation;
+    if (!R || !save.reputation || !agent) return null;
+    var t = R.agentTrust(save, agent.id), a = Math.round((R.CONFIG.agentBase - t) * R.CONFIG.askPerPoint * 1000) / 10;
+    return el('p', { class: 'fa-agent-title fa-agent-trust', text: 'Trust in you: ' + R.label(t) + ' (' + Math.round(t) + ')' + (a > 0 ? ' · clients ask you ' + a + '% more' : a < 0 ? ' · clients ask you ' + (-a) + '% less' : '') });
+  }
+
   function buyoutDialog(ctx, p, owed) {
     var save = ctx.save, user = save.userTeamId, agent = FA().agentFor(save, p);
     var step = 100000, lo = Math.max(step, Math.round(owed * 0.1 / step) * step);
@@ -1071,7 +1080,7 @@
     }
     var form = el('form', { method: 'dialog', class: 'fa-form' }, [
       el('h2', { class: 'hd-dialog-title', text: 'Buy Out ' + name(p) }),
-      el('div', { class: 'fa-agent' }, [el('p', { class: 'fa-agent-name', text: agent.name }), el('p', { class: 'fa-agent-title', text: 'Player Agent — Representing ' + name(p) })]),
+      el('div', { class: 'fa-agent' }, [el('p', { class: 'fa-agent-name', text: agent.name }), el('p', { class: 'fa-agent-title', text: 'Player Agent — Representing ' + name(p) }), trustLine(save, agent)]),
       el('div', { class: 'fa-salary-field' }, [el('label', { class: 'hd-label', for: 'fa-buyout', text: 'Buyout amount' }), out, slider]),
       note, reply,
       el('div', { class: 'hd-dialog-actions' }, [el('button', { class: 'hd-btn', type: 'button', 'data-close': '', text: 'Close' }), submit])

@@ -15,6 +15,9 @@
    - Staff & Budget (model: scripts/team-ops.js): the Lead Scout and Head Trainer (extend,
      fire, hire from the candidates), the Scouting / Facilities / Medical budget levels up to
      the owner's cap, what they do in the sim against the league average, and recent moves.
+   - Relationships (model: scripts/reputation.js): GM reputation, agent trust (your clients'
+     agents first; what it does to their asks), CPU general managers (what it does to the
+     margin they need), and the moves that changed them.
    Persisting: editableCopy → mutate → HDSaves.update → ctx.replaceSave → draw.
    ========================================================================== */
 (function () {
@@ -26,6 +29,7 @@
   function Sn() { return window.HDSeason; }
   function Id() { return window.HDPlayerIdentity; }
   function Ops() { return window.HDTeamOps; }
+  function Rep() { return window.HDReputation; }
   var state = null;
 
   function team(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
@@ -43,7 +47,7 @@
   }
 
   function render(container, save, ctx) {
-    if (!state || state.saveId !== save.id) state = { saveId: save.id, kind: '', showParts: false, hiring: '' };
+    if (!state || state.saveId !== save.id) state = { saveId: save.id, kind: '', showParts: false, hiring: '', allAgents: false, allGms: false };
     var root = el('div', { class: 'gm-root' });
     container.appendChild(root);
     var msgHost = null;
@@ -73,6 +77,68 @@
       root.appendChild(msgHost);
       root.appendChild(el('div', { class: 'gm-grid' }, [inboxCard(), el('div', { class: 'gm-col' }, [ownerCard(ov), directionCard(ov), financeCard()])]));
       if (Ops() && save.teamOps) root.appendChild(staffCard());
+      if (Rep() && save.reputation) root.appendChild(relationsCard());
+    }
+
+    /* --- relationships ------------------------------------------------------------------- */
+    // the bar follows the relationship labels (Excellent / Good green, Neutral plain, Strained amber, Hostile red)
+    function relLevel(v) { return v >= 65 ? ' is-good' : v >= 45 ? '' : v >= 25 ? ' is-warn' : ' is-hot'; }
+    function relBar(v, label) {
+      return el('span', { class: 'gm-rel-bar' + relLevel(v), role: 'meter', 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(v)) }, [
+        el('span', { class: 'gm-meter-fill', style: { width: clampPct(v) + '%' } })
+      ]);
+    }
+    function pctText(f, more, less) { var v = Math.round(f * 1000) / 10; return v > 0 ? '+' + v + '% ' + more : v < 0 ? '−' + (-v) + '% ' + less : 'no effect'; }
+    function lastEvent(evs) { var e = evs[evs.length - 1]; return e ? 'Last: ' + e.text + ' (' + (e.delta > 0 ? '+' : '−') + Math.abs(e.delta) + ', ' + Sn().formatDate(e.date, 'medium') + ')' : null; }
+    function relationsCard() {
+      var ov = Rep().overview(save), C = Rep().CONFIG, kids = [];
+      kids.push(el('div', { class: 'gm-approval-head' }, [
+        el('strong', { class: 'gm-big', text: ov.score == null ? '—' : String(ov.score) }),
+        el('span', { class: 'gm-pill' + relLevel(ov.score), text: 'GM reputation · ' + ov.label })
+      ]));
+      kids.push(el('p', { class: 'gm-sub', text: 'Your standing with the league’s agents and general managers (the average of every relationship below). Lowballing, cutting players before their guarantee dates, buyouts and flipping new signings cost agent trust; signing and extending their clients earns it. Lowball trade proposals cost a GM’s goodwill; completed trades earn it. Everything drifts ' + Math.round(C.drift * 100) + '% back toward neutral each new season.' }));
+      // agents: the ones with clients on your roster or a history with you first
+      var ag = ov.agents.slice().sort(function (a, b) { return (b.clients.length ? 1 : 0) - (a.clients.length ? 1 : 0) || a.trust - b.trust || (a.name < b.name ? -1 : 1); });
+      var mainAg = ag.filter(function (a) { return a.clients.length || a.events.length; });
+      var showAg = state.allAgents ? ag : mainAg;
+      kids.push(el('h3', { class: 'hd-eyebrow gm-sub-title', text: 'Agents' }));
+      kids.push(showAg.length ? el('ul', { class: 'gm-rels' }, showAg.map(function (a) {
+        return el('li', { class: 'gm-rel' }, [
+          el('div', { class: 'gm-rel-head' }, [
+            el('span', { class: 'gm-rel-name', text: a.name }),
+            el('span', { class: 'gm-rel-val', text: a.label + ' · ' + Math.round(a.trust) })
+          ]),
+          relBar(a.trust, a.name + ' trust'),
+          el('p', { class: 'gm-rel-meta', text: (a.clients.length ? 'Your clients: ' + a.clients.map(function (p) { return Id().fullName(p); }).join(', ') : 'No clients on your roster') + (Math.abs(a.ask) >= 0.0005 ? ' · clients ask you ' + pctText(a.ask, 'more', 'less') : '') }),
+          lastEvent(a.events) ? el('p', { class: 'gm-rel-meta', text: lastEvent(a.events) }) : null
+        ]);
+      })) : el('p', { class: 'gm-empty', text: 'No agent has dealt with you yet.' }));
+      if (ag.length > mainAg.length) kids.push(el('button', { class: 'gm-link', type: 'button', 'data-gm-allag': '', 'aria-expanded': String(state.allAgents), text: state.allAgents ? 'Show only your clients’ agents' : 'Show all ' + ag.length + ' agents' }));
+      // general managers
+      var gms = ov.gms.slice().sort(function (a, b) { return (b.events.length ? 1 : 0) - (a.events.length ? 1 : 0) || a.rel - b.rel || (a.team.fullName < b.team.fullName ? -1 : 1); });
+      var mainG = gms.filter(function (g) { return g.events.length; }), showG = state.allGms ? gms : mainG;
+      kids.push(el('h3', { class: 'hd-eyebrow gm-sub-title', text: 'General managers' }));
+      kids.push(showG.length ? el('ul', { class: 'gm-rels' }, showG.map(function (g) {
+        return el('li', { class: 'gm-rel' }, [
+          el('div', { class: 'gm-rel-head' }, [
+            el('span', { class: 'gm-rel-name' }, [g.team.logo ? el('img', { class: 'gm-rel-logo', src: g.team.logo, alt: '', width: 20, height: 20 }) : null, document.createTextNode(g.team.abbreviation + ' · ' + g.name)]),
+            el('span', { class: 'gm-rel-val', text: g.label + ' · ' + Math.round(g.rel) })
+          ]),
+          relBar(g.rel, g.team.fullName + ' relationship'),
+          el('p', { class: 'gm-rel-meta', text: 'Your trade offers: ' + (g.margin > 0.00005 ? 'they need a better deal than usual' : g.margin < -0.00005 ? 'they’ll take a little less than usual' : 'judged as usual') }),
+          lastEvent(g.events) ? el('p', { class: 'gm-rel-meta', text: lastEvent(g.events) }) : null
+        ]);
+      })) : el('p', { class: 'gm-empty', text: 'No trade talks have changed a relationship yet.' }));
+      if (gms.length > mainG.length) kids.push(el('button', { class: 'gm-link', type: 'button', 'data-gm-allgm': '', 'aria-expanded': String(state.allGms), text: state.allGms ? 'Show only GMs you’ve dealt with' : 'Show all ' + gms.length + ' general managers' }));
+      var log = ov.log.slice(0, 6);
+      if (log.length) {
+        kids.push(el('h3', { class: 'hd-eyebrow gm-sub-title', text: 'Recent' }));
+        kids.push(el('ul', { class: 'gm-reviews' }, log.map(function (x) {
+          var who = x.who === 'agent' ? (ov.agents.filter(function (a) { return a.id === x.id; })[0] || {}).name : (team(save, x.id) || {}).abbreviation;
+          return el('li', { text: Sn().formatDate(x.date, 'medium') + ' · ' + x.text + ' · ' + (who || '—') + ' ' + (x.delta > 0 ? '+' : '−') + Math.abs(x.delta) });
+        })));
+      }
+      return panel('Relationships', 'gm-relations', kids);
     }
 
     /* --- staff & budget ------------------------------------------------------------------ */
@@ -363,6 +429,8 @@
           'Team direction set to ' + label + '.');
         return;
       }
+      if (b.hasAttribute('data-gm-allag')) { state.allAgents = !state.allAgents; draw(); var x1 = root.querySelector('[data-gm-allag]'); if (x1) x1.focus(); return; }
+      if (b.hasAttribute('data-gm-allgm')) { state.allGms = !state.allGms; draw(); var x2 = root.querySelector('[data-gm-allgm]'); if (x2) x2.focus(); return; }
       if ((v = b.getAttribute('data-gm-hiring'))) { state.hiring = state.hiring === v ? '' : v; draw(); var h = root.querySelector('[data-gm-hiring="' + v + '"]'); if (h) h.focus(); return; }
       if ((v = b.getAttribute('data-gm-budget'))) {
         var bp = v.split(':'), O = Ops();
