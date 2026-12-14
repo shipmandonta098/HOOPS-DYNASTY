@@ -517,5 +517,8 @@
     draw();
   }
 
-  window.HDDraftUI = { render: render };
+  /** Opens Draft History on draft year D next time it renders (League History links). */
+  function showYear(save, D) { state = defaults(save); state.tab = 'history'; state.histYear = D; }
+
+  window.HDDraftUI = { render: render, showYear: showYear };
 })();
