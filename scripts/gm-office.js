@@ -43,6 +43,9 @@
      offered 3 jobs (teams near the bottom, a worse reputation means worse
      teams) and keeps playing with the chosen team; the season can't be
      advanced until one is accepted.
+   - Taking over an expansion franchise (HDExpansion, on its expansion-draft day, takeExpansion):
+     the old job ends ('expansion'), a new deal starts with the new team, the new owner's approval
+     starts at 70; standing, reviews and history carry over.
    - Mandates: three per season, set when the season starts — a result goal
      from the owner's own objectives (or the direction's), a financial one
      (luxury tax, profit or attendance by the owner's spending), and one for
@@ -549,42 +552,71 @@
    * the old team are decided as a CPU team would, waiver claims withdrawn). -> { ok, reason }
    */
   function acceptJob(save, teamId) {
-    var g = store(save), d = deps();
+    var g = store(save);
     if (!g.fired) return { ok: false, reason: 'not-fired' };
     if (g.fired.offers.indexOf(teamId) === -1) return { ok: false, reason: 'not-offered' };
-    var old = save.userTeamId, date = today(save), Y = save.calendar.seasonYear;
-    // trades: the user's block, protections and offers belong to the old job
+    var old = save.userTeamId;
+    moveTo(save, teamId, 'hired');
+    g.fired = null;
+    var t = teamById(save, teamId), gm = save.gm && save.gm.name || 'The GM';
+    story(save, 'gm-hired:' + save.calendar.seasonYear + ':' + teamId, { category: 'gm-change', importance: 3, teamIds: [teamId], playerIds: [],
+      headline: 'The ' + t.fullName + ' hire ' + gm + ' as general manager.',
+      body: gm + ', formerly of the ' + (teamById(save, old) || {}).fullName + ', signs a ' + CONFIG.renewYears + '-season deal to run the front office.' });
+    return { ok: true };
+  }
+
+  /**
+   * Take over a new expansion franchise (HDExpansion, on its expansion-draft day): the user leaves
+   * the current team (a CPU GM runs it from now on) and runs `teamId`. Career history, reviews and
+   * standing are kept; user-only state tied to the old team is settled as in acceptJob. -> { ok, reason }
+   */
+  function takeExpansion(save, teamId) {
+    var g = store(save), old = save.userTeamId;
+    if (g.fired) return { ok: false, reason: 'fired' };
+    if (!teamById(save, teamId) || teamId === old) return { ok: false, reason: 'invalid' };
+    var h = g.history[g.history.length - 1];
+    if (h && h.teamId === old && !h.to) { h.to = today(save); h.end = 'expansion'; }
+    moveTo(save, teamId, 'expansion');
+    var t = teamById(save, teamId), gm = save.gm && save.gm.name || 'The GM';
+    story(save, 'gm-expansion:' + teamId, { category: 'gm-change', importance: 3, teamIds: [teamId, old], playerIds: [],
+      headline: gm + ' leaves the ' + (teamById(save, old) || {}).fullName + ' to run the expansion ' + t.fullName + '.',
+      body: gm + ' signs a ' + CONFIG.renewYears + '-season deal to build the ' + t.fullName + ' from their expansion draft on.' });
+    return { ok: true };
+  }
+
+  // The user now runs `teamId` (a new GM deal, a fresh owner relationship); the old team's
+  // user-only state is settled: trading block, untouchables and pending offers dropped, waiver
+  // claims withdrawn, offer sheets it had to match decided as a CPU team would.
+  function moveTo(save, teamId, reason) {
+    var g = store(save), d = deps(), old = save.userTeamId, date = today(save), Y = save.calendar.seasonYear;
     if (save.trades) {
       save.trades.block = { players: [], picks: [], preference: save.trades.block && save.trades.block.preference || null, position: null };
       save.trades.untouchable = [];
       (save.trades.proposals || []).forEach(function (p) { if (p.status === 'pending') { p.status = 'invalid'; p.note = 'GM change'; p.resolved = date; } });
     }
-    // free agency: claims withdrawn; sheets the old team had to match are decided now (CPU rules)
     (save.freeAgents || []).forEach(function (p) { if (p.fa && p.fa.waivers && Array.isArray(p.fa.waivers.claims)) p.fa.waivers.claims = p.fa.waivers.claims.filter(function (x) { return x !== old; }); });
     save.userTeamId = teamId;
     if (save.gm) save.gm.teamId = teamId;
     save.teams.forEach(function (t) { t.control = t.id === teamId ? 'human' : 'cpu'; });
     if (d.FA && d.FA.processSheets) safe(function () { d.FA.processSheets(save, null, true); });
-    g.fired = null;
-    g.history.push({ teamId: teamId, from: date, to: null, reason: 'hired' });
+    g.history.push({ teamId: teamId, from: date, to: null, reason: reason });
     g.contract = { teamId: teamId, startSeason: Y + 1, endSeason: Y + CONFIG.renewYears, signed: date };
     g.direction = 'auto'; g.directionSince = null;
-    g.standing = 0;
     g.games = { teamId: teamId, n: userGamesFinal(save) };
-    g.seasons[Y] = { teamId: teamId, mandates: [], baseline: { firsts: extraFirsts(save) }, reviewed: true, hotSeat: null };
+    if (reason === 'hired') {
+      g.standing = 0;
+      g.seasons[Y] = { teamId: teamId, mandates: [], baseline: { firsts: extraFirsts(save) }, reviewed: true, hotSeat: null };
+    }
     var oldOwner = ownerOf(save, old);
     if (oldOwner) oldOwner.confidence = 75;                // a fresh start for whoever replaces you there
     var o = ownerOf(save, teamId);
     if (o) {
       setApproval(save, o, 70);
       o.confidenceHistory = [{ date: date, value: 70 }];
-      if (!o.welcomeMessage) o.welcomeMessage = 'Welcome to the organization, ' + (save.gm && save.gm.name || 'GM') + '. We know how your last job ended; we’re giving you a fresh start here. Show us a plan and results.';
+      if (!o.welcomeMessage) o.welcomeMessage = reason === 'hired'
+        ? 'Welcome to the organization, ' + (save.gm && save.gm.name || 'GM') + '. We know how your last job ended; we’re giving you a fresh start here. Show us a plan and results.'
+        : 'Welcome to the organization, ' + (save.gm && save.gm.name || 'GM') + '. We’re starting from nothing: build us a team through the expansion draft and show us a plan.';
     }
-    var t = teamById(save, teamId), gm = save.gm && save.gm.name || 'The GM';
-    story(save, 'gm-hired:' + Y + ':' + teamId, { category: 'gm-change', importance: 3, teamIds: [teamId], playerIds: [],
-      headline: 'The ' + t.fullName + ' hire ' + gm + ' as general manager.',
-      body: gm + ', formerly of the ' + (teamById(save, old) || {}).fullName + ', signs a ' + CONFIG.renewYears + '-season deal to run the front office.' });
-    return { ok: true };
   }
 
   /* --- direction ------------------------------------------------------------------------ */
@@ -740,7 +772,7 @@
     VERSION: VERSION, CONFIG: CONFIG, DIRECTIONS: DIRECTIONS, KINDS: KINDS,
     ensure: ensure, store: store, process: process, review: review, onNewSeason: onNewSeason,
     approval: approval, target: target, security: security, mandates: mandates, mandateStatus: mandateStatus, buildMandates: buildMandates,
-    jobOffers: jobOffers, offerInfo: offerInfo, acceptJob: acceptJob, fire: fire, blocked: blocked,
+    jobOffers: jobOffers, offerInfo: offerInfo, acceptJob: acceptJob, takeExpansion: takeExpansion, fire: fire, blocked: blocked,
     directionState: directionState, setDirection: setDirection, effectiveDirection: effectiveDirection, tradeLean: tradeLean,
     capSnapshot: capSnapshot, blockSnapshot: blockSnapshot, inbox: inbox, dismiss: dismiss, overview: overview, isValid: isValid
   };

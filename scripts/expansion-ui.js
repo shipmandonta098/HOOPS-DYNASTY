@@ -6,7 +6,8 @@
    - Overview: current franchises, approved expansion franchises, projected league size,
      the next expansion draft and its status, inaugural seasons; incoming franchises (edit /
      cancel until processing begins); franchises still being set up; the expansion rules and
-     whether today's rosters can supply every selection; the expansion offseason's steps.
+     whether today's rosters can supply every selection, and who the user runs from that season
+     (stay, or take control of an incoming franchise); the expansion offseason's steps.
    - Create Franchise: start from a ready-made expansion franchise or a custom one; the
      setup team editor (scripts/league-editor.js, manage mode, single team) for identity,
      market, arena, logos and colors, plus region and inaugural season; Submit for league
@@ -18,6 +19,10 @@
    - Expansion Draft: Start on draft day, the pick on the clock, Simulate Next / Remaining,
      sortable available players (position filter; Select when your franchise is on the
      clock), the selections and the results.
+   - Realignment: each coming expansion season's structure (teams, season length, conference and
+     division sizes), the schedule checks (blocking ones must be fixed before the season can start),
+     the planned moves (Use suggested realignment / Clear plan) and every team's division for that
+     season (a select per team; refused plans keep the previous one).
    - Expansion History: every completed expansion with its franchises and full selections.
    Persisting: editableCopy → mutate → HDSaves.update → ctx.replaceSave → draw.
    ========================================================================== */
@@ -29,7 +34,7 @@
   function Sn() { return window.HDSeason; }
   function T() { return window.HDTeams; }
   function Fr() { return window.HDFranchises; }
-  var TABS = [['overview', 'Expansion Overview'], ['create', 'Create Franchise'], ['protect', 'Protected Players'], ['draft', 'Expansion Draft'], ['history', 'Expansion History']];
+  var TABS = [['overview', 'Expansion Overview'], ['create', 'Create Franchise'], ['protect', 'Protected Players'], ['draft', 'Expansion Draft'], ['realign', 'Realignment'], ['history', 'Expansion History']];
   var state = null;
 
   function date(iso) { return iso ? Sn().formatDate(iso) : '—'; }
@@ -113,7 +118,7 @@
       })));
       msgHost = el('p', { class: 'xp-msg', role: 'status', 'aria-live': 'polite' });
       root.appendChild(msgHost);
-      var view = { overview: overview, create: create, protect: protect, draft: draftView, history: history }[state.tab] || overview;
+      var view = { overview: overview, create: create, protect: protect, draft: draftView, realign: realign, history: history }[state.tab] || overview;
       view().forEach(function (k) { if (k) root.appendChild(k); });
       if (focusSel) { var f = root.querySelector(focusSel); if (f) f.focus(); }
     }
@@ -134,6 +139,21 @@
           el('p', { class: 'xp-card-meta', text: (f.status === 'approved' ? 'Approved ' + date(f.approved) + ' · inaugural season ' : 'Being set up · planned for ') + label(f.inaugural) })
         ]),
         actions && !locked ? el('div', { class: 'xp-card-actions' }, actions) : (locked && f.status === 'approved' ? el('span', { class: 'xp-tag' }, [dom.icon('lock'), el('span', { text: 'Processing' })]) : null)
+      ]);
+    }
+    // Who the user runs once season S's franchises join: the current team, or one of them
+    function controlChooser(S) {
+      var cv = X().controlView(save, S), mine = teamOf(save.userTeamId), list = X().incoming(save).filter(function (f) { return f.inaugural === S; });
+      var fired = window.HDGMOffice && window.HDGMOffice.blocked(save);
+      function choice(id, text, sub, on) {
+        return el('button', { class: 'xp-choice' + (on ? ' is-on' : ''), type: 'button', 'aria-pressed': String(on), 'data-xp-control': id, 'data-xp-season': String(S), disabled: !cv.open || (fired && id !== '') }, [
+          el('span', { class: 'xp-choice-title', text: text }), el('span', { class: 'xp-muted', text: sub })]);
+      }
+      return el('div', { class: 'xp-control', role: 'group', 'aria-label': 'Your franchise from ' + label(S) }, [
+        el('p', { class: 'xp-control-head', text: 'Your franchise from ' + label(S) }),
+        el('div', { class: 'xp-choices' }, [choice('', 'Stay with the ' + (mine ? mine.fullName : 'current team'), 'CPU general managers make the expansion selections.', !cv.franchise)]
+          .concat(list.map(function (f) { return choice(f.id, 'Take control of the ' + fullName(f), 'You leave your team on expansion-draft day and make the ' + fullName(f) + '’s selections. Your career record carries over.', cv.franchise && cv.franchise.id === f.id); }))),
+        el('p', { class: 'xp-note', text: cv.open ? 'You can change this until the protection period opens.' + (fired ? ' Accept a job in the GM Office first.' : '') : 'This choice is final.' })
       ]);
     }
     function overview() {
@@ -180,6 +200,7 @@
               el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-xp-cancel': f.id, text: 'Cancel expansion' })
             ]);
           })),
+          controlChooser(s.season),
           el('p', { class: 'xp-note' + (fz.ok ? '' : ' is-bad'), text: fz.ok
             ? 'Rules check: today’s rosters expose ' + fz.supply + ' selectable players for the ' + fz.need + ' selections needed (projection; protection lists are set after the ' + (s.season) + ' Finals).'
             : 'Rules check: only ' + fz.supply + ' players can be selected for the ' + fz.need + ' selections needed. The expansion draft can’t start until the rules (League Rules) allow it.' })
@@ -364,6 +385,15 @@
           el('p', { text: 'The protection period opens ' + (n && n.protectionOpens ? date(n.protectionOpens) : 'the day after the ' + tb.season + ' Finals') + '. Every existing franchise, yours included, can then protect up to ' + r.expansionProtect + ' players; everyone else under contract can be selected, and no team loses more than ' + r.expansionMaxLoss + '.' }),
           el('p', { class: 'xp-note', text: 'Preview: the list the league’s staff would suggest from today’s roster. You choose your own when the period opens. Expansion protection is separate from the Untouchable list in Trades.' })
         ]));
+      } else if (dr.control) {
+        var cf = X().byId(save, dr.control.franchiseId), from = teamOf(dr.control.from);
+        out.push(el('section', { class: 'hd-panel xp-panel' }, [
+          el('h2', { class: 'hd-eyebrow', text: (dr.status === 'protection' ? 'Protection period · ' : 'Protected lists frozen · ') + label(P) + ' expansion' }),
+          el('p', { text: dr.control.date ? 'You run the ' + fullName(cf) + ' now: they select players, they don’t protect any. The ' + (from ? from.fullName : 'team you left') + '’s list was set by its staff.'
+            : 'You’re taking control of the ' + fullName(cf) + ' on ' + date(dr.date) + ', so the ' + (from ? from.fullName : 'current team') + '’s staff set its protected list (you can’t expose players to your own new team).' }),
+          el('button', { class: 'hd-btn is-primary', type: 'button', 'data-xp-tab': 'draft', text: 'Expansion Draft' })
+        ]));
+        return out.concat(leagueLists(P, dr));
       } else {
         var L = dr.lists[save.userTeamId], editable = tb.open, frozen = dr.status !== 'protection';
         var head = el('section', { class: 'hd-panel xp-panel xp-protect-head' }, [
@@ -402,17 +432,79 @@
         el('h2', { class: 'hd-eyebrow', text: (teamOf(save.userTeamId) || {}).fullName + (dr ? '' : ' · suggested preview') }),
         table('Protection list', sortHead(cols, 'p', state.psort), rows)
       ]));
-      if (dr) {
-        var lists = X().draftView(save, P).lists.filter(function (x) { return x.teamId !== save.userTeamId; });
-        out.push(el('section', { class: 'hd-panel xp-panel', 'aria-label': 'League lists' }, [
-          el('h2', { class: 'hd-eyebrow', text: 'Around the league' }),
-          el('p', { class: 'xp-note', text: frozen ? 'Every list is final. Exposed players are on the Expansion Draft tab.' : 'CPU teams have submitted their lists. They’re published when lists freeze on draft day.' }),
-          table('Protected lists by team', sortHead([['TEAM', 'st-col-text'], ['PROTECTED'], ['STATUS', 'st-col-text'], ['LOST']], 'l', null), lists.map(function (x, i) {
-            return el('tr', { class: i % 2 ? 'is-alt' : '' }, [el('td', { class: 'st-col-text' }, [badge(x.team)]), el('td', { text: String(x.count) }),
-              el('td', { class: 'st-col-text', text: x.confirmed ? 'Submitted' : 'Pending' }), el('td', { text: String(dr.losses[x.teamId] || 0) })]);
-          }), 'xp-compact')
+      return dr ? out.concat(leagueLists(P, dr)) : out;
+    }
+    function leagueLists(P, dr) {
+      var frozen = dr.status !== 'protection', out = [];
+      var lists = X().draftView(save, P).lists.filter(function (x) { return x.teamId !== save.userTeamId || dr.control; });
+      out.push(el('section', { class: 'hd-panel xp-panel', 'aria-label': 'League lists' }, [
+        el('h2', { class: 'hd-eyebrow', text: 'Around the league' }),
+        el('p', { class: 'xp-note', text: frozen ? 'Every list is final. Exposed players are on the Expansion Draft tab.' : 'CPU teams have submitted their lists. They’re published when lists freeze on draft day.' }),
+        table('Protected lists by team', sortHead([['TEAM', 'st-col-text'], ['PROTECTED'], ['STATUS', 'st-col-text'], ['LOST']], 'l', null), lists.map(function (x, i) {
+          return el('tr', { class: i % 2 ? 'is-alt' : '' }, [el('td', { class: 'st-col-text' }, [badge(x.team)]), el('td', { text: String(x.count) }),
+            el('td', { class: 'st-col-text', text: x.confirmed ? 'Submitted' : 'Pending' }), el('td', { text: String(dr.losses[x.teamId] || 0) })]);
+        }), 'xp-compact')
+      ]));
+      return out;
+    }
+
+    /* --- Realignment ------------------------------------------------------------------------- */
+    function divOptions(sel) {
+      return Fr().CONFERENCES.map(function (c) {
+        return el('optgroup', { label: c.name }, Fr().DIVISIONS.filter(function (d) { return d.conference === c.id; }).map(function (d) { return el('option', { value: d.id, selected: d.id === sel, text: d.name }); }));
+      });
+    }
+    function realign() {
+      var seasons = X().realignSeasons(save), out = [];
+      if (!seasons.length) return [el('section', { class: 'hd-panel xp-panel xp-empty' }, [
+        el('h2', { class: 'hd-eyebrow', text: 'Realignment' }),
+        el('p', { text: 'A realignment can be planned once the league approves a new franchise: it takes effect when the franchise’s first season begins, before that season’s schedule is made.' }),
+        el('p', { class: 'xp-note', text: 'Between seasons, a single team’s division can also change in Team Management.' })
+      ])];
+      seasons.forEach(function (S) {
+        var st = X().structure(save, S), sug = X().suggestRealignment(save, S), planned = {};
+        (st.plan ? st.plan.moves : []).forEach(function (m) { planned[m.teamId] = m.to; });
+        var nSug = Object.keys(sug).filter(function (id) { return sug[id] !== planned[id]; }).length;
+        out.push(el('section', { class: 'hd-panel xp-panel', 'aria-label': 'League structure ' + st.label }, [
+          el('h2', { class: 'hd-eyebrow', text: 'League structure · ' + st.label }),
+          el('div', { class: 'xp-stats' }, [stat('Teams', String(st.teams), st.teams % 2 ? 'Odd: one team rests on every full slate' : 'Even')
+            , stat('Regular season', st.seasonGames + ' games', 'per team (League Rules)')]
+            .concat(st.conferences.map(function (c) { return stat(c.name, c.size + ' teams', c.divisions.map(function (d) { return d.shortName + ' ' + d.teams.length; }).join(' · ')); }))),
+          st.issues.length ? el('ul', { class: 'xp-warns', 'aria-label': 'Schedule checks' }, st.issues.map(function (i) {
+            return el('li', { class: 'xp-warn' + (i.severity === 'block' ? ' is-block' : '') }, [dom.icon('alert'), el('span', { text: (i.severity === 'block' ? 'Must fix: ' : '') + i.text })]);
+          })) : el('p', { class: 'xp-note', text: 'The ' + st.label + ' schedule can be generated: ' + st.teams + ' teams, ' + st.seasonGames + ' games each, home and away split evenly.' }),
+          st.issues.some(function (i) { return i.kind === 'schedule'; }) ? el('p', { class: 'xp-note is-bad', text: 'The ' + st.label + ' season can’t start until this is fixed: change the season length in League Rules (it applies from next season).' }) : null,
+          st.issues.some(function (i) { return i.kind === 'schedule'; }) ? el('button', { class: 'hd-btn', type: 'button', 'data-xp-go': 'settings', text: 'Change in League Rules' }) : null
         ]));
-      }
+        var mv = st.plan ? st.plan.moves : [];
+        out.push(el('section', { class: 'hd-panel xp-panel', 'aria-label': 'Planned realignment ' + st.label }, [
+          el('h2', { class: 'hd-eyebrow', text: 'Planned realignment · ' + st.label }),
+          mv.length ? el('ul', { class: 'xp-moves' }, mv.map(function (m) {
+            return el('li', null, [el('strong', { text: m.fullName }), el('span', { class: 'xp-muted', text: divName(m.from) + ' → ' + divName(m.to) })]);
+          })) : el('p', { text: 'No changes planned: every team keeps its conference and division.' }),
+          el('p', { class: 'xp-note', text: st.plan && st.plan.applied ? 'Took effect on ' + date(st.plan.applied) + '.'
+            : 'Takes effect when the ' + st.label + ' season begins, before its schedule is made. Completed seasons keep their alignment.' + (nSug ? ' Suggested: ' + nSug + ' more move' + (nSug === 1 ? '' : 's') + ' to even out the conferences and divisions (teams nearest the smaller group move).' : ' This alignment is balanced.') }),
+          st.editable ? el('div', { class: 'xp-details-actions' }, [
+            el('button', { class: 'hd-btn' + (nSug ? ' is-primary' : ''), type: 'button', 'data-xp-realign': 'suggest', 'data-xp-season': String(S), disabled: !nSug, text: 'Use suggested realignment' }),
+            el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-xp-realign': 'clear', 'data-xp-season': String(S), disabled: !mv.length, text: 'Clear plan' })
+          ]) : null
+        ]));
+        var teams = X().projectedTeams(save, S, true).sort(function (a, b) {
+          var da = Fr().DIVISIONS.map(function (d) { return d.id; });
+          return da.indexOf(a.division) - da.indexOf(b.division) || String(a.fullName).localeCompare(b.fullName);
+        });
+        out.push(el('section', { class: 'hd-panel xp-panel', 'aria-label': 'Divisions ' + st.label }, [
+          el('h2', { class: 'hd-eyebrow', text: 'Divisions · ' + st.label }),
+          table('Divisions for ' + st.label, el('tr', null, [el('th', { class: 'st-col-text', scope: 'col', text: 'TEAM' }), el('th', { class: 'st-col-text', scope: 'col', text: 'NOW' }), el('th', { class: 'st-col-text', scope: 'col', text: st.label.toUpperCase() })]),
+            teams.map(function (t, i) {
+              return el('tr', { class: (i % 2 ? 'is-alt' : '') + (t.division !== t.current ? ' is-user' : '') }, [
+                el('td', { class: 'st-col-text' }, [el('span', { class: 'xp-team' }, [logo(t.logo, 22), el('span', { text: t.fullName + (t.incoming ? ' (new)' : '') })])]),
+                el('td', { class: 'st-col-text', text: divName(t.current) }),
+                el('td', { class: 'st-col-text' }, [el('div', { class: 'hd-select-wrap xp-div-select' }, [el('select', { class: 'hd-select', 'data-xp-div': t.id, 'data-xp-season': String(S), disabled: !st.editable, 'aria-label': t.fullName + ' division in ' + st.label }, divOptions(t.division))])])
+              ]);
+            }), 'xp-compact')
+        ]));
+      });
       return out;
     }
 
@@ -578,7 +670,7 @@
           if (r.ok === false) { showErrs(r.errors); return; }
           void dirty;
           state.tab = 'overview'; state.editId = null; draw();
-          announce(r.announcement).then(function () { say(r.announcement.headline); var h = root.querySelector('h1'); if (h) h.focus({ preventScroll: true }); });
+          announce(r.announcement).then(function () { say(r.announcement.headline + (r.warnings && r.warnings.length ? ' Note: ' + r.warnings[0] + ' See Realignment.' : '')); var h = root.querySelector('h1'); if (h) h.focus({ preventScroll: true }); });
         });
         return;
       }
@@ -603,6 +695,31 @@
         confirmBox('Confirm your protected list?', tb0.count + ' of ' + tb0.limit + ' players protected. The list is frozen once confirmed; every other player under contract can be selected (you lose at most ' + X().rules(save).expansionMaxLoss + ').', 'Confirm list').then(function (ok) {
           if (!ok) return;
           commit(function (copy) { return X().confirmProtected(copy); }).then(function (r) { if (!r) return; if (r.ok === false) { say('The list can’t be confirmed now.'); return; } draw(); say('Protected list confirmed.'); });
+        });
+        return;
+      }
+      if (b.hasAttribute('data-xp-control')) {
+        var fid = b.getAttribute('data-xp-control'), S2 = Number(b.getAttribute('data-xp-season'));
+        commit(function (copy) {
+          if (fid) return X().setControl(copy, fid, true);
+          var cv = X().controlView(copy, S2);
+          return cv.franchise ? X().setControl(copy, cv.franchise.id, false) : false;
+        }).then(function (r) {
+          if (!r) return;
+          if (r.ok === false) { say(r.message || 'That can’t change now.'); return; }
+          draw('[data-xp-control="' + fid + '"]');
+          var f2 = fid && X().byId(save, fid);
+          say(f2 ? 'You’ll take control of the ' + fullName(f2) + ' on expansion-draft day.' : 'You’ll stay with the ' + (teamOf(save.userTeamId) || {}).fullName + '.');
+        });
+        return;
+      }
+      if ((v = b.getAttribute('data-xp-realign'))) {
+        var S3 = Number(b.getAttribute('data-xp-season'));
+        commit(function (copy) { return v === 'clear' ? X().setRealignment(copy, S3, null) : X().setRealignment(copy, S3, X().suggestRealignment(copy, S3), 'suggested'); }).then(function (r) {
+          if (!r) return;
+          if (r.ok === false) { say(r.errors.plan); return; }
+          draw('[data-xp-realign="' + v + '"]');
+          say(v === 'clear' ? 'Realignment plan cleared.' : 'Suggested realignment planned for ' + label(S3) + '.');
         });
         return;
       }
@@ -658,6 +775,21 @@
           draw('[data-xp-protect="' + v + '"]');
           var tb = X().protectionTable(save);
           say((on ? 'Protected. ' : 'Exposed. ') + tb.count + ' of ' + tb.limit + ' protected.');
+        });
+        return;
+      }
+      if ((v = t.getAttribute('data-xp-div'))) {
+        var S4 = Number(t.getAttribute('data-xp-season')), to = t.value;
+        commit(function (copy) {
+          var map = {};
+          X().projectedTeams(copy, S4, true).forEach(function (x) { if (x.division !== x.current) map[x.id] = x.division; });
+          map[v] = to;
+          return X().setRealignment(copy, S4, map, 'user');
+        }).then(function (r) {
+          if (!r) { draw('[data-xp-div="' + v + '"]'); return; }
+          if (r.ok === false) { draw('[data-xp-div="' + v + '"]'); say(r.errors.plan); return; }
+          draw('[data-xp-div="' + v + '"]');
+          say('Planned: ' + divName(to) + '.');
         });
         return;
       }
