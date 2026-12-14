@@ -16,6 +16,9 @@
   position: relative; display: flex; flex-direction: column; gap: 10px;
   height: 100%; max-width: 1200px; margin: 0 auto; padding: 10px var(--gutter) 12px; min-width: 0;
 }
+/* the fixed rows never shrink: only .wl-body gives up height (overflow-x on .wl-tabs would
+   otherwise let the column squeeze the tab bar to nothing when a section is tall) */
+.wl-top, .wl-board, .wl-tabs, .wl-controls { flex-shrink: 0; }
 .wl-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .wl-kicker { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent-text); }
 
