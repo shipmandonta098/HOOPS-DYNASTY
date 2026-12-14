@@ -81,3 +81,17 @@
   .th-head { grid-template-columns: 1fr; }
   .th-tx { grid-template-columns: 1fr; gap: 0.1rem; }
 }
+
+/* Franchise sections: collapsible panels (leaders, records, awards, coaches and GMs) */
+.th-fold > .th-fold-sum { display: flex; align-items: center; gap: 0.5rem; list-style: none; cursor: pointer; border-radius: 0.25rem; }
+.th-fold > .th-fold-sum::-webkit-details-marker { display: none; }
+.th-fold > .th-fold-sum::before { content: ''; flex: none; width: 0.45rem; height: 0.45rem; margin: 0 0.15rem 0.6rem 0.1rem; border-right: 2px solid var(--text-muted); border-bottom: 2px solid var(--text-muted); transform: rotate(-45deg); transition: transform 0.15s ease; }
+.th-fold[open] > .th-fold-sum::before { transform: rotate(45deg); }
+.th-fold > .th-fold-sum:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.th-fold:not([open]) > .th-fold-sum .th-h { margin-bottom: 0; }
+.th-fold:not([open]) > .th-fold-sum::before { margin-bottom: 0; }
+.th-field-s { min-width: 0; max-width: 100%; }
+.th-rec tr.is-record td { font-weight: 700; }
+.th-rec td > span > .th-tag { margin-left: 0.4rem; }
+.th-award-sum { margin: 0 0 0.6rem; }
+@media (prefers-reduced-motion: reduce) { .th-fold > .th-fold-sum::before { transition: none; } }

@@ -6,9 +6,13 @@
    SINGLE-GAME RECORDS (the only stored part)
      League box scores are pruned after two seasons (game-log.js), so the best single games
      are kept here as games finish (HDGameSim.finish, next to HDGameHighs):
-       save.leagueRecords = { version, games: { book: { stat: [Entry] } }, partial: { book: [seasonYear] } }
+       save.leagueRecords = { version, games: { book: { stat: [Entry] } }, partial: { book: [seasonYear] },
+                              teams: { teamId: { book: { stat: [Entry] } } }, teamsPartial: { book: [seasonYear] } }
        Entry = [value, playerId, teamId, gameId, date, seasonYear]     best first, KEEP per stat
-       (more when tied at the cut-off, never more than KEEP_MAX)
+       (more when tied at the cut-off, never more than KEEP_MAX). `teams` is the same book per
+       franchise (KEEP_TEAM, max KEEP_TEAM_MAX) for Team History's franchise records: the league
+       list alone can't hold every franchise's top 10. Schema 42 (store version 2) added it,
+       filled the same way as below; `teamsPartial` lists the seasons that fill couldn't see whole.
      Values are one box score line each (HDGameHighs.values: a game needs minutes > 0).
      Migration 40 → 41 fills it from the box scores the game log still keeps and, for older
      seasons, from HDGameHighs (each player's best game per season and competition, with the
@@ -33,10 +37,14 @@
      HDLeagueRecords.GAME_STATS / SEASON_STATS / CAREER_STATS / TEAM_RECORDS / BOOKS
      HDLeagueRecords.recordGame(save, rec)            store a finished game (idempotent)
      HDLeagueRecords.backfill(save)                   once (schema 41)
-     HDLeagueRecords.gameRecords(save, book, stat, n) -> { rows, partial }
-     HDLeagueRecords.seasonRecords(save, book, key, n) -> { rows }
-     HDLeagueRecords.careerRecords(save, book, stat, n) -> { rows }
-     HDLeagueRecords.teamRecords(save, book, id, n)   -> { rows }
+     HDLeagueRecords.backfillTeams(save)              once (schema 42): the per-franchise books
+     HDLeagueRecords.gameRecords(save, book, stat, n, teamId?) -> { rows, partial }
+     HDLeagueRecords.seasonRecords(save, book, key, n, teamId?) -> { rows }
+     HDLeagueRecords.careerRecords(save, book, stat, n, teamId?) -> { rows }
+     HDLeagueRecords.teamRecords(save, book, id, n, teamId?)   -> { rows }
+   With teamId, every list is that franchise's alone: single games played for it, seasons and
+   careers counting only what the player did for it (career-stats stints by team; season
+   qualification uses the same minimums on that franchise's games), its own team records.
      HDLeagueRecords.history(save)                    -> [ season rows, newest first ]
    ========================================================================== */
 (function (root, factory) {
@@ -55,7 +63,7 @@
   var cachedDeps = null;
   function deps() { return cachedDeps || (cachedDeps = depsFn()); }
 
-  var VERSION = 1, KEEP = 25, KEEP_MAX = 50;
+  var VERSION = 2, KEEP = 25, KEEP_MAX = 50, KEEP_TEAM = 10, KEEP_TEAM_MAX = 25;
   var BOOKS = [['regular', 'Regular Season'], ['postseason', 'Postseason']];
   var BOOK_OF_PHASE = { regular: 'regular', playoffs: 'postseason', finals: 'postseason', 'play-in': 'postseason' };
   var GH_COMPS = { regular: ['regular'], postseason: ['playoffs', 'playin'] };
@@ -73,8 +81,8 @@
     ['adv.ws48', 'WS/48', 'Win Shares per 48 minutes', 'd3'], ['adv.bpm', 'BPM', 'Box Plus/Minus', 'd1'], ['adv.vorp', 'VORP', 'Value over replacement player', 'd1']];
   var CAREER_STATS = [['g', 'Games', 'Games played', 'n'], ['gs', 'Starts', 'Games started', 'n'], ['mp', 'Minutes', 'Minutes played', 'n'],
     ['pts', 'Points', 'Points', 'n'], ['trb', 'Rebounds', 'Total rebounds', 'n'], ['ast', 'Assists', 'Assists', 'n'], ['stl', 'Steals', 'Steals', 'n'],
-    ['blk', 'Blocks', 'Blocks', 'n'], ['tp', '3-Pointers', 'Three-pointers made', 'n'], ['ft', 'Free Throws', 'Free throws made', 'n'],
-    ['ws', 'Win Shares', 'Win Shares', 'd1'], ['vorp', 'VORP', 'Value over replacement player', 'd1']];
+    ['blk', 'Blocks', 'Blocks', 'n'], ['fg', 'Field Goals', 'Field goals made', 'n'], ['tp', '3-Pointers', 'Three-pointers made', 'n'],
+    ['ft', 'Free Throws', 'Free throws made', 'n'], ['ws', 'Win Shares', 'Win Shares', 'd1'], ['vorp', 'VORP', 'Value over replacement player', 'd1']];
   var TEAM_RECORDS = {
     regular: [['mostWins', 'Most wins', 'Most regular-season wins (completed seasons)'], ['fewestWins', 'Fewest wins', 'Fewest regular-season wins (completed seasons)'],
       ['winStreak', 'Winning streak', 'Longest winning streak within a regular season'], ['loseStreak', 'Losing streak', 'Longest losing streak within a regular season'],
@@ -91,28 +99,42 @@
     var r = save.leagueRecords;
     if (!r.games || typeof r.games !== 'object') r.games = {};
     if (!r.partial || typeof r.partial !== 'object') r.partial = {};
+    if (!r.teams || typeof r.teams !== 'object') r.teams = {};
+    if (!r.teamsPartial || typeof r.teamsPartial !== 'object') r.teamsPartial = {};
     BOOKS.forEach(function (b) {
+      if (!Array.isArray(r.teamsPartial[b[0]])) r.teamsPartial[b[0]] = [];
       if (!r.games[b[0]]) r.games[b[0]] = {};
       GAME_STATS.forEach(function (s) { if (!Array.isArray(r.games[b[0]][s[0]])) r.games[b[0]][s[0]] = []; });
       if (!Array.isArray(r.partial[b[0]])) r.partial[b[0]] = [];
     });
     return r;
   }
-  function insert(list, e) {
+  function teamBook(r, teamId, book) {
+    var t = r.teams[teamId] || (r.teams[teamId] = {});
+    var b = t[book] || (t[book] = {});
+    GAME_STATS.forEach(function (s) { if (!Array.isArray(b[s[0]])) b[s[0]] = []; });
+    return b;
+  }
+  function insert(list, e, keep, max) {
+    keep = keep || KEEP; max = max || KEEP_MAX;
     if (!(e[0] > 0)) return false;
     if (list.some(function (x) { return x[1] === e[1] && x[3] === e[3]; })) return false;   // this player's game is in already
-    var cut = list.length >= KEEP ? list[KEEP - 1][0] : -Infinity;
+    var cut = list.length >= keep ? list[keep - 1][0] : -Infinity;
     if (e[0] < cut) return false;
     list.push(e);
     list.sort(function (a, b) { return b[0] - a[0] || (a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0); });   // ties: the earlier game first
-    if (list.length > KEEP) {
-      var c = list[KEEP - 1][0], n = KEEP;
-      while (n < list.length && list[n][0] === c && n < KEEP_MAX) n++;
+    if (list.length > keep) {
+      var c = list[keep - 1][0], n = keep;
+      while (n < list.length && list[n][0] === c && n < max) n++;
       list.length = n;
     }
     return true;
   }
-  function recordGame(save, rec) {
+  function insertBoth(r, book, stat, e, leagueToo) {
+    if (leagueToo) insert(r.games[book][stat], e);
+    if (e[2]) insert(teamBook(r, e[2], book)[stat], e, KEEP_TEAM, KEEP_TEAM_MAX);
+  }
+  function recordGame(save, rec, opts) {
     var book = rec && BOOK_OF_PHASE[rec.phase];
     if (!book || !rec.teams) return { recorded: false, reason: 'not a record-book game' };
     var r = ensure(save), D = deps(), sides;
@@ -121,7 +143,7 @@
       side.lines.forEach(function (l) {
         var v = l.playerId ? D.GH.values(l) : null;
         if (!v) return;
-        GAME_STATS.forEach(function (s) { insert(r.games[book][s[0]], [v[s[0]], l.playerId, rec.teams[t].id, rec.id, rec.date, rec.seasonYear]); });
+        GAME_STATS.forEach(function (s) { insertBoth(r, book, s[0], [v[s[0]], l.playerId, rec.teams[t].id, rec.id, rec.date, rec.seasonYear], !(opts && opts.teamsOnly)); });
       });
     });
     return { recorded: true };
@@ -135,9 +157,9 @@
     return m.ids[id] || null;
   }
   /** Once (schema 41): from the box scores still kept, then each player's per-season bests (HDGameHighs). */
-  function backfill(save) {
-    var r = ensure(save), games = save.gameLog && save.gameLog.games || {};
-    Object.keys(games).forEach(function (id) { recordGame(save, games[id]); });
+  function backfill(save, opts) {
+    var r = ensure(save), games = save.gameLog && save.gameLog.games || {}, league = !(opts && opts.teamsOnly);
+    Object.keys(games).forEach(function (id) { recordGame(save, games[id], opts); });
     var gh = save.gameHighs && save.gameHighs.players || {};
     Object.keys(gh).forEach(function (pid) {
       Object.keys(gh[pid]).forEach(function (key) {
@@ -152,7 +174,7 @@
             var id = sid.charAt(0) === 'g' && sid.indexOf('-') !== -1 ? sid : 'g' + Y + '-' + sid, g = scheduleGame(save, Y, id);
             if (!g) return;
             var both = [g.homeId, g.awayId], mine = (rec.t || []).filter(function (t) { return both.indexOf(t) !== -1; });
-            insert(r.games[book][s[0]], [h[0], pid, mine.length === 1 ? mine[0] : null, id, g.date, Y]);
+            insertBoth(r, book, s[0], [h[0], pid, mine.length === 1 ? mine[0] : null, id, g.date, Y], league);
           });
         });
       });
@@ -162,17 +184,25 @@
       var s = save.schedule.seasons[y];
       BOOKS.forEach(function (b) {
         var missing = (s.games || []).some(function (g) { return g.status === 'final' && BOOK_OF_PHASE[g.phase] === b[0] && !games[g.id]; });
-        if (missing && r.partial[b[0]].indexOf(+y) === -1) r.partial[b[0]].push(+y);
+        if (!missing) return;
+        if (league && r.partial[b[0]].indexOf(+y) === -1) r.partial[b[0]].push(+y);
+        if (r.teamsPartial[b[0]].indexOf(+y) === -1) r.teamsPartial[b[0]].push(+y);
       });
     });
-    BOOKS.forEach(function (b) { r.partial[b[0]].sort(function (a, c) { return a - c; }); });
+    BOOKS.forEach(function (b) { r.partial[b[0]].sort(function (a, c) { return a - c; }); r.teamsPartial[b[0]].sort(function (a, c) { return a - c; }); });
     return true;
   }
+  /** Once (schema 42): the per-franchise books, from the same sources (the league book is left alone). */
+  function backfillTeams(save) { var r = ensure(save); r.version = VERSION; return backfill(save, { teamsOnly: true }); }
   function isValid(r) {
-    if (!r || typeof r !== 'object' || r.version !== VERSION || !r.games || !r.partial) return false;
+    if (!r || typeof r !== 'object' || r.version !== VERSION || !r.games || !r.partial || !r.teams || typeof r.teams !== 'object' || !r.teamsPartial) return false;
+    function okList(l) { return Array.isArray(l) && l.every(function (e) { return Array.isArray(e) && e.length === 6 && typeof e[0] === 'number'; }); }
     return BOOKS.every(function (b) {
       var g = r.games[b[0]];
-      return g && GAME_STATS.every(function (s) { return Array.isArray(g[s[0]]) && g[s[0]].every(function (e) { return Array.isArray(e) && e.length === 6 && typeof e[0] === 'number'; }); }) && Array.isArray(r.partial[b[0]]);
+      return g && GAME_STATS.every(function (s) { return okList(g[s[0]]); }) && Array.isArray(r.partial[b[0]]) && Array.isArray(r.teamsPartial[b[0]]);
+    }) && Object.keys(r.teams).every(function (t) {
+      var x = r.teams[t];
+      return x && typeof x === 'object' && Object.keys(x).every(function (b) { return (b === 'regular' || b === 'postseason') && GAME_STATS.every(function (s) { return x[b][s[0]] === undefined || okList(x[b][s[0]]); }); });
     });
   }
 
@@ -204,22 +234,23 @@
 
   /* --- player records ------------------------------------------------------------------------- */
 
-  function gameRecords(save, book, stat, n) {
-    var r = save.leagueRecords || ensure(save), list = (r.games[book] && r.games[book][stat]) || [];
+  function gameRecords(save, book, stat, n, teamId) {
+    var r = save.leagueRecords || ensure(save);
+    var src = teamId ? (r.teams && r.teams[teamId] && r.teams[teamId][book]) : r.games[book], list = (src && src[stat]) || [];
     var rows = ranked(list.map(function (e) {
       var g = scheduleGame(save, e[5], e[3]);
       return { value: e[0], player: playerInfo(save, e[1]), teamId: e[2], team: e[2] ? seasonTeam(save, e[5], e[2]) : null, gameId: e[3], date: e[4], seasonYear: e[5],
         opponent: g && e[2] ? seasonTeam(save, e[5], g.homeId === e[2] ? g.awayId : g.homeId) : null, home: g ? g.homeId === e[2] : null };
     }), n || 10);
-    return { rows: rows, partial: (r.partial[book] || []).slice() };
+    return { rows: rows, partial: ((teamId ? r.teamsPartial && r.teamsPartial[book] : r.partial[book]) || []).slice() };
   }
 
   var seasonMemo = { id: null, data: {} };
-  function seasonValues(save, Y, comp) {
-    var cur = save.calendar.seasonYear, k = Y + '|' + comp;
+  function seasonValues(save, Y, comp, teamId) {
+    var cur = save.calendar.seasonYear, k = Y + '|' + comp + '|' + (teamId || '');
     if (seasonMemo.id !== save.id) seasonMemo = { id: save.id, data: {} };
     if (Y < cur && seasonMemo.data[k]) return seasonMemo.data[k];
-    var v = deps().CS.qualifiedValues(save, Y, comp);
+    var v = deps().CS.qualifiedValues(save, Y, comp, teamId || null);
     if (Y < cur) seasonMemo.data[k] = v;
     return v;
   }
@@ -227,39 +258,40 @@
     var c = save.careerStats && save.careerStats.players && save.careerStats.players[pid] || [];
     return c.filter(function (s) { return s.seasonYear === Y && s.competition === comp; }).map(function (s) { return s.teamId; }).filter(function (t, i, a) { return t && a.indexOf(t) === i; });
   }
-  function seasonRecords(save, book, key, n) {
+  function seasonRecords(save, book, key, n, teamId) {
     var comp = CS_COMP[book], all = [];
     years(save).forEach(function (Y) {
-      (seasonValues(save, Y, comp)[key] || []).forEach(function (x) { all.push({ pid: x.pid, value: x.v, seasonYear: Y }); });
+      if (teamId && !(save.schedule.seasons[Y].teams || {})[teamId]) return;
+      (seasonValues(save, Y, comp, teamId)[key] || []).forEach(function (x) { all.push({ pid: x.pid, value: x.v, seasonYear: Y }); });
     });
     all.sort(function (a, b) { return b.value - a.value || a.seasonYear - b.seasonYear; });
     return { rows: ranked(all.slice(0, (n || 10) * 3), n || 10).map(function (x) {
-      var tids = teamsOf(save, x.pid, x.seasonYear, comp);
+      var tids = teamId ? [teamId] : teamsOf(save, x.pid, x.seasonYear, comp);
       return Object.assign(x, { player: playerInfo(save, x.pid), teams: tids.map(function (t) { return seasonTeam(save, x.seasonYear, t); }).filter(Boolean),
         current: x.seasonYear === save.calendar.seasonYear });
     }) };
   }
 
   var careerMemo = { id: null, n: -1, lines: {} };
-  function careerLines(save, comp) {
-    var c = save.careerStats, n = c && c.games ? Object.keys(c.games).length : 0;
+  function careerLines(save, comp, teamId) {
+    var c = save.careerStats, n = c && c.games ? Object.keys(c.games).length : 0, k = comp + '|' + (teamId || '');
     if (careerMemo.id !== save.id || careerMemo.n !== n) careerMemo = { id: save.id, n: n, lines: {} };
-    if (careerMemo.lines[comp]) return careerMemo.lines[comp];
+    if (careerMemo.lines[k]) return careerMemo.lines[k];
     var CS = deps().CS, out = [];
     Object.keys(c && c.players || {}).forEach(function (pid) {
-      var st = c.players[pid].filter(function (s) { return s.competition === comp; });
+      var st = c.players[pid].filter(function (s) { return s.competition === comp && (!teamId || s.teamId === teamId); });
       if (!st.length) return;
       var l = CS.line(c, st), seasons = st.map(function (s) { return s.seasonYear; }).filter(function (y, i, a) { return a.indexOf(y) === i; }).sort();
       out.push({ pid: pid, t: l.totals, d: l.derived, a: l.advanced, from: seasons[0], to: seasons[seasons.length - 1], seasons: seasons.length });
     });
-    careerMemo.lines[comp] = out;
+    careerMemo.lines[k] = out;
     return out;
   }
-  function careerRecords(save, book, stat, n) {
-    var lines = careerLines(save, CS_COMP[book]);
+  function careerRecords(save, book, stat, n, teamId) {
+    var lines = careerLines(save, CS_COMP[book], teamId);
     var all = lines.map(function (x) {
       var v = stat === 'trb' ? x.d.trb : stat === 'ws' || stat === 'vorp' ? x.a[stat] : x.t[stat];
-      return v == null || !isFinite(v) ? null : { pid: x.pid, value: v, from: x.from, to: x.to, seasons: x.seasons };
+      return v == null || !isFinite(v) ? null : { pid: x.pid, value: v, from: x.from, to: x.to, seasons: x.seasons, games: x.t.g };
     }).filter(Boolean);
     all.sort(function (a, b) { return b.value - a.value || (a.pid < b.pid ? -1 : 1); });
     return { rows: ranked(all.slice(0, (n || 10) * 3), n || 10).map(function (x) { return Object.assign(x, { player: playerInfo(save, x.pid) }); }) };
@@ -274,9 +306,10 @@
     years(save).forEach(function (Y) { var s = save.schedule.seasons[Y], c = s.postseason && s.postseason.champion; if (c) { out[c] = (out[c] || 0) + 1; last[c] = Y; } });
     return { count: out, last: last };
   }
-  function teamRecords(save, book, id, n) {
+  function teamRecords(save, book, id, n, teamId) {
     n = n || 10;
     var rows = [];
+    if (id === 'titles' && teamId) return { rows: [] };              // a franchise's titles are in its header
     if (id === 'titles') {
       var ch = champions(save);
       rows = Object.keys(ch.count).map(function (t) { return { teamId: t, team: seasonTeam(save, ch.last[t], t), value: ch.count[t], seasonYear: ch.last[t] }; });
@@ -316,6 +349,7 @@
         });
       }
     });
+    if (teamId) rows = rows.filter(function (x) { return x.teamId === teamId; });
     var asc = id === 'fewestWins';
     rows.sort(function (a, b) { return (asc ? a.value - b.value : b.value - a.value) || a.seasonYear - b.seasonYear || ((a.date || '') < (b.date || '') ? -1 : 1); });
     return { rows: ranked(rows, n) };
@@ -358,6 +392,6 @@
   }
 
   return { VERSION: VERSION, KEEP: KEEP, BOOKS: BOOKS, BOOK_OF_PHASE: BOOK_OF_PHASE, GAME_STATS: GAME_STATS, SEASON_STATS: SEASON_STATS, CAREER_STATS: CAREER_STATS,
-    TEAM_RECORDS: TEAM_RECORDS, AWARD_COLS: AWARD_COLS, ensure: ensure, recordGame: recordGame, backfill: backfill, isValid: isValid,
+    TEAM_RECORDS: TEAM_RECORDS, AWARD_COLS: AWARD_COLS, KEEP_TEAM: KEEP_TEAM, ensure: ensure, recordGame: recordGame, backfill: backfill, backfillTeams: backfillTeams, isValid: isValid,
     gameRecords: gameRecords, seasonRecords: seasonRecords, careerRecords: careerRecords, teamRecords: teamRecords, history: history };
 });

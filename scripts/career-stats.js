@@ -624,8 +624,9 @@
   var QUALIFY = { games: 58 / 82, fg: 300, tp: 82, ft: 125, mp: 1500 };
 
   // Every qualified value by leader key ('pg.pts', 'pct.fg', 'adv.ws' …): { key: [ { pid, v } ] },
-  // unsorted. The one qualification rule for leaders (league leaders, leaderboards).
-  function qualifiedValues(save, seasonYear, competition) {
+  // unsorted. The one qualification rule for leaders (league leaders, leaderboards). With teamId,
+  // only stints with that franchise count (its season records); the minimums stay the league's.
+  function qualifiedValues(save, seasonYear, competition, teamId) {
     var c = ensure(save);
     var teamGames = Object.keys(c.teams).filter(function (k) { return k.indexOf(seasonYear + '|' + competition + '|') === 0; })
       .map(function (k) { return c.teams[k].g; });
@@ -633,7 +634,7 @@
     if (!maxG) return {};
     var scale = maxG / 82;
     var lines = Object.keys(c.players).map(function (pid) {
-      var ss = c.players[pid].filter(function (s) { return s.seasonYear === seasonYear && s.competition === competition; });
+      var ss = c.players[pid].filter(function (s) { return s.seasonYear === seasonYear && s.competition === competition && (!teamId || s.teamId === teamId); });
       return ss.length ? { pid: pid, line: line(c, ss) } : null;
     }).filter(Boolean);
     var out = {};

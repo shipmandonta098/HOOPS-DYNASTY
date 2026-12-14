@@ -80,6 +80,8 @@
     seasonSelect.value = String(rosterView.seasonYear);
 
     var mine = el('button', { class: 'hd-btn is-quiet gs-roster-mine', type: 'button', text: 'My Team' });
+    // the franchise's history (Team History): every screen that opens a team page leads here too
+    var history = el('button', { class: 'hd-btn is-quiet gs-roster-history', type: 'button', text: 'Franchise history' });
 
     container.appendChild(el('div', { class: 'gs-roster-tools' }, [
       el('div', { class: 'gs-roster-field gs-roster-field-team' }, [
@@ -90,7 +92,8 @@
         el('label', { class: 'gs-roster-label', for: 'gs-roster-season', text: 'Season' }),
         el('div', { class: 'hd-select-wrap' }, [seasonSelect])
       ]),
-      mine
+      mine,
+      history
     ]));
     container.appendChild(el('p', { class: 'gs-roster-hint', id: 'gs-roster-season-hint',
       text: seasons.length > 1 ? 'Past seasons show each roster as it stood at season’s end.' : 'Past seasons will appear here as your dynasty moves through each season.' }));
@@ -107,6 +110,11 @@
     teamSelect.addEventListener('change', update);
     seasonSelect.addEventListener('change', update);
     mine.addEventListener('click', function () { teamSelect.value = save.userTeamId; update(); teamSelect.focus(); });
+    history.addEventListener('click', function () {
+      if (!window.HDTeamHistoryUI || !ctx || !ctx.go) return;
+      window.HDTeamHistoryUI.showTeam(save, rosterView.teamId, null);
+      ctx.go('team-history');
+    });
     update();
   }
 

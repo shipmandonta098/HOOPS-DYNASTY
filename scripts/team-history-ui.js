@@ -13,6 +13,13 @@
      season column pinned; * marks a playoff appearance, champions in gold,
      the current season marked in progress. Season labels and championship
      chips open that season's overview.
+   - Collapsible sections (model: scripts/franchise-history.js):
+     All-Time Leaders (regular season / playoffs, 13 categories, top 10, only
+     production with this franchise), Franchise Records (single game, single
+     season, team; game records open the box score), Awards (official
+     winners recorded with this franchise), Head Coaches and General Managers
+     (tenure, record for the games they were in charge, playoffs, titles,
+     Coach / Executive of the Year).
 
    Season Overview (model: scripts/team-season.js), with Back and previous /
    next season:
@@ -34,6 +41,8 @@
   var dom = window.HDDom, el = dom.el;
   function TH() { return window.HDTeamHistory; }
   function TS() { return window.HDTeamSeason; }
+  function FH() { return window.HDFranchiseHistory; }
+  function LR() { return window.HDLeagueRecords; }
   function Sn() { return window.HDSeason; }
   var state = null;
 
@@ -159,6 +168,142 @@
         el('table', { class: 'cs-table th-table' }, [el('thead', null, [head]), el('tbody', null, body)])
       ]) : el('p', { class: 'th-empty', text: 'No seasons on record for this franchise yet.' }),
       el('p', { class: 'th-legend', text: '* Indicates a playoff appearance (the Play-In alone doesn’t count). Champions in gold. The current season updates as games are played; its SRS is provisional until the regular season ends. History starts with this league’s first season: nothing from before it is on record.' })
+    ]);
+  }
+
+  /* --- All-time leaders, records, awards, coaches and GMs (collapsible) ------------------- */
+
+  var BOOKS = [['regular', 'Regular Season'], ['postseason', 'Playoffs']];
+  var REC_KINDS = [['game', 'Single game'], ['season', 'Single season'], ['team', 'Team']];
+  function fmtRec(v, f) {
+    if (v == null || typeof v === 'number' && !isFinite(v)) return '—';
+    if (f === 'pct' || f === 'd3') return v.toFixed(3).replace(/^(-?)0/, '$1');
+    if (f === 'd1') return v.toFixed(1);
+    return Math.round(v).toLocaleString('en-US');
+  }
+  function seasonText(Y) { return Y == null ? '—' : window.HDSeason.label(Y); }
+  function fold(id, title, kids) {
+    return el('details', { class: 'hd-panel th-sec th-fold', open: !state.closed[id], 'data-th-fold': id }, [
+      el('summary', { class: 'th-fold-sum' }, [el('h2', { class: 'hd-eyebrow th-h', id: 'th-' + id + '-h', text: title })])
+    ].concat(kids));
+  }
+  function seg(label, key, items, current) {
+    return el('div', { class: 'hd-field th-field-s' }, [el('span', { class: 'hd-label', text: label }),
+      el('div', { class: 'hd-segmented th-seg', role: 'radiogroup', 'aria-label': label }, items.map(function (b) {
+        return el('label', null, [el('input', { type: 'radio', name: 'th-' + key, value: b[0], checked: current === b[0], 'data-th-set': key }), el('span', { text: b[1] })]);
+      }))]);
+  }
+  function pick(label, key, items, current) {
+    var id = 'th-' + key;
+    return el('div', { class: 'hd-field th-field-s' }, [el('label', { class: 'hd-label', for: id, text: label }), el('div', { class: 'hd-select-wrap' }, [
+      el('select', { class: 'hd-select', id: id, 'data-th-set': key }, items.map(function (x) { return el('option', { value: x[0], text: x[1], selected: x[0] === current }); }))])]);
+  }
+  function whoCell(pl, Y) {
+    return el('span', { class: 'th-player' }, [pl.portrait ? dom.portrait(pl.portrait, { className: 'th-portrait' }) : null,
+      el('span', null, [playerBtn(pl.id, pl.name, Y), pl.retired ? el('span', { class: 'th-tag', title: 'Retired', text: 'Retired' }) : null])]);
+  }
+  function recTable(label, cols, rows, userTid) {
+    return el('div', { class: 'cs-wrap', tabindex: '0', role: 'region', 'aria-label': label + ' (scrolls sideways)' }, [el('table', { class: 'cs-table th-table th-rec' }, [
+      el('caption', { class: 'hd-visually-hidden', text: label }),
+      el('thead', null, [el('tr', null, cols.map(function (c) { return el('th', { scope: 'col', class: 'cs-th' + (c[3] ? ' is-text' : '') }, [el('abbr', { title: c[1], text: c[0] })]); }))]),
+      el('tbody', null, rows.map(function (r) {
+        return el('tr', { class: 'cs-row' + (r.rank === 1 ? ' is-record' : '') }, cols.map(function (c) {
+          var v = c[2](r), kids = typeof v === 'string' || v == null ? null : [v];
+          return el('td', { class: c[3] ? 'is-text' : '', text: kids ? null : (v == null ? '—' : v) }, kids);
+        }));
+      }))
+    ])]);
+  }
+  function leadersPanel(save, tid) {
+    var book = state.ldBook, stats = LR().CAREER_STATS, key = state.ldStat;
+    if (!stats.some(function (x) { return x[0] === key; })) key = 'pts';
+    var stat = stats.filter(function (x) { return x[0] === key; })[0], res = FH().leaders(save, tid, book, key, 10);
+    var cols = [['#', 'Rank', function (r) { return String(r.rank); }], ['Player', 'Player', function (r) { return whoCell(r.player, r.to); }, true],
+      [stat[1], stat[2] + ' with this franchise', function (r) { return el('strong', { text: fmtRec(r.value, stat[3]) }); }],
+      ['Seasons', 'Seasons with this franchise', function (r) { return r.seasons + ' (' + (r.from === r.to ? seasonText(r.from) : seasonText(r.from) + ' to ' + seasonText(r.to)) + ')'; }, true],
+      ['G', 'Games with this franchise', function (r) { return r.games == null ? '—' : r.games.toLocaleString('en-US'); }]];
+    return fold('leaders', 'All-Time Franchise Leaders', [
+      el('div', { class: 'th-tools' }, [seg('Competition', 'ldBook', BOOKS, book), pick('Category', 'ldStat', stats.map(function (x) { return [x[0], x[2]]; }), key)]),
+      res.rows.length ? recTable(stat[2] + ' leaders', cols, res.rows) : el('p', { class: 'th-empty', text: book === 'regular' ? 'No games with this franchise yet.' : 'No playoff games with this franchise yet.' }),
+      el('p', { class: 'th-legend', text: 'Only what players did while with this franchise counts (a player traded away keeps his totals here only for his time here). Active and retired players; top 10, ties share a rank. Win Shares and VORP come from the box scores. ' + (book === 'postseason' ? 'Playoffs include the Finals and the Play-In.' : '') })
+    ]);
+  }
+  function recordsPanel(save, tid) {
+    var R = LR(), book = state.recBook, kind = state.recKind;
+    if (book === 'postseason' && kind === 'team' && !R.TEAM_RECORDS.postseason.length) kind = 'game';
+    var stats = kind === 'game' ? R.GAME_STATS : kind === 'season' ? R.SEASON_STATS : R.TEAM_RECORDS[book].filter(function (x) { return x[0] !== 'titles'; });
+    var key = state.recStat[kind + '|' + book] || stats[0][0];
+    if (!stats.some(function (x) { return x[0] === key; })) key = stats[0][0];
+    var stat = stats.filter(function (x) { return x[0] === key; })[0], res = FH().records(save, tid, book, kind, key, 10), cols, notes = [], empty = 'No records yet: they appear as games are played.';
+    var rk = ['#', 'Rank', function (r) { return String(r.rank); }];
+    function gameLink(r) { return gameBtn(r.gameId, date(r.date), 'Open the box score'); }
+    if (kind === 'game') {
+      cols = [rk, ['Player', 'Player', function (r) { return whoCell(r.player, r.seasonYear); }, true], [stat[1], stat[2], function (r) { return el('strong', { text: fmtRec(r.value, stat[3]) }); }],
+        ['Opp', 'Opponent', function (r) { return r.opponent ? (r.home ? 'vs ' : '@ ') + r.opponent.fullName : '—'; }, true],
+        ['Season', 'Season', function (r) { return seasonText(r.seasonYear); }, true], ['Game', 'Open the box score', gameLink, true]];
+      if (res.partial && res.partial.length) notes.push('For ' + res.partial.map(seasonText).join(', ') + ' only each player’s best game of the season is on record (older box scores were no longer kept when the record book began), so a second big game by the same player that season can be missing.');
+    } else if (kind === 'season') {
+      cols = [rk, ['Player', 'Player', function (r) { return whoCell(r.player, r.seasonYear); }, true], [stat[1], stat[2] + ' with this franchise', function (r) { return el('strong', { text: fmtRec(r.value, stat[3]) }); }],
+        ['Season', 'Season', function (r) { return seasonText(r.seasonYear) + (r.current ? ' (in progress)' : ''); }, true]];
+      if (/^(pg|pct)\.|adv\.(per|ts|ws48|bpm)$/.test(key)) notes.push('Rate records need the league-leader minimums (games, made shots or minutes, scaled to the season’s games), met with this franchise.');
+      notes.push('A traded player’s season counts only his games here.');
+    } else {
+      var game = key === 'highScore' || key === 'margin', streak = key === 'winStreak' || key === 'loseStreak';
+      cols = [rk, [streak ? 'Games' : key === 'margin' ? 'Margin' : key === 'highScore' ? 'Points' : 'Wins', stat[2], function (r) { return el('strong', { text: String(r.value) + (r.open ? '*' : '') }); }]];
+      if (key === 'mostWins' || key === 'fewestWins') cols.push(['W–L', 'Record', function (r) { return r.w + '–' + r.l; }]);
+      if (game) cols.push(['Opp', 'Opponent', function (r) { return r.opponent ? r.opponent.fullName : '—'; }, true], ['Score', 'Final score', function (r) { return r.score + (r.ot ? ' (OT)' : ''); }]);
+      if (streak) cols.push(['Dates', 'First and last game of the streak', function (r) { return date(r.from) + ' – ' + date(r.to); }, true]);
+      cols.push(['Season', 'Season', function (r) { return seasonText(r.seasonYear); }, true]);
+      if (game) cols.push(['Game', 'Open the box score', gameLink, true]);
+      if (streak && res.rows.some(function (r) { return r.open; })) notes.push('* Still going.');
+      if (key === 'mostWins' || key === 'fewestWins') empty = 'No completed regular season yet.';
+      notes.push('Largest comeback isn’t listed: the game records don’t keep the score margin during play.');
+    }
+    return fold('records', 'Franchise Records', [
+      el('div', { class: 'th-tools' }, [seg('Record book', 'recBook', BOOKS, book), seg('Records', 'recKind', REC_KINDS, kind),
+        pick('Category', 'recStat', stats.map(function (x) { return [x[0], kind === 'team' ? x[1] : x[2]]; }), key)]),
+      res.rows.length ? recTable(stat[2] + ' records', cols, res.rows) : el('p', { class: 'th-empty', text: empty }),
+      notes.length ? el('p', { class: 'th-legend', text: notes.join(' ') }) : null,
+      el('p', { class: 'th-legend', text: 'Top 10, ties share a rank. Only games played for this franchise in this league count: no real-world records are imported.' })
+    ]);
+  }
+  function awardsPanel(save, tid) {
+    var list = FH().awards(save, tid), t = (save.teams || []).filter(function (x) { return x.id === tid; })[0];
+    function who(a) {
+      if (a.kind === 'player' && a.id) return playerBtn(a.id, a.name || 'Player', a.seasonYear);
+      if (a.kind === 'coach' && a.id) return el('button', { class: 'th-link pp-trigger', type: 'button', 'data-coach-id': a.id, 'aria-haspopup': 'dialog', text: a.name || 'Coach' });
+      return el('span', { text: (a.name || (t ? t.fullName : 'Team') + ' front office') + (a.user ? ' (you)' : '') });
+    }
+    var counts = {};
+    list.forEach(function (a) { counts[a.label] = (counts[a.label] || 0) + 1; });
+    return fold('awards', 'Franchise Awards', list.length ? [
+      el('p', { class: 'th-sub th-award-sum', text: Object.keys(counts).map(function (k) { return k + ' ×' + counts[k]; }).join(' · ') }),
+      recTable('Awards won with this franchise', [['Season', 'Season', function (a) { return seasonText(a.seasonYear); }, true], ['Award', 'Award', function (a) { return a.label; }, true],
+        ['Recipient', 'Player, coach or executive', who, true]], list),
+      el('p', { class: 'th-legend', text: 'Official awards (frozen when the regular season ends) recorded with this franchise; an award won with another team counts there. All-Star selections aren’t recorded with a franchise, so they aren’t listed.' })
+    ] : [el('p', { class: 'th-empty', text: 'No official awards won with this franchise yet.' })]);
+  }
+  function staffPanel(save, tid) {
+    var coaches = FH().coaches(save, tid), gms = FH().executives(save, tid);
+    function tenure(x) { return x.fromSeason + (x.fromSeason === x.toSeason && !x.current ? '' : ' to ' + (x.current ? 'present' : x.toSeason)); }
+    var ccols = [['Coach', 'Head coach', function (c) { return el('span', null, [el('button', { class: 'th-link pp-trigger', type: 'button', 'data-coach-id': c.id, 'aria-haspopup': 'dialog', text: c.name }),
+        c.current ? el('span', { class: 'th-tag', text: 'Current' }) : null]); }, true],
+      ['Tenure', 'Seasons in charge', tenure, true], ['Yrs', 'Seasons coached', function (c) { return String(c.seasons); }],
+      ['W', 'Regular-season wins in games he coached', function (c) { return String(c.w); }], ['L', 'Regular-season losses', function (c) { return String(c.l); }],
+      ['W/L%', 'Winning percentage', function (c) { return fmtPct(c.pct); }], ['Playoffs', 'Seasons he coached a playoff game', function (c) { return String(c.playoffs); }],
+      ['Playoff W–L', 'Postseason record (playoffs and Finals)', function (c) { return c.pw + c.pl ? c.pw + '–' + c.pl : '—'; }],
+      ['Titles', 'Championships won with him in charge', function (c) { return String(c.titles); }], ['COTY', 'Coach of the Year awards here', function (c) { return String(c.coty); }]];
+    var gcols = [['GM', 'General manager', function (g) { return el('span', null, [el('span', { text: (g.name || 'Front office') + (g.user ? ' (you)' : '') }), g.current ? el('span', { class: 'th-tag', text: 'Current' }) : null]); }, true],
+      ['Tenure', 'Seasons in charge', tenure, true], ['Yrs', 'Seasons managed', function (g) { return String(g.seasons); }],
+      ['W', 'Regular-season wins during his tenure', function (g) { return String(g.w); }], ['L', 'Regular-season losses', function (g) { return String(g.l); }],
+      ['W/L%', 'Winning percentage', function (g) { return fmtPct(g.pct); }], ['Playoffs', 'Playoff appearances during his tenure', function (g) { return String(g.playoffs); }],
+      ['Titles', 'Championships', function (g) { return String(g.titles); }], ['EOTY', 'Executive of the Year awards here', function (g) { return String(g.eoty); }]];
+    return fold('staff', 'Head Coaches and General Managers', [
+      el('h3', { class: 'th-h3', text: 'Head coaches' }),
+      coaches.length ? recTable('Head coaches', ccols, coaches) : el('p', { class: 'th-empty', text: 'No head coach on record.' }),
+      el('h3', { class: 'th-h3', text: 'General managers' }),
+      gms.length ? recTable('General managers', gcols, gms) : el('p', { class: 'th-empty', text: 'No general manager on record.' }),
+      el('p', { class: 'th-legend', text: 'Records count the games each was in charge for (a change takes effect that day), not whole seasons. A title goes to whoever was in charge for the Finals game that won it.' })
     ]);
   }
 
@@ -441,7 +586,7 @@
   }
 
   function render(container, save, ctx) {
-    if (!state || state.saveId !== save.id) state = { saveId: save.id, teamId: save.userTeamId, sort: { key: 'seasonYear', dir: 'desc' }, seasonYear: null, pType: 'regular', pTable: 'perGame', tType: 'regular' };
+    if (!state || state.saveId !== save.id) state = fresh(save, save.userTeamId, null);
     if (!(save.teams || []).some(function (t) { return t.id === state.teamId; })) state.teamId = save.userTeamId;
     var root = el('div', { class: 'th-root' });
     container.appendChild(root);
@@ -463,17 +608,32 @@
       root.appendChild(header(ov));
       root.appendChild(champs(ov));
       root.appendChild(table(ov));
+      root.appendChild(leadersPanel(save, state.teamId));
+      root.appendChild(recordsPanel(save, state.teamId));
+      root.appendChild(awardsPanel(save, state.teamId));
+      root.appendChild(staffPanel(save, state.teamId));
     }
 
     root.addEventListener('change', function (e) {
       var tp = e.target.getAttribute && e.target.getAttribute('data-th-type');
       if (tp) { if (tp === 'th-ptype') state.pType = e.target.value; else state.tType = e.target.value; draw(); var f1 = root.querySelector('[name="' + tp + '"]:checked'); if (f1) f1.focus(); return; }
       if (e.target.hasAttribute && e.target.hasAttribute('data-th-ptable')) { state.pTable = e.target.value; draw(); var f2 = root.querySelector('[name="th-ptable"]:checked'); if (f2) f2.focus(); return; }
+      var set = e.target.getAttribute && e.target.getAttribute('data-th-set');
+      if (set) {
+        if (set === 'recStat') state.recStat[state.recKind + '|' + state.recBook] = e.target.value; else state[set] = e.target.value;
+        draw();
+        var f3 = root.querySelector(e.target.tagName === 'SELECT' ? '#th-' + set : '[name="th-' + set + '"]:checked'); if (f3) f3.focus();
+        return;
+      }
       var s = e.target.closest('[data-th-team]');
       if (!s) return;
       state.teamId = s.value; draw();
       var f = root.querySelector('#th-team'); if (f) f.focus();
     });
+    root.addEventListener('toggle', function (e) {
+      var id = e.target.getAttribute && e.target.getAttribute('data-th-fold');
+      if (id) state.closed[id] = !e.target.open;
+    }, true);
     function top() { var f = root.querySelector('.th-nav button, #th-team'); if (f) { f.focus({ preventScroll: true }); var sc = root.closest('.gs-main'); if (sc) sc.scrollTop = 0; window.scrollTo(0, 0); } }
     root.addEventListener('click', function (e) {
       var x;
@@ -501,7 +661,11 @@
 
   // Open on a franchise (and optionally one of its seasons) next time the section renders (League tab links)
   function showTeam(save, teamId, seasonYear) {
-    state = { saveId: save.id, teamId: teamId, sort: { key: 'seasonYear', dir: 'desc' }, seasonYear: seasonYear == null ? null : seasonYear, pType: 'regular', pTable: 'perGame', tType: 'regular' };
+    state = fresh(save, teamId, seasonYear == null ? null : seasonYear);
+  }
+  function fresh(save, teamId, Y) {
+    return { saveId: save.id, teamId: teamId, sort: { key: 'seasonYear', dir: 'desc' }, seasonYear: Y, pType: 'regular', pTable: 'perGame', tType: 'regular',
+      ldBook: 'regular', ldStat: 'pts', recBook: 'regular', recKind: 'game', recStat: {}, closed: {} };
   }
 
   window.HDTeamHistoryUI = { render: render, showTeam: showTeam };

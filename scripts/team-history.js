@@ -249,5 +249,5 @@
     return { team: t, header: h, championships: championships(save, teamId), rows: rows.reverse() };
   }
 
-  return { franchises: franchises, seasonYears: seasonYears, seasonRow: seasonRow, overview: overview, playoffResult: playoffResult, championships: championships };
+  return { userJobs: userJobs, gmsFor: gmsFor, windowOf: windowOf, franchises: franchises, seasonYears: seasonYears, seasonRow: seasonRow, overview: overview, playoffResult: playoffResult, championships: championships };
 });
