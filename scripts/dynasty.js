@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 40;
+  var SCHEMA_VERSION = 41;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -98,7 +98,8 @@
       trades: dep('HDTrades', './trades.js'),
       draft: dep('HDDraft', './draft.js'),
       gmOffice: dep('HDGMOffice', './gm-office.js'),
-      powerRankings: dep('HDPowerRankings', './power-rankings.js')
+      powerRankings: dep('HDPowerRankings', './power-rankings.js'),
+      leagueRecords: dep('HDLeagueRecords', './league-records.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -898,6 +899,7 @@
     deps().gmOffice.ensure(save);
     // Power Rankings (scripts/power-rankings.js): the official weekly rankings (none before opening night)
     deps().powerRankings.ensure(save);
+    deps().leagueRecords.ensure(save);
     return save;
   }
 
@@ -1476,6 +1478,15 @@
       if (s.leagueStats && s.leagueStats.seasons) deps().leagueStats.backfillExtra(s);
       s.schemaVersion = 40;
       return s;
+    },
+    // 40 → 41: League Records (scripts/league-records.js). save.leagueRecords keeps the best single
+    // games per stat; filled from the box scores the game log still keeps and, for older seasons,
+    // from each player's per-season bests (HDGameHighs; those seasons are marked partial).
+    40: function (s) {
+      deps().leagueRecords.ensure(s);
+      if (s.schedule && s.schedule.seasons) deps().leagueRecords.backfill(s);
+      s.schemaVersion = 41;
+      return s;
     }
   };
 
@@ -1735,6 +1746,7 @@
     req(deps().draft.isValid(d), 'Invalid draft data.');
     req(deps().gmOffice.isValid(d), 'Invalid GM Office data.');
     req(deps().powerRankings.isValid(d), 'Invalid Power Rankings data.');
+    req(d.leagueRecords === undefined || deps().leagueRecords.isValid(d.leagueRecords), 'Invalid league records.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */

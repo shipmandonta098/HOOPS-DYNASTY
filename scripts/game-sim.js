@@ -26,9 +26,9 @@
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
       draft: require('./draft.js'),
-      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js')
+      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -103,6 +103,8 @@
     var pre = d.newsEvents ? d.newsEvents.beforeGame(save, rec) : null;
     // Player profile Game Highs: best single game per category (scripts/game-highs.js)
     if (d.gameHighs) d.gameHighs.recordGame(save, rec);
+    // League Records: the record book's best single games (scripts/league-records.js)
+    if (d.leagueRecords && save.leagueRecords) d.leagueRecords.recordGame(save, rec);
     // Finances: attendance, gate, arena and travel costs, fan hype (scripts/franchise-finance.js; idempotent)
     if (d.franchiseFinance && save.finances) d.franchiseFinance.recordGame(save, g);
     // Award races: a new snapshot once the date's regular-season games are all final (scripts/awards.js)

@@ -184,5 +184,8 @@
     draw();
   }
 
-  window.HDStandingsUI = { render: render };
+  /** Opens the Standings on season Y next time it renders (League History links). */
+  function showSeason(save, Y) { state = fresh(save); state.season = Y; }
+
+  window.HDStandingsUI = { render: render, showSeason: showSeason };
 })();

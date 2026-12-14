@@ -310,5 +310,8 @@
     }
   }
 
-  window.HDAwardsUI = { render: render };
+  /** Opens Awards on season Y next time it renders (League History links). */
+  function showSeason(save, Y) { state.year = Y; }
+
+  window.HDAwardsUI = { render: render, showSeason: showSeason };
 })();

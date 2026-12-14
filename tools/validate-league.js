@@ -25,6 +25,12 @@
        makes ÷ attempts and identical on every basis, paint / fast-break points = the box scores' extras,
        migration 39 → 40 rebuilds them, minutes per game follow a custom quarter length; unavailable
        measures listed
+     H records and history: single-game book = the best box-score lines (recorded once, sorted, ties
+       share a rank), postseason apart; migration 40 → 41 rebuilds it, and from game highs only when box
+       scores are gone (season marked partial); season records = HDCareerStats qualified values, career =
+       summed stints, a retired player keeps his record; team records (wins, streaks, high score,
+       margin) recomputed by brute force; history: no champion or runner-up before the Finals end, best
+       record only once the regular season is complete, champion / runner-up / series score after
    Usage: node tools/validate-league.js [seed]
 */
 'use strict';
@@ -50,6 +56,8 @@ var TX = require('../scripts/transactions.js');
 var CST = require('../scripts/coaching-staff.js');
 var GO = require('../scripts/gm-office.js');
 var GL = require('../scripts/game-log.js');
+var LR = require('../scripts/league-records.js');
+var GH = require('../scripts/game-highs.js');
 var engineSave = null;
 
 var fails = 0, t0 = Date.now();
@@ -283,7 +291,7 @@ console.log('G) league trends');
   var old = JSON.parse(JSON.stringify(sv)); Object.keys(old.leagueStats.seasons).forEach(function (y) { Object.keys(old.leagueStats.seasons[y]).forEach(function (k) { delete old.leagueStats.seasons[y][k].ex; }); });
   old.schemaVersion = 39;
   var m = D.migrate(old), mb = LS.bucket(m, Y2, 'regular', false);
-  ok(m.schemaVersion === 40 && JSON.stringify(mb.ex) === JSON.stringify(b.ex) && D.validateDynasty(m).valid, 'migration 39 → 40 rebuilds paint / fast-break sums: ' + JSON.stringify(mb.ex));
+  ok(m.schemaVersion === D.SCHEMA_VERSION && JSON.stringify(mb.ex) === JSON.stringify(b.ex) && D.validateDynasty(m).valid, 'migration 39 → 40 rebuilds paint / fast-break sums: ' + JSON.stringify(mb.ex));
   // pruned box scores: partial coverage, totals withheld
   var part = JSON.parse(JSON.stringify(old)), keep = 0; part.schemaVersion = 39;
   Object.keys(part.gameLog.games).forEach(function (id, i) { if (i % 2) delete part.gameLog.games[id]; else keep++; });
@@ -298,6 +306,81 @@ console.log('G) league trends');
   Gs.advanceTo(short, Sn.addDays(so, 3));
   var sr = LT.seasons(short, 'regular')[0];
   ok(sr && sr.minutes > 23.9 && sr.minutes < 26 && sr.values.perGame.pts < pg.pts * 0.7, 'custom quarters: ' + (sr && sr.minutes.toFixed(2)) + ' minutes, ' + (sr && sr.values.perGame.pts.toFixed(1)) + ' PPG (per-game values as played)');
+})();
+
+console.log('H) records and history');
+(function () {
+  var sv = engineSave, Y2 = sv.calendar.seasonYear;
+  // single game: the best box-score lines of every recorded game
+  var best = {};
+  Object.keys(sv.gameLog.games).forEach(function (id) {
+    var rec = sv.gameLog.games[id]; if (rec.phase !== 'regular') return;
+    GL.box(rec).forEach(function (side) { side.lines.forEach(function (l) { var v = GH.values(l); if (!v) return; LR.GAME_STATS.forEach(function (st) { var k = st[0]; (best[k] = best[k] || []).push(v[k]); }); }); });
+  });
+  var allOk = LR.GAME_STATS.every(function (st) {
+    var k = st[0], top = best[k].slice().sort(function (a, b) { return b - a; }), list = sv.leagueRecords.games.regular[k];
+    return list.length >= Math.min(LR.KEEP, top.filter(function (v) { return v > 0; }).length) && list.every(function (e, i) { return e[0] === top[i]; });
+  });
+  ok(allOk, 'single-game lists = the best box-score lines, in order (' + LR.GAME_STATS.map(function (x) { return x[0]; }).join(' ') + ')');
+  var g = LR.gameRecords(sv, 'regular', 'pts', 10);
+  ok(g.rows[0].value === Math.max.apply(null, best.pts) && g.rows.every(function (x, i) { return i === 0 || (x.value === g.rows[i - 1].value ? x.rank === g.rows[i - 1].rank : x.rank === i + 1); }), 'points record ' + g.rows[0].value + ' by ' + g.rows[0].player.name + '; ties share a rank');
+  ok(g.rows[0].opponent && g.rows[0].team && g.rows[0].date && sv.gameLog.games[g.rows[0].gameId], 'record row has team, opponent, date and its game');
+  var before = JSON.stringify(sv.leagueRecords);
+  LR.recordGame(sv, sv.gameLog.games[g.rows[0].gameId]);
+  ok(JSON.stringify(sv.leagueRecords) === before, 'recording a game twice changes nothing');
+  ok(LR.gameRecords(sv, 'postseason', 'pts', 10).rows.length === 0, 'postseason book empty before the playoffs');
+  ok(LR.isValid(sv.leagueRecords) && D.validateDynasty(sv).valid, 'store valid');
+  var old = JSON.parse(JSON.stringify(sv)); delete old.leagueRecords; old.schemaVersion = 40;
+  var m = D.migrate(old);
+  ok(m.schemaVersion === 41 && JSON.stringify(m.leagueRecords.games) === JSON.stringify(sv.leagueRecords.games) && m.leagueRecords.partial.regular.length === 0, 'migration 40 → 41 rebuilds the book from the kept box scores');
+  var cut = JSON.parse(JSON.stringify(old)), gone = 0;
+  Object.keys(cut.gameLog.games).forEach(function (id, i) { if (i % 3) { delete cut.gameLog.games[id]; gone++; } });
+  var pm = D.migrate(cut), plist = pm.leagueRecords.games.regular.pts, highs = 0;
+  Object.keys(pm.gameHighs.players).forEach(function (pid) { var h = pm.gameHighs.players[pid][Y2 + '|regular']; if (h && h.h.pts && h.h.pts[0] >= plist[plist.length - 1][0]) highs++; });
+  ok(pm.leagueRecords.partial.regular.indexOf(Y2) !== -1 && plist[0][0] === sv.leagueRecords.games.regular.pts[0][0] && plist.every(function (e) { return e[2] && e[4]; }), 'box scores gone: season marked partial, the record still found through game highs (' + gone + ' boxes removed)');
+  // season and career
+  var q = CS.qualifiedValues(sv, Y2, 'regular'), sr = LR.seasonRecords(sv, 'regular', 'pg.pts', 10);
+  ok(sr.rows[0].value === Math.max.apply(null, q['pg.pts'].map(function (x) { return x.v; })) && sr.rows.every(function (x) { return q['pg.pts'].some(function (y) { return y.pid === x.pid; }); }), 'season PPG record from the qualified players');
+  var fg = LR.seasonRecords(sv, 'regular', 'pct.fg', 10);
+  ok(fg.rows.every(function (x) { return (q['pct.fg'] || []).some(function (y) { return y.pid === x.pid; }); }), 'season FG% record: qualified only (' + fg.rows.length + ')');
+  var cr = LR.careerRecords(sv, 'regular', 'pts', 10), sums = {};
+  Object.keys(sv.careerStats.players).forEach(function (pid) { sv.careerStats.players[pid].forEach(function (st) { if (st.competition === 'regular') sums[pid] = (sums[pid] || 0) + st.pts; }); });
+  var maxC = Math.max.apply(null, Object.keys(sums).map(function (k) { return sums[k]; }));
+  ok(cr.rows[0].value === maxC, 'career points = summed stints (' + maxC + ')');
+  var ws = LR.careerRecords(sv, 'regular', 'ws', 10);
+  ok(ws.rows.length === 10 && ws.rows.every(function (x, i) { return i === 0 || ws.rows[i - 1].value >= x.value; }), 'career Win Shares sorted');
+  var top = cr.rows[0].pid, pl = sv.players.filter(function (p) { return p.id === top; })[0];
+  sv.players = sv.players.filter(function (p) { return p !== pl; }); sv.retiredPlayers = (sv.retiredPlayers || []).concat([pl]);
+  var cr2 = LR.careerRecords(sv, 'regular', 'pts', 10);
+  ok(cr2.rows[0].pid === top && cr2.rows[0].player.retired && cr2.rows[0].player.name === cr.rows[0].player.name, 'retired player keeps his record');
+  sv.retiredPlayers = sv.retiredPlayers.filter(function (p) { return p !== pl; }); sv.players.push(pl);
+
+  // team records and history on the seeded season (section A played the whole regular season)
+  var sY = S.season(save, Y), reg = sY.games.filter(function (x) { return x.phase === 'regular'; }), st = ST.compute(save, Y);
+  var wins = Object.keys(st.teams).map(function (t) { return st.teams[t].w; });
+  ok(LR.teamRecords(save, 'regular', 'mostWins').rows[0].value === Math.max.apply(null, wins) && LR.teamRecords(save, 'regular', 'fewestWins').rows[0].value === Math.min.apply(null, wins), 'most / fewest wins from the standings');
+  var bestRun = 0, worst = 0;
+  save.teams.forEach(function (t) {
+    var games = reg.filter(function (x) { return x.homeId === t.id || x.awayId === t.id; }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }), w = 0, l = 0;
+    games.forEach(function (x) { var won = (x.homeId === t.id) === (x.homeScore > x.awayScore); if (won) { w++; l = 0; } else { l++; w = 0; } bestRun = Math.max(bestRun, w); worst = Math.max(worst, l); });
+  });
+  ok(LR.teamRecords(save, 'regular', 'winStreak').rows[0].value === bestRun && LR.teamRecords(save, 'regular', 'loseStreak').rows[0].value === worst, 'streaks by brute force (' + bestRun + ' / ' + worst + ')');
+  var hs = Math.max.apply(null, reg.map(function (x) { return Math.max(x.homeScore, x.awayScore); })), mg = Math.max.apply(null, reg.map(function (x) { return Math.abs(x.homeScore - x.awayScore); }));
+  ok(LR.teamRecords(save, 'regular', 'highScore').rows[0].value === hs && LR.teamRecords(save, 'regular', 'margin').rows[0].value === mg, 'highest score ' + hs + ', largest margin ' + mg);
+  var h0 = LR.history(save).filter(function (x) { return x.seasonYear === Y; })[0];
+  ok(h0.regularComplete && h0.best && h0.best[0].w === Math.max.apply(null, wins) && h0.champion === null && h0.finals === null && LR.teamRecords(save, 'regular', 'titles').rows.length === 0, 'history before the Finals: best record, no champion, no titles');
+  // play the postseason with seeded results
+  var rr = rngFor(SEED * 97), guard = 0;
+  while (!sY.postseason.champion && guard++ < 400) {
+    var day = sY.games.filter(function (x) { return x.phase !== 'regular' && x.status === 'scheduled'; }).map(function (x) { return x.date; }).sort()[0];
+    if (!day) break;
+    sY.games.filter(function (x) { return x.date === day && x.phase !== 'regular' && x.status === 'scheduled'; }).forEach(function (x) { play(save, x, rr); });
+  }
+  var h1 = LR.history(save).filter(function (x) { return x.seasonYear === Y; })[0], fin = sY.series.filter(function (x) { return x.round === 'finals'; })[0];
+  ok(h1.champion === sY.postseason.champion && h1.finals && h1.finals.runnerUp === (fin.winnerId === fin.topId ? fin.bottomId : fin.topId) && h1.finals.score === fin.wins[fin.winnerId] + '–' + fin.wins[h1.finals.runnerUp], 'after the Finals: champion, runner-up and series ' + (h1.finals && h1.finals.score));
+  var tt = LR.teamRecords(save, 'postseason', 'titles');
+  ok(tt.rows.length === 1 && tt.rows[0].teamId === h1.champion && tt.rows[0].value === 1, 'championships record');
+  ok(LR.teamRecords(save, 'postseason', 'winStreak').rows.length > 0 && LR.teamRecords(save, 'postseason', 'highScore').rows.every(function (x) { var gg = sY.games.filter(function (y) { return y.id === x.gameId; })[0]; return gg && gg.phase !== 'regular'; }), 'postseason team records use postseason games only');
 })();
 
 console.log((fails ? fails + ' FAILED' : 'ALL PASS') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + 's)');
