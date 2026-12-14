@@ -342,5 +342,15 @@
     draw();
   }
 
-  window.HDStatsUI = { render: render };
+  // Open on a given table next time the section renders (League leaders' "View full leaders")
+  function show(save, opts) {
+    opts = opts || {};
+    var st = defaults(save);
+    st.view = 'players'; st.category = opts.category || 'traditional'; st.mode = opts.mode || 'perGame';
+    if (opts.year != null) st.year = opts.year;
+    if (opts.sortKey) st.sort.players = { key: opts.sortKey, dir: 'desc' };
+    state = st;
+  }
+
+  window.HDStatsUI = { render: render, show: show };
 })();

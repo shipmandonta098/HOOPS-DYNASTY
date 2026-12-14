@@ -39,7 +39,7 @@
 
   function fmtPct(p) { return window.HDStandings.fmtPct(p); }
   function d1(v) { return v == null ? '—' : v.toFixed(1); }
-  function signed(v, dp) { return v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(dp); }
+  function signed(v, dp) { if (v == null) return '—'; var r = Number(v.toFixed(dp)); return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r).toFixed(dp); }
   function ordinal(n) { var s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
   function hex(c) { return /^#[0-9A-Fa-f]{6}$/.test(c || '') ? c : null; }
   function names(list) { return list && list.length ? list.map(function (x) { return x.name + (x.interim ? ' (interim)' : ''); }).join(', ') : '—'; }
@@ -499,5 +499,10 @@
     draw();
   }
 
-  window.HDTeamHistoryUI = { render: render };
+  // Open on a franchise (and optionally one of its seasons) next time the section renders (League tab links)
+  function showTeam(save, teamId, seasonYear) {
+    state = { saveId: save.id, teamId: teamId, sort: { key: 'seasonYear', dir: 'desc' }, seasonYear: seasonYear == null ? null : seasonYear, pType: 'regular', pTable: 'perGame', tType: 'regular' };
+  }
+
+  window.HDTeamHistoryUI = { render: render, showTeam: showTeam };
 })();
