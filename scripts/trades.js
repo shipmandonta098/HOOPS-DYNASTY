@@ -283,6 +283,9 @@
     var passed = !!(dl && cmp(t, dl) > 0);
     if (ph === 'playoffs') return { open: false, reason: 'playoffs', deadline: dl, deadlinePassed: true, label: 'Closed', detail: 'Trading reopens after the Finals.' };
     if (ph === 'regular-season' && passed) return { open: false, reason: 'deadline', deadline: dl, deadlinePassed: true, label: 'Closed', detail: 'The trade deadline has passed. Trading reopens after the Finals.' };
+    var xf = typeof module === 'object' && module.exports ? require('./expansion.js') : (typeof self !== 'undefined' ? self.HDExpansion : null);
+    var fz = xf && save.expansion ? xf.tradeFreeze(save) : null;      // expansion: lists are frozen until the expansion draft ends
+    if (fz) return { open: false, reason: 'expansion', deadline: dl, deadlinePassed: passed, label: 'Frozen', detail: fz.detail };
     if (ph === 'offseason') return { open: true, reason: 'offseason', deadline: dl, deadlinePassed: passed, label: 'Open (offseason)', detail: 'Offseason trading is open until next season’s deadline.' };
     return { open: true, reason: 'open', deadline: dl, deadlinePassed: false, label: 'Open', detail: dl ? 'Trades are allowed through the deadline.' : 'Trades are allowed.' };
   }

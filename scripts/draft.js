@@ -12,6 +12,9 @@
      lottery on the 2nd Monday of May of D (HDGameSim.milestones), once the
      regular season and play-in are over · draft night on the last Thursday
      of June of D, after the Finals · free agency at the rollover.
+     In an expansion year (scripts/expansion.js) the lottery is held after the
+     expansion draft instead (the day it ends), the new franchises stay out of
+     it and pick where the expansionRookie rule puts them, in both rounds.
      Opening the Draft tab never starts anything. The draft starts by hand on
      draft night (Start Draft) and is simulated by hand; advancing past draft
      night, or to the next season, holds the rest of it automatically (your
@@ -77,12 +80,13 @@
       Identity: require('./player-identity.js'), Bio: require('./player-bio.js'), Morale: require('./morale.js'), Mental: require('./player-mental.js'),
       Tendencies: require('./player-tendencies.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
       Tx: require('./transactions.js'), FA: require('./free-agency.js'), Trades: require('./trades.js'), Schedule: require('./schedule.js'),
-      Standings: require('./standings.js'), News: require('./news.js'), CareerStats: require('./career-stats.js'), Roster: require('./roster.js')
+      Standings: require('./standings.js'), News: require('./news.js'), CareerStats: require('./career-stats.js'), Roster: require('./roster.js'),
+      Expansion: require('./expansion.js')
     } : {
       R: root.HDRandom, Season: root.HDSeason, Ratings: root.HDPlayerRatings, Portraits: root.HDPortraits, Identity: root.HDPlayerIdentity,
       Bio: root.HDPlayerBio, Morale: root.HDMorale, Mental: root.HDPlayerMental, Tendencies: root.HDTendencies, Contracts: root.HDContracts,
       Rules: root.HDContractRules, Tx: root.HDTransactions, FA: root.HDFreeAgency, Trades: root.HDTrades, Schedule: root.HDSchedule,
-      Standings: root.HDStandings, News: root.HDNews, CareerStats: root.HDCareerStats, Roster: root.HDRoster
+      Standings: root.HDStandings, News: root.HDNews, CareerStats: root.HDCareerStats, Roster: root.HDRoster, Expansion: root.HDExpansion
     };
   });
   if (node) module.exports = api;
@@ -135,6 +139,22 @@
     var Sn = deps().Season, first = Sn.isoDate(D, 5, 1);
     return Sn.addDays(first, ((1 - Sn.weekday(first)) + 7) % 7 + 7);       // 2nd Monday of May (HDGameSim.milestones)
   }
+  /* Expansion years (scripts/expansion.js): the lottery waits for the expansion draft, and the new
+     franchises sit outside the lottery, placed by the expansionRookie rule. */
+  function X(save) { var x = deps().Expansion; return x && save.expansion ? x : null; }
+  function joining(save, D) { var x = X(save); return x ? x.joiningIds(save, D) : []; }
+  function lotteryBlocked(save, D) { var x = X(save); return !!(x && x.blocksLottery(save, D)); }
+  // The lottery's day: the expansion draft's in an expansion year (null until it's known), else the 2nd Monday of May
+  function lotteryOn(save, D) { var x = X(save), day = x && (x.blocksLottery(save, D) || x.draftOf(save, D)) ? x.lotteryDay(save, D) : undefined; return day === undefined ? lotteryDate(D) : day; }
+  // Inserts the new franchises into a round's order (after `L` lottery teams, `drawn` drawn picks)
+  function placeExpansion(save, D, list, L, drawn) {
+    var ids = joining(save, D);
+    if (!ids.length) return list;
+    var rest = list.filter(function (id) { return ids.indexOf(id) === -1; });
+    var at = Math.min(X(save).rookieSlot(save, D, L, drawn), rest.length);
+    return rest.slice(0, at).concat(ids, rest.slice(at));
+  }
+
   function prospects(save) { return store(save).prospects; }
   function prospectById(save, id) { return prospects(save).filter(function (p) { return p.id === id; })[0] || null; }
   function anyPlayer(save, id) {
@@ -377,10 +397,11 @@
   /** The lottery's state. -> { key: 'upcoming'|'awaiting'|'completed'|'disabled', label, date, detail } */
   function lotteryStatus(save, D) {
     D = D == null ? currentYear(save) : D;
-    var y = yearRec(save, D), date = lotteryDate(D);
+    var y = yearRec(save, D), date = lotteryOn(save, D);
     if (y && y.lottery) return { key: 'completed', label: 'Completed', date: y.lottery.date, detail: 'Held ' + deps().Season.formatDate(y.lottery.date, 'medium') + '.' };
     if (y && (y.status === 'skipped' || y.status === 'complete')) return { key: 'disabled', label: 'Not held', date: null, detail: 'No lottery was held for this draft.' };
-    var po = playoffTeams(save), lot = (save.teams || []).filter(function (t) { return !po.ids[t.id]; });
+    if (lotteryBlocked(save, D)) return { key: 'upcoming', label: 'Upcoming', date: date, detail: 'Held after the expansion draft' + (date ? ' (' + deps().Season.formatDate(date, 'medium') + ')' : ', once the Finals end') + '.' };
+    var newIds = joining(save, D), po = playoffTeams(save), lot = (save.teams || []).filter(function (t) { return !po.ids[t.id] && newIds.indexOf(t.id) === -1; });
     if (po.official && lot.length < 2) return { key: 'disabled', label: 'Disabled', date: null, detail: 'Every team but one made the playoffs: the order follows the standings.' };
     var ready = po.official;
     if (cmp(today(save), date) >= 0 && ready) return { key: 'awaiting', label: 'Awaiting Results', date: date, detail: 'The lottery is held today.' };
@@ -390,7 +411,7 @@
 
   /** Lottery teams in pre-lottery order with their weights (official once the playoff field is set). */
   function lotteryField(save, D) {
-    var po = playoffTeams(save), ids = (save.teams || []).map(function (t) { return t.id; });
+    var po = playoffTeams(save), newIds = joining(save, D), ids = (save.teams || []).map(function (t) { return t.id; }).filter(function (id) { return newIds.indexOf(id) === -1; });
     var lot = byRecord(save, D, ids.filter(function (id) { return !po.ids[id]; }), !po.official && !regularDone(save));
     return { official: po.official, teams: lot, playoff: byRecord(save, D, ids.filter(function (id) { return po.ids[id]; }), !po.official && !regularDone(save)),
       weights: lotteryWeights(lot.length) };
@@ -406,6 +427,7 @@
     var D = currentYear(save), y = yearRec(save, D);
     if (!y) return { ran: false, reason: 'no-class' };
     if (y.lottery) return { ran: false, reason: 'done', lottery: y.lottery };
+    if (lotteryBlocked(save, D)) return { ran: false, reason: 'expansion' };
     var st = lotteryStatus(save, D);
     if (st.key === 'disabled') return { ran: false, reason: 'disabled' };
     if (!opts.force && st.key !== 'awaiting') return { ran: false, reason: 'not-yet' };
@@ -439,7 +461,7 @@
     var d = deps(), y = yearRec(save, D), book = d.Trades.picks(save);
     if (!y || y.status === 'skipped') return { year: D, mode: 'none', label: 'No draft', rows: [] };
     var lot = lotteryStatus(save, D), field = lotteryField(save, D), r1, r2, mode;
-    var ids = (save.teams || []).map(function (t) { return t.id; });
+    var newIds = joining(save, D), ids = (save.teams || []).map(function (t) { return t.id; }).filter(function (id) { return newIds.indexOf(id) === -1; });
     var done = regularDone(save);
     if (y.order) {
       mode = y.status === 'complete' ? 'complete' : 'official';
@@ -456,6 +478,9 @@
       r1 = y.lottery.order.concat(byRecord(save, D, ids.filter(function (id) { return y.lottery.order.indexOf(id) === -1; }), false));
     } else r1 = field.teams.concat(field.playoff);
     r2 = byRecord(save, D, ids, mode === 'projected');
+    var drawnN = y.lottery ? y.lottery.drawn.length : Math.min(CONFIG.draws, field.teams.length);
+    r1 = placeExpansion(save, D, r1, field.teams.length, drawnN);
+    r2 = placeExpansion(save, D, r2, field.teams.length, drawnN);
     var slots = [];
     if (y.order) {
       slots = y.order.map(function (pid) { var pk = book[pid]; return pk ? { pickId: pid, round: pk.round, team: pk.originalTeamId } : null; }).filter(Boolean);
@@ -495,10 +520,11 @@
         var n = { 1: 0, 2: 0 };
         y.order.forEach(function (id) { var m = /-r(\d)-/.exec(id); if (m) map[id] = ++n[m[1]]; });
       } else {
-        var ids = (save.teams || []).map(function (t) { return t.id; });
+        var newIds = joining(save, D), ids = (save.teams || []).map(function (t) { return t.id; }).filter(function (id) { return newIds.indexOf(id) === -1; });
         var r1 = y.lottery.order.concat(byRecord(save, D, ids.filter(function (id) { return y.lottery.order.indexOf(id) === -1; }), false));
+        r1 = placeExpansion(save, D, r1, y.lottery.teams.length, y.lottery.drawn.length);
         r1.forEach(function (id, i) { map[deps().Trades.pickId(D, 1, id)] = i + 1; });
-        byRecord(save, D, ids, false).forEach(function (id, i) { map[deps().Trades.pickId(D, 2, id)] = i + 1; });
+        placeExpansion(save, D, byRecord(save, D, ids, false), y.lottery.teams.length, y.lottery.drawn.length).forEach(function (id, i) { map[deps().Trades.pickId(D, 2, id)] = i + 1; });
       }
       c = { key: key, map: map };
       if (SLOTS) SLOTS.set(save, c);
@@ -630,7 +656,7 @@
       if (lot.key !== 'completed' && lot.key !== 'disabled') return { canStart: false, key: 'lottery', message: 'Waiting for the draft lottery (' + (lot.date ? S.formatDate(lot.date, 'medium') : 'after the play-in') + ') and the Finals.' };
       return { canStart: false, key: 'playoffs', message: 'Waiting for the Finals to finish. Draft night is ' + S.formatDate(dd, 'medium') + '.' };
     }
-    if (lot.key !== 'completed' && lot.key !== 'disabled') return { canStart: false, key: 'lottery', message: 'Waiting for the draft lottery.' };
+    if (lot.key !== 'completed' && lot.key !== 'disabled') return { canStart: false, key: 'lottery', message: lotteryBlocked(save, D) ? 'Waiting for the expansion draft, then the draft lottery.' : 'Waiting for the draft lottery.' };
     if (cmp(today(save), dd) < 0) return { canStart: false, key: 'before-date', message: 'Draft night is ' + S.formatDate(dd, 'medium') + '. Advance to the Draft to begin.' };
     return { canStart: true, key: 'ready', message: 'Draft night: the ' + D + ' draft is ready to begin.' };
   }
@@ -798,8 +824,10 @@
   function completeForRollover(save) {
     var D = currentYear(save), y = yearRec(save, D);
     if (!y || y.status === 'complete' || y.status === 'skipped') return { ran: false, made: 0 };
+    if (X(save)) X(save).completeForRollover(save);                  // an expansion draft comes first
     y.heldOn = draftDate(D);
-    if (!y.lottery && lotteryStatus(save, D).key !== 'disabled') runLottery(save, { force: true, date: cmp(today(save), lotteryDate(D)) > 0 ? lotteryDate(D) : today(save) });
+    var lday = lotteryOn(save, D) || today(save);
+    if (!y.lottery && lotteryStatus(save, D).key !== 'disabled') runLottery(save, { force: true, date: cmp(today(save), lday) > 0 ? lday : today(save) });
     if (y.status === 'scheduled') {
       y.order = order(save, D).rows.filter(function (r) { return r.pickStatus === 'active'; }).map(function (r) { return r.pickId; });
       y.status = 'in-progress'; y.selections = []; y.started = today(save);
@@ -828,7 +856,8 @@
       y.board.rows.forEach(function (r) { if (r.prev == null) r.prev = r.rank; });
     }
     // the lottery is held at the end of its day (or the first day after the play-in, if later)
-    if (!y.lottery && cmp(date, lotteryDate(D)) > 0 && lotteryStatus(save, D).key !== 'disabled' && playoffTeams(save).official) runLottery(save, { force: true, date: deps().Season.addDays(date, -1) });
+    var lday = lotteryOn(save, D);
+    if (!y.lottery && lday && !lotteryBlocked(save, D) && cmp(date, lday) > 0 && lotteryStatus(save, D).key !== 'disabled' && playoffTeams(save).official) runLottery(save, { force: true, date: cmp(deps().Season.addDays(date, -1), lday) > 0 ? deps().Season.addDays(date, -1) : lday });
     if (save.calendar.phase === 'offseason' && cmp(date, draftDate(D)) > 0 && y.status !== 'complete') completeForRollover(save);
     if (y.status === 'scheduled' && (save.calendar.phase === 'regular-season' || save.calendar.phase === 'playoffs')) newsMock(save, y, date);
   }
@@ -889,7 +918,7 @@
   function overview(save) {
     var D = currentYear(save), y = yearRec(save, D), lot = lotteryStatus(save, D), st = status(save, D);
     var mine = upcomingFor(save, save.userTeamId);
-    return { year: D, lotteryDate: lotteryDate(D), draftDate: draftDate(D), prospects: y && y.status !== 'skipped' ? available(save, D).length : 0,
+    return { year: D, lotteryDate: lotteryOn(save, D), draftDate: draftDate(D), prospects: y && y.status !== 'skipped' ? available(save, D).length : 0,
       classSize: y ? (y.ids || []).length : 0, rounds: CONFIG.rounds, myPicks: mine, lottery: lot, status: st, yearStatus: y ? y.status : 'none',
       made: y && y.selections ? y.selections.length : 0, total: y && y.order ? y.order.length : nTeams(save) * CONFIG.rounds };
   }
