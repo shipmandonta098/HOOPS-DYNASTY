@@ -1,0 +1,75 @@
+/* ==========================================================================
+   HOOPS DYNASTY — League tab (scripts/league-ui.js)
+   Tables reuse the profile stats table (.cs-wrap / .cs-table, career-stats.css);
+   sub-tabs reuse .sc-tabs (schedule.css).
+   ========================================================================== */
+.lg-root { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
+.lg-root > .hd-panel, .lg-grid > .hd-panel { min-width: 0; padding: 0.9rem 1.1rem; }
+.lg-league { margin: 0; font-size: 0.875rem; }
+.lg-muted { color: var(--text-muted); }
+.lg-empty, .lg-note, .lg-legend, .lg-sub { margin: 0.5rem 0 0; font-size: 0.75rem; color: var(--text-muted); }
+.lg-sub { margin: 0 0 0.6rem; }
+.lg-empty { font-size: 0.8125rem; }
+.lg-panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 1rem; }
+.lg-h { margin: 0 0 0.6rem; }
+
+/* links */
+.lg-link, .lg-team, .lg-more { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-text); cursor: pointer; text-align: left; }
+.lg-link:hover, .lg-more:hover, .lg-team:hover span { text-decoration: underline; }
+.lg-link:focus-visible, .lg-team:focus-visible, .lg-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 0.15rem; }
+.lg-team { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--text); font-weight: 600; white-space: nowrap; }
+.lg-logo { width: 1.375rem; height: 1.375rem; object-fit: contain; flex: none; }
+.lg-more { font-size: 0.75rem; font-weight: 700; }
+
+/* league numbers */
+.lg-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); gap: 0.4rem 1.25rem; margin: 0; }
+.lg-stat { min-width: 0; }
+.lg-stat dt { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
+.lg-stat dd { margin: 0.1rem 0 0; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* overview grid */
+.lg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.lg-mini { display: grid; gap: 0.35rem; margin: 0; padding: 0; list-style: none; font-size: 0.8125rem; }
+.lg-mini-row { display: grid; grid-template-columns: 1.6rem 2.6rem minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; min-height: 2rem; }
+.lg-leader { grid-template-columns: 1.6rem 2rem minmax(0, 1fr) auto; }
+.lg-rank { font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
+.lg-portrait { width: 2rem; height: 2rem; }
+.lg-portrait svg { width: 100%; height: 100%; display: block; }
+.lg-leader-who { display: grid; min-width: 0; }
+.lg-leader-who .lg-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-leader-who .lg-muted { font-size: 0.6875rem; }
+.lg-value { font-weight: 800; font-variant-numeric: tabular-nums; }
+.lg-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 0.6rem; }
+.lg-select { min-width: 12rem; }
+.lg-tx { display: grid; gap: 0.4rem; margin: 0; padding: 0; list-style: none; font-size: 0.8125rem; }
+.lg-tx li { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 0.6rem; }
+.lg-tx-date { font-variant-numeric: tabular-nums; }
+.lg-next { margin: 0 0 0.5rem; padding: 0.45rem 0.7rem; border-left: 0.2rem solid var(--accent); background: var(--surface-raised); border-radius: var(--radius); font-size: 0.8125rem; }
+.lg-dates { display: grid; gap: 0.2rem; margin: 0; padding: 0; list-style: none; font-size: 0.8125rem; }
+.lg-date { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) auto; gap: 0.6rem; padding: 0.15rem 0.3rem; border-radius: var(--radius); }
+.lg-date-when, .lg-date-days { font-variant-numeric: tabular-nums; }
+.lg-date.is-past { color: var(--text-muted); }
+.lg-date.is-major .lg-date-what { font-weight: 700; }
+.lg-date.is-next { background: var(--surface-raised); box-shadow: inset 0.2rem 0 0 var(--accent); }
+
+/* movement */
+.lg-move { display: inline-flex; align-items: center; gap: 0.15rem; font-weight: 800; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.lg-move.is-up { color: var(--rating-elite); }
+.lg-move.is-down { color: var(--rating-poor); }
+.lg-move.is-same, .lg-move.is-none { color: var(--text-muted); }
+.lg-move [aria-hidden] { font-size: 0.625rem; }
+
+/* tables and filters */
+.lg-table td, .lg-table th { white-space: nowrap; }
+.lg-filters { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: flex-end; margin-bottom: 0.75rem; }
+.lg-field { min-width: min(100%, 12rem); }
+.lg-search { flex: 1 1 12rem; }
+
+@media (max-width: 60rem) {
+  .lg-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 30rem) {
+  .lg-tx li, .lg-date { grid-template-columns: minmax(0, 1fr) auto; }
+  .lg-tx-date { grid-column: 1 / -1; }
+  .lg-date-when { grid-column: 1 / -1; font-size: 0.6875rem; color: var(--text-muted); }
+}

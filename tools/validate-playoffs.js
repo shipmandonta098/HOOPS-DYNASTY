@@ -150,6 +150,7 @@ function run(fmt, seriesLength) {
 
   // 5) history: next season, change rules and a team's name; the old bracket stays
   var before = json(P.bracket(save, Y));
+  if (save.gmOffice) save.gmOffice.fired = null;   // a random season can get the user GM fired, which blocks the rollover (GM Office's own check)
   var started = Gs.startNextSeason(save);
   ok(started.started, 'next season started');
   save.league.rules.playoffFormat = fmt === 'sixteen' ? 'play-in' : 'sixteen';

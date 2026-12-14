@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 38;
+  var SCHEMA_VERSION = 39;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -97,7 +97,8 @@
       rosterMod: dep('HDRoster', './roster.js'),
       trades: dep('HDTrades', './trades.js'),
       draft: dep('HDDraft', './draft.js'),
-      gmOffice: dep('HDGMOffice', './gm-office.js')
+      gmOffice: dep('HDGMOffice', './gm-office.js'),
+      powerRankings: dep('HDPowerRankings', './power-rankings.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -895,6 +896,8 @@
     // The draft (scripts/draft.js): the class of the season's draft
     deps().draft.ensure(save);
     deps().gmOffice.ensure(save);
+    // Power Rankings (scripts/power-rankings.js): the official weekly rankings (none before opening night)
+    deps().powerRankings.ensure(save);
     return save;
   }
 
@@ -1458,6 +1461,14 @@
       if (Array.isArray(s.teams) && s.teams.length && s.calendar && s.userTeamId) deps().gmOffice.ensure(s);
       s.schemaVersion = 38;
       return s;
+    },
+    // 38 → 39: Power Rankings (scripts/power-rankings.js). save.powerRankings is created; a season
+    // already under way gets its first official week now (no movement until the next one).
+    38: function (s) {
+      if (Array.isArray(s.teams) && s.teams.length && s.calendar && s.schedule) deps().powerRankings.ensure(s);
+      else s.powerRankings = { version: 1, seasons: {} };
+      s.schemaVersion = 39;
+      return s;
     }
   };
 
@@ -1716,6 +1727,7 @@
     req(deps().trades.isValid(d), 'Invalid trade data.');
     req(deps().draft.isValid(d), 'Invalid draft data.');
     req(deps().gmOffice.isValid(d), 'Invalid GM Office data.');
+    req(deps().powerRankings.isValid(d), 'Invalid Power Rankings data.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */

@@ -328,19 +328,6 @@
   .gs-roster-mine { flex: 1 1 100%; }
 }
 
-/* Placeholders */
-.gs-placeholder { padding: clamp(28px, 6vw, 56px) 20px; text-align: center; border-style: dashed; }
-.gs-placeholder-icon { width: 40px; height: 40px; color: var(--text-muted); }
-.gs-placeholder-tag {
-  margin: 1rem 0 0;
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--accent-text);
-}
-.gs-placeholder-text { margin: 0.5rem auto 0; max-width: 30rem; font-size: 0.9375rem; line-height: 1.55; color: var(--text-soft); }
-
 /* --- League News ticker: stays at the bottom of the screen while the
    section scrolls; sits at the bottom when the content is short --------- */
 .gs-ticker {

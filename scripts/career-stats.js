@@ -623,7 +623,9 @@
   // Basketball-Reference minimums (82-game basis), scaled to games played so far
   var QUALIFY = { games: 58 / 82, fg: 300, tp: 82, ft: 125, mp: 1500 };
 
-  function leagueLeaders(save, seasonYear, competition) {
+  // Every qualified value by leader key ('pg.pts', 'pct.fg', 'adv.ws' …): { key: [ { pid, v } ] },
+  // unsorted. The one qualification rule for leaders (league leaders, leaderboards).
+  function qualifiedValues(save, seasonYear, competition) {
     var c = ensure(save);
     var teamGames = Object.keys(c.teams).filter(function (k) { return k.indexOf(seasonYear + '|' + competition + '|') === 0; })
       .map(function (k) { return c.teams[k].g; });
@@ -634,14 +636,13 @@
       var ss = c.players[pid].filter(function (s) { return s.seasonYear === seasonYear && s.competition === competition; });
       return ss.length ? { pid: pid, line: line(c, ss) } : null;
     }).filter(Boolean);
-    var best = {};
+    var out = {};
     lines.forEach(function (x) {
       var t = x.line.totals, pg = x.line.perGame, d = x.line.derived, a = x.line.advanced;
       var gOk = t.g >= Math.ceil(QUALIFY.games * maxG);
       function c2(key, v, ok) {
-        if (v == null || !ok || !(v > 0)) return;          // nobody "leads" with zero
-        if (!best[key] || v > best[key].v + 1e-12) best[key] = { v: v, pids: [x.pid] };
-        else if (Math.abs(v - best[key].v) <= 1e-12) best[key].pids.push(x.pid);
+        if (v == null || !ok || !isFinite(v)) return;
+        (out[key] = out[key] || []).push({ pid: x.pid, v: v });
       }
       ['pts', 'trb', 'ast', 'stl', 'blk', 'fg', 'fga', 'tp', 'tpa', 'ft', 'fta', 'orb', 'drb', 'mp'].forEach(function (k) {
         c2('pg.' + k, k === 'trb' ? pg.trb : pg[k], gOk);
@@ -657,9 +658,29 @@
       ['ows', 'dws', 'ws', 'vorp'].forEach(function (k) { c2('adv.' + k, a[k], true); });                 // totals: no minimum
       ['ws48', 'obpm', 'dbpm', 'bpm'].forEach(function (k) { c2('adv.' + k, a[k], mpOk); });          // rates: the minutes minimum
     });
-    var out = {};
-    Object.keys(best).forEach(function (k) { out[k] = best[k].pids; });
     return out;
+  }
+
+  function leagueLeaders(save, seasonYear, competition) {
+    var all = qualifiedValues(save, seasonYear, competition), out = {};
+    Object.keys(all).forEach(function (k) {
+      var best = null;
+      all[k].forEach(function (x) {
+        if (!(x.v > 0)) return;                              // nobody "leads" with zero
+        if (!best || x.v > best.v + 1e-12) best = { v: x.v, pids: [x.pid] };
+        else if (Math.abs(x.v - best.v) <= 1e-12) best.pids.push(x.pid);
+      });
+      if (best) out[k] = best.pids;
+    });
+    return out;
+  }
+
+  // Top n qualified values for one leader key, best first (ties keep a shared rank)
+  function leaderboard(save, seasonYear, competition, key, n) {
+    var list = (qualifiedValues(save, seasonYear, competition)[key] || []).filter(function (x) { return x.v > 0; })
+      .sort(function (a, b) { return b.v - a.v || (a.pid < b.pid ? -1 : 1); });
+    list.forEach(function (x, i) { x.rank = i && Math.abs(list[i - 1].v - x.v) <= 1e-12 ? list[i - 1].rank : i + 1; });
+    return n ? list.filter(function (x, i) { return i < n || x.rank === list[n - 1].rank; }) : list;
   }
 
   /* --- validation ------------------------------------------------------------- */
@@ -688,6 +709,6 @@
     COUNT: COUNT, COMPETITIONS: COMPETITIONS, COMP_LABELS: COMP_LABELS, AWARDS: AWARDS, UNAVAILABLE: UNAVAILABLE, QUALIFY: QUALIFY,
     ensure: ensure, recordGame: recordGame, addAward: addAward, seasonAge: seasonAge,
     derive: derive, possessions: possessions, contextRates: contextRates, uPER: uPER,
-    line: line, playerRows: playerRows, leagueLeaders: leagueLeaders, isValid: isValid
+    line: line, playerRows: playerRows, qualifiedValues: qualifiedValues, leagueLeaders: leagueLeaders, leaderboard: leaderboard, isValid: isValid
   };
 });

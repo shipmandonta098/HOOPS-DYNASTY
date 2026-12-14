@@ -425,17 +425,6 @@
     }
   }
 
-  function placeholder(title, icon, text) {
-    return function (container, save) {
-      container.appendChild(sectionHeader(save, title));
-      container.appendChild(el('section', { class: 'hd-panel gs-placeholder', 'aria-label': title + ' (coming soon)' }, [
-        dom.icon(icon, 'gs-placeholder-icon'),
-        el('p', { class: 'gs-placeholder-tag', text: 'Coming in a future update' }),
-        el('p', { class: 'gs-placeholder-text', text: text })
-      ]));
-    };
-  }
-
   var SECTIONS = [
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', render: function (c, save, ctx) { window.HDDashboard.render(c, save, ctx); } },
     { id: 'roster', label: 'Roster', icon: 'roster', render: renderRoster },
@@ -468,7 +457,10 @@
       c.appendChild(sectionHeader(save, 'Team History', 'Every franchise’s seasons in this league: records, ratings, coaches, general managers, playoff runs and championships.'));
       window.HDTeamHistoryUI.render(c, save, ctx);
     } },
-    { id: 'league', label: 'League', icon: 'league', render: placeholder('League', 'league', 'League-wide leaders, team comparisons and transactions will appear here.') },
+    { id: 'league', label: 'League', icon: 'league', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'League', 'The whole league at a glance: numbers, Power Rankings, leaders, transactions, key dates and every franchise.'));
+      window.HDLeagueUI.render(c, save, ctx);
+    } },
     { id: 'front-office', label: 'GM Office', icon: 'office', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'GM Office', 'Your standing with the owner, the cap, the trading block, the decisions waiting on you, your mandates and the team’s direction.'));
       window.HDGMOfficeUI.render(c, save, ctx);
