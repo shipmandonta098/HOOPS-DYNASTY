@@ -21,6 +21,7 @@
   'use strict';
 
   var dom = window.HDDom, el = dom.el;
+  function wstar(kind, id, label, node) { var U = window.HDWatchListUI; return U ? U.withStar(kind, id, label, node) : node; }   // the Watch List star (watchlist-ui.js)
   function LS() { return window.HDLeagueStats; }
 
   var VIEWS = [['players', 'Players'], ['teams', 'Teams'], ['lineups', 'Lineups']];
@@ -247,9 +248,9 @@
 
       function idCell(r) {
         if (r.kind === 'player') {
-          return el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': r.playerId, 'data-season': String(state.year), 'aria-haspopup': 'dialog', title: r.name }, [
+          return wstar('player', r.playerId, r.name, el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': r.playerId, 'data-season': String(state.year), 'aria-haspopup': 'dialog', title: r.name }, [
             el('span', { class: 'st-name', text: r.name })
-          ]);
+          ]));
         }
         if (r.kind === 'team') {
           var t = r.team;

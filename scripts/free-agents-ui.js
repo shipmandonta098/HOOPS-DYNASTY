@@ -109,12 +109,13 @@
     ]);
   }
   function ratingCell(v) { return el('td', null, [window.HDRatings.el(v)]); }
+  function wstar(kind, id, label, node) { var U = window.HDWatchListUI; return U ? U.withStar(kind, id, label, node) : node; }   // the Watch List star (watchlist-ui.js)
   function playerCell(p, extra) {
     return el('th', { scope: 'row', class: 'st-col-id fa-col-name' }, [
       el('span', { class: 'fa-id' }, [
         dom.portrait(p.portrait, { className: 'fa-portrait' }),
         el('span', { class: 'fa-id-text' }, [
-          el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': p.id, 'aria-haspopup': 'dialog', title: name(p) }, [el('span', { class: 'st-name', text: name(p) })]),
+          wstar('player', p.id, name(p), el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': p.id, 'aria-haspopup': 'dialog', title: name(p) }, [el('span', { class: 'st-name', text: name(p) })])),
           extra ? el('span', { class: 'fa-sub', text: extra }) : null
         ])
       ])

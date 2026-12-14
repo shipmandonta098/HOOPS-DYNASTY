@@ -108,7 +108,10 @@
       el('div', { class: 'th-id' }, [
         t && t.logo ? el('img', { class: 'th-logo', src: t.logo, alt: '', width: 72, height: 72 }) : null,
         el('div', { class: 'th-id-text' }, [
-          el('h2', { class: 'th-name', text: t ? t.fullName : 'Unknown franchise' }),
+          el('div', { class: 'wt-name-row' }, [
+            el('h2', { class: 'th-name', text: t ? t.fullName : 'Unknown franchise' }),
+            t && window.HDWatchListUI ? window.HDWatchListUI.star('team', t.id, t.fullName, { className: 'is-large' }) : null
+          ]),
           el('p', { class: 'th-sub', text: [place, h.conferenceName].filter(Boolean).join(' · ') }),
           swatches.length ? el('div', { class: 'th-swatches', 'aria-label': 'Team colors' }, swatches) : null
         ])

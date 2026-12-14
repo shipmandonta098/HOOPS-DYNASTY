@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 45;
+  var SCHEMA_VERSION = 46;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -102,7 +102,8 @@
       leagueRecords: dep('HDLeagueRecords', './league-records.js'),
       teamOps: dep('HDTeamOps', './team-ops.js'),
       reputation: dep('HDReputation', './reputation.js'),
-      expansion: dep('HDExpansion', './expansion.js')
+      expansion: dep('HDExpansion', './expansion.js'),
+      watchlist: dep('HDWatchList', './watchlist.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -942,6 +943,8 @@
     deps().reputation.ensure(save);
     // Expansion (scripts/expansion.js): no franchises planned yet
     deps().expansion.ensure(save);
+    // Watch List (scripts/watchlist.js): nothing watched yet
+    deps().watchlist.ensure(save);
     // The draft (scripts/draft.js): the class of the season's draft
     deps().draft.ensure(save);
     deps().gmOffice.ensure(save);
@@ -1632,6 +1635,12 @@
       });
       s.schemaVersion = 45;
       return s;
+    },
+    // 45 -> 46: the Watch List (an empty store; transactions before it are history, not alerts)
+    45: function (s) {
+      deps().watchlist.ensure(s);
+      s.schemaVersion = 46;
+      return s;
     }
   };
 
@@ -1897,6 +1906,7 @@
     req(d.teamOps === undefined || deps().teamOps.isValid(d.teamOps), 'Invalid team operations data.');
     req(d.reputation === undefined || deps().reputation.isValid(d.reputation), 'Invalid reputation data.');
     req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
+    req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */

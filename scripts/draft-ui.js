@@ -59,8 +59,9 @@
   function muted(t) { return el('span', { class: 'st-muted', text: t || '—' }); }
   function height(p) { return p && p.heightIn ? window.HDRoster.heightLabel(p.heightIn) : '—'; }
   function ageNow(save, p) { return p.birthDate && Sn().ageOn ? Sn().ageOn(p.birthDate, save.calendar.currentDate) : p.age; }
+  function wstar(kind, id, label, node) { var U = window.HDWatchListUI; return U ? U.withStar(kind, id, label, node) : node; }   // the Watch List star (watchlist-ui.js)
   function nameButton(p, label) {
-    return el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': p.id, 'aria-haspopup': 'dialog', title: Id().fullName(p) }, [el('span', { class: 'st-name', text: label || Id().fullName(p) })]);
+    return wstar('player', p.id, Id().fullName(p), el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': p.id, 'aria-haspopup': 'dialog', title: Id().fullName(p) }, [el('span', { class: 'st-name', text: label || Id().fullName(p) })]));
   }
   function playerCell(p, sub) {
     return el('th', { scope: 'row', class: 'st-col-id dr-col-name' }, [
