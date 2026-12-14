@@ -14,6 +14,12 @@
        keeps its own identity), past rows unchanged, in-progress season, coach fired mid-season (both
        coaches credited), the user's GM jobs vs CPU GMs (a fired GM's old and new teams)
      F save / load: JSON round trip gives the same history
+     G season overview (HDTeamSeason): coaches' records add up to the team's (mid-season firing),
+       ranks agree with sorted league values, schedule's running record ends at the standings record,
+       postseason series and games, transactions involve the team, prev / next, per-game attendance
+       adds up to the season's attendance, the arena snapshot
+     H roster stints and game highs on hand-made data: trades, waivers, re-signings, retirement,
+       a player who arrives mid-season, a traded player's highs split by team
    Usage: node tools/validate-team-history.js [seed]
 */
 'use strict';
@@ -29,6 +35,8 @@ var SRS = require('../scripts/srs.js');
 var TH = require('../scripts/team-history.js');
 var GM = require('../scripts/gm-office.js');
 var CS = require('../scripts/coaching-staff.js');
+var TS = require('../scripts/team-season.js');
+var FF = require('../scripts/franchise-finance.js');
 
 var fails = 0;
 function ok(c, m) { console.log((c ? '  PASS ' : '  FAIL ') + m); if (!c) fails++; }
@@ -239,6 +247,97 @@ console.log('F) save / load');
   var copy = JSON.parse(JSON.stringify(save));
   var same = save.teams.every(function (t) { return JSON.stringify(TH.overview(copy, t.id)) === JSON.stringify(TH.overview(save, t.id)); });
   ok(same, 'every franchise’s history survives a JSON round trip');
+})();
+
+console.log('G) season overview');
+(function () {
+  var Y1 = save.calendar.seasonYear, Y0 = Y1 - 1;
+  var victim = save.teams.filter(function (t) { return t.id !== firedTo; })[1].id;
+  var o = TS.overview(save, victim, Y1), st = ST.compute(save, Y1).teams[victim];
+  ok(o.coaches.length === 2 && o.coaches.reduce(function (a, c) { return a + c.w; }, 0) === st.w && o.coaches.reduce(function (a, c) { return a + c.l; }, 0) === st.l,
+    'coaches’ records add up: ' + o.coaches.map(function (c) { return c.name + ' ' + c.w + '–' + c.l; }).join(', ') + ' = ' + st.w + '–' + st.l);
+  ok(o.prev === Y0 && o.next === null && o.current, 'prev / next seasons');
+  var champ = S.season(save, Y0).postseason.champion, c0 = TS.overview(save, champ, Y0);
+  ok(c0.prev === null && c0.next === Y1 && !c0.current && c0.row.champion, 'champion’s first season');
+  // ranks: 1 = best by each stat's direction, ties share
+  var all = save.teams.map(function (t) { return TS.overview(save, t.id, Y0); });
+  ['ppg', 'oppPpg', 'srs', 'mov', 'pct'].forEach(function (k) {
+    var low = k === 'oppPpg';
+    var good = all.every(function (x) { var better = all.filter(function (y) { return low ? y.values[k] < x.values[k] : y.values[k] > x.values[k]; }).length; return x.ranks[k] === better + 1; });
+    ok(good, 'rank of ' + k + ' agrees with the sorted league');
+  });
+  ok(all.filter(function (x) { return x.leagueRank === 1; }).length >= 1, 'someone ranks 1st');
+  // schedule: running record ends at the standings record; finals series present for the champion
+  var sc = TS.schedule(save, champ, Y0), reg = sc.filter(function (g) { return g.phase === 'regular' && g.final; }), s0 = ST.compute(save, Y0).teams[champ];
+  ok(reg.length === s0.w + s0.l && reg[reg.length - 1].record === s0.w + '–' + s0.l, 'running record ends ' + reg[reg.length - 1].record);
+  ok(sc.every(function (g, i) { return i === 0 || sc[i - 1].date <= g.date; }), 'schedule in date order');
+  var po = TS.postseason(save, champ, Y0);
+  ok(po.series.length >= 1 && po.series[po.series.length - 1].round === 'finals' && po.series.every(function (x) { return x.won && x.games.length === x.w + x.l; }), 'champion’s series all won, games listed (' + po.series.map(function (x) { return x.name + ' ' + x.w + '–' + x.l; }).join(', ') + ')');
+  ok(po.seed >= 1, 'seed ' + po.seed);
+  var tx = TS.transactions(save, firedTo, Y0);
+  ok(tx.every(function (x) { return x.tx.seasonYear === Y0 && (x.tx.toTeamIds.concat(x.tx.fromTeamIds)).indexOf(firedTo) !== -1 && x.segments.length; }), tx.length + ' transactions, all involving the team');
+  ok(TS.overview(save, 'nope', Y0) === null, 'unknown team → null');
+  // arena snapshot (new seasons) and per-game attendance from the finance hook
+  var snapA = S.season(save, Y1).teams[victim].arena, team = save.teams.filter(function (t) { return t.id === victim; })[0];
+  ok(snapA && snapA.name === team.arena.name && o.arena && o.arena.name === team.arena.name, 'arena from the season snapshot: ' + (snapA && snapA.name));
+  if (save.finances) {
+    var f0 = save.finances.teams[victim] && save.finances.teams[victim].seasons[Y1], before = f0 ? f0.attendance : 0, next = S.season(save, Y1).games.filter(function (g) { return g.homeId === victim && g.phase === 'regular' && g.status === 'scheduled'; })[0];
+    play(save, next, r);
+    var booked = FF.recordGame(save, next), fin = save.finances.teams[victim].seasons[Y1];
+    ok(typeof next.attendance === 'number' && next.attendance > 0 && fin.attendance - before === next.attendance, 'game attendance recorded (' + next.attendance + ') and equals the season’s increase');
+    var row = TS.schedule(save, victim, Y1).filter(function (g) { return g.id === next.id; })[0];
+    ok(row.attendance === next.attendance, 'schedule shows it');
+    ok(booked !== undefined && TS.schedule(save, victim, Y0).every(function (g) { return g.attendance === null || typeof g.attendance === 'number'; }), 'older games: — (null) where not recorded');
+  }
+  var copy = JSON.parse(JSON.stringify(save));
+  ok(JSON.stringify(TS.overview(copy, victim, Y1)) === JSON.stringify(TS.overview(save, victim, Y1)) && JSON.stringify(TS.roster(copy, victim, Y1)) === JSON.stringify(TS.roster(save, victim, Y1)), 'overview and roster survive a JSON round trip');
+  var v = D.validateDynasty(JSON.parse(JSON.stringify(save)));
+  ok(v.valid, 'save still valid ' + (v.valid ? '' : v.errors.join('; ')));
+  // every player on a live roster is on that team's season roster
+  var missing = []; save.teams.forEach(function (t) { var ids = TS.roster(save, t.id, Y1).map(function (x) { return x.id; }); save.players.filter(function (p) { return p.teamId === t.id && ids.indexOf(p.id) === -1; }).forEach(function (p) { missing.push(t.id + ':' + p.id + ' ' + JSON.stringify(TS.stints(save)[p.id]) + ' ' + JSON.stringify(save.transactions.items.filter(function (x) { return x.playerIds.indexOf(p.id) !== -1; }).map(function (x) { return [x.date, x.type, x.fromTeamIds, x.toTeamIds, !!x.preDynasty]; }))); }); });
+  ok(!missing.length, 'every current player is on his team’s season roster ' + missing.slice(0, 3).join(' | '));
+})();
+
+console.log('H) roster stints and game highs (hand-made)');
+(function () {
+  var Y = 2030;
+  function tx(id, type, date, pid, from, to, extra) { return Object.assign({ id: id, type: type, date: date, seasonYear: Y, playerIds: [pid], fromTeamIds: from, toTeamIds: to, playerNames: {} }, extra || {}); }
+  var games = [
+    { id: 'g2030-R1', date: '2030-10-20', phase: 'regular', status: 'final', homeId: 'A', awayId: 'B', homeScore: 100, awayScore: 90 },
+    { id: 'g2030-R2', date: '2031-01-10', phase: 'regular', status: 'final', homeId: 'C', awayId: 'A', homeScore: 100, awayScore: 90 },
+    { id: 'g2030-R3', date: '2031-04-10', phase: 'regular', status: 'final', homeId: 'B', awayId: 'C', homeScore: 100, awayScore: 90 }
+  ];
+  var sv = {
+    id: 'h-save', calendar: { seasonYear: 2031 }, teams: [{ id: 'A' }, { id: 'B' }, { id: 'C' }],
+    schedule: { seasons: { 2030: { teams: { A: { fullName: 'A' }, B: { fullName: 'B' }, C: { fullName: 'C' } }, games: games, series: [] } } },
+    players: [{ id: 'p1', firstName: 'Traded', lastName: 'Guy', teamId: 'C' }, { id: 'p2', firstName: 'Stays', lastName: 'Put', teamId: 'A' }, { id: 'p4', firstName: 'Late', lastName: 'Signing', teamId: 'B' }],
+    freeAgents: [{ id: 'p3', firstName: 'Waived', lastName: 'Guy', teamId: null }], retiredPlayers: [{ id: 'p5', firstName: 'Old', lastName: 'Timer', teamId: null }],
+    transactions: { items: [
+      tx('t0', 'signed', '2029-07-01', 'p1', [], ['A'], { preDynasty: true }),              // ignored: before the league
+      tx('t1', 'trade', '2030-12-01', 'p1', ['A'], ['C'], { assets: [{ kind: 'player', playerId: 'p1', from: 'A', to: 'C' }] }),
+      tx('t2', 're-signed', '2030-07-05', 'p2', [], ['A']),
+      tx('t3', 'waived', '2031-02-01', 'p3', ['B'], []),
+      tx('t4', 'signed-free-agent', '2031-03-01', 'p4', [], ['B']),
+      tx('t5', 'retired', '2031-06-30', 'p5', [], [])
+    ] },
+    rosterHistory: [], careerStats: { players: { p5: [{ seasonYear: Y, teamId: 'C', competition: 'regular', g: 1, gs: 1, mp: 30 }] } },
+    gameHighs: { players: { p1: { '2030|regular': { t: ['A', 'C'], g: 2, h: { pts: [30, 1, 'R1'], ast: [9, 1, 'R2'], stl: [3, 2, 'R1', 'R2'] } } } } }
+  };
+  var ids = function (t) { return TS.roster(sv, t, Y).map(function (x) { return x.id; }).sort().join(','); };
+  ok(ids('A') === 'p1,p2', 'A: the traded player and the re-signed one (' + ids('A') + ')');
+  ok(ids('B') === 'p3,p4', 'B: the waived player and the late signing (' + ids('B') + ')');
+  ok(ids('C') === 'p1,p5', 'C: the traded player and a retiree who played (' + ids('C') + ')');
+  var a1 = TS.roster(sv, 'A', Y).filter(function (x) { return x.id === 'p1'; })[0], c1 = TS.roster(sv, 'C', Y).filter(function (x) { return x.id === 'p1'; })[0];
+  ok(a1.left && !a1.joined && c1.joined && !c1.left, 'traded player: left A, joined C');
+  var b3 = TS.roster(sv, 'B', Y).filter(function (x) { return x.id === 'p3'; })[0], b4 = TS.roster(sv, 'B', Y).filter(function (x) { return x.id === 'p4'; })[0];
+  ok(b3.left && !b3.played && b4.joined && b4.overall === null, 'waived: left, did not play; no snapshot → no ratings');
+  ok(TS.roster(sv, 'C', Y).filter(function (x) { return x.id === 'p5'; })[0].retired, 'retiree flagged');
+  ok(TS.stints(sv).p1.A.length === 1 && TS.stints(sv).p1.A[0].from === null && TS.stints(sv).p1.A[0].to === '2030-12-01', 'pre-league records ignored; first stint from the league’s start');
+  var hA = TS.gameHighs(sv, 'A', Y, 'regular')[0], hC = TS.gameHighs(sv, 'C', Y, 'regular')[0];
+  ok(hA.cells.pts.value === 30 && hC.cells.pts.value === null && hC.cells.pts.other, 'a high goes to the team it came with (30 pts with A)');
+  ok(hC.cells.ast.value === 9 && hA.cells.ast.value === null, '… and 9 ast with C');
+  ok(hA.cells.stl.value === 3 && hC.cells.stl.value === 3 && hA.cells.stl.gameIds[0] === 'g2030-R1' && hC.cells.stl.gameIds[0] === 'g2030-R2', 'a high reached with both: each team links its own game');
+  ok(hA.traded && TS.gameHighs(sv, 'B', Y, 'regular').length === 0, 'traded flag; nothing for a team he never played for');
 })();
 
 console.log((fails ? fails + ' FAILED' : 'ALL PASS') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + 's)');

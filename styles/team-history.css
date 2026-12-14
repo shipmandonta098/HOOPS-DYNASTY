@@ -43,6 +43,41 @@
 .th-result.is-missed, .th-result.is-none { color: var(--text-muted); }
 .th-legend { margin: 0.6rem 0 0; font-size: 0.75rem; color: var(--text-muted); }
 
+/* Links (season labels, players, games): text buttons */
+.th-link { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-text); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 0.15em; }
+.th-link:hover { text-decoration-color: currentColor; }
+.th-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 0.15rem; }
+.th-row.is-champion .cs-sticky .th-link, .th-champ-season.th-link { color: var(--award-gold); }
+
+/* Season Overview */
+.th-nav { justify-content: space-between; align-items: center; }
+.th-prevnext { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.th-sec-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: baseline; justify-content: space-between; }
+.th-sec-head .th-h { margin-bottom: 0.6rem; }
+.th-tools { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin-bottom: 0.75rem; }
+.th-seg { max-width: 100%; }
+.th-h3 { margin: 0.9rem 0 0.4rem; font-size: 0.8125rem; font-weight: 800; color: var(--text-soft); }
+.th-block:first-of-type .th-h3 { margin-top: 0; }
+.th-rank, .th-muted { color: var(--text-muted); font-weight: 500; }
+.th-list { display: grid; gap: 0.1rem; }
+.th-player { display: inline-flex; align-items: center; gap: 0.5rem; white-space: nowrap; }
+.th-player > span:last-child { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+.th-portrait { width: 2rem; height: 2rem; flex: none; }
+.th-portrait svg { width: 100%; height: 100%; display: block; }
+.th-tag { padding: 0.05rem 0.4rem; border-radius: 999px; border: 1px solid var(--border-strong); font-size: 0.625rem; font-weight: 700; color: var(--text-muted); white-space: nowrap; }
+.th-dnp td { color: var(--text-muted); }
+.th-rankrow td, .th-avgrow td { color: var(--text-soft); }
+.th-series-list { display: grid; gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
+.th-series { padding: 0.55rem 0.75rem; border: 1px solid var(--border); border-left: 0.2rem solid var(--border-strong); border-radius: var(--radius); font-size: 0.8125rem; }
+.th-series.is-won { border-left-color: var(--accent); }
+.th-series-score { font-weight: 700; }
+.th-series-games { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0.4rem 0 0; padding: 0; list-style: none; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.th-tx-list { display: grid; gap: 0.45rem; margin: 0; padding: 0; list-style: none; font-size: 0.8125rem; }
+.th-tx { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 0.75rem; }
+.th-tx-date { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.th-tx-text { min-width: 0; overflow-wrap: anywhere; }
+
 @media (max-width: 52rem) {
   .th-head { grid-template-columns: 1fr; }
+  .th-tx { grid-template-columns: 1fr; gap: 0.1rem; }
 }
