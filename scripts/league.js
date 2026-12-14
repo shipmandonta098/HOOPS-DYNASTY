@@ -28,6 +28,17 @@
      HDLeague.championships(save)   -> { teamId: count } (completed Finals only)
      HDLeague.powerTable(save)      -> { week, previous, rows } official Power Rankings (HDPowerRankings.current)
                                        with live record, last 10, streak, ratings, SOS and team overall
+     HDLeague.injuryReport(save)    -> { date, tracked, rows, hardship: { teamId: status }, rules }
+                                       every injured player today (rostered and free agents) from
+                                       player.injury and HDInjuries.status (the only statuses the injury
+                                       system has: Day-to-Day, Out, Out for the season); games missed =
+                                       HDFreeAgency.gamesMissed (the hardship rule's own count); hardship
+                                       eligibility / approval = HDFreeAgency.hardshipStatus
+     HDLeague.transactionLog(save, q) -> { rows, total, seasons, types } completed transactions, newest
+                                       first: save.transactions (records reconstructed when the league
+                                       began are left out) plus head-coach changes from the coaches'
+                                       dated career stints and the user's GM changes (gmOffice.history);
+                                       q = { season, teamId, type (category or type id), from, to }
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -37,11 +48,11 @@
       return { PR: require('./power-rankings.js'), Standings: require('./standings.js'), SRS: require('./srs.js'), SOS: require('./sos.js'), LS: require('./league-stats.js'), CS: require('./career-stats.js'),
         Injuries: require('./injuries.js'), FF: require('./franchise-finance.js'), Dynasty: require('./dynasty.js'), Season: require('./season.js'),
         Schedule: require('./schedule.js'), Sim: require('./game-sim.js'), Rules: require('../data/contract-rules.js'), Identity: require('./player-identity.js'),
-        Coaches: require('./coaches.js'), Roster: require('./roster.js') };
+        Coaches: require('./coaches.js'), Roster: require('./roster.js'), FA: require('./free-agency.js'), TX: require('./transactions.js') };
     }
     return { PR: root.HDPowerRankings, Standings: root.HDStandings, SRS: root.HDSRS, SOS: root.HDSOS, LS: root.HDLeagueStats, CS: root.HDCareerStats, Injuries: root.HDInjuries,
       FF: root.HDFranchiseFinance, Dynasty: root.HDDynasty, Season: root.HDSeason, Schedule: root.HDSchedule, Sim: root.HDGameSim, Rules: root.HDContractRules,
-      Identity: root.HDPlayerIdentity, Coaches: root.HDCoaches, Roster: root.HDRoster };
+      Identity: root.HDPlayerIdentity, Coaches: root.HDCoaches, Roster: root.HDRoster, FA: root.HDFreeAgency, TX: root.HDTransactions };
   });
   if (node) module.exports = api;
   else root.HDLeague = api;
@@ -256,6 +267,92 @@
     }) };
   }
 
-  return { header: header, overview: overview, averages: averages, LEADER_CATS: LEADER_CATS, leaders: leaders, leaderSeason: leaderSeason,
+  /* --- injury report --------------------------------------------------------------------------- */
+
+  var DURATIONS = [
+    { id: 'week', label: 'Up to a week', max: 7 }, { id: 'month', label: '1–4 weeks', max: 28 },
+    { id: 'months', label: '1–3 months', max: 90 }, { id: 'long', label: 'More than 3 months', max: Infinity }
+  ];
+  function durationOf(days) { for (var i = 0; i < DURATIONS.length; i++) if (days <= DURATIONS[i].max) return DURATIONS[i].id; return 'long'; }
+  function injuryReport(save) {
+    var D = deps(), date = save.calendar.currentDate, tracked = D.FA.injuriesTracked(save), rows = [];
+    var teamsById = {}; (save.teams || []).forEach(function (t) { teamsById[t.id] = t; });
+    if (tracked) {
+      (save.players || []).concat(save.freeAgents || []).forEach(function (p) {
+        var st = D.Injuries.status(save, p, date), inj = p.injury;
+        if (!st || !inj) return;
+        var t = p.teamId ? teamsById[p.teamId] : null;
+        var severity = st.seasonEnding ? 'season' : st.dayToDay ? 'dtd' : 'out';
+        rows.push({ id: p.id, player: p, name: nameOf(p), teamId: t ? t.id : null, conference: t ? t.conference : null, position: p.position || null,
+          overall: typeof p.overall === 'number' ? p.overall : null, injury: D.Injuries.name(inj.code, inj.side), source: inj.source || null,
+          date: inj.date || null, returnDate: inj.returnDate || null, daysLeft: st.daysLeft,
+          gamesMissed: t && inj.date ? D.FA.gamesMissed(save, t.id, inj, date) : null,
+          severity: severity, status: severity === 'season' ? 'Out for season' : severity === 'dtd' ? 'Day-to-Day' : 'Out',
+          estimate: st.label, duration: durationOf(st.daysLeft) });
+      });
+    }
+    rows.sort(function (a, b) { return (b.overall || 0) - (a.overall || 0) || (a.name < b.name ? -1 : 1); });
+    var hardship = {};
+    if (tracked) (save.teams || []).forEach(function (t) {
+      var h = D.FA.hardshipStatus(save, t.id, date);
+      hardship[t.id] = { state: h.approval ? 'approved' : h.qualifies ? 'eligible' : null, qualifying: h.out.length, needed: h.needed,
+        eligibleSpots: h.eligibleSpots, spots: h.spots, used: h.used, approvedOn: h.approval ? h.approval.date || null : null };
+    });
+    return { date: date, tracked: tracked, rows: rows, hardship: hardship, rules: D.FA.hardshipRules(save), DURATIONS: DURATIONS };
+  }
+
+  /* --- transactions log --------------------------------------------------------------------------- */
+
+  var STAFF_TYPES = { 'coach-hired': 'Head Coach Hired', 'coach-interim': 'Interim Head Coach Named', 'coach-departed': 'Head Coach Departed',
+    'gm-hired': 'General Manager Hired', 'gm-departed': 'General Manager Dismissed' };
+  function nmap(id, name) { var o = {}; o[id] = name; return o; }
+  function seasonFor(save, date) { return date ? deps().TX.seasonOf(date) : null; }
+  function staffRows(save) {
+    var C = deps().Coaches, rows = [], items = save.coaches && save.coaches.items || {};
+    Object.keys(items).forEach(function (id) {
+      var c = items[id];
+      (c.career || []).forEach(function (st) {
+        if (!st.teamId || !/Head Coach/.test(st.role || '')) return;
+        var interim = /Interim/.test(st.role), name = C.fullName(c);
+        if (st.from) rows.push({ kind: 'staff', id: 'coach:' + id + ':' + st.teamId + ':' + st.from, date: st.from, type: interim ? 'coach-interim' : 'coach-hired',
+          teamIds: [st.teamId], teamNames: nmap(st.teamId, st.teamName), person: { coachId: id, name: name }, playerIds: [] });
+        if (st.to) rows.push({ kind: 'staff', id: 'coach-out:' + id + ':' + st.teamId + ':' + st.to, date: st.to, type: 'coach-departed',
+          teamIds: [st.teamId], teamNames: nmap(st.teamId, st.teamName), person: { coachId: id, name: name, interim: interim }, playerIds: [] });
+      });
+    });
+    var g = save.gmOffice, h = g && Array.isArray(g.history) ? g.history : [], gm = save.gm && save.gm.name || 'You';
+    h.forEach(function (x, i) {
+      var t = (save.teams || []).filter(function (q) { return q.id === x.teamId; })[0], nm = {}; nm[x.teamId] = t ? t.fullName : 'a former franchise';
+      if (i > 0 && x.from) rows.push({ kind: 'staff', id: 'gm:' + x.teamId + ':' + x.from, date: x.from, type: 'gm-hired', teamIds: [x.teamId], teamNames: nm, person: { name: gm, user: true }, playerIds: [] });
+      if (x.to) rows.push({ kind: 'staff', id: 'gm-out:' + x.teamId + ':' + x.to, date: x.to, type: 'gm-departed', teamIds: [x.teamId], teamNames: nm,
+        person: { name: gm, user: true, reason: x.end || null }, playerIds: [] });
+    });
+    rows.forEach(function (r) { r.seasonYear = seasonFor(save, r.date); r.typeLabel = STAFF_TYPES[r.type]; r.category = 'staff'; r.seq = 0; });
+    return rows;
+  }
+  function transactionLog(save, q) {
+    q = q || {};
+    var TX = deps().TX, items = save.transactions && save.transactions.items || [];
+    var all = items.filter(function (t) { return !t.preDynasty && TX.TYPES[t.type] && t.date; }).map(function (t) {
+      return { kind: 'tx', id: t.id, date: t.date, seasonYear: t.seasonYear != null ? t.seasonYear : seasonFor(save, t.date), type: t.type,
+        typeLabel: TX.TYPES[t.type].label, category: TX.TYPES[t.type].category, teamIds: (t.fromTeamIds || []).concat(t.toTeamIds || []).filter(function (v, i, a) { return v && a.indexOf(v) === i; }),
+        playerIds: t.playerIds || [], seq: t.seq || 0, tx: t };
+    }).concat(staffRows(save));
+    var seasons = {}, types = {};
+    all.forEach(function (r) { if (r.seasonYear != null) seasons[r.seasonYear] = true; types[r.type] = r.typeLabel; });
+    var rows = all.filter(function (r) {
+      if (q.season != null && q.season !== 'all' && r.seasonYear !== +q.season) return false;
+      if (q.teamId && r.teamIds.indexOf(q.teamId) === -1) return false;
+      if (q.type && q.type !== 'all' && r.type !== q.type && r.category !== q.type) return false;
+      if (q.from && r.date < q.from) return false;
+      if (q.to && r.date > q.to) return false;
+      return true;
+    }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (b.seq || 0) - (a.seq || 0); });
+    return { rows: rows, total: all.length, seasons: Object.keys(seasons).map(Number).sort(function (a, b) { return b - a; }), types: types,
+      categories: TX.CATEGORIES.filter(function (c) { return c.id !== 'all'; }).concat([{ id: 'staff', label: 'Coaches & GMs' }]) };
+  }
+
+  return { injuryReport: injuryReport, transactionLog: transactionLog, DURATIONS: DURATIONS, STAFF_TYPES: STAFF_TYPES,
+    header: header, overview: overview, averages: averages, LEADER_CATS: LEADER_CATS, leaders: leaders, leaderSeason: leaderSeason,
     teams: teams, calendar: calendar, recentTransactions: recentTransactions, championships: championships, powerTable: powerTable, SIGNIFICANT_OVR: SIGNIFICANT_OVR };
 });
