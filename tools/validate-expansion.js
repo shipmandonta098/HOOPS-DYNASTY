@@ -25,6 +25,10 @@ var G = require('../scripts/game-sim.js');
 var X = require('../scripts/expansion.js');
 var DR = require('../scripts/draft.js');
 var Sn = require('../scripts/season.js');
+var T = require('../scripts/trades.js');
+var K = require('../scripts/contracts.js');
+var Tx = require('../scripts/transactions.js');
+var label = Sn.label;
 
 var fails = 0;
 function ok(c, m) { console.log((c ? '  PASS ' : '  FAIL ') + m); if (!c) fails++; }
@@ -129,30 +133,43 @@ console.log('C) approve, edit, cancel, rules');
   ok(D.changeRules(clone(base), rulesWith(base, { expansionOrder: 'snake', expansionPerYear: 4 })).ok, 'snake order / 4 per year accepted');
 })();
 
-console.log('D) calendar');
+console.log('D) calendar and lottery gating');
+var atProtection;       // the approved save on the day the protection period opens (sections F–I)
 (function () {
-  var s = clone(approvedSave), f = X.incoming(s)[0];
+  var s = clone(approvedSave), f = X.incoming(s)[0], DY = Y + 1;
   var t = X.timeline(s, f.inaugural);
   ok(!t.finalsEnd && !t.protectionOpens && !t.expansionDraft && t.when === 'after the ' + f.inaugural + ' Finals', 'before the Finals: no dates (' + t.when + ')');
-  var DY = Y + 1;
-  var pre = clone(s); G.advanceTo(pre, Sn.addDays(DR.lotteryDate(DY), -1));
-  ok(X.earliestInaugural(pre) === Y + 1 && !X.locked(pre, X.byId(pre, f.id)), 'the day before the lottery: earliest ' + X.earliestInaugural(pre) + ', still editable');
-  G.advanceTo(pre, DR.lotteryDate(DY)); G.advanceDay(pre);
-  ok(X.earliestInaugural(pre) === Y + 2, 'after the lottery: earliest ' + X.earliestInaugural(pre));
-  G.advanceTo(s, Sn.addDays(DR.draftDate(DY), -1));   // the lottery (May) is already past; the Finals end before the rookie draft
-  t = X.timeline(s, f.inaugural);
-  ok(!!t.finalsEnd && t.protectionOpens === Sn.addDays(t.finalsEnd, 1) && t.expansionDraft === Sn.addDays(t.protectionOpens, X.CONFIG.protectionDays), 'Finals ' + t.finalsEnd + ' → protection ' + t.protectionOpens + ' → draft ' + t.expansionDraft);
+  var ms = G.milestones(s).map(function (m) { return m.key; });
+  ok(ms.indexOf('lottery') === -1 && ms.indexOf('expansionDraft') === -1, 'Advance-to menu: no invented lottery / expansion dates before the Finals');
+  ok(DR.lotteryStatus(s, DY).key === 'upcoming' && /after the expansion draft/.test(DR.lotteryStatus(s, DY).detail), 'lottery status: ' + DR.lotteryStatus(s, DY).detail);
+  // an ordinary year (no franchise for Y+1): the lottery in May moves the earliest inaugural season out
+  var plain = clone(base); G.advanceTo(plain, DR.lotteryDate(DY)); G.advanceDay(plain);
+  ok(!!plain.draft.years[DY].lottery && X.earliestInaugural(plain) === Y + 2, 'ordinary year: lottery held ' + (plain.draft.years[DY].lottery || {}).date + ', earliest inaugural ' + X.earliestInaugural(plain));
+  // the expansion year: no lottery in May
+  G.advanceTo(s, Sn.addDays(DR.lotteryDate(DY), 7));
+  ok(!s.draft.years[DY].lottery, 'expansion year: no lottery in May');
+  ok(X.earliestInaugural(s) === Y + 1 && !X.locked(s, f), 'until the protection period, ' + label(Y + 1) + ' stays open and the franchise editable');
+  var n = 0; while (!X.draftOf(s, DY) && n++ < 90) G.advanceDay(s);
+  var dr = X.draftOf(s, DY);
+  t = X.timeline(s, DY);
+  ok(!!dr && s.calendar.currentDate === t.protectionOpens && t.protectionOpens === Sn.addDays(t.finalsEnd, 1), 'protection opens the day after the Finals: ' + t.finalsEnd + ' → ' + t.protectionOpens);
+  ok(t.expansionDraft === Sn.addDays(t.protectionOpens, X.CONFIG.protectionDays) && Sn.compareDates(t.expansionDraft, DR.draftDate(DY)) < 0, 'expansion draft ' + t.expansionDraft + ', before rookie draft night ' + DR.draftDate(DY));
+  ms = G.milestones(s);
+  var mk = {}; ms.forEach(function (m) { mk[m.key] = m.date; });
+  ok(mk.protection === t.protectionOpens && mk.expansionDraft === t.expansionDraft && mk.lottery === t.expansionDraft, 'milestones: protection, expansion draft, lottery');
   ok(X.locked(s, f) && X.overview(s).status.key === 'processing', 'locked once the protection period opens');
   ok(!X.update(s, f.id, null, { region: 'Changed' }).ok && f.region !== 'Changed', 'edits refused');
   ok(X.cancel(s, f.id).reason === 'processing' && f.status === 'approved', 'cancel refused');
   var ch = D.changeRules(s, rulesWith(s, { expansionProtect: 9 }));
   ok(!ch.ok && ch.errors.expansionProtect, 'expansion rules frozen: ' + ch.errors.expansionProtect);
   ok(D.changeRules(s, rulesWith(s, {})).ok, 'other rule saves still work');
+  ok(X.earliestInaugural(s) === Y + 2, 'a season being processed takes no more franchises (earliest ' + X.earliestInaugural(s) + ')');
   var ny = X.create(s, {}).franchise;
   ok(ny.inaugural === Y + 2 && !X.locked(s, ny), 'a new franchise defaults to ' + ny.inaugural + ' and stays editable');
   X.cancel(s, ny.id);
-  ok(X.inauguralOptions(s)[0] === Y + 2 && X.inauguralOptions(s).length === X.CONFIG.inauguralChoices, 'inaugural choices start at ' + (Y + 2));
+  ok(!T.tradeWindow(s).open && T.tradeWindow(s).reason === 'expansion', 'trades frozen: ' + T.tradeWindow(s).detail);
   ok(!valid(s), 'save validates ' + valid(s));
+  atProtection = s;
 })();
 
 console.log('E) save / load, migration');
@@ -169,6 +186,147 @@ console.log('E) save / load, migration');
   ok(!!valid(bad), 'a bad franchise status is rejected');
   var bad2 = clone(s); bad2.expansion = { version: 1 };
   ok(!!valid(bad2), 'a malformed store is rejected');
+})();
+
+
+function rosterOf(s, tid) { return s.players.filter(function (p) { return p.teamId === tid; }); }
+var DY = Y + 1;
+
+console.log('F) protection lists');
+(function () {
+  var s = clone(atProtection), dr = X.draftOf(s, DY), user = s.userTeamId;
+  var teams = X.existingTeams(s, DY);
+  ok(teams.length === 30 && teams.every(function (t) { return dr.lists[t.id]; }), 'every existing franchise has a list (' + Object.keys(dr.lists).length + ')');
+  ok(teams.filter(function (t) { return t.id !== user; }).every(function (t) {
+    var L = dr.lists[t.id];
+    return L.confirmed && L.by === 'cpu' && L.ids.length === Math.min(8, rosterOf(s, t.id).filter(function (p) { return X.eligible(s, p, DY); }).length) &&
+      L.ids.every(function (id) { var p = s.players.filter(function (q) { return q.id === id; })[0]; return p && p.teamId === t.id && X.eligible(s, p, DY); });
+  }), 'CPU lists: 8 eligible players of their own, submitted');
+  // CPU logic isn't just the top 8 by OVR
+  var differs = teams.filter(function (t) {
+    var top = rosterOf(s, t.id).filter(function (p) { return X.eligible(s, p, DY); }).sort(function (a, b) { return b.overall - a.overall; }).slice(0, 8).map(function (p) { return p.id; }).sort().join();
+    return top !== dr.lists[t.id].ids.slice().sort().join();
+  }).length;
+  ok(differs > 0, differs + ' teams protect something other than their top 8 by OVR (age, upside, contract, direction)');
+  var L = dr.lists[user];
+  ok(!L.confirmed && L.by === 'suggested' && L.ids.length === 8, 'your list: a suggestion, not confirmed');
+  var mine = rosterOf(s, user).filter(function (p) { return X.eligible(s, p, DY); });
+  var other = s.players.filter(function (p) { return p.teamId && p.teamId !== user; })[0];
+  ok(X.setProtected(s, mine.slice(0, 9).map(function (p) { return p.id; })).reason === 'too-many', 'more than 8 refused');
+  ok(X.setProtected(s, [other.id]).reason === 'ineligible', 'another team’s player refused');
+  ok(X.setProtected(s, mine.slice(0, 5).map(function (p) { return p.id; })).ok && L.ids.length === 5 && L.by === 'user', 'a list of 5 saved');
+  var w = X.protectionWarnings(s);
+  ok(w.some(function (x) { return x.kind === 'slots'; }) && w.some(function (x) { return x.kind === 'risk'; }), 'warnings: ' + w.map(function (x) { return x.kind; }).join(', '));
+  var tb = X.protectionTable(s);
+  ok(tb.count === 5 && tb.limit === 8 && tb.open && tb.rows.length === rosterOf(s, user).length, 'protection table 5 / 8, open');
+  ok(X.confirmProtected(s).ok && L.confirmed && !X.setProtected(s, []).ok && X.confirmProtected(s).reason === 'confirmed', 'confirmed lists are frozen');
+  ok(X.start(s).reason === 'before-date', 'the draft can’t start before its day');
+  ok(!valid(s), 'save validates ' + valid(s));
+})();
+
+var completed;
+console.log('G) the expansion draft');
+(function () {
+  var s = clone(atProtection), dr = X.draftOf(s, DY), user = s.userTeamId;
+  X.setProtected(s, X.suggest(s, user, DY, 8)); X.confirmProtected(s);
+  var before = { teams: s.teams.length, players: s.players.length };
+  var snap = {}; s.players.forEach(function (p) { var c = K.activeContract(s, p.id); snap[p.id] = { draft: JSON.stringify(p.draft || null), c: c ? JSON.stringify(c.years) : null, cid: c ? c.id : null }; });
+  G.advanceTo(s, dr.date);
+  ok(dr.status === 'ready' && s.teams.length === before.teams + 2, 'draft day: lists frozen, ' + s.teams.length + ' teams');
+  var ids = dr.teams;
+  ok(ids.every(function (id) {
+    var t = s.teams.filter(function (x) { return x.id === id; })[0], f = X.byId(s, id);
+    return t && f.status === 'joined' && s.league.teamIds.indexOf(id) !== -1 && s.league.conferences.some(function (c) { return c.teamIds.indexOf(id) !== -1; }) &&
+      s.league.divisions.some(function (d) { return d.teamIds.indexOf(id) !== -1; }) && s.owners.some(function (o) { return o.teamId === id; }) && s.standings[id] &&
+      s.coaches.byTeam[id] && s.draftPicks.picks[T.pickId(DY, 1, id)] && s.teamOps.teams[id] && s.finances.teams[id];
+  }), 'the new teams joined: conference, division, owner, standings, coach, picks, staff, finances');
+  ok(dr.pool.length > 0 && dr.pool.every(function (e) { return dr.lists[e.teamId].ids.indexOf(e.playerId) === -1; }), dr.pool.length + ' players exposed, none protected');
+  ok(!valid(s), 'save validates on draft day ' + valid(s));
+  ok(X.start(s).ok && dr.status === 'in-progress', 'started');
+  var c0 = X.current(s, DY);
+  ok(c0 && c0.overall === 1 && c0.teamId === dr.order[0] && !c0.user, 'pick 1 on the clock: ' + c0.teamId);
+  ok(X.select(s, dr.pool[0].playerId).reason === 'not-your-pick' && X.select(s, dr.pool[0].playerId, { user: true }).reason === 'not-your-pick' && !dr.selections.length, 'a CPU franchise’s pick can’t be made by hand');
+  var r = X.simRemaining(s, { includeUser: true });
+  ok(dr.status === 'complete' && dr.selections.length === 24 && dr.shortfall === 0, r.made + ' selections, complete');
+  // order: alternate by default
+  ok(dr.selections.every(function (x, i) { return x.teamId === dr.teams[i % 2]; }), 'alternating order');
+  var lost = {}; dr.selections.forEach(function (x) { lost[x.fromTeamId] = (lost[x.fromTeamId] || 0) + 1; });
+  ok(Object.keys(lost).every(function (k) { return lost[k] <= 1; }), 'no team loses more than 1');
+  ok(!dr.selections.some(function (x) { return dr.lists[x.fromTeamId].ids.indexOf(x.playerId) !== -1; }), 'no protected player taken');
+  ok(dr.selections.every(function (x) {
+    var p = s.players.filter(function (q) { return q.id === x.playerId; })[0], c = K.activeContract(s, x.playerId);
+    return p.teamId === x.teamId && c && c.teamId === x.teamId && c.id === snap[x.playerId].cid && JSON.stringify(c.years) === snap[x.playerId].c && JSON.stringify(p.draft || null) === snap[x.playerId].draft;
+  }), 'players and contracts moved intact (salary, years, options, guarantees); original draft info kept');
+  var tx = s.transactions.items.filter(function (t) { return t.type === 'expansion-draft'; });
+  ok(tx.length === 24 && /expansion draft/.test(Tx.describe(s, tx[0]).map(function (x) { return x.text || ''; }).join('')), '24 transactions: "' + Tx.describe(s, tx[0]).map(function (x) { return x.text || (x.name || ''); }).join('') + '"');
+  var nk = s.news.items.filter(function (n) { return /expansion-pick:/.test(n.eventKey); }).map(function (n) { return n.eventKey; });
+  ok(nk.length === 24 && new Set(nk).size === 24, '24 selection stories, no duplicates');
+  ok(ids.every(function (id) { return rosterOf(s, id).length === 12 && s.lineups[id] && Object.keys(s.lineups[id]).length === 5 && s.teams.filter(function (t) { return t.id === id; })[0].overall > 0; }), 'new rosters of 12 with lineups and ratings');
+  ok(X.overview(s).history.length === 1 && X.overview(s).status.key === 'none', 'history recorded');
+  ok(T.tradeWindow(s).open, 'trades reopen');
+  ok(!valid(s), 'save validates ' + valid(s));
+  // determinism: the same save, the same draft
+  var s2 = clone(atProtection); X.setProtected(s2, X.suggest(s2, user, DY, 8)); X.confirmProtected(s2); G.advanceTo(s2, X.draftOf(s2, DY).date); X.start(s2); X.simRemaining(s2, { includeUser: true });
+  ok(JSON.stringify(X.draftOf(s2, DY).selections.map(function (x) { return x.playerId; })) === JSON.stringify(dr.selections.map(function (x) { return x.playerId; })), 'deterministic (seeded)');
+  completed = s;
+})();
+
+console.log('H) lottery, rookie draft placement, the new season');
+(function () {
+  var s = clone(completed), dr = X.draftOf(s, DY);
+  ok(!s.draft.years[DY].lottery, 'no lottery before the expansion draft ended');
+  G.advanceDay(s);
+  var y = s.draft.years[DY];
+  ok(!!y.lottery && y.lottery.date === dr.completed && y.lottery.teams.every(function (id) { return dr.teams.indexOf(id) === -1; }), 'lottery held ' + (y.lottery && y.lottery.date) + ' after the expansion draft, new teams outside it');
+  var rows = DR.order(s, DY).rows, xr = rows.filter(function (r) { return dr.teams.indexOf(r.originalTeamId) !== -1; });
+  var drawn = y.lottery.drawn.length;
+  ok(xr.length === 4 && xr.filter(function (r) { return r.round === 1; }).map(function (r) { return r.pick; }).join() === [drawn + 1, drawn + 2].join(), 'after the lottery picks: round 1 picks ' + xr.filter(function (r) { return r.round === 1; }).map(function (r) { return r.pick; }).join(','));
+  ok(rows.length === 64, '64 rookie picks');
+  // the other placements
+  ['first-non-lottery', 'last'].forEach(function (mode) {
+    var c = clone(s); X.draftOf(c, DY).rules.rookie = mode;
+    var r1 = DR.order(c, DY).rows.filter(function (r) { return r.round === 1; }), at = r1.map(function (r) { return r.originalTeamId; });
+    var first = Math.min(at.indexOf(dr.teams[0]), at.indexOf(dr.teams[1])) + 1;
+    ok(mode === 'last' ? first === 31 : first === y.lottery.teams.length + 1, mode + ': first new-team pick ' + first);
+  });
+  G.advanceTo(s, DR.draftDate(DY)); G.advanceDay(s);
+  ok(y.status === 'complete' && y.selections.filter(function (x) { return dr.teams.indexOf(x.teamId) !== -1; }).length === 4, 'rookie draft: the new teams picked 4');
+  var res = G.startNextSeason(s);
+  var sch = s.schedule.seasons[DY];
+  ok(res.started && s.calendar.seasonYear === DY && dr.teams.every(function (id) {
+    return sch.games.filter(function (g) { return g.phase === 'regular' && (g.homeId === id || g.awayId === id); }).length === s.league.rules.seasonGames && rosterOf(s, id).length >= 13;
+  }), 'new season: full schedules and rosters for the new teams (' + dr.teams.map(function (id) { return rosterOf(s, id).length; }).join(', ') + ' players)');
+  ok(s.teams.length === 32 && Object.keys(s.standings).length === 32, '32 teams, 32 standings rows');
+  ok(!valid(s), 'save validates in the new season ' + valid(s));
+  G.advanceTo(s, Sn.addDays(sch.calendar.opening, 10));
+  ok(sch.games.some(function (g) { return g.status === 'final' && dr.teams.indexOf(g.homeId) !== -1; }), 'the new teams play their first games');
+  ok(!valid(s), 'save validates after opening night ' + valid(s));
+})();
+
+console.log('I) automatic paths and shortfall');
+(function () {
+  // the user never confirms and advances past draft day: the list stands, the draft is held
+  var s = clone(atProtection), dr = X.draftOf(s, DY);
+  G.advanceTo(s, Sn.addDays(dr.date, 1));
+  ok(dr.status === 'complete' && dr.lists[s.userTeamId].auto && dr.lists[s.userTeamId].confirmed, 'unconfirmed list used as it stood, draft held automatically');
+  ok(!!s.draft.years[DY].lottery, 'the lottery follows the same day');
+  // straight to the next season from the protection period
+  var s2 = clone(atProtection);
+  var r = G.startNextSeason(s2);
+  ok(r.started && X.draftOf(s2, DY).status === 'complete' && s2.teams.length === 32 && !valid(s2), 'Advance to Next Season runs the expansion draft first ' + valid(s2));
+  // rules that run out of players: the shortfall is reported, never filled silently
+  var s3 = clone(atProtection), d3 = X.draftOf(s3, DY);
+  d3.rules.protect = 14; d3.rules.picks = 15;   // beyond the rule range: forces the pool to run dry
+  Object.keys(d3.lists).forEach(function (tid) { d3.lists[tid].ids = X.suggest(s3, tid, DY, 14); d3.lists[tid].confirmed = true; });
+  G.advanceTo(s3, Sn.addDays(d3.date, 1));
+  var made = d3.selections.length;
+  ok(d3.status === 'complete' && d3.shortfall === d3.order.length - made && made <= d3.pool.length, 'shortfall reported: ' + made + ' of ' + d3.order.length + ' (' + d3.shortfall + ' short)');
+  ok(!d3.shortfall || s3.news.items.some(function (n) { return /short of 15/.test(n.body || ''); }), 'the shortfall is in the news');
+  ok(d3.shortfall > 0, 'this setup actually runs short (' + d3.shortfall + ')');
+  // snake order
+  var s4 = clone(atProtection), d4 = X.draftOf(s4, DY); d4.rules.order = 'snake';
+  G.advanceTo(s4, Sn.addDays(d4.date, 1));
+  ok(d4.selections.slice(0, 4).map(function (x) { return x.teamId; }).join() === [d4.teams[0], d4.teams[1], d4.teams[1], d4.teams[0]].join(), 'snake order: A B B A');
 })();
 
 console.log((fails ? fails + ' FAILED' : 'ALL PASS') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');

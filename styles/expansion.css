@@ -39,6 +39,27 @@
   font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-soft); white-space: nowrap; }
 .xp-tag .hd-icon { width: 0.9rem; height: 0.9rem; }
 
+.xp-tag.is-on { border-color: color-mix(in srgb, var(--rating-great) 60%, var(--border)); color: var(--text); background: color-mix(in srgb, var(--rating-great) 12%, transparent); }
+.xp-tag.is-risk { border-color: color-mix(in srgb, var(--rating-below) 60%, var(--border)); color: var(--text); }
+.xp-tag.is-off { border-style: dashed; color: var(--text-muted); }
+
+/* protection and the expansion draft */
+.xp-counter { display: flex; align-items: baseline; gap: 0.5rem; }
+.xp-counter-value { font-family: var(--font-display); font-size: 2rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.xp-warns { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.xp-warn { display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.5rem 0.65rem; border: 1px solid color-mix(in srgb, var(--rating-below) 55%, var(--border)); border-radius: var(--radius);
+  background: var(--surface); font-size: 0.8125rem; font-weight: 600; }
+.xp-warn .hd-icon { flex: none; width: 1.1rem; height: 1.1rem; color: var(--rating-below); }
+.xp-table .xp-col-check { width: 2.5rem; text-align: center; }
+.xp-check { width: 1.15rem; height: 1.15rem; accent-color: var(--accent); cursor: pointer; }
+.xp-check:disabled { cursor: not-allowed; }
+.xp-table .xp-col-name { min-width: 13rem; text-align: left; }
+.xp-table tr.is-off { opacity: 0.6; }
+.xp-table.xp-compact { min-width: 0; }
+.xp-filter { max-width: 12rem; }
+.xp-details-block > summary { cursor: pointer; font-weight: 700; padding: 0.35rem 0; }
+.xp-details-block[open] > summary { margin-bottom: 0.5rem; }
+
 /* catalog */
 .xp-catalog { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); margin: 0; padding: 0; list-style: none; }
 .xp-cat { display: flex; align-items: center; gap: 0.65rem; width: 100%; min-height: var(--tap); padding: 0.5rem 0.65rem; border: 1px solid var(--border); border-radius: var(--radius);

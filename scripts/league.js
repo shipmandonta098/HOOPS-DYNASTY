@@ -218,7 +218,9 @@
       pi ? { key: 'playIn', label: 'Play-In Tournament', date: c.playInStart, major: true } : null,
       { key: 'playoffs', label: 'Playoffs begin', date: c.playoffStart, major: true },
       { key: 'finals', label: 'League Finals', date: finals, major: true, note: finals ? null : 'Set when the conference finals end' },
-      hasDraft ? { key: 'lottery', label: 'Draft lottery', date: ms.lottery } : null,
+      'protection' in ms ? { key: 'protection', label: 'Expansion protection period opens', date: ms.protection, major: true } : null,
+      'expansionDraft' in ms ? { key: 'expansionDraft', label: 'Expansion draft', date: ms.expansionDraft, major: true } : null,
+      hasDraft ? { key: 'lottery', label: 'Draft lottery', date: ms.lottery || null, note: ms.lottery ? null : 'After the expansion draft' } : null,
       hasDraft ? { key: 'draft', label: 'Draft', date: ms.draft, major: true } : null,
       { key: 'options', label: 'Player and team option deadline', date: D.Season.isoDate(Y + 1, 6, 29) },
       { key: 'freeAgency', label: 'Free agency opens · the next season can begin', date: ms.freeAgency || D.Season.isoDate(Y + 1, 6, 30), major: true }

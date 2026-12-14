@@ -848,27 +848,7 @@
 
     // Teams are copied, not referenced, so later relocations / rebrands /
     // expansion never rewrite an existing dynasty's history.
-    var teams = source.map(function (f) {
-      return {
-        id: f.id,                 // team id == franchise id for the founding league
-        franchiseId: f.franchiseId,
-        city: f.city,
-        name: f.name,
-        fullName: T.fullName(f),
-        abbreviation: f.abbreviation,
-        logo: f.logo,
-        secondaryLogo: f.secondaryLogo || null,
-        colors: { primary: f.colors.primary, secondary: f.colors.secondary, tertiary: f.colors.tertiary },
-        marketSize: f.marketSize,
-        population: f.population,
-        conference: f.conference,
-        division: f.division,
-        arena: { name: f.arenaName, capacity: f.arenaCapacity },
-        overall: teamOverall(f),
-        ratingSource: 'provisional',
-        control: f.id === userTeam.id ? 'human' : 'cpu'
-      };
-    });
+    var teams = source.map(function (f) { return teamRecord(f, f.id === userTeam.id ? 'human' : 'cpu'); });
 
     var save = {
       schemaVersion: SCHEMA_VERSION,
@@ -957,6 +937,84 @@
     deps().powerRankings.ensure(save);
     deps().leagueRecords.ensure(save);
     return save;
+  }
+
+  // A dynasty team from an HDTeams editable team (founding league: team id == franchise id)
+  function teamRecord(f, control) {
+    var T = deps().teams;
+    return {
+      id: f.id,
+      franchiseId: f.franchiseId,
+      city: f.city,
+      name: f.name,
+      fullName: T.fullName(f),
+      abbreviation: f.abbreviation,
+      logo: f.logo,
+      secondaryLogo: f.secondaryLogo || null,
+      colors: { primary: f.colors.primary, secondary: f.colors.secondary, tertiary: f.colors.tertiary },
+      marketSize: f.marketSize,
+      population: f.population,
+      conference: f.conference,
+      division: f.division,
+      arena: { name: f.arenaName, capacity: f.arenaCapacity },
+      overall: teamOverall(f),
+      ratingSource: 'provisional',
+      control: control
+    };
+  }
+
+  // The owner of a team (the catalog owner, or a neutral ownership group)
+  function ownerFor(save, t) {
+    var x = deps(), rules = save.league.rules || DEFAULT_RULES;
+    var base = x.owners.byFranchise(t.franchiseId) || {
+      // A team with no catalog owner (e.g. an expansion franchise): neutral defaults.
+      id: 'own-' + t.id, franchiseId: t.franchiseId, name: t.city + ' Ownership Group', title: 'Ownership Group',
+      personality: 'balanced', traits: { ambition: 60, patience: 60, spending: 55 },
+      portrait: x.portraits.generate('owner:' + t.id, { older: true })
+    };
+    var market = x.franchises.marketSize(t.marketSize);
+    return x.ownership.buildOwner(base, t, {
+      gmName: save.gm.name,
+      conferenceName: conferenceName(save, t.conference),
+      marketLabel: market ? market.label : 'local',
+      seed: save.id,
+      seasonGames: rules.seasonGames,
+      isUserTeam: t.id === save.userTeamId
+    });
+  }
+
+  /**
+   * Adds a new franchise to a running dynasty (league expansion, scripts/expansion.js): the team,
+   * its conference and division, an owner, standings, a head coach and assistants, finances,
+   * draft picks for the trading horizon, a CPU general manager, scouting / training staff and
+   * budgets. Players come later (the expansion draft). -> the team record
+   * @param f  an HDTeams editable team; f.id is the permanent team id
+   */
+  function addTeam(save, f, opts) {
+    opts = opts || {};
+    var x = deps();
+    if (save.teams.some(function (t) { return t.id === f.id; })) throw new Error('Team already in the league: ' + f.id);
+    var t = teamRecord(x.teams.normalize(Object.assign({}, f)), opts.control || 'cpu');
+    t.id = f.id;
+    t.franchiseId = f.franchiseId || f.id;
+    t.overall = 0;
+    t.ratingSource = 'roster';
+    if (opts.joined) t.joined = opts.joined;
+    save.teams.push(t);
+    save.league.teamIds.push(t.id);
+    var conf = save.league.conferences.filter(function (c) { return c.id === t.conference; })[0];
+    if (conf) conf.teamIds.push(t.id);
+    save.league.divisions = divisionsFor(save.teams);
+    if (Array.isArray(save.owners)) save.owners.push(ownerFor(save, t));
+    save.standings[t.id] = { wins: 0, losses: 0, streak: { type: null, count: 0 }, conferenceRank: null };
+    if (save.lineups) save.lineups[t.id] = {};
+    x.coaches.ensure(save);
+    x.staff.ensure(save);
+    x.morale.ensure(save);
+    if (save.finances) x.franchiseFinance.ensure(save);
+    if (save.draftPicks || save.trades) x.trades.ensure(save);
+    if (save.teamOps) x.teamOps.ensure(save);
+    return t;
   }
 
   // Playoff teams each conference needs for the chosen format
@@ -1135,23 +1193,7 @@
     if (!Array.isArray(save.rosterHistory)) save.rosterHistory = [];
 
     if (!Array.isArray(save.owners)) {
-      save.owners = save.teams.map(function (t) {
-        var base = x.owners.byFranchise(t.franchiseId) || {
-          // A team with no catalog owner (e.g. future expansion): neutral defaults.
-          id: 'own-' + t.id, franchiseId: t.franchiseId, name: t.city + ' Ownership Group', title: 'Ownership Group',
-          personality: 'balanced', traits: { ambition: 60, patience: 60, spending: 55 },
-          portrait: x.portraits.generate('owner:' + t.id, { older: true })
-        };
-        var market = x.franchises.marketSize(t.marketSize);
-        return x.ownership.buildOwner(base, t, {
-          gmName: save.gm.name,
-          conferenceName: conferenceName(save, t.conference),
-          marketLabel: market ? market.label : 'local',
-          seed: save.id,
-          seasonGames: rules.seasonGames,
-          isUserTeam: t.id === save.userTeamId
-        });
-      });
+      save.owners = save.teams.map(function (t) { return ownerFor(save, t); });
     }
 
     if (!save.standings) {
@@ -1814,6 +1856,8 @@
         var ids = lu ? POSITIONS.map(function (pos) { return lu[pos]; }) : [];
         var onTeam = {};
         roster.forEach(function (p) { onTeam[p.id] = true; });
+        // an expansion franchise has no lineup until its expansion draft gives it five players
+        if (roster.length < 5 && lu && !Object.keys(lu).length) return;
         req(lu && ids.every(function (id) { return onTeam[id]; }) && new Set(ids).size === 5, 'Invalid starting lineup for ' + t.fullName + '.');
       });
     }
@@ -2121,6 +2165,7 @@
     teamEditLocks: teamEditLocks,
     updateTeam: updateTeam,
     createDynasty: createDynasty,
+    addTeam: addTeam,
     migrate: migrate,
     validateDynasty: validateDynasty,
     userTeam: userTeam,

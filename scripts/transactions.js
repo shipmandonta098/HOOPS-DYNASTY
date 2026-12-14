@@ -93,7 +93,7 @@
     // roster movement
     'trade': T('Trade', 'trades', true, true),
     'acquired': T('Acquired', 'trades', true, true),
-    'expansion-draft': T('Expansion Draft', 'roster', false, true),
+    'expansion-draft': T('Expansion Draft', 'roster', true, true),
     'waived': T('Waived', 'roster', true, true),
     'claimed': T('Claimed off Waivers', 'roster', true, true),
     'released': T('Released', 'roster', false, true),
@@ -418,6 +418,10 @@
       case 'acquired':
         s.push(txt('Acquired by ')); team(to); if (from) { s.push(txt(' from ')); team(from); }
         s.push(txt(tx.preDynasty && !tx.date ? ' (trade date and terms not recorded).' : '.'));
+        break;
+      case 'expansion-draft':
+        s.push(txt('Selected by ')); team(to); if (from) { s.push(txt(' from ')); team(from); }
+        s.push(txt(' in the ' + (tx.meta && tx.meta.season ? tx.meta.season + ' ' : '') + 'expansion draft' + (tx.meta && tx.meta.overall ? ' (pick ' + tx.meta.overall + ')' : '') + '; his contract moved with him.'));
         break;
       case 'trade':
         return describeTrade(save, tx, pid);

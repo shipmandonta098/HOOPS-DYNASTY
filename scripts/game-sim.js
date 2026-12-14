@@ -25,10 +25,10 @@
       contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js'),
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
-      draft: require('./draft.js'),
+      draft: require('./draft.js'), expansion: require('./expansion.js'),
       gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -204,6 +204,9 @@
     // 10-day deals that ended, hardship checks, contract notices (before the CPU's moves: spots open up)
     if (d.freeAgency && save.freeAgents) { d.freeAgency.processWaivers(save, next); d.freeAgency.processSheets(save, next); d.freeAgency.processShortTerm(save, next); d.freeAgency.cpuMoves(save, next); }
     updatePhase(save);
+    // expansion (own seeded streams): the protection period after the Finals, the expansion draft
+    // (before the lottery in an expansion year)
+    if (d.expansion && save.expansion) d.expansion.process(save, next);
     // the draft (own seeded streams): the lottery on its day, a draft left unheld past draft night is completed
     if (d.draft && save.draft) d.draft.process(save, next);
     // trades (own seeded stream): proposals expire, CPU offers to you, CPU-to-CPU trades
@@ -300,11 +303,31 @@
       { key: 'deadline', label: 'Trade Deadline', date: k.deadline },
       k.allStarFriday ? { key: 'allStar', label: 'All-Star Weekend', date: k.allStarFriday } : null,
       { key: 'playoffs', label: 'Playoffs', date: s.config.playoffFormat === 'play-in' ? c.playInStart : c.playoffStart },
-      { key: 'lottery', label: 'Draft Lottery', date: nthWeekday(Y + 1, 5, 1, 2) },
+      expansionMilestones(save, Y, 'protection'),
+      expansionMilestones(save, Y, 'expansionDraft'),
+      lotteryMilestone(save, Y),
       { key: 'draft', label: 'Draft', date: nthWeekday(Y + 1, 6, 4, -1) },
       { key: 'freeAgency', label: 'Free Agency', date: d.season.isoDate(Y + 1, 6, 30) }
     ].filter(Boolean);
     return list;
+  }
+
+  // In an expansion year the protection period and the expansion draft come after the Finals and the
+  // lottery after the expansion draft (scripts/expansion.js); their dates are known once the Finals end.
+  function expansionMilestones(save, Y, key) {
+    var X = deps().expansion;
+    if (!X || !save.expansion || !X.blocksLottery(save, Y + 1) && !X.draftOf(save, Y + 1)) return null;
+    var t = X.timeline(save, Y + 1);
+    if (key === 'protection') return t.protectionOpens ? { key: 'protection', label: 'Expansion Protection', date: t.protectionOpens } : null;
+    return t.expansionDraft ? { key: 'expansionDraft', label: 'Expansion Draft', date: t.expansionDraft } : null;
+  }
+  function lotteryMilestone(save, Y) {
+    var X = deps().expansion;
+    if (X && save.expansion && (X.blocksLottery(save, Y + 1) || X.draftOf(save, Y + 1))) {
+      var day = X.lotteryDay(save, Y + 1);
+      return day ? { key: 'lottery', label: 'Draft Lottery', date: day } : null;
+    }
+    return { key: 'lottery', label: 'Draft Lottery', date: nthWeekday(Y + 1, 5, 1, 2) };
   }
 
   /** Same day next month (clamped to the month's length). */
@@ -347,6 +370,7 @@
     var oldYear = save.calendar.seasonYear, faDate = Sn.isoDate(oldYear + 1, 6, 30);
     // close the season's books first: last paychecks, luxury tax, playoff / title hype, frozen history
     if (d.franchiseFinance && save.finances) d.franchiseFinance.closeSeason(save, save.calendar.currentDate);
+    if (d.expansion && save.expansion) d.expansion.completeForRollover(save);  // an expansion still pending: protection, the expansion draft
     var draft = d.draft && save.draft ? d.draft.completeForRollover(save) : null;      // rookies join for next season (not archived with this one)
     d.dynasty.archiveRosters(save);
     var nc = Sn.nextCalendar(save.calendar), Y = nc.seasonYear;
