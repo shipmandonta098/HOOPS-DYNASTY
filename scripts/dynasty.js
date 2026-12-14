@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 43;
+  var SCHEMA_VERSION = 44;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -100,7 +100,8 @@
       gmOffice: dep('HDGMOffice', './gm-office.js'),
       powerRankings: dep('HDPowerRankings', './power-rankings.js'),
       leagueRecords: dep('HDLeagueRecords', './league-records.js'),
-      teamOps: dep('HDTeamOps', './team-ops.js')
+      teamOps: dep('HDTeamOps', './team-ops.js'),
+      reputation: dep('HDReputation', './reputation.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -898,6 +899,8 @@
     // Team operations (scripts/team-ops.js): every franchise's Lead Scout, Head Trainer and budgets
     // (before the draft class, whose Big Board is ranked by the user's scouts)
     deps().teamOps.ensure(save);
+    // Reputation (scripts/reputation.js): agent trust and CPU GM relations, all at their baselines
+    deps().reputation.ensure(save);
     // The draft (scripts/draft.js): the class of the season's draft
     deps().draft.ensure(save);
     deps().gmOffice.ensure(save);
@@ -1510,6 +1513,13 @@
       if (y && y.board && !(y.selections || []).length && y.status !== 'complete') { y.board = null; DR.refreshBoard(s); }
       s.schemaVersion = 43;
       return s;
+    },
+    // 43 → 44: reputation (scripts/reputation.js): the user GM's standing with agents and CPU GMs,
+    // everyone at the baseline (no past moves are scored).
+    43: function (s) {
+      deps().reputation.ensure(s);
+      s.schemaVersion = 44;
+      return s;
     }
   };
 
@@ -1771,6 +1781,7 @@
     req(deps().powerRankings.isValid(d), 'Invalid Power Rankings data.');
     req(d.leagueRecords === undefined || deps().leagueRecords.isValid(d.leagueRecords), 'Invalid league records.');
     req(d.teamOps === undefined || deps().teamOps.isValid(d.teamOps), 'Invalid team operations data.');
+    req(d.reputation === undefined || deps().reputation.isValid(d.reputation), 'Invalid reputation data.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */

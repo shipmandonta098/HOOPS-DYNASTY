@@ -158,6 +158,8 @@
   };
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  // the user GM's relations with the CPU general managers (scripts/reputation.js)
+  function Rep() { return typeof module === 'object' && module.exports ? require('./reputation.js') : (typeof self !== 'undefined' ? self.HDReputation : null); }
   function uniq(list) { return list.filter(function (v, i) { return v != null && list.indexOf(v) === i; }); }
   function teamById(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
   function playerById(save, id) { return (save.players || []).filter(function (p) { return p.id === id; })[0] || null; }
@@ -643,7 +645,8 @@
   function threshold(save, tid, vout, againstUser, C) {
     var m = againstUser ? (CONFIG.margin[C.difficulty] || CONFIG.margin.pro) : CONFIG.cpuMargin;
     var gm = gmOf(save, tid);
-    return m[0] + m[1] * Math.max(0, vout) + (gm.stubborn || 0);
+    var rel = againstUser && Rep() && save.reputation ? Rep().gmMargin(save, tid) : 0;          // a GM who trusts you needs less
+    return m[0] + m[1] * Math.max(0, vout) + (gm.stubborn || 0) + rel;
   }
   // A little day-to-day noise so the same offer isn't judged to the decimal forever
   function noise(save, tid) { var r = deps().R.rng('trade-mood:' + store(save).seed + ':' + tid + ':' + today(save)); return (r.next() - 0.5) * 0.006; }
@@ -970,6 +973,7 @@
     if (talksLeft(save, cpuId) <= 0) return { ok: true, accepted: false, message: LINES.talks, reason: 'talks', check: v };
     countTalk(save, cpuId);
     var res = decide(save, deal, cpuId, { revised: !!opts.revised }, C);
+    if (Rep()) Rep().onProposal(save, cpuId, res.accept, res.gap);
     if (res.accept) return { ok: true, accepted: true, message: res.message, deal: deal, check: v };
     var counter = counterFor(save, deal, cpuId, res, C);
     var out = { ok: true, accepted: false, message: res.message, reason: res.reason, check: v };
@@ -1051,9 +1055,10 @@
       var k = pickById(save, a.id);
       return { kind: 'pick', id: k.id, year: k.year, round: k.round, originalTeamId: k.originalTeamId, from: a.from, to: a.to, protection: null };
     });
-    var traded = assets.filter(function (a) { return a.kind === 'player'; }).map(function (a) { return { p: playerById(save, a.playerId), to: a.to }; });
+    var traded = assets.filter(function (a) { return a.kind === 'player'; }).map(function (a) { return { p: playerById(save, a.playerId), to: a.to, from: a.from, c: d.Contracts.activeContract(save, a.playerId) }; });
     var r = d.Dynasty.completeTrade(save, { id: id, assets: assets, date: today(save), source: opts.source || null });
     if (!r.completed) return { completed: false, reason: r.reason, message: 'The trade couldn’t be completed (' + r.reason + ').' };
+    if (Rep()) { Rep().onTrade(save, deal.teams[0], deal.teams[1]); traded.forEach(function (x) { Rep().onTraded(save, x.from, x.p, x.c); }); }   // relations and agent trust
     // the user's designations follow his roster
     var s = store(save), user = save.userTeamId;
     s.block.players = s.block.players.filter(function (pid) { var p = playerById(save, pid); return p && p.teamId === user; });
@@ -1182,7 +1187,7 @@
       var x = s.teams[t.id];
       return !(x && x.userOffer && Sn.daysBetween(x.userOffer, date) < CONFIG.teamCooldownDays);
     });
-    var cpu = weightedPick(r, teams, function (t) { var g = gmOf(save, t.id); return g.aggression * (recentlyChanged(save, t.id, date) ? 2 : 1); });
+    var cpu = weightedPick(r, teams, function (t) { var g = gmOf(save, t.id); return g.aggression * (recentlyChanged(save, t.id, date) ? 2 : 1) * (Rep() && save.reputation ? Rep().callWeight(save, t.id) : 1); });
     if (!cpu) return null;
     var mine = tradableAssets(save, user, C, {});
     if (!mine.length) return null;

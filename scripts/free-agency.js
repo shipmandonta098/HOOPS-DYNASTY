@@ -170,6 +170,8 @@
   var JERSEYS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35, 40, 41, 42, 43, 44, 45, 50, 51, 55, 77, 88];
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  // the user GM's standing with agents (scripts/reputation.js); null when not loaded
+  function Rep() { return typeof module === 'object' && module.exports ? require('./reputation.js') : (typeof self !== 'undefined' ? self.HDReputation : null); }
   function round10k(v) { return Math.round(v / 10000) * 10000; }
 
   /* --- store -------------------------------------------------------------------- */
@@ -764,6 +766,7 @@
     if (birdRights(save, teamId, p)) adj -= 0.03;                          // familiarity with his old team
     var talk = store(save).talks[p.id + '|' + teamId];
     if (talk && talk.seasonYear === Y) adj += 0.02 * talk.rejections;
+    if (teamId === save.userTeamId && Rep() && save.reputation) adj += Rep().askAdjust(save, p);   // his agent's trust in the user GM
     var base = Math.max(dm.minimum, dm.salary * (f + adj));
     // years he can count on (a team option year isn't his) and years he's bound to (a player option year isn't)
     var opt = option === 'player' || option === 'team' ? option : null;
@@ -891,6 +894,7 @@
     if (roster(save, teamId).length <= 5) return { released: false, reason: 'roster-size' };
     var c = d.Contracts.activeContract(save, playerId);
     var bought = c && typeof opts.buyout === 'number';
+    if (c && Rep()) { if (bought) Rep().onBuyout(save, teamId, p); else Rep().onRelease(save, teamId, p, c); }   // agent trust (the user's team only)
     if (c) d.Contracts.waive(save, c.id, date, bought ? { buyout: opts.buyout } : null);
     toPool(save, p, bought ? 'bought-out' : 'waived', date);
     if (c) p.fa.waivers = { clears: d.Season.addDays(date, CONFIG.waiverDays), contractId: c.id, claims: [] };
@@ -1400,6 +1404,7 @@
     var ev = evaluate(save, teamId, p, terms.salary, terms.years, dm, role, terms.releaseId, opt, gt);
     var key = playerId + '|' + teamId, talks = store(save).talks;
     if (!ev.accepted) {
+      if (Rep()) Rep().onOffer(save, teamId, p, terms.salary, ev.floor);
       var t = talks[key] && talks[key].seasonYear === Y ? talks[key] : { seasonYear: Y, rejections: 0, until: null };
       t.rejections++;
       if (t.rejections >= CONFIG.maxRejections) { t.until = d.Season.addDays(save.calendar.currentDate, CONFIG.cooldownDays); t.rejections = 0; }
@@ -1415,10 +1420,12 @@
     if (chk.sheet) {                                        // another team's RFA: he signs the sheet, his team may match
       tender(save, teamId, p, terms.salary, terms.years, role);
       delete talks[key];
+      if (Rep()) Rep().onSigned(save, teamId, p);
       return { accepted: true, sheet: true, rightsTeamId: chk.rightsTeamId, decides: p.fa.sheet.decides, role: role,
         message: voice(p, pick(save, p, 'sheet-signed', terms.salary)) };
     }
     var c = sign(save, teamId, playerId, terms.salary, terms.years, { role: role, option: opt, guarantee: gt });
+    if (c && Rep()) Rep().onSigned(save, teamId, p);
     return c ? { accepted: true, contract: c, role: role, message: ev.message } : { accepted: false, reason: 'not-available' };
   }
 
@@ -1500,6 +1507,7 @@
     var ev = evaluate(save, teamId, p, terms.salary, terms.years, ex.demand, role, p.id, opt, Object.assign({ startSeason: Y + 1 }, gtx));   // p.id: he isn't competing with himself for the role
     var key = playerId + '|' + teamId, talks = store(save).talks;
     if (!ev.accepted) {
+      if (Rep()) Rep().onOffer(save, teamId, p, terms.salary, ev.floor);
       var t = talks[key] && talks[key].seasonYear === Y ? talks[key] : { seasonYear: Y, rejections: 0, until: null };
       t.rejections++;
       if (t.rejections >= CONFIG.maxRejections) { t.until = d.Season.addDays(save.calendar.currentDate, CONFIG.cooldownDays); t.rejections = 0; }
@@ -1516,6 +1524,7 @@
     p.promise = { role: role, teamId: teamId, contractId: c.id, date: save.calendar.currentDate, until: c.endSeason };
     if (p.condition) delete p.condition.expect;
     delete talks[key];
+    if (Rep()) Rep().onExtended(save, teamId, p);
     return { accepted: true, contract: c, role: role, message: ev.message };
   }
 
@@ -2231,7 +2240,7 @@
     available: available, upcoming: upcoming, ROLE_LADDER: ROLE_LADDER, roleLabel: roleLabel, desiredRole: desiredRole,
     roleReaction: roleReaction, roleFit: roleFit, expiring: expiring, extensionCheck: extensionCheck, extensionOffer: extensionOffer,
     extensionSalaries: extensionSalaries, extensionDemand: extensionDemand, optionProblem: optionProblem, optionReaction: optionReaction, leverage: leverage,
-    agentFor: agentFor, agentOpening: agentOpening, agentRoleLine: agentRoleLine, agentOptionLine: agentOptionLine, cpuStructure: cpuStructure,
+    agentFor: agentFor, agents: agents, agentOpening: agentOpening, agentRoleLine: agentRoleLine, agentOptionLine: agentOptionLine, cpuStructure: cpuStructure,
     waiverList: waiverList, claimCheck: claimCheck, placeClaim: placeClaim, waiverOrder: waiverOrder, processWaivers: processWaivers,
     guaranteeTerms: guaranteeTerms, guaranteeReaction: guaranteeReaction, agentGuaranteeLine: agentGuaranteeLine, cpuGuarantee: cpuGuarantee,
     termFor: termFor, tenDayCount: tenDayCount, shortCheck: shortCheck, shortReaction: shortReaction, shortOffer: shortOffer, signShort: signShort,
