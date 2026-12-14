@@ -363,6 +363,8 @@
         return;
       }
       var team = teamById[player.teamId];
+      // an undrafted prospect's OVR/POT are the user's scouts' read (scripts/team-ops.js)
+      var shown = player.prospect && window.HDDraft && window.HDDraft.view ? window.HDDraft.view(save, save.userTeamId, player) : player;
       var colors = team ? team.colors : { primary: '#555555', secondary: '#DDDDDD', tertiary: '#999999' };
       dialog.style.setProperty('--c1', dom.hex(colors.primary));
       dialog.style.setProperty('--c2', dom.hex(colors.secondary));
@@ -389,8 +391,8 @@
             injuryLine(save, player, current)
           ]),
           el('div', { class: 'pp-badges' }, [
-            el('span', { class: 'pp-badge' }, [window.HDRatings.el(player.overall, { tag: 'strong', label: 'Overall' }), el('span', { text: 'OVR', 'aria-hidden': 'true' })]),
-            el('span', { class: 'pp-badge' }, [window.HDRatings.el(player.potential, { tag: 'strong', label: 'Potential' }), el('span', { text: 'POT', 'aria-hidden': 'true' })])
+            el('span', { class: 'pp-badge' }, [window.HDRatings.el(shown.overall, { tag: 'strong', label: player.prospect && save.teamOps ? 'Overall (your scouts’ read)' : 'Overall' }), el('span', { text: 'OVR', 'aria-hidden': 'true' })]),
+            el('span', { class: 'pp-badge' }, [window.HDRatings.el(shown.potential, { tag: 'strong', label: player.prospect && save.teamOps ? 'Potential (your scouts’ read)' : 'Potential' }), el('span', { text: 'POT', 'aria-hidden': 'true' })])
           ])
         ])
       ]));

@@ -53,7 +53,9 @@
      concessions revenue for an average home game.
    - Paydays (with contract paychecks): broadcasting (national $75M + local
      by market and hype), sponsorship and merchandise (market, hype, stars),
-     front-office operations ($50M) and coaching staff salaries, each 1/12 a
+     front-office operations ($50M, which pays for Standard operational budgets: higher or lower
+     levels add or save the difference, scripts/team-ops.js) and coaching and support staff
+     salaries (coaches, the Lead Scout and the Head Trainer), each 1/12 a
      payday; player salaries and dead money exactly as the contracts pay them.
    - Luxury tax: the existing HDFinance.taxBill on the payroll, booked when
      the season closes (an estimate until then).
@@ -108,7 +110,7 @@
   var EXPENSES = ['salaries', 'dead', 'tax', 'staff', 'arena', 'travel', 'operations'];
   var LABELS = {
     tickets: 'Ticket sales', concessions: 'Concessions & arena', playoffs: 'Playoff gate', broadcast: 'Broadcasting', sponsorship: 'Sponsorship', merchandise: 'Merchandise',
-    salaries: 'Player salaries', dead: 'Dead money (waived players)', tax: 'Luxury tax', staff: 'Coaching staff', arena: 'Arena operations', travel: 'Travel', operations: 'Front office & operations'
+    salaries: 'Player salaries', dead: 'Dead money (waived players)', tax: 'Luxury tax', staff: 'Coaching & support staff', arena: 'Arena operations', travel: 'Travel', operations: 'Front office & operations'
   };
   var HYPE_TIERS = [[90, 'Extremely High'], [80, 'High'], [65, 'Strong'], [50, 'Moderate'], [35, 'Low'], [0, 'Very Low']];
 
@@ -340,6 +342,13 @@
     });
     return total;
   }
+  // team operations (scripts/team-ops.js): the scout's and trainer's salaries, the operational budgets
+  function TO() { return typeof module === 'object' && module.exports ? require('./team-ops.js') : (typeof self !== 'undefined' ? self.HDTeamOps : null); }
+  function opsStaff(save, id) { var T = TO(); return T && save.teamOps ? T.staffPayroll(save, id) : 0; }
+  // the operations figure already pays for Standard budgets: only the difference from Standard is booked
+  function opsBudget(save, id) { var T = TO(); return T && save.teamOps ? T.budgetCost(save, id).total - T.standardBudgetCost(save) : 0; }
+  /** A one-off expense (e.g. a fired staff member's remaining contract) in the current season's books. */
+  function bookExpense(save, id, key, amount) { if (EXPENSES.indexOf(key) === -1) return false; ensure(save); book(save, id, 'expenses', key, amount); return true; }
   function annualRevenue(save, id) {
     var A = MODEL.annual, m = market(save, id), t = teamRec(save, id), h = t ? t.hype : 50, k = scale(save);
     var stars = roster(save, id).filter(function (p) { return p.overall >= 85; }).length;
@@ -368,8 +377,8 @@
           book(save, t.id, 'revenue', 'broadcast', ann.broadcast / n);
           book(save, t.id, 'revenue', 'sponsorship', ann.sponsorship / n);
           book(save, t.id, 'revenue', 'merchandise', ann.merchandise / n);
-          book(save, t.id, 'expenses', 'operations', MODEL.annual.operations * k / n);
-          book(save, t.id, 'expenses', 'staff', staffPayroll(save, t.id) / n);
+          book(save, t.id, 'expenses', 'operations', Math.max(0, MODEL.annual.operations * k + opsBudget(save, t.id)) / n);
+          book(save, t.id, 'expenses', 'staff', (staffPayroll(save, t.id) + opsStaff(save, t.id)) / n);
         }
         s.paydays = due;
         if (t.id !== save.userTeamId) teamRec(save, t.id).ticketPrice = recommendedPrice(save, t.id);   // CPU teams re-price
@@ -536,6 +545,6 @@
     ensure: ensure, hypeLabel: hypeLabel, hypeTarget: hypeTarget, hypeParts: hypeParts, salaryFloor: salaryFloor, ticketRange: ticketRange,
     capacity: capacity, demandShare: demandShare, projection: projection, recommendedPrice: recommendedPrice, setTicketPrice: setTicketPrice,
     recordGame: recordGame, accrue: accrue, closeSeason: closeSeason, attendanceRanks: attendanceRanks, summary: summary, history: history,
-    payrollStatus: payrollStatus, isValidTeam: isValidTeam
+    payrollStatus: payrollStatus, isValidTeam: isValidTeam, bookExpense: bookExpense, staffPayroll: function (save, id) { return staffPayroll(save, id) + opsStaff(save, id); }
   };
 });

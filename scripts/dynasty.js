@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 42;
+  var SCHEMA_VERSION = 43;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -99,7 +99,8 @@
       draft: dep('HDDraft', './draft.js'),
       gmOffice: dep('HDGMOffice', './gm-office.js'),
       powerRankings: dep('HDPowerRankings', './power-rankings.js'),
-      leagueRecords: dep('HDLeagueRecords', './league-records.js')
+      leagueRecords: dep('HDLeagueRecords', './league-records.js'),
+      teamOps: dep('HDTeamOps', './team-ops.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -894,6 +895,9 @@
     deps().awards.snapshotExpectation(save);
     // Trades (scripts/trades.js): draft-pick book, CPU general managers, the user's trading block
     deps().trades.ensure(save);
+    // Team operations (scripts/team-ops.js): every franchise's Lead Scout, Head Trainer and budgets
+    // (before the draft class, whose Big Board is ranked by the user's scouts)
+    deps().teamOps.ensure(save);
     // The draft (scripts/draft.js): the class of the season's draft
     deps().draft.ensure(save);
     deps().gmOffice.ensure(save);
@@ -1495,6 +1499,17 @@
       deps().leagueRecords.backfillTeams(s);
       s.schemaVersion = 42;
       return s;
+    },
+    // 42 → 43: team operations (scripts/team-ops.js): a Lead Scout and a Head Trainer for every
+    // franchise (generated, staggered contracts), Standard budgets for the user's team, CPU budgets
+    // from each owner's spending, and a pool of candidates. An undrafted class's Big Board is
+    // re-ranked through the user's scouts (every prospect shows as NEW once).
+    42: function (s) {
+      deps().teamOps.ensure(s);
+      var DR = deps().draft, y = s.draft && DR ? DR.yearRec(s) : null;
+      if (y && y.board && !(y.selections || []).length && y.status !== 'complete') { y.board = null; DR.refreshBoard(s); }
+      s.schemaVersion = 43;
+      return s;
     }
   };
 
@@ -1755,6 +1770,7 @@
     req(deps().gmOffice.isValid(d), 'Invalid GM Office data.');
     req(deps().powerRankings.isValid(d), 'Invalid Power Rankings data.');
     req(d.leagueRecords === undefined || deps().leagueRecords.isValid(d.leagueRecords), 'Invalid league records.');
+    req(d.teamOps === undefined || deps().teamOps.isValid(d.teamOps), 'Invalid team operations data.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */

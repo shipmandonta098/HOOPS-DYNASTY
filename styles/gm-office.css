@@ -110,3 +110,26 @@
 .gm-offer-main { flex: 1 1 16rem; min-width: 0; }
 .gm-offer-name { margin: 0; font-size: 1rem; font-weight: 800; color: var(--text); }
 .gm-offer-meta { margin: 0.15rem 0 0; font-size: 0.8125rem; color: var(--text-soft); line-height: 1.4; }
+
+/* staff & budget (scripts/team-ops.js) */
+.gm-staff { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
+.gm-staffer { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 0.85rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); min-width: 0; }
+.gm-staffer.is-vacant { border-style: dashed; background: none; }
+.gm-staff-head { display: flex; gap: 0.7rem; align-items: center; }
+.gm-staff-portrait { width: 3.25rem; height: 3.25rem; flex: 0 0 auto; border-radius: 50%; overflow: hidden; }
+.gm-staff-portrait svg { width: 100%; height: 100%; display: block; }
+.gm-staff-id { flex: 1 1 auto; min-width: 0; }
+.gm-staff-role { margin: 0; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.gm-staff-name { margin: 0.1rem 0 0; font-size: 0.9375rem; font-weight: 800; color: var(--text); overflow-wrap: anywhere; }
+.gm-staff-meta { margin: 0.1rem 0 0; font-size: 0.75rem; color: var(--text-soft); }
+.gm-cands { display: grid; gap: 0.5rem; }
+.gm-cand .gm-item-actions { align-items: center; }
+.gm-budget { display: grid; gap: 0.65rem; margin: 0; padding: 0; list-style: none; }
+.gm-budget-row { display: grid; gap: 0.35rem; }
+.gm-budget-head { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; font-size: 0.8125rem; }
+.gm-budget-name { font-weight: 800; color: var(--text); }
+.gm-budget-cost { font-weight: 700; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.gm-levels { grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.25rem), 1fr)); }
+.gm-levels .gm-seg-btn { padding: 0.4rem 0.35rem; font-size: 0.75rem; }
+.gm-ops .gm-kv { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.gm-ops .gm-kv dt, .gm-ops .gm-kv dd { overflow-wrap: anywhere; }

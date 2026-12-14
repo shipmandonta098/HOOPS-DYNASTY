@@ -12,6 +12,9 @@
      with live status; the last season reviews.
    - Team Direction: Auto / Contending / Retooling / Rebuilding.
    - Finances: this season's revenue, expenses and ticket price (→ Finances).
+   - Staff & Budget (model: scripts/team-ops.js): the Lead Scout and Head Trainer (extend,
+     fire, hire from the candidates), the Scouting / Facilities / Medical budget levels up to
+     the owner's cap, what they do in the sim against the league average, and recent moves.
    Persisting: editableCopy → mutate → HDSaves.update → ctx.replaceSave → draw.
    ========================================================================== */
 (function () {
@@ -22,6 +25,7 @@
   function Fn() { return window.HDFinance; }
   function Sn() { return window.HDSeason; }
   function Id() { return window.HDPlayerIdentity; }
+  function Ops() { return window.HDTeamOps; }
   var state = null;
 
   function team(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
@@ -39,7 +43,7 @@
   }
 
   function render(container, save, ctx) {
-    if (!state || state.saveId !== save.id) state = { saveId: save.id, kind: '', showParts: false };
+    if (!state || state.saveId !== save.id) state = { saveId: save.id, kind: '', showParts: false, hiring: '' };
     var root = el('div', { class: 'gm-root' });
     container.appendChild(root);
     var msgHost = null;
@@ -68,6 +72,98 @@
       root.appendChild(el('div', { class: 'gm-glance' }, [approvalCard(ov), capCard(ov), blockCard(ov)]));
       root.appendChild(msgHost);
       root.appendChild(el('div', { class: 'gm-grid' }, [inboxCard(), el('div', { class: 'gm-col' }, [ownerCard(ov), directionCard(ov), financeCard()])]));
+      if (Ops() && save.teamOps) root.appendChild(staffCard());
+    }
+
+    /* --- staff & budget ------------------------------------------------------------------ */
+    function pct(f) { var v = Math.round((f - 1) * 100); return v === 0 ? 'League average' : (v > 0 ? '+' : '−') + Math.abs(v) + '% vs league average'; }
+    function leagueAvg(key) {
+      var ids = (save.teams || []).map(function (t) { return t.id; });
+      return ids.reduce(function (a, id) { return a + Ops().effects(save, id)[key]; }, 0) / (ids.length || 1);
+    }
+    function staffCard() {
+      var O = Ops(), me = O.of(save, save.userTeamId);
+      if (!me) return panel('Staff & Budget', 'gm-ops', [el('p', { class: 'gm-empty', text: 'Staff and budgets are unavailable for this save.' })]);
+      var e = me.effects, kids = [];
+      kids.push(el('div', { class: 'gm-staff' }, O.ROLES.map(function (role) { return staffSlot(role, me[role]); })));
+      if (state.hiring) kids.push(candidateList(state.hiring, me[state.hiring]));
+      kids.push(el('h3', { class: 'hd-eyebrow gm-sub-title', text: 'Operational budget' }));
+      kids.push(el('p', { class: 'gm-sub', text: 'Your owner approves budgets up to ' + O.LEVELS[me.cap - 1] + ' at ' + Math.round(me.approval) + '% approval (55% unlocks High, 75% Elite). Cutting is always allowed; at a new season anything above the cap is cut back to it.' }));
+      kids.push(el('ul', { class: 'gm-budget' }, O.CATEGORIES.map(function (c) {
+        var lv = me.budget[c];
+        return el('li', { class: 'gm-budget-row' }, [
+          el('div', { class: 'gm-budget-head' }, [
+            el('span', { class: 'gm-budget-name', text: O.CATEGORY_LABELS[c] }),
+            el('span', { class: 'gm-budget-cost', text: money(O.levelCost(save, c, lv)) + ' a year' })
+          ]),
+          el('div', { class: 'gm-seg gm-levels', role: 'radiogroup', 'aria-label': O.CATEGORY_LABELS[c] + ' budget' }, O.LEVELS.map(function (name, i) {
+            var L = i + 1, on = L === lv, locked = L > me.cap && L > lv;
+            return el('button', { class: 'gm-seg-btn' + (on ? ' is-on' : ''), type: 'button', role: 'radio', 'aria-checked': String(on), 'data-gm-budget': c + ':' + L, disabled: locked,
+              title: locked ? 'Needs more owner approval' : money(O.levelCost(save, c, L)) + ' a year', text: name });
+          }))
+        ]);
+      })));
+      kids.push(el('p', { class: 'gm-sub', text: 'Budget this season: ' + money(me.budgetCost.total) + ' (Standard everywhere: ' + money(O.standardBudgetCost(save)) + ') · staff salaries ' + money(me.staffPayroll) + '. Charged monthly with your expenses in Finances.' }));
+      kids.push(el('h3', { class: 'hd-eyebrow gm-sub-title', text: 'What it does in the sim' }));
+      var inj = e.injuryRisk / leagueAvg('injuryRisk'), rec = e.recovery / leagueAvg('recovery'), en = e.energy / leagueAvg('energy');
+      kids.push(el('dl', { class: 'gm-kv' }, [
+        el('dt', { text: 'Injury risk (games and practice)' }), el('dd', { class: inj < 0.995 ? 'is-good' : inj > 1.005 ? 'is-bad' : '', text: pct(inj) }),
+        el('dt', { text: 'Days out for a new injury' }), el('dd', { class: rec < 0.995 ? 'is-good' : rec > 1.005 ? 'is-bad' : '', text: pct(rec) }),
+        el('dt', { text: 'Overnight energy recovery' }), el('dd', { class: en > 1.005 ? 'is-good' : en < 0.995 ? 'is-bad' : '', text: pct(en) }),
+        el('dt', { text: 'Draft read on prospects (typical miss)' }), el('dd', { text: '±' + (Math.round(e.sdOvr * 0.8 * 10) / 10) + ' OVR · ±' + (Math.round(e.sdPot * 0.8 * 10) / 10) + ' POT' + (e.globalScout ? ' (sharper overseas)' : '') })
+      ]));
+      kids.push(el('p', { class: 'gm-sub', text: 'Medical = your Head Trainer and medical budget; energy = the facilities budget; the draft read = your Lead Scout and scouting budget. Your Big Board shows your scouts’ read; true ratings appear once a player is drafted.' }));
+      var log = (save.teamOps.log || []).filter(function (x) { return x.teamId === save.userTeamId; }).slice(-5).reverse();
+      if (log.length) {
+        kids.push(el('h3', { class: 'hd-eyebrow gm-sub-title', text: 'Recent moves' }));
+        kids.push(el('ul', { class: 'gm-reviews' }, log.map(function (x) { return el('li', { text: Sn().formatDate(x.date, 'medium') + ' · ' + x.text }); })));
+      }
+      return panel('Staff & Budget', 'gm-ops', kids);
+    }
+    function staffSlot(role, s) {
+      var O = Ops(), label = O.ROLE_LABELS[role];
+      if (!s) return el('div', { class: 'gm-staffer is-vacant' }, [
+        el('p', { class: 'gm-staff-role', text: label }),
+        el('p', { class: 'gm-empty', text: 'Vacant: the job is being covered badly until you hire someone.' }),
+        el('button', { class: 'hd-btn is-small', type: 'button', 'data-gm-hiring': role, 'aria-expanded': String(state.hiring === role), text: state.hiring === role ? 'Hide candidates' : 'Hire a ' + label })
+      ]);
+      var c = s.contract, Y = save.calendar.seasonYear;
+      return el('div', { class: 'gm-staffer' }, [
+        el('div', { class: 'gm-staff-head' }, [
+          s.portrait ? dom.portrait(s.portrait, { className: 'gm-staff-portrait' }) : null,
+          el('div', { class: 'gm-staff-id' }, [
+            el('p', { class: 'gm-staff-role', text: label }),
+            el('p', { class: 'gm-staff-name', text: s.name }),
+            el('p', { class: 'gm-staff-meta', text: s.age + ' yrs · ' + s.traitLabel })
+          ]),
+          window.HDRatings.el(s.rating)
+        ]),
+        el('p', { class: 'gm-sub', text: s.traitEffect }),
+        el('dl', { class: 'gm-kv' }, [
+          el('dt', { text: 'Salary' }), el('dd', { text: money(s.salary) + ' a year' }),
+          el('dt', { text: 'Contract' }), el('dd', { text: c ? 'Through ' + Sn().label(c.endSeason) + (c.endSeason === Y ? ' (final season)' : '') : '—' })
+        ]),
+        el('div', { class: 'gm-item-actions' }, [
+          O.canExtend(save, save.userTeamId, role) ? el('button', { class: 'hd-btn is-small', type: 'button', 'data-gm-extend': role, text: 'Extend' }) : null,
+          el('button', { class: 'hd-btn is-small', type: 'button', 'data-gm-hiring': role, 'aria-expanded': String(state.hiring === role), text: state.hiring === role ? 'Hide candidates' : 'Replace' }),
+          el('button', { class: 'hd-btn is-small is-quiet', type: 'button', 'data-gm-fire': role, text: 'Fire' })
+        ])
+      ]);
+    }
+    function candidateList(role, cur) {
+      var O = Ops(), list = O.candidates(save, role);
+      return el('div', { class: 'gm-cands' }, [
+        el('p', { class: 'gm-sub', text: list.length ? O.ROLE_LABELS[role] + ' candidates' + (cur ? ': hiring one fires ' + cur.name + ' and pays out ' + money(O.remaining(save, cur)) + '.' : '.') : 'No candidates right now; the pool refreshes each season.' }),
+        list.length ? el('ul', { class: 'gm-items' }, list.map(function (x) {
+          return el('li', { class: 'gm-item gm-cand' }, [
+            el('div', { class: 'gm-item-main' }, [
+              el('p', { class: 'gm-item-title', text: x.name }),
+              el('p', { class: 'gm-item-text', text: x.age + ' yrs · ' + x.traitLabel + ' · asks ' + money(x.salary) + ' a year for ' + O.CONFIG.contractYears + ' seasons' })
+            ]),
+            el('div', { class: 'gm-item-actions' }, [window.HDRatings.el(x.rating), el('button', { class: 'hd-btn is-small is-primary', type: 'button', 'data-gm-hire': x.id, text: 'Hire' })])
+          ]);
+        })) : null
+      ]);
     }
 
     /* --- fired ----------------------------------------------------------------------- */
@@ -265,6 +361,30 @@
         var label = b.textContent;
         commit(function (s) { var r = GM().setDirection(s, v); if (!r.ok) return { ok: false, message: r.reason === 'cooldown' ? 'You can change direction again on ' + Sn().formatDate(r.until, 'medium') + '.' : 'That direction isn’t available.' }; return r; },
           'Team direction set to ' + label + '.');
+        return;
+      }
+      if ((v = b.getAttribute('data-gm-hiring'))) { state.hiring = state.hiring === v ? '' : v; draw(); var h = root.querySelector('[data-gm-hiring="' + v + '"]'); if (h) h.focus(); return; }
+      if ((v = b.getAttribute('data-gm-budget'))) {
+        var bp = v.split(':'), O = Ops();
+        commit(function (s) { var r = O.setBudget(s, bp[0], +bp[1]); return r.ok ? r : { ok: false, message: r.reason === 'owner-cap' ? 'Your owner won’t approve more than ' + O.LEVELS[r.cap - 1] + ' at your approval.' : 'That budget isn’t available.' }; },
+          O.CATEGORY_LABELS[bp[0]] + ' budget set to ' + O.LEVELS[+bp[1] - 1] + '.');
+        return;
+      }
+      if ((v = b.getAttribute('data-gm-extend'))) {
+        commit(function (s) { var r = Ops().extend(s, v); return r.ok ? r : { ok: false, message: 'Only a contract in its final season can be extended.' }; }, Ops().ROLE_LABELS[v] + ' extended ' + Ops().CONFIG.extendYears + ' seasons.');
+        return;
+      }
+      if ((v = b.getAttribute('data-gm-fire'))) {
+        var cur = Ops().of(save, save.userTeamId)[v];
+        if (!cur || !window.confirm('Fire ' + cur.name + '? The rest of the contract (' + money(Ops().remaining(save, cur)) + ') is paid now, and the job stays vacant until you hire someone.')) return;
+        commit(function (s) { var r = Ops().fire(s, v); return r.ok ? r : { ok: false, message: 'Nobody holds that job.' }; }, cur.name + ' was fired.');
+        return;
+      }
+      if ((v = b.getAttribute('data-gm-hire'))) {
+        var cand = save.teamOps.staff[v], role = cand && cand.role, held = role ? Ops().of(save, save.userTeamId)[role] : null;
+        if (!cand) return;
+        if (held && !window.confirm('Hire ' + Id().fullName(cand) + ' and fire ' + held.name + '? The rest of ' + held.name + '’s contract (' + money(Ops().remaining(save, held)) + ') is paid now.')) return;
+        commit(function (s) { var r = Ops().hire(s, v); return r.ok ? r : { ok: false, message: 'That candidate isn’t available.' }; }, Id().fullName(cand) + ' hired as ' + Ops().ROLE_LABELS[role] + '.').then(function (r) { if (r) { state.hiring = ''; draw(); } });
         return;
       }
       if ((v = b.getAttribute('data-gm-accept'))) {

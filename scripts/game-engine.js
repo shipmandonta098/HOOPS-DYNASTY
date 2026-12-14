@@ -119,7 +119,11 @@
   //    play resumes with a side inbound (shot clock at least 14).
   //    Drawn from their own stream (st.ir): a game with no injury plays exactly as
   //    version 13. Versions 1–13 replay unchanged.
-  var VERSION = 14;
+  // 15: the team's medical staff (scripts/team-ops.js: Head Trainer and medical budget) scale
+  //    each player's in-game injury risk by a per-team factor stored in the snapshot (t.med,
+  //    about 0.75–1.2, league average ≈ 1). Same stream and draws as version 14; versions
+  //    1–14 (no factor) replay unchanged.
+  var VERSION = 15;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -338,6 +342,12 @@
   function quarterMinutes(rules) { var q = Number(rules && rules.quarterMinutes); return q >= 1 && q <= 12 && q === Math.floor(q) ? q : 12; }
   function overtimeMinutes(rules) { var m = Number(rules && rules.overtimeMinutes); return m >= 1 && m <= 5 && m === Math.floor(m) ? m : 5; }
 
+  // version 15: the team's medical factor (HDTeamOps), 1 when the save has no team operations
+  function medFactor(save, teamId) {
+    var T = typeof module === 'object' && module.exports ? require('./team-ops.js') : (typeof self !== 'undefined' ? self.HDTeamOps : null);
+    var f = T && save.teamOps ? T.injuryRisk(save, teamId) : 1;
+    return Math.round(f * 1000) / 1000;
+  }
   function snapshot(save, game, opts) {
     opts = opts || {};
     var rules = save.league.rules || {};
@@ -350,7 +360,7 @@
         // second night of a back-to-back (no rest): the team starts a little tired
         var cx = Sched() && Sched().context && game.phase !== 'play-in' ? Sched().context(save, game, t.id) : null;
         return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach, rot: t.rot || undefined,
-          tired: cx && cx.backToBack === 'second' ? 1 : 0,
+          tired: cx && cx.backToBack === 'second' ? 1 : 0, med: medFactor(save, t.id),
           players: t.players.map(function (p) {
             return packPlayer(p);
           }) };
@@ -395,6 +405,7 @@
   function restore(snap) {
     var teams = snap.teams.map(function (t) {
       return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: t.home, coach: t.coach, tired: t.tired || 0, rot: t.rot || null,
+        med: snap.v >= 15 && typeof t.med === 'number' && t.med > 0 ? t.med : 1,
         players: t.players.map(function (r) {
           var o = { id: r[0], name: r[1], short: r[2], pos: r[3], ovr: r[4], starter: !!r[5], target: r[6], a: obj(r[7], ATTR_KEYS), ten: obj(r[8], TEN_KEYS), m: obj(r[9], MENT_KEYS) };
           if (snap.v >= 3) { var c = r[10] || [100, 60, 26]; o.e0 = c[0]; o.mo = c[1]; o.age = c[2]; }
@@ -1852,6 +1863,7 @@
         if (st.out[t][i]) return;
         var p = plr(st, t, i), e = st.energy[t][i], dur = p.a && typeof p.a.durability === 'number' ? p.a.durability : V.durabilityMid;
         var risk = (1 + Math.max(0, V.energyFrom - e) / V.energyPer) * Math.exp((V.durabilityMid - dur) / V.durabilitySpan) / V.norm;
+        if (st.v >= 15) risk *= st.teams[t].med;                     // the medical staff (version 15)
         if (irand(st) >= rate * sec * risk) return;
         var tot = V.kinds.reduce(function (a, k) { return a + k[1]; }, 0), r = irand(st) * tot, kind = V.kinds[V.kinds.length - 1];
         for (var n = 0; n < V.kinds.length; n++) { r -= V.kinds[n][1]; if (r <= 0) { kind = V.kinds[n]; break; } }

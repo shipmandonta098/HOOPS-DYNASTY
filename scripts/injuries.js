@@ -139,6 +139,13 @@
 
   /* --- creating injuries ------------------------------------------------------------- */
 
+  // team operations (scripts/team-ops.js): the Head Trainer and medical budget scale practice risk and days out
+  function teamOps() { return typeof module === 'object' && module.exports ? require('./team-ops.js') : (typeof self !== 'undefined' ? self.HDTeamOps : null); }
+  function daysFor(save, p, code, days) {
+    var T = teamOps();
+    if (!T || !save.teamOps || CATALOG[code].severe) return days;
+    return Math.max(1, Math.round(days * T.recoveryFactor(save, p.teamId)));
+  }
   function newsEvents() { return typeof module === 'object' && module.exports ? require('./news-events.js') : (typeof self !== 'undefined' ? self.HDNewsEvents : null); }
 
   function add(save, p, inj) {
@@ -166,7 +173,7 @@
       if (p.injury && p.injury.id === id) return;
       if ((p.injuryHistory || []).some(function (h) { return h.id === id; })) return;
       var rng = R.rng(id + ':' + seedOf(save));
-      out.push(add(save, p, { id: id, code: e.k, side: e.v2 || null, source: 'game', date: game.date, days: rollDays(e.k, rng), gameId: game.id }));
+      out.push(add(save, p, { id: id, code: e.k, side: e.v2 || null, source: 'game', date: game.date, days: daysFor(save, p, e.k, rollDays(e.k, rng)), gameId: game.id }));
     });
     return out;
   }
@@ -177,15 +184,16 @@
     var st = save.injuryLog || (save.injuryLog = {});
     if (st.practice && st.practice >= date) return [];
     st.practice = date;
-    var playing = teamsPlaying || {}, out = [];
+    var playing = teamsPlaying || {}, out = [], T = teamOps();
     (save.teams || []).forEach(function (t) {
       if (playing[t.id]) return;
+      var med = T && save.teamOps ? T.injuryRisk(save, t.id) : 1;
       var rng = R.rng('inj-practice:' + seedOf(save) + ':' + date + ':' + t.id);
       save.players.filter(function (p) { return p.teamId === t.id; }).sort(function (a, b) { return a.id < b.id ? -1 : 1; }).forEach(function (p) {
         var roll = rng.next();
-        if (isOut(save, p, date) || roll >= CONFIG.practiceRate * risk(p)) return;
+        if (isOut(save, p, date) || roll >= CONFIG.practiceRate * risk(p) * med) return;
         var code = pickCode(rng, 'practice'), s = CATALOG[code].sided ? (rng.next() < 0.5 ? 'L' : 'R') : null;
-        out.push(add(save, p, { id: 'inj:' + date + ':' + p.id, code: code, side: s, source: 'practice', date: date, days: rollDays(code, rng) }));
+        out.push(add(save, p, { id: 'inj:' + date + ':' + p.id, code: code, side: s, source: 'practice', date: date, days: daysFor(save, p, code, rollDays(code, rng)) }));
       });
     });
     return out;
