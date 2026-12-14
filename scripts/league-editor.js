@@ -20,6 +20,8 @@
      scroller,             // () -> the element that scrolls (for scroll resets)
      userTeamId,           // labelled "(Your Team)" in the switcher
      onSave(team)          // -> Promise<{ ok, errors, teams, message }>
+     single,               // optional { label, saveLabel }: edit only this team (no switcher; the
+                           //   other teams are only checked against: Expansion → Create Franchise)
    }) -> { open(teams, teamId, locks) }   locks: { city, population, division, unlocksIn }
    ========================================================================== */
 (function () {
@@ -410,6 +412,10 @@
 
     // Manage mode: which team is being edited, what was saved, what's locked
     function manageBar(notice) {
+      if (mg.single) return el('div', { class: 'le-manage-bar' }, [
+        el('p', { class: 'hd-label', text: mg.single.label || '' }),
+        el('p', { class: 'le-counts le-manage-status', role: 'status', 'data-le-status': '', text: notice || '' })
+      ]);
       var sel = el('select', { class: 'hd-select', id: 'le-switch', 'data-le-switch': '' });
       F.CONFERENCES.forEach(function (c) {
         var group = el('optgroup', { label: c.name });
@@ -496,7 +502,7 @@
 
       form.appendChild(el('div', { class: 'le-form-actions' }, [
         el('button', { class: 'hd-btn', type: 'button', 'data-le-back': '', text: mg ? 'Discard changes' : 'Cancel' }),
-        el('button', { class: 'hd-btn is-primary', type: 'submit', text: isNew ? 'Add team' : 'Save team' })
+        el('button', { class: 'hd-btn is-primary', type: 'submit', text: isNew ? 'Add team' : mg && mg.single && mg.single.saveLabel ? mg.single.saveLabel : 'Save team' })
       ]));
       body.appendChild(form);
       updatePopulationHint();
