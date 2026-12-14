@@ -1,0 +1,89 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Expansion section (scripts/expansion-ui.js)
+   Panels and cards on theme tokens; sub-tabs reuse .sc-tabs (schedule.css);
+   the franchise form is the setup editor (league-editor.css, manage mode).
+   Franchise colors only ever accent (a stripe, a band); text keeps the theme inks.
+   ========================================================================== */
+
+.xp-root { display: grid; gap: 1rem; min-width: 0; }
+.xp-tabs { margin-top: -0.25rem; }
+.xp-msg { margin: 0; min-height: 1.2em; font-size: 0.8125rem; font-weight: 600; color: var(--text-soft); }
+.xp-msg:empty { display: none; }
+.xp-panel { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; padding: 1rem 1.1rem; }
+.xp-panel > .hd-eyebrow { margin: 0; }
+.xp-panel p { margin: 0; line-height: 1.45; }
+.xp-empty > p { color: var(--text-soft); }
+.xp-empty .hd-btn { align-self: flex-start; }
+.xp-note { font-size: 0.8125rem; color: var(--text-soft); }
+.xp-note.is-bad { padding: 0.5rem 0.65rem; border: 1px solid var(--rating-poor); border-radius: var(--radius); color: var(--text); font-weight: 600; }
+.xp-muted { color: var(--text-muted); font-size: 0.8125rem; }
+
+/* at a glance */
+.xp-stats { display: grid; gap: 0.75rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.xp-stat { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; padding: 0.65rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+.xp-stat-label { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.xp-stat-value { font-family: var(--font-display); font-size: 1.25rem; font-weight: 800; line-height: 1.2; color: var(--text); overflow-wrap: anywhere; }
+.xp-stat-sub { font-size: 0.75rem; color: var(--text-soft); overflow-wrap: anywhere; }
+
+/* franchise cards */
+.xp-cards { display: grid; gap: 0.65rem; margin: 0; padding: 0; list-style: none; }
+.xp-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.5rem 0.85rem; padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border); border-left: 0.3rem solid var(--xp-primary, var(--border-strong)); border-radius: var(--radius); background: var(--surface); }
+.xp-logo { width: 3rem; height: 3rem; object-fit: contain; flex: none; }
+.xp-card .xp-logo { width: 3rem; height: 3rem; }
+.xp-card-main { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
+.xp-card-name { font-weight: 800; color: var(--text); overflow-wrap: anywhere; }
+.xp-card-meta { font-size: 0.8125rem; color: var(--text-soft); overflow-wrap: anywhere; }
+.xp-card-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; justify-content: flex-end; }
+.xp-tag { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.55rem; border: 1px solid var(--border-strong); border-radius: 999px;
+  font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-soft); white-space: nowrap; }
+.xp-tag .hd-icon { width: 0.9rem; height: 0.9rem; }
+
+/* catalog */
+.xp-catalog { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); margin: 0; padding: 0; list-style: none; }
+.xp-cat { display: flex; align-items: center; gap: 0.65rem; width: 100%; min-height: var(--tap); padding: 0.5rem 0.65rem; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface-raised); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.xp-cat:hover { border-color: var(--border-strong); }
+.xp-cat:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.xp-cat .xp-logo { width: 2.5rem; height: 2.5rem; }
+.xp-cat > span { display: flex; flex-direction: column; min-width: 0; }
+.xp-cat strong { overflow-wrap: anywhere; }
+
+/* steps and rules */
+.xp-steps { display: grid; gap: 0.35rem; margin: 0; padding-left: 1.4rem; }
+.xp-steps li { padding-left: 0.2rem; line-height: 1.4; }
+.xp-steps li > span + span::before { content: ' · '; color: var(--text-muted); }
+.xp-rules { display: grid; gap: 0.4rem 1.25rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); margin: 0; }
+.xp-rules > div { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.35rem 0; border-bottom: 1px solid var(--border); }
+.xp-rules dt { color: var(--text-soft); font-size: 0.875rem; }
+.xp-rules dd { margin: 0; font-weight: 700; text-align: right; }
+.xp-panel > .hd-btn.is-quiet { align-self: flex-start; }
+
+/* create / edit */
+.xp-back { justify-self: start; }
+.xp-details { display: grid; gap: 0.75rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); align-items: start; }
+.xp-details .hd-field { margin: 0; min-width: 0; }
+.xp-details-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; grid-column: 1 / -1; }
+.xp-details > .hd-error { grid-column: 1 / -1; margin: 0; }
+.xp-details > .hd-error:empty { display: none; }
+.xp-editor { min-width: 0; }
+
+/* announcement */
+.xp-announce { width: min(34rem, calc(100vw - 2 * var(--gutter))); padding: 0; overflow: auto; border-top: 0; }
+.xp-announce form { display: flex; flex-direction: column; gap: 0.85rem; padding: 0 clamp(18px, 4vw, 28px) clamp(18px, 4vw, 28px); }
+.xp-ann-band { height: 0.5rem; margin: 0 calc(-1 * clamp(18px, 4vw, 28px)); background: linear-gradient(90deg, var(--xp-primary) 0 65%, var(--xp-secondary) 65% 100%); }
+.xp-ann-kicker { margin: 0.4rem 0 0; color: var(--accent-text); }
+.xp-ann-head { display: flex; align-items: center; gap: 1rem; min-width: 0; }
+.xp-ann-head .xp-logo { width: 5.5rem; height: 5.5rem; padding: 0.35rem; border: 2px solid var(--xp-primary); border-radius: var(--radius-lg); background: var(--surface-raised); }
+.xp-ann-title { margin: 0; font-family: var(--font-display); font-size: 1.375rem; line-height: 1.2; color: var(--text); overflow-wrap: anywhere; }
+.xp-ann-city { margin: 0.2rem 0 0; color: var(--text-soft); }
+.xp-ann-facts { display: grid; gap: 0.5rem 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding: 0.75rem 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.xp-ann-facts dt { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.xp-ann-facts dd { margin: 0.1rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
+
+@media (max-width: 40rem) {
+  .xp-card { grid-template-columns: auto minmax(0, 1fr); }
+  .xp-card-actions, .xp-card > .xp-tag { grid-column: 1 / -1; justify-content: flex-start; justify-self: start; }
+  .xp-ann-head { flex-direction: column; align-items: flex-start; }
+  .xp-ann-facts { grid-template-columns: minmax(0, 1fr); }
+}

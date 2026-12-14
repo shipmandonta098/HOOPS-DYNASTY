@@ -481,6 +481,7 @@
       c.appendChild(sectionHeader(save, 'Draft', 'Prospects and the Big Board, the mock draft, the draft order and lottery, draft night and every past draft.'));
       window.HDDraftUI.render(c, save, ctx);
     } },
+    { id: 'expansion', label: 'Expansion', icon: 'expansion', render: function (c, save, ctx) { window.HDExpansionUI.render(c, save, ctx); } },
     { id: 'free-agents', label: 'Free Agents', icon: 'signing', render: function (c, save, ctx) { window.HDFreeAgentsUI.render(c, save, ctx); } },
     { id: 'finances', label: 'Finances', icon: 'finances', render: renderFinances },
     { id: 'owner', label: 'Owner', icon: 'owner', render: renderOwner },

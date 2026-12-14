@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 44;
+  var SCHEMA_VERSION = 45;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -101,7 +101,8 @@
       powerRankings: dep('HDPowerRankings', './power-rankings.js'),
       leagueRecords: dep('HDLeagueRecords', './league-records.js'),
       teamOps: dep('HDTeamOps', './team-ops.js'),
-      reputation: dep('HDReputation', './reputation.js')
+      reputation: dep('HDReputation', './reputation.js'),
+      expansion: dep('HDExpansion', './expansion.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -142,6 +143,20 @@
     hardshipDays: { min: 3, max: 42 },       // days each is still expected to be out
     // Trades (scripts/trades.js): how many future drafts' picks can be traded
     tradePickYears: { min: 3, max: 7 },
+    // Expansion (scripts/expansion.js: the same ranges as HDExpansion.OPTIONS)
+    expansionProtect: { min: 4, max: 13 },
+    expansionMaxLoss: { min: 1, max: 3 },
+    expansionPicks: { min: 6, max: 15 },
+    expansionPerYear: { min: 1, max: 4 },
+    expansionOrder: {
+      'alternate': { label: 'Alternating', detail: 'New franchises take turns in the same order every round.' },
+      'snake': { label: 'Snake', detail: 'The order reverses every round.' }
+    },
+    expansionRookie: {
+      'after-lottery': { label: 'After the lottery picks', detail: 'A new franchise picks right after the drawn lottery selections, outside the weighted lottery.' },
+      'first-non-lottery': { label: 'After all lottery teams', detail: 'A new franchise picks after every lottery team and before the playoff teams.' },
+      'last': { label: 'Last in each round', detail: 'A new franchise picks after every existing team.' }
+    },
     // Who is generated (heights, names, colleges, portraits...). Set at
     // creation only: changing it would mean regenerating every player.
     playerGender: {
@@ -195,6 +210,12 @@
     hardshipGames: 3,
     hardshipDays: 14,
     tradePickYears: 7,
+    expansionProtect: 8,
+    expansionMaxLoss: 1,
+    expansionPicks: 12,
+    expansionPerYear: 2,
+    expansionOrder: 'alternate',
+    expansionRookie: 'after-lottery',
     playerGender: 'male',
     salaryCap: 141000000,
     luxuryTax: 171300000,
@@ -245,6 +266,16 @@
     });
     v.tradePickYears = input.tradePickYears != null && input.tradePickYears !== '' ? num(input.tradePickYears) : DEFAULT_RULES.tradePickYears;
     if (!Number.isInteger(v.tradePickYears) || v.tradePickYears < o.tradePickYears.min || v.tradePickYears > o.tradePickYears.max) errors.tradePickYears = 'Tradable future drafts must be ' + o.tradePickYears.min + '–' + o.tradePickYears.max + '.';
+    var EXP_LABEL = { expansionProtect: 'Protected players per team', expansionMaxLoss: 'Players a team can lose', expansionPicks: 'Expansion-draft selections per new team', expansionPerYear: 'New franchises per offseason' };
+    Object.keys(EXP_LABEL).forEach(function (k) {
+      v[k] = input[k] != null && input[k] !== '' ? num(input[k]) : DEFAULT_RULES[k];
+      if (!Number.isInteger(v[k]) || v[k] < o[k].min || v[k] > o[k].max) errors[k] = EXP_LABEL[k] + ' must be ' + o[k].min + '–' + o[k].max + '.';
+    });
+    ['expansionOrder', 'expansionRookie'].forEach(function (k) {
+      v[k] = input[k] || DEFAULT_RULES[k];
+      if (!Object.prototype.hasOwnProperty.call(o[k], v[k])) errors[k] = 'Choose an option for ' + k + '.';
+    });
+    if (!errors.expansionPicks && !errors.rosterSize && v.expansionPicks > v.rosterSize) errors.expansionPicks = 'Expansion-draft selections can’t exceed the roster size (' + v.rosterSize + ').';
     if (errors.quarterMinutes) errors.quarterMinutes = 'Quarter length must be a whole number of minutes, 1–12.';
     if (errors.overtimeMinutes) errors.overtimeMinutes = 'Overtime length must be a whole number of minutes, 1–5.';
     SCHEDULE_CHOICES.forEach(function (k) {
@@ -307,7 +338,8 @@
    * league.pendingRules and take effect when the next season begins.
    *   league.pendingRules = { seasonYear: <start year it applies to>, values: { key: value } }
    */
-  var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears'];
+  var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
+    'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie'];
   var RULE_TIMING = Object.freeze({
     seasonGames: 'next-season',     // the schedule is set when the regular season starts
     playoffFormat: 'next-season',   // seeding races depend on it
@@ -326,14 +358,20 @@
     hardshipGames: 'anytime',
     hardshipDays: 'anytime',
     // the pick book grows or shrinks from the next check (picks already traded keep their owner)
-    tradePickYears: 'anytime'
+    tradePickYears: 'anytime',
+    // expansion rules apply to expansions not yet under way (HDExpansion freezes them once a protection period opens)
+    expansionProtect: 'anytime', expansionMaxLoss: 'anytime', expansionPicks: 'anytime', expansionPerYear: 'anytime',
+    expansionOrder: 'anytime', expansionRookie: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffFormat: 'Playoff format', seriesLength: 'Playoff series',
     difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax line',
     quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
     hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out',
-    tradePickYears: 'Tradable future drafts'
+    tradePickYears: 'Tradable future drafts',
+    expansionProtect: 'Expansion: protected players', expansionMaxLoss: 'Expansion: players a team can lose',
+    expansionPicks: 'Expansion: draft selections per new team', expansionPerYear: 'Expansion: new franchises per offseason',
+    expansionOrder: 'Expansion: draft order', expansionRookie: 'Expansion: first rookie-draft pick'
   });
 
   // True while the regular season or playoffs are under way
@@ -368,6 +406,9 @@
       case 'hardshipGames': return value + (value === 1 ? ' game' : ' games');
       case 'hardshipDays': return value + ' days';
       case 'tradePickYears': return value + ' drafts';
+      case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
+      case 'expansionPerYear': return value + (value === 1 ? ' franchise' : ' franchises');
+      case 'expansionOrder': case 'expansionRookie': return (o[key][value] || {}).label || String(value);
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
   }
@@ -426,6 +467,12 @@
     if (short.length) {
       result.errors = { playoffFormat: 'This format needs ' + fmt.teamsPerConference + ' teams per conference; the ' + conferenceName(save, short[0]) + ' has ' + sizes[short[0]] + '.' };
       return result;
+    }
+    // expansion rules are frozen once an expansion's protection period has opened (scripts/expansion.js)
+    var X = deps().expansion;
+    if (X && save.expansion && X.overview(save).status.key === 'processing') {
+      var frozen = RULE_KEYS.filter(function (k) { return /^expansion/.test(k) && want[k] !== save.league.rules[k]; });
+      if (frozen.length) { result.errors = {}; result.errors[frozen[0]] = 'Expansion rules are frozen while an expansion is under way.'; return result; }
     }
     var rules = save.league.rules;
     var pending = save.league.pendingRules && save.league.pendingRules.values ? clone(save.league.pendingRules.values) : {};
@@ -901,6 +948,8 @@
     deps().teamOps.ensure(save);
     // Reputation (scripts/reputation.js): agent trust and CPU GM relations, all at their baselines
     deps().reputation.ensure(save);
+    // Expansion (scripts/expansion.js): no franchises planned yet
+    deps().expansion.ensure(save);
     // The draft (scripts/draft.js): the class of the season's draft
     deps().draft.ensure(save);
     deps().gmOffice.ensure(save);
@@ -1520,6 +1569,15 @@
       deps().reputation.ensure(s);
       s.schemaVersion = 44;
       return s;
+    },
+    // 44 -> 45: league expansion (an empty store) and its league rules at their defaults
+    44: function (s) {
+      deps().expansion.ensure(s);
+      if (s.league && s.league.rules) ['expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie'].forEach(function (k) {
+        if (s.league.rules[k] == null) s.league.rules[k] = DEFAULT_RULES[k];
+      });
+      s.schemaVersion = 45;
+      return s;
     }
   };
 
@@ -1782,6 +1840,7 @@
     req(d.leagueRecords === undefined || deps().leagueRecords.isValid(d.leagueRecords), 'Invalid league records.');
     req(d.teamOps === undefined || deps().teamOps.isValid(d.teamOps), 'Invalid team operations data.');
     req(d.reputation === undefined || deps().reputation.isValid(d.reputation), 'Invalid reputation data.');
+    req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */
