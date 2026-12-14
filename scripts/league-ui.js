@@ -13,6 +13,14 @@
      team overall; sortable; teams open Team History.
    - Teams: the team directory with conference / division / search filters,
      sortable; teams open Team History.
+   - Injury Report: every injured player today (HDLeague.injuryReport) with
+     team / my team / conference / status / expected absence / position
+     filters; hardship exception eligibility and approvals per team.
+   - Transactions: the league-wide log (HDLeague.transactionLog), newest first,
+     filtered by season, franchise, type and date range; 100 rows at a time.
+   - League Trends: season-by-season league averages (HDLeagueTrends) as a line
+     chart of the chosen statistic (per team game / league totals / per 100
+     possessions) and a table; unavailable measures are listed, not estimated.
    ========================================================================== */
 (function () {
   'use strict';
@@ -21,7 +29,7 @@
   function L() { return window.HDLeague; }
   var state = null;
 
-  var TABS = [['overview', 'Overview'], ['power', 'Power Rankings'], ['teams', 'Teams']];
+  var TABS = [['overview', 'Overview'], ['power', 'Power Rankings'], ['teams', 'Teams'], ['injuries', 'Injury Report'], ['transactions', 'Transactions'], ['trends', 'League Trends']];
 
   function fmtPct(p) { return p == null ? '—' : window.HDStandings.fmtPct(p); }
   function d1(v) { return v == null ? '—' : v.toFixed(1); }
@@ -235,10 +243,232 @@
       el('p', { class: 'lg-legend', text: rows.length + ' of ' + all.length + ' teams. Payroll and cap space for the current season; attendance from this season’s home games.' })])];
   }
 
+  function selectField(id, label, value, options, attr) {
+    var a = { class: 'hd-select', id: id }; a[attr || 'data-lg-filter'] = id.replace(/^lg-/, '');
+    return el('div', { class: 'hd-field lg-field' }, [el('label', { class: 'hd-label', for: id, text: label }), el('div', { class: 'hd-select-wrap' }, [
+      el('select', a, options.map(function (o) {
+        if (o.group) return el('optgroup', { label: o.group }, o.options.map(function (x) { return el('option', { value: x[0], text: x[1], selected: String(value) === String(x[0]) }); }));
+        return el('option', { value: o[0], text: o[1], selected: String(value) === String(o[0]) });
+      }))])]);
+  }
+  function teamOptions(save, allLabel) {
+    return [['', allLabel], ['__user', 'My team']].concat((save.teams || []).slice().sort(function (a, b) { return a.fullName.localeCompare(b.fullName); }).map(function (t) { return [t.id, t.fullName]; }));
+  }
+  function teamById(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
+
+  /* --- Injury Report ----------------------------------------------------------------------- */
+
+  var POS_ORDER = ['PG', 'SG', 'SF', 'PF', 'C'];
+  function injuries(save) {
+    var rep = L().injuryReport(save), f = state.inj, confs = save.league.conferences || [];
+    if (!rep.tracked) return [panel('inj', 'Injury Report', [el('p', { class: 'lg-empty', text: 'Injuries aren’t tracked in this league, so there is no injury report.' })])];
+    var team = f.team === '__user' ? save.userTeamId : f.team;
+    var rows = rep.rows.filter(function (r) {
+      if (team && r.teamId !== team) return false;
+      if (f.conf && r.conference !== f.conf) return false;
+      if (f.sev && r.severity !== f.sev) return false;
+      if (f.dur && r.duration !== f.dur) return false;
+      if (f.pos && r.position !== f.pos) return false;
+      return true;
+    }).map(function (r) { return Object.assign({ user: r.teamId && r.teamId === save.userTeamId }, r); });
+    var hs = rep.hardship;
+    function hsChip(tid) {
+      var h = tid && hs[tid];
+      if (!h || !h.state) return null;
+      return el('span', { class: 'lg-chip is-' + h.state, title: h.state === 'approved' ? 'Hardship exception approved: +' + h.spots + ' roster spot' + (h.spots > 1 ? 's' : '') + ' (' + h.used + ' used)' : 'Eligible for a hardship exception (' + h.qualifying + ' qualifying absences)', text: h.state === 'approved' ? 'Hardship' : 'HS eligible' });
+    }
+    var positions = POS_ORDER.filter(function (p) { return rep.rows.some(function (r) { return r.position === p; }); })
+      .concat(rep.rows.map(function (r) { return r.position; }).filter(function (p, i, a) { return p && POS_ORDER.indexOf(p) === -1 && a.indexOf(p) === i; }));
+    var cols = [
+      ['name', 'Player', 'Player', function (r) { return r.name; }, function (r) {
+        return el('span', { class: 'lg-who' }, [r.player.portrait ? dom.portrait(r.player.portrait, { className: 'lg-portrait' }) : null, playerBtn(r.id, r.name)]);
+      }, true],
+      ['team', 'Team', 'Franchise', function (r) { var t = teamById(save, r.teamId); return t ? t.fullName : 'zz'; }, function (r) {
+        var t = teamById(save, r.teamId);
+        return t ? el('span', { class: 'lg-who' }, [teamBtn(t, t.id, t.abbreviation || t.fullName), hsChip(t.id)]) : el('span', { class: 'lg-muted', text: 'Free agent' });
+      }, true],
+      ['pos', 'Pos', 'Position', function (r) { return r.position; }, function (r) { return r.position || '—'; }, true],
+      ['ovr', 'OVR', 'Overall rating', function (r) { return r.overall; }, function (r) { return r.overall == null ? '—' : window.HDRatings.el(r.overall); }],
+      ['inj', 'Injury', 'Injury type', function (r) { return r.injury; }, function (r) { return r.injury.charAt(0).toUpperCase() + r.injury.slice(1) + (r.source === 'practice' ? ' (practice)' : ''); }, true],
+      ['date', 'Injured', 'Date injured', function (r) { return r.date; }, function (r) { return date(r.date); }],
+      ['gm', 'GM', 'Team games missed since the injury', function (r) { return r.gamesMissed; }, function (r) { return r.gamesMissed == null ? '—' : String(r.gamesMissed); }],
+      ['status', 'Status', 'Injury status (the injury system’s Day-to-Day / Out / Out for season)', function (r) { return { dtd: 1, out: 2, season: 3 }[r.severity]; }, function (r) { return el('span', { class: 'lg-status is-' + r.severity, text: r.status }); }, true],
+      ['est', 'Expected', 'Estimated time out', function (r) { return r.daysLeft; }, function (r) { return r.estimate.replace(/^out /, ''); }, true],
+      ['ret', 'Return', 'Expected return date', function (r) { return r.returnDate; }, function (r) { return r.severity === 'season' ? 'Next season' : date(r.returnDate); }]
+    ];
+    var filters = el('div', { class: 'lg-filters' }, [
+      selectField('lg-team', 'Franchise', f.team, teamOptions(save, 'All franchises')),
+      selectField('lg-iconf', 'Conference', f.conf, [['', 'All conferences']].concat(confs.map(function (c) { return [c.id, c.name]; }))),
+      selectField('lg-sev', 'Status', f.sev, [['', 'Any status'], ['dtd', 'Day-to-Day'], ['out', 'Out'], ['season', 'Out for season']]),
+      selectField('lg-dur', 'Expected absence', f.dur, [['', 'Any length']].concat(rep.DURATIONS.map(function (d) { return [d.id, d.label]; }))),
+      selectField('lg-pos', 'Position', f.pos, [['', 'All positions']].concat(positions.map(function (p) { return [p, p]; })))
+    ]);
+    var hsTeams = Object.keys(hs).filter(function (k) { return hs[k].state; }).map(function (k) { return { t: teamById(save, k), h: hs[k] }; })
+      .sort(function (a, b) { return (a.h.state === 'approved' ? 0 : 1) - (b.h.state === 'approved' ? 0 : 1) || a.t.fullName.localeCompare(b.t.fullName); });
+    var R = rep.rules;
+    var hsPanel = panel('hs', 'Hardship exceptions', [
+      hsTeams.length ? el('ul', { class: 'lg-hs' }, hsTeams.map(function (x) {
+        return el('li', null, [teamBtn(x.t, x.t.id), el('span', { class: 'lg-chip is-' + x.h.state, text: x.h.state === 'approved' ? 'Approved' : 'Eligible' }),
+          el('span', { class: 'lg-muted', text: x.h.state === 'approved'
+            ? '+' + x.h.spots + ' temporary spot' + (x.h.spots > 1 ? 's' : '') + ', ' + x.h.used + ' used' + (x.h.approvedOn ? ' · since ' + date(x.h.approvedOn) : '')
+            : x.h.qualifying + ' qualifying absences (needs ' + x.h.needed + ') · up to ' + x.h.eligibleSpots + ' spot' + (x.h.eligibleSpots > 1 ? 's' : '') })]);
+      })) : el('p', { class: 'lg-empty', text: 'No team qualifies for a hardship exception right now.' }),
+      el('p', { class: 'lg-note', text: 'League rule: ' + R.players + ' or more players out, each having missed ' + R.games + '+ consecutive games and still expected out ' + R.days + '+ days. Eligible teams may apply; approved teams can sign hardship 10-day contracts.' })
+    ]);
+    return [panel('inj', 'Injury Report', [filters,
+      rows.length ? sortTable(cols, rows, state.injSort, 'inj', 'Injury report') : el('p', { class: 'lg-empty', text: rep.rows.length ? 'No injured players match these filters.' : 'No injured players right now.' }),
+      el('p', { class: 'lg-legend', text: rows.length + ' of ' + rep.rows.length + ' injured players as of ' + date(rep.date, true) + '. Statuses are the injury system’s own: Day-to-Day (back within a few days), Out, Out for the season. Games missed counts the team’s completed games since the injury.' })
+    ]), hsPanel];
+  }
+
+  /* --- Transactions -------------------------------------------------------------------------- */
+
+  var STAFF_VERB = { 'coach-hired': 'named head coach of', 'coach-interim': 'named interim head coach of', 'coach-departed': 'out as head coach of', 'gm-hired': 'hired as general manager of', 'gm-departed': 'dismissed as general manager of' };
+  function txDetails(save, r) {
+    if (r.kind === 'staff') {
+      var tid = r.teamIds[0], who = r.person.coachId ? el('button', { class: 'lg-link pp-trigger', type: 'button', 'data-coach-id': r.person.coachId, 'aria-haspopup': 'dialog', text: r.person.name }) : el('strong', { text: r.person.name + (r.person.user ? ' (you)' : '') });
+      return el('span', null, [who, el('span', { text: ' ' + STAFF_VERB[r.type] + ' ' }), el('button', { class: 'lg-link', type: 'button', 'data-lg-team': tid, text: r.teamNames[tid] || 'a franchise' }),
+        el('span', { text: r.type === 'gm-departed' && r.person.reason === 'not-renewed' ? ' (contract not renewed).' : '.' })]);
+    }
+    var t = r.tx, pid = t.playerIds[0], TX = window.HDTransactions;
+    var segs = TX.describe(save, t, pid);
+    return el('span', null, (pid ? [playerBtn(pid, t.playerNames && t.playerNames[pid] || 'Player'), el('span', { text: ': ' })] : []).concat(segs.map(function (g) {
+      if (g.player && g.player !== pid) return playerBtn(g.player, g.text);
+      if (g.team) return el('button', { class: 'lg-link', type: 'button', 'data-lg-team': g.team, text: g.text });
+      return el('span', { text: g.text });
+    })));
+  }
+  function transactions(save) {
+    var q = state.txq, team = q.teamId === '__user' ? save.userTeamId : q.teamId;
+    var log = L().transactionLog(save, { season: q.season, teamId: team, type: q.type, from: q.from || null, to: q.to || null });
+    var typeOpts = [['all', 'All types'], { group: 'Categories', options: log.categories.map(function (c) { return [c.id, c.label]; }) },
+      { group: 'Types', options: Object.keys(log.types).sort(function (a, b) { return log.types[a].localeCompare(log.types[b]); }).map(function (k) { return [k, log.types[k]]; }) }];
+    var filters = el('div', { class: 'lg-filters' }, [
+      selectField('lg-txseason', 'Season', q.season, [['all', 'All seasons']].concat(log.seasons.map(function (y) { return [y, window.HDSeason.label(y)]; }))),
+      selectField('lg-txteam', 'Franchise', q.teamId, teamOptions(save, 'All franchises')),
+      selectField('lg-txtype', 'Type', q.type, typeOpts),
+      el('div', { class: 'hd-field lg-field lg-date-field' }, [el('label', { class: 'hd-label', for: 'lg-txfrom', text: 'From' }), el('input', { class: 'hd-input', id: 'lg-txfrom', type: 'date', value: q.from || '', 'data-lg-filter': 'txfrom' })]),
+      el('div', { class: 'hd-field lg-field lg-date-field' }, [el('label', { class: 'hd-label', for: 'lg-txto', text: 'To' }), el('input', { class: 'hd-input', id: 'lg-txto', type: 'date', value: q.to || '', 'data-lg-filter': 'txto' })])
+    ]);
+    var shown = log.rows.slice(0, state.txLimit);
+    var body = shown.length ? el('div', { class: 'cs-wrap', tabindex: '0', role: 'region', 'aria-label': 'Transactions (scrolls sideways)' }, [el('table', { class: 'cs-table lg-table lg-txlog' }, [
+      el('caption', { class: 'hd-visually-hidden', text: 'League transactions, newest first' }),
+      el('thead', null, [el('tr', null, [['Date', 'In-game date'], ['Type', 'Transaction type'], ['Details', 'Players, teams, contract terms and draft picks']].map(function (h) { return el('th', { scope: 'col', class: 'cs-th is-text', title: h[1], text: h[0] }); }))]),
+      el('tbody', null, shown.map(function (r) {
+        return el('tr', { class: 'cs-row' + (r.teamIds.indexOf(save.userTeamId) !== -1 ? ' is-current' : '') }, [
+          el('td', { class: 'is-text lg-nowrap', text: date(r.date) }),
+          el('td', { class: 'is-text lg-nowrap' }, [el('span', { class: 'lg-type is-' + r.category, text: r.typeLabel })]),
+          el('td', { class: 'is-text lg-txcell' }, [txDetails(save, r)])
+        ]);
+      }))
+    ])]) : el('p', { class: 'lg-empty', text: log.total ? 'No transactions match these filters.' : 'No transactions yet in this league.' });
+    return [panel('txlog', 'Transactions', [filters, body,
+      log.rows.length > shown.length ? el('button', { class: 'hd-button lg-showmore', type: 'button', 'data-lg-txmore': '', text: 'Show ' + Math.min(100, log.rows.length - shown.length) + ' more' }) : null,
+      el('p', { class: 'lg-legend', text: 'Showing ' + shown.length + ' of ' + log.rows.length + ' matching (' + log.total + ' in all), newest first. Completed transactions only: offers and negotiations that didn’t happen are never logged. Coaching changes come from the coaches’ records; general manager changes are yours.' })
+    ])];
+  }
+
+  /* --- League Trends --------------------------------------------------------------------------- */
+
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  function svg(tag, attrs) { var n = document.createElementNS(SVGNS, tag); Object.keys(attrs || {}).forEach(function (k) { if (attrs[k] != null) n.setAttribute(k, attrs[k]); }); return n; }
+  function trendFmt(stat, v, mode) {
+    if (v == null) return '—';
+    if (stat.kind === 'pct') return (100 * v).toFixed(1) + '%';
+    if (mode === 'totals' && stat.kind !== 'rate') return int(v);
+    return v.toFixed(1);
+  }
+  // one series over seasons; width from the host so text keeps its size on a phone
+  function lineChart(host, pts, stat, mode) {
+    var data = pts.filter(function (p) { return p.value != null; });
+    host.textContent = '';
+    if (!data.length) { host.appendChild(el('p', { class: 'lg-empty', text: 'No data for this statistic yet.' })); return; }
+    var W = Math.max(280, Math.round(host.clientWidth || 600)), H = 220, m = { l: 52, r: 16, t: 14, b: 28 };
+    var vals = data.map(function (p) { return p.value; }), lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    // a floor on the visible span, so a tenth of a point doesn't read as a surge: 6% of the level (3 points for percentages)
+    var mid = (lo + hi) / 2, minSpan = stat.kind === 'pct' ? 0.03 : Math.max(Math.abs(mid) * 0.06, 1e-9);
+    if (hi - lo < minSpan) { lo = mid - minSpan / 2; hi = mid + minSpan / 2; }
+    var raw = (hi - lo) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), step = [1, 2, 2.5, 5, 10].map(function (f) { return f * mag; }).filter(function (x) { return x >= raw; })[0];
+    lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+    if (stat.kind !== 'pct' && lo < 0 && Math.min.apply(null, vals) >= 0) lo = 0;
+    var tickDp = Math.max(0, -Math.floor(Math.log10(step * (stat.kind === 'pct' ? 100 : 1)) + 1e-9) + (step / mag === 2.5 ? 1 : 0));
+    function tickText(v) { return stat.kind === 'pct' ? (100 * v).toFixed(tickDp) + '%' : mode === 'totals' && stat.kind !== 'rate' ? int(v) : v.toFixed(tickDp); }
+    var x = function (i) { return data.length === 1 ? (m.l + W - m.r) / 2 : m.l + i * (W - m.l - m.r) / (data.length - 1); };
+    var y = function (v) { return m.t + (hi - v) * (H - m.t - m.b) / (hi - lo); };
+    var g = svg('svg', { class: 'lg-chart', width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': stat.title + ' by season, ' + trendFmt(stat, data[0].value, mode) + ' in ' + data[0].label + ' to ' + trendFmt(stat, data[data.length - 1].value, mode) + ' in ' + data[data.length - 1].label });
+    for (var v = lo; v <= hi + step / 2; v += step) {
+      var yy = Math.round(y(v)) + 0.5;
+      g.appendChild(svg('line', { class: 'lg-grid-line', x1: m.l, x2: W - m.r, y1: yy, y2: yy }));
+      var tl = svg('text', { class: 'lg-axis', x: m.l - 6, y: yy + 4, 'text-anchor': 'end' }); tl.textContent = tickText(v); g.appendChild(tl);
+    }
+    var every = Math.max(1, Math.ceil(data.length / Math.max(2, Math.floor((W - m.l - m.r) / 64))));
+    data.forEach(function (p, i) {
+      if (i % every && i !== data.length - 1) return;
+      var t = svg('text', { class: 'lg-axis', x: x(i), y: H - 8, 'text-anchor': 'middle' }); t.textContent = p.label; g.appendChild(t);
+    });
+    if (data.length > 1) g.appendChild(svg('polyline', { class: 'lg-line', points: data.map(function (p, i) { return x(i) + ',' + y(p.value); }).join(' ') }));
+    var cross = svg('line', { class: 'lg-cross', y1: m.t, y2: H - m.b, x1: -10, x2: -10 }); g.appendChild(cross);
+    var dots = data.map(function (p, i) { var c = svg('circle', { class: 'lg-dot', cx: x(i), cy: y(p.value), r: 4 }); g.appendChild(c); return c; });
+    var readout = el('p', { class: 'lg-readout', 'aria-live': 'polite' });
+    function show(i) {
+      dots.forEach(function (d, j) { d.setAttribute('r', j === i ? 6 : 4); d.classList.toggle('is-on', j === i); });
+      cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i));
+      readout.textContent = data[i].label + ': ' + trendFmt(stat, data[i].value, mode) + ' ' + stat.label;
+    }
+    var hit = svg('rect', { class: 'lg-hit', x: m.l - 8, y: 0, width: W - m.l - m.r + 16, height: H, tabindex: '0', 'aria-label': 'Move along the seasons with the arrow keys' });
+    var cur = data.length - 1;
+    hit.addEventListener('pointermove', function (e) {
+      var b = g.getBoundingClientRect(), px = (e.clientX - b.left) * W / b.width, best = 0;
+      data.forEach(function (p, i) { if (Math.abs(x(i) - px) < Math.abs(x(best) - px)) best = i; });
+      cur = best; show(best);
+    });
+    hit.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { cur = Math.max(0, Math.min(data.length - 1, cur + (e.key === 'ArrowLeft' ? -1 : 1))); show(cur); e.preventDefault(); }
+    });
+    g.appendChild(hit);
+    host.appendChild(g); host.appendChild(readout);
+    show(cur);
+  }
+  function trends(save) {
+    var T = window.HDLeagueTrends, type = state.trendType, rows = T.seasons(save, type), mode = state.trendMode;
+    var hasPO = T.seasons(save, 'playoffs').length > 0;
+    var stat = T.STATS.filter(function (x) { return x.id === state.trendStat; })[0] || T.STATS[0];
+    var tools = el('div', { class: 'lg-filters' }, [
+      selectField('lg-tstat', 'Statistic', stat.id, T.STATS.map(function (x) { return [x.id, x.title + ' (' + x.label + ')']; })),
+      hasPO ? selectField('lg-ttype', 'Games', type, [['regular', 'Regular season'], ['playoffs', 'Playoffs']]) : null,
+      el('div', { class: 'hd-field lg-field' }, [el('span', { class: 'hd-label', text: 'Basis' }), el('div', { class: 'hd-segmented lg-seg', role: 'radiogroup', 'aria-label': 'Basis' }, T.MODES.map(function (md) {
+        return el('label', { title: T.MODE_LABELS[md] }, [el('input', { type: 'radio', name: 'lg-tmode', value: md, checked: mode === md, 'data-lg-tmode': '', 'aria-label': T.MODE_LABELS[md] }), el('span', { text: { perGame: 'Per game', totals: 'Totals', per100: 'Per 100' }[md] })]);
+      }))])
+    ]);
+    if (!rows.length) return [panel('trends', 'League Trends', [tools, el('p', { class: 'lg-empty', text: 'Trends appear once games have been played.' })])];
+    var chartHost = el('div', { class: 'lg-chart-host', 'data-lg-chart': '' });
+    var note = stat.kind === 'pct' || stat.kind === 'rate' ? 'Percentages and ratings are the same on every basis.' : null;
+    var cols = [['season', 'Season', 'Season', function (r) { return r.seasonYear; }, function (r) { return r.label; }, true],
+      ['games', 'G', 'Games recorded', function (r) { return r.games; }, function (r) { return int(r.games); }],
+      ['min', 'Min', 'Minutes per game (shows the league’s game length, overtime included)', function (r) { return r.minutes; }, function (r) { return d1(r.minutes); }]]
+      .concat(T.STATS.map(function (x) {
+        return [x.id, x.label, x.title, function (r) { return r.values[mode][x.id]; }, function (r) {
+          var v = r.values[mode][x.id];
+          return x.kind === 'extra' && v != null && r.coverage.extra < r.coverage.games ? trendFmt(x, v, mode) + '*' : trendFmt(x, v, mode);
+        }];
+      }));
+    var partial = rows.filter(function (r) { return r.coverage.extra < r.coverage.games; });
+    return [panel('trends', 'League Trends', [tools, chartHost,
+      el('p', { class: 'lg-note', text: stat.title + ' · ' + T.MODE_LABELS[mode] + (note ? ' · ' + note : '') + ' · ' + (type === 'playoffs' ? 'Playoffs' : 'Regular season') }),
+      sortTable(cols, rows.map(function (r) { return Object.assign({ user: r.seasonYear === save.calendar.seasonYear }, r); }), state.trendSort, 'trends', 'League trends by season'),
+      el('p', { class: 'lg-legend', text: 'Per team game = league total ÷ team games (each game counts once for each team); per 100 possessions uses the Basketball-Reference possession estimate. Shooting percentages are league makes ÷ attempts; AST% = assists ÷ field goals made (assists are credited only on made shots); pace is possessions per 48 minutes. Per-game values are as played: a season with shorter quarters shows lower per-game numbers (see Min).' +
+        (partial.length ? ' * Points in the paint (PITP) and fast-break points (FBP) for ' + partial.map(function (r) { return r.label + ' (' + r.coverage.extra + ' of ' + r.coverage.games + ' games)'; }).join(', ') + ' come from the games whose box scores were still kept; league totals and per-100 values for those seasons are not shown.' : '') }),
+      el('p', { class: 'lg-legend', text: 'Not available: ' + T.UNAVAILABLE.map(function (u) { return u.label + ' (' + u.reason.replace(/\.$/, '').toLowerCase() + ')'; }).join('; ') + '.' })
+    ])];
+  }
+
   /* --- render ------------------------------------------------------------------------------ */
 
   function render(container, save, ctx) {
-    if (!state || state.saveId !== save.id) state = { saveId: save.id, tab: 'overview', leaderCat: 'pts', leaderMode: 'perGame', powerSort: { key: 'rank', dir: 'asc' }, teamSort: { key: 'team', dir: 'asc' }, conf: '', div: '', search: '' };
+    if (!state || state.saveId !== save.id) state = { saveId: save.id, tab: 'overview', leaderCat: 'pts', leaderMode: 'perGame', powerSort: { key: 'rank', dir: 'asc' }, teamSort: { key: 'team', dir: 'asc' }, conf: '', div: '', search: '',
+      inj: { team: '', conf: '', sev: '', dur: '', pos: '' }, injSort: { key: 'ovr', dir: 'desc' },
+      txq: { season: save.calendar.seasonYear, teamId: '', type: 'all', from: '', to: '' }, txLimit: 100,
+      trendStat: 'pts', trendMode: 'perGame', trendType: 'regular', trendSort: { key: 'season', dir: 'desc' } };
     if (window.HDPowerRankings && !save.powerRankings) window.HDPowerRankings.ensure(save);
     var root = el('div', { class: 'lg-root' });
     container.appendChild(root);
@@ -252,8 +482,11 @@
       root.appendChild(el('div', { class: 'sc-tabs lg-tabs', role: 'tablist', 'aria-label': 'League' }, TABS.map(function (t) {
         return el('button', { class: 'sc-tab', type: 'button', role: 'tab', 'aria-selected': String(state.tab === t[0]), 'data-lg-tab': t[0], text: t[1] });
       })));
-      var kids = state.tab === 'power' ? power(save) : state.tab === 'teams' ? teams(save) : overview(save);
+      var views = { power: power, teams: teams, injuries: injuries, transactions: transactions, trends: trends };
+      var kids = (views[state.tab] || overview)(save);
       kids.forEach(function (k) { root.appendChild(k); });
+      var ch = root.querySelector('[data-lg-chart]');
+      if (ch) { var T = window.HDLeagueTrends; lineChart(ch, T.series(save, state.trendStat, state.trendMode, state.trendType), T.STATS.filter(function (x) { return x.id === state.trendStat; })[0] || T.STATS[0], state.trendMode); }
       if (focusSel) { var f = root.querySelector(focusSel); if (f) f.focus(); }
     }
 
@@ -272,18 +505,28 @@
         return;
       }
       if ((x = e.target.closest('[data-lg-sort]'))) {
-        var parts = x.getAttribute('data-lg-sort').split(':'), which = parts[0] === 'power' ? 'powerSort' : 'teamSort', k = parts[1];
-        var lowFirst = (which === 'powerSort' && k === 'rank') || ['team', 'city', 'conf', 'div', 'arena', 'owner', 'gm', 'coach'].indexOf(k) !== -1;
+        var parts = x.getAttribute('data-lg-sort').split(':'), which = { power: 'powerSort', teams: 'teamSort', inj: 'injSort', trends: 'trendSort' }[parts[0]], k = parts[1];
+        var lowFirst = (which === 'powerSort' && k === 'rank') || ['team', 'city', 'conf', 'div', 'arena', 'owner', 'gm', 'coach', 'name', 'pos', 'inj', 'ret'].indexOf(k) !== -1;
         state[which] = state[which].key === k ? { key: k, dir: state[which].dir === 'asc' ? 'desc' : 'asc' } : { key: k, dir: lowFirst ? 'asc' : 'desc' };
         draw('[data-lg-sort="' + parts[0] + ':' + k + '"]');
+        return;
       }
+      if (e.target.closest('[data-lg-txmore]')) { state.txLimit += 100; draw(); }
     });
     root.addEventListener('change', function (e) {
       var t = e.target;
       if (t.hasAttribute('data-lg-cat')) { state.leaderCat = t.value; draw('[data-lg-cat]'); return; }
       if (t.hasAttribute('data-lg-lmode')) { state.leaderMode = t.value; draw('[name="lg-lmode"]:checked'); return; }
+      if (t.hasAttribute('data-lg-tmode')) { state.trendMode = t.value; draw('[name="lg-tmode"]:checked'); return; }
       var f = t.getAttribute('data-lg-filter');
-      if (f) { state[f] = t.value; if (f === 'conf') state.div = ''; draw('#lg-' + f); }
+      if (!f) return;
+      var INJ = { team: 'team', iconf: 'conf', sev: 'sev', dur: 'dur', pos: 'pos' }, TXQ = { txseason: 'season', txteam: 'teamId', txtype: 'type', txfrom: 'from', txto: 'to' };
+      if (INJ[f]) state.inj[INJ[f]] = t.value;
+      else if (TXQ[f]) { state.txq[TXQ[f]] = t.value; state.txLimit = 100; }
+      else if (f === 'tstat') state.trendStat = t.value;
+      else if (f === 'ttype') state.trendType = t.value;
+      else { state[f] = t.value; if (f === 'conf') state.div = ''; }
+      draw('#lg-' + f);
     });
     root.addEventListener('input', function (e) {
       if (!e.target.hasAttribute('data-lg-search')) return;

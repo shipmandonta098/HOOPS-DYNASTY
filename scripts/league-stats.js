@@ -17,6 +17,9 @@
        on:  { 'playerId|teamId': OnRec }   team / opponent production while the player is on the court
        lu:  { 'teamId|id,id,id,id,id': OnRec }   every five-man unit that actually played
        onGames: { teamId: games with on-court tracking }
+       ex:  { games, paint, fastBreak }   both teams' points in the paint / fast-break points, summed
+            over the games whose box score has them (schema 40; earlier games: from the box
+            scores the game log still kept, so ex.games can be fewer than the bucket's games)
      }
      OnRec = [games, seconds, poss, oppPoss, ...team ON_COUNT, ...opponent ON_COUNT]
      ON_COUNT = fg fga tp tpa ft fta orb drb ast stl blk tov pf pts
@@ -262,10 +265,32 @@
     var b = bucket(save, rec.seasonYear, type, true);
     if (b.c.games[rec.id]) return { recorded: false, reason: 'already recorded' };
     if (!recordBox(save, b, rec, type, { lead: st ? CSmod().leadFromState(st) : null })) return { recorded: false, reason: 'invalid box score' };
+    addExtra(b, rec);
     var tr = st ? trackEvents(st) : { ok: false, reason: 'no events' };
     var bad = tr.ok ? reconcile(st, tr) : tr.reason;
     if (!bad) recordOnCourt(b, st, tr);
     return { recorded: true, onCourt: !bad, reason: bad || undefined };
+  }
+
+  // points in the paint / fast-break points of one stored game (engine extras; none on old records)
+  function addExtra(b, rec) {
+    var x = rec && rec.extra;
+    if (!x || !Array.isArray(x.paint) || !Array.isArray(x.fastBreak)) return false;
+    var e = b.ex || (b.ex = { games: 0, paint: 0, fastBreak: 0 });
+    e.games += 1; e.paint += (x.paint[0] || 0) + (x.paint[1] || 0); e.fastBreak += (x.fastBreak[0] || 0) + (x.fastBreak[1] || 0);
+    return true;
+  }
+  /** Once (schema 40): paint / fast-break sums from the box scores the game log still keeps, for games already recorded. */
+  function backfillExtra(save) {
+    var L = save.leagueStats, games = save.gameLog && save.gameLog.games || {};
+    if (!L || !L.seasons) return 0;
+    var n = 0;
+    Object.keys(L.seasons).forEach(function (y) { Object.keys(L.seasons[y]).forEach(function (t) { var b = L.seasons[y][t]; if (!b.ex) b.ex = { games: 0, paint: 0, fastBreak: 0 }; }); });
+    Object.keys(games).forEach(function (id) {
+      var rec = games[id], type = PHASE_TYPE[rec.phase], b = type && bucket(save, rec.seasonYear, type, false);
+      if (b && b.c.games[id] && addExtra(b, rec)) n++;
+    });
+    return n;
   }
 
   /* --- backfill (games played before this module) -------------------------------- */
@@ -725,7 +750,7 @@
   return {
     VERSION: VERSION, TYPES: TYPES, TYPE_LABELS: TYPE_LABELS, PHASE_TYPE: PHASE_TYPE, ON_COUNT: ON_COUNT,
     ensure: ensure, bucket: bucket, trackEvents: trackEvents, reconcile: reconcile,
-    recordGame: recordGame, backfill: backfill, types: types, years: years, coverage: coverage, csType: csType,
+    recordGame: recordGame, backfill: backfill, backfillExtra: backfillExtra, types: types, years: years, coverage: coverage, csType: csType,
     COLUMNS: COLUMNS, MODES: MODES, MODE_LABELS: MODE_LABELS, DEFAULT_SORT: DEFAULT_SORT, UNAVAILABLE: UNAVAILABLE,
     table: table, teamAge: teamAge
   };

@@ -54,7 +54,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 39;
+  var SCHEMA_VERSION = 40;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -1468,6 +1468,13 @@
       if (Array.isArray(s.teams) && s.teams.length && s.calendar && s.schedule) deps().powerRankings.ensure(s);
       else s.powerRankings = { version: 1, seasons: {} };
       s.schemaVersion = 39;
+      return s;
+    },
+    // 39 → 40: League Trends. Each league-stats bucket gets ex { games, paint, fastBreak }, filled
+    // from the box scores the game log still keeps (older league games no longer have theirs).
+    39: function (s) {
+      if (s.leagueStats && s.leagueStats.seasons) deps().leagueStats.backfillExtra(s);
+      s.schemaVersion = 40;
       return s;
     }
   };
