@@ -26,9 +26,9 @@
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
       draft: require('./draft.js'),
-      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js')
+      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -375,6 +375,7 @@
     if (d.draft && save.draft) d.draft.onNewSeason(save);              // the next class is revealed (free agency trimmed CPU rosters)
     if (d.trades) d.trades.onNewSeason(save);                         // a new horizon year
     if (d.gmOffice && save.gmOffice) d.gmOffice.onNewSeason(save);    // the new season's mandates
+    if (d.teamOps && save.teamOps) d.teamOps.onNewSeason(save);       // staff contracts and budgets
     return { started: true, seasonYear: Y, resigned: resigned, freeAgency: freeAgency, draft: draft };
   }
 

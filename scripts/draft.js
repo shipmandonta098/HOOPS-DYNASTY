@@ -235,11 +235,24 @@
     return { score: Math.round(score * 100) / 100, parts: parts };
   }
 
-  // Recomputes the board; ranks move (prev kept) only when the order really changes. -> board
+  /**
+   * A prospect as one team's scouts see it (scripts/team-ops.js): the same player with the
+   * perceived overall and potential. Without team operations, the player itself.
+   */
+  function teamOps() { return typeof module === 'object' && module.exports ? require('./team-ops.js') : (typeof self !== 'undefined' ? self.HDTeamOps : null); }
+  function view(save, teamId, p) {
+    var T = teamOps();
+    if (!p || !T || !save.teamOps || !teamId) return p;
+    var s = T.scouted(save, teamId, p), v = Object.create(p);
+    v.overall = s.overall; v.potential = s.potential;
+    return v;
+  }
+
+  // Recomputes the board (ranked by the user's scouts); ranks move (prev kept) only when the order really changes. -> board
   function refreshBoard(save, D) {
     var y = yearRec(save, D);
     if (!y || !y.ids) return null;
-    var rows = y.ids.map(function (id) { var p = anyPlayer(save, id); return p ? { id: id, score: evaluate(p).score } : null; }).filter(Boolean);
+    var rows = y.ids.map(function (id) { var p = anyPlayer(save, id); return p ? { id: id, score: evaluate(view(save, save.userTeamId, p)).score } : null; }).filter(Boolean);
     rows.sort(function (a, b) { return b.score - a.score || (a.id < b.id ? -1 : 1); });
     var old = {};
     if (y.board) y.board.rows.forEach(function (r) { old[r.id] = r; });
@@ -549,13 +562,15 @@
     var needs = teamNeeds(save, teamId, D, opts.extra);
     var r = opts.noiseSeed ? deps().R.rng(opts.noiseSeed) : null;
     var best = null;
+    var own = teamId !== save.userTeamId && save.teamOps;          // CPU teams judge by their own scouts
     avail.forEach(function (row, i) {
-      var tv = teamValue(save, teamId, row.player, row.score, needs, dir);
+      var p = own ? view(save, teamId, row.player) : row.player, base = own ? evaluate(p).score : row.score;
+      var tv = teamValue(save, teamId, p, base, needs, dir);
       var v = tv.value + (r ? r.normal() * CONFIG.cpuNoise : 0);
-      if (!best || v > best.v) best = { row: row, v: v, need: tv.need, idx: i };
+      if (!best || v > best.v) best = { row: row, v: v, need: tv.need, idx: i, p: p };
     });
     if (!best) return null;
-    return { row: best.row, value: best.v, fit: fitText(best.row.player, { bpa: best.idx === 0, need: best.need, depth: needs.depth[best.row.player.position], dir: dir }) };
+    return { row: best.row, value: best.v, fit: fitText(best.p, { bpa: best.idx === 0, need: best.need, depth: needs.depth[best.row.player.position], dir: dir }) };
   }
 
   /* --- mock draft ------------------------------------------------------------------------------------ */
@@ -981,7 +996,7 @@
   return {
     VERSION: VERSION, CONFIG: CONFIG, POSITIONS: POSITIONS,
     ensure: ensure, currentYear: currentYear, yearRec: yearRec, draftDate: draftDate, lotteryDate: lotteryDate, classSize: classSize,
-    prospects: prospects, prospectById: prospectById, evaluate: evaluate, refreshBoard: refreshBoard, board: board, available: available, background: background,
+    prospects: prospects, prospectById: prospectById, evaluate: evaluate, view: view, refreshBoard: refreshBoard, board: board, available: available, background: background,
     playoffTeams: playoffTeams, lotteryWeights: lotteryWeights, lotteryOdds: lotteryOdds, lotteryStatus: lotteryStatus, lotteryField: lotteryField, runLottery: runLottery,
     order: order, slotOf: slotOf, teamNeeds: teamNeeds, choose: choose, mock: mock,
     status: status, start: start, current: current, upcomingFor: upcomingFor, select: select, autoChoice: autoChoice,

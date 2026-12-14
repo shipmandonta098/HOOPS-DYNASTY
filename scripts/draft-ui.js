@@ -53,6 +53,8 @@
       extra ? el('span', { class: 'dr-via', text: extra }) : null
     ]);
   }
+  // an undrafted prospect as the user's scouts see it (scripts/team-ops.js); drafted players show true ratings
+  function seen(save, p) { return p && p.prospect && window.HDDraft.view ? window.HDDraft.view(save, save.userTeamId, p) : p; }
   function ratingCell(v) { return el('td', null, [v == null ? el('span', { class: 'st-muted', text: '—' }) : window.HDRatings.el(v)]); }
   function muted(t) { return el('span', { class: 'st-muted', text: t || '—' }); }
   function height(p) { return p && p.heightIn ? window.HDRoster.heightLabel(p.heightIn) : '—'; }
@@ -229,7 +231,7 @@
       switch (key) {
         case 'rank': return r.rank; case 'move': return r.delta == null ? null : r.delta; case 'name': return p.lastName + ' ' + p.firstName;
         case 'pos': return DR().POSITIONS.indexOf(p.position); case 'age': return ageNow(save, p); case 'ht': return p.heightIn; case 'wt': return p.weightLb || null;
-        case 'nat': return p.nationality || ''; case 'bg': return DR().background(p); case 'ovr': return p.overall; case 'pot': return p.potential;
+        case 'nat': return p.nationality || ''; case 'bg': return DR().background(p); case 'ovr': return seen(save, p).overall; case 'pot': return seen(save, p).potential;
         case 'proj': return pr[p.id] ? pr[p.id].overall : 999;
       }
       return null;
@@ -243,7 +245,7 @@
         return;
       }
       var P = projections(), pr = P.byId;
-      if (!roomCur) host.appendChild(el('p', { class: 'st-count dr-note', text: 'Prospects are ranked by ability, potential, age, size, athleticism and versatility, never by who owns the picks. Ratings don’t change before the draft, so ranks only move when an evaluation does. Projections come from the mock draft.' }));
+      if (!roomCur) host.appendChild(el('p', { class: 'st-count dr-note', text: 'Prospects are ranked by ability, potential, age, size, athleticism and versatility, never by who owns the picks. Ratings don’t change before the draft, so ranks only move when an evaluation does. Projections come from the mock draft.' + (save.teamOps ? ' OVR and POT are your scouts’ read (a better Lead Scout and scouting budget read closer to the truth); true ratings show once a player is drafted.' : '') }));
       var nats = {};
       rows.forEach(function (r) { if (r.player.nationality) nats[r.player.nationality] = true; });
       host.appendChild(el('div', { class: 'st-filters dr-filters' }, [
@@ -263,8 +265,8 @@
         if (state.pos && p.position !== state.pos) return false;
         if (state.age && (state.age === '19' ? a > 19 : state.age === '22' ? a < 22 : a !== +state.age)) return false;
         if (state.nat && (state.nat === 'intl' ? p.nationality === 'US' : p.nationality !== state.nat)) return false;
-        if (state.ovr && p.overall < +state.ovr) return false;
-        if (state.pot && p.potential < +state.pot) return false;
+        if (state.ovr && seen(save, p).overall < +state.ovr) return false;
+        if (state.pot && seen(save, p).potential < +state.pot) return false;
         if (!roomCur && state.round && (state.round === 'u' ? !!x : !x || String(x.round) !== state.round)) return false;
         return true;
       });
@@ -284,7 +286,7 @@
         var cells = [
           el('td', { class: 'dr-col-rank', text: String(r.rank) }), moveCell(r), playerCell(p, sub),
           el('td', { class: 'st-col-text', text: p.position }), el('td', { text: String(ageNow(save, p)) }), el('td', { text: height(p) }), el('td', { text: p.weightLb ? String(p.weightLb) : '—' }),
-          natCell(p), el('td', { class: 'st-col-text dr-bg', text: DR().background(p) }), ratingCell(p.overall), ratingCell(p.potential)
+          natCell(p), el('td', { class: 'st-col-text dr-bg', text: DR().background(p) }), ratingCell(seen(save, p).overall), ratingCell(seen(save, p).potential)
         ];
         if (!roomCur) cells.push(el('td', { class: 'st-col-text', text: sel ? 'Drafted' : projText(pr[p.id]) }));
         if (roomCur && roomCur.user) cells.push(el('td', { class: 'tr-col-act' }, [el('button', { class: 'hd-btn is-primary tr-mini', type: 'button', 'data-dr-pick': p.id, 'aria-label': 'Draft ' + Id().fullName(p), text: 'Draft' })]));
@@ -371,7 +373,7 @@
             el('td', { text: String(x.overall) }),
             el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, x.teamId), x.originalTeamId !== x.teamId ? 'via ' + (teamOf(save, x.originalTeamId) || {}).abbreviation : null)]),
             playerCell(p, x.made ? 'Selected' : x.rank ? 'Big Board No. ' + x.rank : null), el('td', { class: 'st-col-text', text: p.position }), el('td', { text: String(ageNow(save, p)) }),
-            ratingCell(p.overall), ratingCell(p.potential), el('td', { class: 'st-col-text dr-bg', text: DR().background(p) }), el('td', { class: 'st-col-text dr-col-fit', text: x.fit })
+            ratingCell(seen(save, p).overall), ratingCell(seen(save, p).potential), el('td', { class: 'st-col-text dr-bg', text: DR().background(p) }), el('td', { class: 'st-col-text dr-col-fit', text: x.fit })
           ]);
         }).filter(Boolean)));
       });
@@ -491,7 +493,7 @@
       if ((v = t.getAttribute('data-dr-pick'))) {
         var p = DR().prospectById(save, v); if (!p) return;
         var cur = DR().current(save);
-        confirmBox('Draft ' + Id().fullName(p) + '?', Id().fullName(p) + ' (' + p.position + ', ' + DR().background(p) + ', ' + p.overall + ' OVR / ' + p.potential + ' POT) with the ' + ord(cur.overall) + ' pick. He signs his rookie contract tonight. This can’t be undone.', 'Draft').then(function (ok) {
+        confirmBox('Draft ' + Id().fullName(p) + '?', Id().fullName(p) + ' (' + p.position + ', ' + DR().background(p) + ', ' + seen(save, p).overall + ' OVR / ' + seen(save, p).potential + ' POT by your scouts) with the ' + ord(cur.overall) + ' pick. The rookie contract is signed tonight. This can’t be undone.', 'Draft').then(function (ok) {
           if (!ok) return;
           commit(function (copy) { var r = DR().select(copy, v, { user: true }); if (!r.ok) { say('That pick couldn’t be made (' + r.reason + ').'); return false; } return r; })
             .then(function (r) { if (r) say('You selected ' + r.selection.name + ' ' + ord(r.selection.overall) + ' overall.'); });

@@ -416,7 +416,7 @@ console.log('I) franchise records');
   ok(JSON.stringify(sv.leagueRecords) === before, 'recording a game twice changes no franchise list');
   var old = JSON.parse(JSON.stringify(sv)); delete old.leagueRecords.teams; delete old.leagueRecords.teamsPartial; old.leagueRecords.version = 1; old.schemaVersion = 41;
   var m = D.migrate(old);
-  ok(m.schemaVersion === 42 && JSON.stringify(m.leagueRecords.teams) === JSON.stringify(sv.leagueRecords.teams) && JSON.stringify(m.leagueRecords.games) === JSON.stringify(sv.leagueRecords.games) && m.leagueRecords.teamsPartial.regular.length === 0 && D.validateDynasty(m).valid,
+  ok(m.schemaVersion === D.SCHEMA_VERSION && JSON.stringify(m.leagueRecords.teams) === JSON.stringify(sv.leagueRecords.teams) && JSON.stringify(m.leagueRecords.games) === JSON.stringify(sv.leagueRecords.games) && m.leagueRecords.teamsPartial.regular.length === 0 && D.validateDynasty(m).valid,
     'migration 41 → 42 rebuilds the franchise books, league book untouched');
   // leaders: stints with the franchise only; a traded player's parts add up to his career
   var tid = sv.teams[3].id, sums = {};

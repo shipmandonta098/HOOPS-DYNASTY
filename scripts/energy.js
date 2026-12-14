@@ -116,12 +116,16 @@
    * One night of recovery for every player (calendar progression). Idempotent
    * per date. travelFor(teamId) -> true when the team flies far before its next game.
    */
+  function teamOps() { return typeof module === 'object' && module.exports ? require('./team-ops.js') : (typeof self !== 'undefined' ? self.HDTeamOps : null); }
   function recover(save, date, travelFor) {
+    var T = save.teamOps ? teamOps() : null, fac = {};    // facilities budget (scripts/team-ops.js)
     (save.players || []).forEach(function (p) {
       var c = cond(p);
       if (c.recovered && c.recovered >= date) return;
       var deficit = 100 - c.energy;
-      if (deficit > 0.05) c.energy = Math.round(Math.min(100, c.energy + deficit * recoveryRate(p, { travel: travelFor ? travelFor(p.teamId) : false })) * 10) / 10;
+      var f = 1;
+      if (T && p.teamId) f = fac[p.teamId] != null ? fac[p.teamId] : (fac[p.teamId] = T.energyFactor(save, p.teamId));
+      if (deficit > 0.05) c.energy = Math.round(Math.min(100, c.energy + deficit * Math.min(1, recoveryRate(p, { travel: travelFor ? travelFor(p.teamId) : false }) * f)) * 10) / 10;
       else c.energy = 100;
       c.recovered = date;
     });
