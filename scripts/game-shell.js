@@ -288,7 +288,8 @@
                 window.HDWatchListUI ? window.HDWatchListUI.star('player', p.id, window.HDPlayerIdentity.fullName(p)) : null,
                 morale ? window.HDMoraleUI.icon(morale[p.id], { className: 'gs-morale' }) : null,
                 captainId === p.id ? el('span', { class: 'lr-c-badge', title: 'Team captain', 'aria-label': 'Team captain', text: 'C' }) : null,
-                injuryTag(p)
+                injuryTag(p),
+                data.current && window.HDRetirementUI ? window.HDRetirementUI.tag(save, p) : null
               ]),
               el('span', { class: 'gs-player-num', text: '#' + p.jerseyNumber + (starter ? ' · Starter ' + starter : ' · Bench') })
             ])
@@ -787,6 +788,7 @@
           if (dec && (newSheet || (rolled && rolled.started))) bits.push(dec + (dec === 1 ? ' offer sheet' : ' offer sheets') + ' on your restricted free agents to decide (Free Agents → Offer Sheets)');
           else if (played) bits.push('Simulated ' + played + (days > 1 ? ' over ' + days + ' days' : ''));
           if (bits.length) note.textContent = bits.join(' · ') + ' · ' + note.textContent;
+          retirementReport();
         }).catch(function () { renderAdvance(); window.alert('The progress couldn’t be saved.'); });
       }
       if (target.kind === 'day') {
@@ -864,6 +866,19 @@
       renderChrome();
       renderNews();
       show(sectionId || 'dashboard', true);
+      retirementReport();
+    }
+
+    // The season's retirement report (scripts/retirement-ui.js): shown once, then marked seen in the save
+    function retirementReport() {
+      if (!save || !window.HDRetirement || !window.HDRetirementUI || !window.HDRetirement.pendingReport(save)) return;
+      var rep = window.HDRetirement.pendingReport(save), shown = save;
+      window.HDRetirementUI.showReport(save).then(function () {
+        if (save !== shown) return;                       // another dynasty, or the save moved on meanwhile
+        var copy = D().editableCopy(save);
+        window.HDRetirement.markSeen(copy, rep.seasonYear);
+        return window.HDSaves.update(copy).then(function () { if (save === shown) save = copy; });
+      }).catch(function () { /* shown again next time */ });
     }
 
     function clear() {

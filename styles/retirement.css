@@ -1,0 +1,46 @@
+/* ==========================================================================
+   HOOPS DYNASTY — retirement (scripts/retirement-ui.js)
+   "Retiring After Season" tag, profile status line, the end-of-season report
+   and prominent players' announcements. Tables build on styles/career-stats.css.
+   (Gold is reserved for the Hall of Fame.)
+   ========================================================================== */
+
+.rt-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+.rt-tag.is-retired { color: var(--text); }
+.wt-id-text .rt-tag { align-self: flex-start; margin-top: 0.15rem; }
+.rt-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; margin: 0.35rem 0 0; font-size: 0.8125rem; color: var(--text-soft); }
+
+/* The report dialog */
+.rt-dialog { width: min(52rem, calc(100vw - 2 * var(--gutter))); }
+.rt-body { display: flex; flex-direction: column; gap: 0.75rem; }
+.rt-kicker { margin: 0; }
+.rt-ann-head { display: flex; align-items: center; gap: 1rem; }
+.rt-portrait { flex: 0 0 auto; width: 5.5rem; height: 5.5rem; }
+.rt-ann-title { margin: 0; font-family: var(--font-display); font-size: 1.25rem; font-weight: 800; line-height: 1.3; }
+.rt-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.5rem 1rem; margin: 0; }
+.rt-facts div { padding: 0.5rem 0.65rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+.rt-facts dt { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.rt-facts dd { margin: 0.15rem 0 0; font-size: 0.9375rem; font-weight: 700; color: var(--text); }
+.rt-note { margin: 0; font-size: 0.8125rem; line-height: 1.45; color: var(--text-muted); }
+.rt-acc { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0; padding: 0; list-style: none; }
+.rt-acc li { padding: 0.2rem 0.55rem; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: var(--text-soft); }
+.rt-wrap { max-height: min(55vh, 32rem); overflow: auto; }
+.rt-table th.is-text, .rt-table td.is-text { white-space: nowrap; }
+.rt-table .rt-notes { min-width: 12rem; white-space: normal; color: var(--text-soft); }
+.rt-star { color: var(--text-muted); }
+@media (max-width: 480px) {
+  .rt-ann-head { flex-direction: column; align-items: flex-start; }
+}

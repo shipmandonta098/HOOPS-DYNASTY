@@ -26,9 +26,9 @@
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
       draft: require('./draft.js'), expansion: require('./expansion.js'),
-      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js'), development: require('./development.js')
+      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js'), development: require('./development.js'), retirement: require('./retirement.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, development: root.HDDevelopment };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, development: root.HDDevelopment, retirement: root.HDRetirement };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -204,6 +204,10 @@
     // 10-day deals that ended, hardship checks, contract notices (before the CPU's moves: spots open up)
     if (d.freeAgency && save.freeAgents) { d.freeAgency.processWaivers(save, next); d.freeAgency.processSheets(save, next); d.freeAgency.processShortTerm(save, next); d.freeAgency.cpuMoves(save, next); }
     updatePhase(save);
+    // retirements (scripts/retirement.js, own seeded streams): the season-end decisions the day the Finals
+    // end — before expansion protection, the expansion draft, the draft and free agency — and unsigned
+    // free agents once in season
+    if (d.retirement) d.retirement.process(save, next);
     // expansion (own seeded streams): the protection period after the Finals, the expansion draft
     // (before the lottery in an expansion year)
     if (d.expansion && save.expansion) d.expansion.process(save, next);
@@ -378,6 +382,8 @@
     var oldYear = save.calendar.seasonYear, faDate = Sn.isoDate(oldYear + 1, 6, 30);
     // close the season's books first: last paychecks, luxury tax, playoff / title hype, frozen history
     if (d.franchiseFinance && save.finances) d.franchiseFinance.closeSeason(save, save.calendar.currentDate);
+    // retirements, if the season-end decisions haven't run yet (before the expansion and the draft)
+    var retirement = d.retirement ? d.retirement.completeForRollover(save, save.calendar.seasonYear, save.calendar.currentDate) : null;
     if (d.expansion && save.expansion) d.expansion.completeForRollover(save);  // an expansion still pending: protection, the expansion draft
     var draft = d.draft && save.draft ? d.draft.completeForRollover(save) : null;      // rookies join for next season (not archived with this one)
     d.dynasty.archiveRosters(save);
@@ -413,7 +419,8 @@
     if (d.gmOffice && save.gmOffice) d.gmOffice.onNewSeason(save);    // the new season's mandates
     if (d.teamOps && save.teamOps) d.teamOps.onNewSeason(save);       // staff contracts and budgets
     if (d.reputation && save.reputation) d.reputation.onNewSeason(save);   // relationships drift back toward neutral
-    return { started: true, seasonYear: Y, resigned: resigned, freeAgency: freeAgency, draft: draft, development: development ? { applied: development.applied, players: development.players } : null };
+    var farewells = d.retirement ? d.retirement.announce(save, Y, nc.currentDate) : [];   // prominent veterans' final seasons
+    return { started: true, retirement: { retired: retirement && retirement.retired ? retirement.retired.length : 0, farewells: farewells.length }, seasonYear: Y, resigned: resigned, freeAgency: freeAgency, draft: draft, development: development ? { applied: development.applied, players: development.players } : null };
   }
 
   /* --- news ------------------------------------------------------------------------ */
