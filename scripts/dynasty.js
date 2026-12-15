@@ -105,7 +105,8 @@
       expansion: dep('HDExpansion', './expansion.js'),
       watchlist: dep('HDWatchList', './watchlist.js'),
       development: dep('HDDevelopment', './development.js'),
-      retirement: dep('HDRetirement', './retirement.js')
+      retirement: dep('HDRetirement', './retirement.js'),
+      hallOfFame: dep('HDHallOfFame', './hall-of-fame.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -154,6 +155,21 @@
     expansionOrder: {
       'alternate': { label: 'Alternating', detail: 'New franchises take turns in the same order every round.' },
       'snake': { label: 'Snake', detail: 'The order reverses every round.' }
+    },
+    // Hall of Fame (scripts/hall-of-fame.js)
+    hofEnabled: {
+      'on': { label: 'On', detail: 'An induction ceremony every offseason.' },
+      'off': { label: 'Off', detail: 'No ceremonies. Members already inducted stay in the Hall of Fame.' }
+    },
+    hofWait: { min: 1, max: 5 },
+    hofStandard: {
+      'strict': { label: 'Strict', detail: 'Only the clearest all-time careers get in.' },
+      'standard': { label: 'Standard', detail: 'All-time greats, and borderline careers after some years on the ballot.' },
+      'lenient': { label: 'Lenient', detail: 'Strong careers get in sooner; still no automatic inductions.' }
+    },
+    hofTiming: {
+      'after-free-agency': { label: 'After free agency', detail: 'At the end of the offseason, after the draft and free agency.' },
+      'after-finals': { label: 'After the Finals', detail: 'The day the Finals end, right after the season’s retirements.' }
     },
     expansionRookie: {
       'after-lottery': { label: 'After the lottery picks', detail: 'A new franchise picks right after the drawn lottery selections, outside the weighted lottery.' },
@@ -219,6 +235,10 @@
     expansionPerYear: 2,
     expansionOrder: 'alternate',
     expansionRookie: 'after-lottery',
+    hofEnabled: 'on',
+    hofWait: 3,
+    hofStandard: 'standard',
+    hofTiming: 'after-free-agency',
     playerGender: 'male',
     salaryCap: 141000000,
     luxuryTax: 171300000,
@@ -274,10 +294,12 @@
       v[k] = input[k] != null && input[k] !== '' ? num(input[k]) : DEFAULT_RULES[k];
       if (!Number.isInteger(v[k]) || v[k] < o[k].min || v[k] > o[k].max) errors[k] = EXP_LABEL[k] + ' must be ' + o[k].min + '–' + o[k].max + '.';
     });
-    ['expansionOrder', 'expansionRookie'].forEach(function (k) {
+    ['expansionOrder', 'expansionRookie', 'hofEnabled', 'hofStandard', 'hofTiming'].forEach(function (k) {
       v[k] = input[k] || DEFAULT_RULES[k];
       if (!Object.prototype.hasOwnProperty.call(o[k], v[k])) errors[k] = 'Choose an option for ' + k + '.';
     });
+    v.hofWait = input.hofWait != null && input.hofWait !== '' ? num(input.hofWait) : DEFAULT_RULES.hofWait;
+    if (!Number.isInteger(v.hofWait) || v.hofWait < o.hofWait.min || v.hofWait > o.hofWait.max) errors.hofWait = 'The Hall of Fame waiting period must be ' + o.hofWait.min + '–' + o.hofWait.max + ' years.';
     if (!errors.expansionPicks && !errors.rosterSize && v.expansionPicks > v.rosterSize) errors.expansionPicks = 'Expansion-draft selections can’t exceed the roster size (' + v.rosterSize + ').';
     if (errors.quarterMinutes) errors.quarterMinutes = 'Quarter length must be a whole number of minutes, 1–12.';
     if (errors.overtimeMinutes) errors.overtimeMinutes = 'Overtime length must be a whole number of minutes, 1–5.';
@@ -342,7 +364,8 @@
    *   league.pendingRules = { seasonYear: <start year it applies to>, values: { key: value } }
    */
   var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
-    'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie'];
+    'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
+    'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'];
   var RULE_TIMING = Object.freeze({
     seasonGames: 'next-season',     // the schedule is set when the regular season starts
     playoffFormat: 'next-season',   // seeding races depend on it
@@ -364,7 +387,9 @@
     tradePickYears: 'anytime',
     // expansion rules apply to expansions not yet under way (HDExpansion freezes them once a protection period opens)
     expansionProtect: 'anytime', expansionMaxLoss: 'anytime', expansionPicks: 'anytime', expansionPerYear: 'anytime',
-    expansionOrder: 'anytime', expansionRookie: 'anytime'
+    expansionOrder: 'anytime', expansionRookie: 'anytime',
+    // the Hall of Fame reads its rules at each ceremony
+    hofEnabled: 'anytime', hofWait: 'anytime', hofStandard: 'anytime', hofTiming: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffFormat: 'Playoff format', seriesLength: 'Playoff series',
@@ -374,7 +399,8 @@
     tradePickYears: 'Tradable future drafts',
     expansionProtect: 'Expansion: protected players', expansionMaxLoss: 'Expansion: players a team can lose',
     expansionPicks: 'Expansion: draft selections per new team', expansionPerYear: 'Expansion: new franchises per offseason',
-    expansionOrder: 'Expansion: draft order', expansionRookie: 'Expansion: first rookie-draft pick'
+    expansionOrder: 'Expansion: draft order', expansionRookie: 'Expansion: first rookie-draft pick',
+    hofEnabled: 'Hall of Fame', hofWait: 'Hall of Fame waiting period', hofStandard: 'Hall of Fame standard', hofTiming: 'Hall of Fame ceremony'
   });
 
   // True while the regular season or playoffs are under way
@@ -387,9 +413,16 @@
     return seasonInProgress(save) && RULE_TIMING[key] !== 'anytime' && RULE_TIMING[key] !== 'next-game';
   }
 
+  // Rules added after a league was created read as their defaults (no change is reported)
+  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'];
+  function withLaterRules(r) {
+    LATER_RULES.forEach(function (k) { if (r && r[k] === undefined) r[k] = DEFAULT_RULES[k]; });
+    return r;
+  }
+
   // Rules that will be in force next season (current + scheduled changes)
   function nextSeasonRules(save) {
-    var r = clone(save.league.rules);
+    var r = withLaterRules(clone(save.league.rules));
     var p = save.league.pendingRules;
     if (p && p.values) Object.keys(p.values).forEach(function (k) { r[k] = p.values[k]; });
     return r;
@@ -411,7 +444,8 @@
       case 'tradePickYears': return value + ' drafts';
       case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
       case 'expansionPerYear': return value + (value === 1 ? ' franchise' : ' franchises');
-      case 'expansionOrder': case 'expansionRookie': return (o[key][value] || {}).label || String(value);
+      case 'expansionOrder': case 'expansionRookie': case 'hofEnabled': case 'hofStandard': case 'hofTiming': return (o[key][value] || {}).label || String(value);
+      case 'hofWait': return value + (value === 1 ? ' year' : ' years');
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
   }
@@ -491,6 +525,7 @@
     }
     var rules = save.league.rules;
     var pending = save.league.pendingRules && save.league.pendingRules.values ? clone(save.league.pendingRules.values) : {};
+    withLaterRules(save.league.rules);
     RULE_KEYS.forEach(function (key) {
       var to = want[key];
       if (!ruleLocked(save, key)) {
@@ -1909,6 +1944,7 @@
     req(d.reputation === undefined || deps().reputation.isValid(d.reputation), 'Invalid reputation data.');
     req(!deps().development || deps().development.isValid(d.development), 'Invalid development data.');
     req(!deps().retirement || deps().retirement.isValid(d.retirement), 'Invalid retirement data.');
+    req(!deps().hallOfFame || deps().hallOfFame.isValid(d.hallOfFame), 'Invalid Hall of Fame data.');
     req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
     req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
   }

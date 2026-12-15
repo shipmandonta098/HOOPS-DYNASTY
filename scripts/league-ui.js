@@ -59,7 +59,7 @@
     ]);
   }
   function wstar(kind, id, label, node) { var U = window.HDWatchListUI; return U ? U.withStar(kind, id, label, node) : node; }   // the Watch List star (watchlist-ui.js)
-  function playerBtn(id, name) { return wstar('player', id, name, el('button', { class: 'lg-link pp-trigger', type: 'button', 'data-player-id': id, 'aria-haspopup': 'dialog', text: name })); }
+  function playerBtn(id, name) { return withHof(id, wstar('player', id, name, el('button', { class: 'lg-link pp-trigger', type: 'button', 'data-player-id': id, 'aria-haspopup': 'dialog', text: name }))); }
   function panel(id, title, kids, action) {
     return el('section', { class: 'hd-panel lg-panel', 'aria-labelledby': 'lg-' + id + '-h' }, [
       el('div', { class: 'lg-panel-head' }, [el('h2', { class: 'hd-eyebrow lg-h', id: 'lg-' + id + '-h', text: title }), action || null])
@@ -602,7 +602,12 @@
 
   /* --- render ------------------------------------------------------------------------------ */
 
+  // The Hall of Fame badge (hall-of-fame-ui.js) after a member's name
+  var hofSave = null;
+  function withHof(id, node) { var b = window.HDHallOfFameUI && hofSave ? window.HDHallOfFameUI.badge(hofSave, id) : null; return b ? el('span', { class: 'hof-wrap' }, [node, b]) : node; }
+
   function render(container, save, ctx) {
+    hofSave = save;
     if (!state || state.saveId !== save.id) state = { saveId: save.id, tab: 'overview', leaderCat: 'pts', leaderMode: 'perGame', powerSort: { key: 'rank', dir: 'asc' }, teamSort: { key: 'team', dir: 'asc' }, conf: '', div: '', search: '',
       inj: { team: '', conf: '', sev: '', dur: '', pos: '' }, injSort: { key: 'ovr', dir: 'desc' },
       txq: { season: save.calendar.seasonYear, teamId: '', type: 'all', from: '', to: '' }, txLimit: 100,

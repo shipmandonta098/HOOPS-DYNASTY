@@ -1,0 +1,91 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Hall of Fame (scripts/hall-of-fame-ui.js)
+   Gold (--award-gold) marks confirmed members only; candidates stay neutral.
+   The induction announcement is black and gold in every mode (--hof-*).
+   Tables build on styles/stats.css; the archive on styles/retired-players.css.
+   ========================================================================== */
+
+/* Overview */
+.hf-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.5rem; margin: 0 0 1rem; }
+.hf-stat { padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+.hf-stat dt { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.hf-stat dd { margin: 0.2rem 0 0; font-size: 0.9375rem; font-weight: 700; color: var(--text); }
+.hf-host { margin-top: 0.75rem; }
+
+/* Empty states */
+.hf-empty { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; padding: 2rem 1rem; text-align: center;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); color: var(--text-soft); }
+.hf-empty > .hd-icon { width: 2rem; height: 2rem; color: var(--award-gold); }
+.hf-empty p { margin: 0; max-width: 36rem; font-size: 0.9375rem; line-height: 1.5; }
+.hf-empty .hf-empty-note { font-size: 0.8125rem; color: var(--text-muted); }
+.hf-none { margin: 1rem 0; font-size: 0.875rem; color: var(--text-muted); }
+
+/* Members */
+.hf-class-head { display: flex; align-items: center; gap: 0.5rem; margin: 1.25rem 0 0.6rem; font-size: 1rem; font-weight: 800;
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--award-gold); }
+.hf-class-head .hd-icon { width: 1.1rem; height: 1.1rem; }
+.hf-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); gap: 0.75rem; }
+.hf-card { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.85rem; border: 1px solid var(--award-gold);
+  border-radius: var(--radius-lg); background: linear-gradient(var(--award-gold-bg), var(--award-gold-bg)), var(--surface); }
+.hf-card-head { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.hf-portrait { flex: 0 0 auto; width: 3.5rem; height: 3.5rem; border-radius: 50%; overflow: hidden; border: 2px solid var(--award-gold); background: var(--surface-raised); }
+.hf-portrait svg { display: block; width: 100%; height: 100%; }
+.hf-card-id { min-width: 0; }
+.hf-card-name { padding: 0; border: 0; background: none; font: inherit; font-size: 1.0625rem; font-weight: 800; color: var(--text); text-align: left; cursor: pointer; }
+.hf-card-name:hover, .hf-card-name:focus-visible { text-decoration: underline; }
+.hf-card-sub { margin: 0.1rem 0 0; font-size: 0.8125rem; color: var(--text-muted); }
+.hf-card-class { display: inline-flex; align-items: center; gap: 0.3rem; margin: 0.2rem 0 0; font-size: 0.75rem; font-weight: 700;
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--award-gold); }
+.hf-card-class .hd-icon { width: 0.9rem; height: 0.9rem; }
+.hf-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: 0.35rem 0.75rem; margin: 0; }
+.hf-facts dt { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
+.hf-facts dd { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.hf-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0; padding: 0; list-style: none; }
+.hf-chips li { padding: 0.15rem 0.5rem; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: var(--text-soft); }
+.hf-records { margin: 0; font-size: 0.8125rem; color: var(--text-soft); }
+.hf-summary { margin: 0; font-size: 0.875rem; line-height: 1.5; color: var(--text-soft); }
+
+/* Tables */
+.hf-table .st-col-id { left: 0; }
+.hf-table td.rp-col-awards { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hf-col-assess { min-width: 16rem; white-space: normal !important; }
+.hf-tier { display: inline-block; margin-right: 0.4rem; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+.hf-tier.is-exceptional { color: var(--text); }
+.hf-tier.is-strong { color: var(--text-soft); }
+.hf-tier.is-borderline, .hf-tier.is-unlikely { color: var(--text-muted); }
+.hf-reasons { display: block; font-size: 0.75rem; line-height: 1.4; color: var(--text-muted); }
+
+/* Badge and profile line (members only) */
+.hof-badge { display: inline-block; margin-left: 0.35rem; padding: 0 0.3rem; border: 1px solid var(--award-gold); border-radius: 0.25rem;
+  font-size: 0.625rem; font-weight: 800; letter-spacing: 0.06em; line-height: 1.5; color: var(--award-gold); text-decoration: none; vertical-align: middle; cursor: help; }
+.hof-line { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0.25rem 0 0; font-size: 0.8125rem; font-weight: 800;
+  letter-spacing: 0.04em; text-transform: uppercase; color: var(--award-gold); }
+.hof-line .hd-icon { width: 1rem; height: 1rem; }
+
+/* Induction announcement: black and gold */
+.hf-dialog { width: min(36rem, calc(100vw - 2 * var(--gutter))); border: 2px solid var(--hof-gold); background: var(--hof-panel); color: var(--hof-text); }
+.hf-dialog .hf-ann-kicker { display: flex; align-items: center; gap: 0.45rem; margin: 0 0 0.85rem; font-size: 0.8125rem; font-weight: 800;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--hof-gold); }
+.hf-dialog .hf-ann-kicker .hd-icon { width: 1.25rem; height: 1.25rem; }
+.hf-ann-head { display: flex; align-items: center; gap: 0.85rem; margin-bottom: 0.85rem; }
+.hf-ann-portrait { flex: 0 0 auto; width: 4.5rem; height: 4.5rem; border-radius: 50%; overflow: hidden; border: 2px solid var(--hof-gold); }
+.hf-ann-portrait svg { display: block; width: 100%; height: 100%; }
+.hf-ann-title { margin: 0; font-family: var(--font-display); font-size: 1.25rem; font-weight: 800; line-height: 1.25; color: var(--hof-text); }
+.hf-dialog .hf-card-sub, .hf-dialog .hf-facts dt { color: var(--hof-muted); }
+.hf-dialog .hf-facts { margin-bottom: 0.75rem; }
+.hf-dialog .hf-facts dd, .hf-dialog .hf-summary { color: var(--hof-text); }
+.hf-dialog .hf-chips { margin-bottom: 0.75rem; }
+.hf-dialog .hf-chips li { border-color: var(--hof-gold); color: var(--hof-gold); }
+.hf-dialog .hd-btn { border-color: var(--hof-gold); background: transparent; color: var(--hof-text); }
+.hf-dialog .hd-btn.is-primary { background: var(--hof-gold); color: var(--hof-panel); }
+.hf-dialog .hd-btn[hidden] { display: none; }
+.hf-dialog .hd-btn:focus-visible { outline: 2px solid var(--hof-gold); outline-offset: 2px; }
+
+@media (max-width: 40rem) {
+  .hf-cards { grid-template-columns: 1fr; }
+  .hf-ann-head { flex-direction: column; align-items: flex-start; }
+}
+
+/* Profile accolades: the Hall of Fame tile */
+.rp-acc-item.is-hof { border-color: var(--award-gold); background: var(--award-gold-bg); }
+.rp-acc-item.is-hof .rp-acc-n { font-size: 1rem; color: var(--award-gold); }

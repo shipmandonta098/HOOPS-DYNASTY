@@ -26,9 +26,9 @@
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
       draft: require('./draft.js'), expansion: require('./expansion.js'),
-      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js'), development: require('./development.js'), retirement: require('./retirement.js')
+      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js'), development: require('./development.js'), retirement: require('./retirement.js'), hallOfFame: require('./hall-of-fame.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, development: root.HDDevelopment, retirement: root.HDRetirement };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, development: root.HDDevelopment, retirement: root.HDRetirement, hallOfFame: root.HDHallOfFame };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -208,6 +208,8 @@
     // end — before expansion protection, the expansion draft, the draft and free agency — and unsigned
     // free agents once in season
     if (d.retirement) d.retirement.process(save, next);
+    // the Hall of Fame ceremony, when the league holds it right after the Finals (scripts/hall-of-fame.js)
+    if (d.hallOfFame) d.hallOfFame.process(save, next);
     // expansion (own seeded streams): the protection period after the Finals, the expansion draft
     // (before the lottery in an expansion year)
     if (d.expansion && save.expansion) d.expansion.process(save, next);
@@ -420,7 +422,11 @@
     if (d.teamOps && save.teamOps) d.teamOps.onNewSeason(save);       // staff contracts and budgets
     if (d.reputation && save.reputation) d.reputation.onNewSeason(save);   // relationships drift back toward neutral
     var farewells = d.retirement ? d.retirement.announce(save, Y, nc.currentDate) : [];   // prominent veterans' final seasons
-    return { started: true, retirement: { retired: retirement && retirement.retired ? retirement.retired.length : 0, farewells: farewells.length }, seasonYear: Y, resigned: resigned, freeAgency: freeAgency, draft: draft, development: development ? { applied: development.applied, players: development.players } : null };
+    // the Hall of Fame induction ceremony of this offseason: after the draft and free agency (or the one
+    // that should have run after the Finals); once per class year
+    var hof = d.hallOfFame ? d.hallOfFame.completeForRollover(save, oldYear) : null;
+    return { started: true, retirement: { retired: retirement && retirement.retired ? retirement.retired.length : 0, farewells: farewells.length },
+      hallOfFame: hof && hof.ran ? { classYear: d.hallOfFame.classYearOf(oldYear), inductees: hof.inductees.length } : null, seasonYear: Y, resigned: resigned, freeAgency: freeAgency, draft: draft, development: development ? { applied: development.applied, players: development.players } : null };
   }
 
   /* --- news ------------------------------------------------------------------------ */

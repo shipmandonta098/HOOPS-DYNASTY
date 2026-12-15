@@ -28,7 +28,7 @@
 
   var state = null;
   function defaults(save) {
-    return { saveId: save.id, q: '', season: '', draftYear: '', position: '', nationality: '', teamId: '', sort: { key: 'retired', dir: 'desc' }, page: 0 };
+    return { saveId: save.id, q: '', season: '', draftYear: '', position: '', nationality: '', teamId: '', hof: '', sort: { key: 'retired', dir: 'desc' }, page: 0 };
   }
 
   function countryName(code) {
@@ -95,6 +95,7 @@
         el('span', { class: 'rp-id' }, [
           dom.portrait(r.portrait, { className: 'rp-portrait' }),
           el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': r.id, 'aria-haspopup': 'dialog', title: r.name }, [el('span', { class: 'st-name', text: r.name })]),
+          window.HDHallOfFameUI ? window.HDHallOfFameUI.badge(save, r.id) : null,
           star
         ])
       ]),
@@ -144,7 +145,8 @@
         select('rp-pos', 'Position', state.position, [['', 'All positions']].concat(opts.positions.map(function (p) { return [p, p]; })), 'position'),
         select('rp-nat', 'Nationality', state.nationality, [['', 'All nationalities']].concat(opts.nationalities.map(function (c) { return [c, countryName(c)]; })
           .sort(function (a, b) { return a[1].localeCompare(b[1]); })), 'nationality'),
-        select('rp-team', 'Franchise', state.teamId, [['', 'All franchises']].concat(opts.teams.map(function (t) { return [t.id, t.name]; })), 'teamId')
+        select('rp-team', 'Franchise', state.teamId, [['', 'All franchises']].concat(opts.teams.map(function (t) { return [t.id, t.name]; })), 'teamId'),
+        window.HDHallOfFame ? select('rp-hof', 'Hall of Fame', state.hof, [['', 'All players'], ['members', 'Members'], ['not', 'Not inducted']], 'hof') : null
       ]));
       root.appendChild(el('div', { class: 'st-actions' }, [
         el('button', { class: 'hd-btn is-quiet st-reset', type: 'button', 'data-rp-reset': '', text: 'Reset filters' })
@@ -156,7 +158,10 @@
 
     function drawTable() {
       tableHost.textContent = '';
-      var list = RP().sort(RP().filter(all, state), state.sort.key, state.sort.dir);
+      var HF = window.HDHallOfFame;
+      var list = RP().sort(RP().filter(all, state).filter(function (r) {
+        return !state.hof || !HF || (state.hof === 'members') === HF.isMember(save, r.id);
+      }), state.sort.key, state.sort.dir);
       var pages = Math.max(1, Math.ceil(list.length / PAGE));
       if (state.page >= pages) state.page = pages - 1;
       var since = all.reduce(function (m, r) { return r.recordedSince != null && (m == null || r.recordedSince < m) ? r.recordedSince : m; }, null);
@@ -232,12 +237,14 @@
       var ys = a.titles[t[1]];
       add(ys.length, t[2], t[3], ys.map(seasonLabel).join(', '));
     });
+    var hof = window.HDHallOfFame && window.HDHallOfFame.member(ctx.save, p.id);
+    if (hof) items.unshift({ n: 'HOF', label: 'Hall of Fame', detail: 'Class of ' + hof.classYear, hof: true });
     var nodes = [el('h3', { class: 'hd-eyebrow pp-section-title', id: 'pp-acc-title', text: 'Career Accolades' })];
     if (!items.length) {
       nodes.push(el('p', { class: 'pp-none', text: a.since == null ? 'No games recorded in this league yet.' : 'No major honors recorded yet.' }));
     } else {
       nodes.push(el('ul', { class: 'rp-acc' }, items.map(function (x) {
-        return el('li', { class: 'rp-acc-item' }, [
+        return el('li', { class: 'rp-acc-item' + (x.hof ? ' is-hof' : '') }, [
           el('strong', { class: 'rp-acc-n', text: String(x.n) }),
           el('span', { class: 'rp-acc-text' }, [
             el('span', { class: 'rp-acc-label', text: x.label }),

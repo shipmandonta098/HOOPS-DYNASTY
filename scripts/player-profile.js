@@ -411,6 +411,7 @@
             el('p', { class: 'pp-sub', text: player.retired ? window.HDRoster.POSITION_NAMES[player.position] + ' · Retired ' + dateLabel(player.retiredDate)
               : player.prospect ? 'Draft prospect · ' + player.prospect.year + ' Draft · ' + window.HDRoster.POSITION_NAMES[player.position] + (window.HDDraft ? ' · ' + window.HDDraft.background(player) : '')
               : '#' + player.jerseyNumber + ' · ' + window.HDRoster.POSITION_NAMES[player.position] + (starterAt ? ' · Starter' : ' · Bench') }),
+            window.HDHallOfFameUI && player.retired ? window.HDHallOfFameUI.profileLine(save, player) : null,
             injuryLine(save, player, current),
             window.HDRetirementUI && (current || player.retired) ? window.HDRetirementUI.statusLine(save, player) : null
           ]),

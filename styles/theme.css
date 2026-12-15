@@ -58,6 +58,12 @@
   /* Award winners (scripts/awards-ui.js): gold text >= 4.5:1, a faint gold wash for the row */
   --award-gold: #e8b931;
   --award-gold-bg: rgba(232, 185, 49, 0.12);
+  /* Hall of Fame announcement (scripts/hall-of-fame-ui.js): black and gold in every mode;
+     gold and text >= 7:1 on the black panel */
+  --hof-panel: #0c0b08;
+  --hof-gold: #e9c25a;
+  --hof-text: #f4efe2;
+  --hof-muted: #c9c0a8;
   /* Morale (scripts/morale.js): neon on dark themes; >= 3:1 everywhere */
   --morale-high: #39ff88;
   --morale-mid: #ffe84d;

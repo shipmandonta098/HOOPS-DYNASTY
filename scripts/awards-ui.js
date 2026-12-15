@@ -95,7 +95,7 @@
     var body = rows.map(function (r) {
       var win = final && r.rank === 1;
       var nameCell = player
-        ? wstar('player', r.id, r.name, el('button', { class: 'aw-name pp-trigger', type: 'button', 'data-player-id': r.id, 'data-season': String(Y), 'aria-haspopup': 'dialog', text: r.name }))
+        ? withHof(r.id, wstar('player', r.id, r.name, el('button', { class: 'aw-name pp-trigger', type: 'button', 'data-player-id': r.id, 'data-season': String(Y), 'aria-haspopup': 'dialog', text: r.name })))
         : coach ? el('button', { class: 'aw-name pp-trigger', type: 'button', 'data-coach-id': r.id, 'aria-haspopup': 'dialog', text: r.name + (r.interim ? ' (interim)' : '') })
           : el('span', { class: 'aw-name', text: r.name ? r.name + (r.user ? ' (you)' : '') : 'Front office' });
       var cells = [
@@ -166,7 +166,12 @@
   function findPlayer(save, id) { return [].concat(save.players || [], save.freeAgents || [], save.retiredPlayers || []).filter(function (p) { return p.id === id; })[0] || null; }
   function findCoach(save, id) { var it = save.coaches && save.coaches.items; if (!it) return null; var l = Array.isArray(it) ? it : Object.keys(it).map(function (k) { return it[k]; }); return l.filter(function (c) { return c.id === id; })[0] || null; }
 
+  // The Hall of Fame badge (hall-of-fame-ui.js) after a member's name
+  var hofSave = null;
+  function withHof(id, node) { var b = window.HDHallOfFameUI && hofSave ? window.HDHallOfFameUI.badge(hofSave, id) : null; return b ? el('span', { class: 'hof-wrap' }, [node, b]) : node; }
+
   function render(container, save, ctx) {
+    hofSave = save;
     ctx = ctx || {};
     var Aw = A();
     Aw.ensure(save);
