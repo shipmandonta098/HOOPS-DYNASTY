@@ -228,7 +228,7 @@
     return fold('leaders', 'All-Time Franchise Leaders', [
       el('div', { class: 'th-tools' }, [seg('Competition', 'ldBook', BOOKS, book), pick('Category', 'ldStat', stats.map(function (x) { return [x[0], x[2]]; }), key)]),
       res.rows.length ? recTable(stat[2] + ' leaders', cols, res.rows) : el('p', { class: 'th-empty', text: book === 'regular' ? 'No games with this franchise yet.' : 'No playoff games with this franchise yet.' }),
-      el('p', { class: 'th-legend', text: 'Only what players did while with this franchise counts (a player traded away keeps his totals here only for his time here). Active and retired players; top 10, ties share a rank. Win Shares and VORP come from the box scores. ' + (book === 'postseason' ? 'Playoffs include the Finals and the Play-In.' : '') })
+      el('p', { class: 'th-legend', text: 'Only what players did while with this franchise counts (a player traded away keeps totals here only for the time spent here). Active and retired players; top 10, ties share a rank. Win Shares and VORP come from the box scores. ' + (book === 'postseason' ? 'Playoffs include the Finals and the Play-In.' : '') })
     ]);
   }
   function recordsPanel(save, tid) {
@@ -614,6 +614,10 @@
       root.appendChild(leadersPanel(save, state.teamId));
       root.appendChild(recordsPanel(save, state.teamId));
       root.appendChild(awardsPanel(save, state.teamId));
+      if (window.HDHallOfFameUI) root.appendChild(fold('hof', 'Franchise Hall of Fame', [
+        window.HDHallOfFameUI.franchiseSection(save, state.teamId),
+        el('p', { class: 'th-legend', text: 'Hall of Fame members who played for this franchise, with only what they did here: seasons, totals and championships with this franchise, and awards from seasons spent mostly here.' })
+      ]));
       root.appendChild(staffPanel(save, state.teamId));
     }
 

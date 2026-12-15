@@ -162,6 +162,14 @@
         el('h2', { class: 'hd-eyebrow', id: id + '-h-trades', text: 'Trades' }),
         el('p', { class: 'hd-hint', text: 'How many future drafts’ picks teams can trade. Picks already traded keep their owner if you shorten it.' }),
         selectField('tradePickYears', 'Tradable Future Drafts', range(O.tradePickYears).map(function (n) { return { value: n, label: n + ' drafts' + (n === Dy.DEFAULT_RULES.tradePickYears ? ' (standard)' : '') }; }))
+      ]),
+      el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-hof' }, [
+        el('h2', { class: 'hd-eyebrow', id: id + '-h-hof', text: 'Hall of Fame' }),
+        el('p', { class: 'hd-hint', text: 'Retired players become eligible after a waiting period and are inducted once a year when their careers meet the standard. Changes apply from the next ceremony.' }),
+        segField('hofEnabled', 'Hall of Fame', Object.keys(O.hofEnabled).map(function (k) { return { value: k, label: O.hofEnabled[k].label }; })),
+        selectField('hofWait', 'Waiting Period', range(O.hofWait).map(function (n) { return { value: n, label: n + (n === 1 ? ' year' : ' years') + ' after retiring' + (n === Dy.DEFAULT_RULES.hofWait ? ' (standard)' : '') }; })),
+        selectField('hofStandard', 'Induction Standard', Object.keys(O.hofStandard).map(function (k) { return { value: k, label: O.hofStandard[k].label }; })),
+        selectField('hofTiming', 'Ceremony', Object.keys(O.hofTiming).map(function (k) { return { value: k, label: O.hofTiming[k].label }; }))
       ])
     ]));
 
@@ -204,6 +212,8 @@
       var gl = Dy.gameLength(v);
       form.querySelector('[data-detail="quarterMinutes"]').textContent = 'Regulation: ' + gl.regulation + '-minute games (4 × ' + gl.quarter + '). Rotations share ' + gl.pool + ' minutes.';
       form.querySelector('[data-detail="overtimeMinutes"]').textContent = 'Each overtime period, if the game is tied after regulation.';
+      ['hofEnabled', 'hofStandard', 'hofTiming'].forEach(function (k) { form.querySelector('[data-detail="' + k + '"]').textContent = (O[k][v[k]] || {}).detail || ''; });
+      form.querySelector('[data-detail="hofWait"]').textContent = 'Years between a player’s retirement and the first ceremony they can be inducted at.';
       var dirty = JSON.stringify(v) !== initial;
       saveBtn.disabled = !dirty;
       form.querySelector('[data-discard]').disabled = !dirty;
@@ -277,7 +287,8 @@
         form.querySelector('[data-rule="luxuryTaxM"]').value = (d.luxuryTax / 1e6).toFixed(1);
         form.querySelector('[data-rule="quarterMinutes"]').value = String(d.quarterMinutes);
         form.querySelector('[data-rule="overtimeMinutes"]').value = String(d.overtimeMinutes);
-        ['hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"]').value = String(d[k]); });
+        ['hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears', 'hofWait', 'hofStandard', 'hofTiming'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"]').value = String(d[k]); });
+        form.querySelector('[data-rule="hofEnabled"][value="' + d.hofEnabled + '"]').checked = true;
         showErrors({});
         refresh();
         status.textContent = 'Defaults filled in. Save to apply them.';

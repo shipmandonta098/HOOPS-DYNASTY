@@ -478,9 +478,9 @@
       c.appendChild(sectionHeader(save, 'Awards', 'The season’s award races, top 10 for each award, and the final results once the regular season ends.'));
       window.HDAwardsUI.render(c, save, ctx);
     } },
-    { id: 'retired', label: 'Retired Players', icon: 'archive', render: function (c, save, ctx) {
-      c.appendChild(sectionHeader(save, 'Retired Players', 'Every player who has retired from this league: draft, career span, recorded career numbers, awards and championships.'));
-      window.HDRetiredPlayersUI.render(c, save, ctx);
+    { id: 'hall-of-fame', label: 'Hall of Fame', icon: 'hall', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'Hall of Fame', 'The league’s greatest careers, the players eligible for the next class, and every player who has retired.'));
+      window.HDHallOfFameUI.render(c, save, ctx);
     } },
     { id: 'team-history', label: 'Team History', icon: 'history', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'Team History', 'Every franchise’s seasons in this league: records, ratings, coaches, general managers, playoff runs and championships.'));
@@ -873,16 +873,32 @@
       retirementReport();
     }
 
-    // The season's retirement report (scripts/retirement-ui.js): shown once, then marked seen in the save
+    // The season's retirement report (scripts/retirement-ui.js), then the newest Hall of Fame class
+    // (scripts/hall-of-fame-ui.js): each shown once, then marked seen in the save
+    var announcing = false;
     function retirementReport() {
-      if (!save || !window.HDRetirement || !window.HDRetirementUI || !window.HDRetirement.pendingReport(save)) return;
-      var rep = window.HDRetirement.pendingReport(save), shown = save;
-      window.HDRetirementUI.showReport(save).then(function () {
+      if (!save || announcing) return;
+      announcing = true;
+      var rt = window.HDRetirement, rtUI = window.HDRetirementUI;
+      var rep = rt && rtUI ? rt.pendingReport(save) : null, shown = save;
+      var first = !rep ? Promise.resolve() : rtUI.showReport(save).then(function () {
         if (save !== shown) return;                       // another dynasty, or the save moved on meanwhile
         var copy = D().editableCopy(save);
-        window.HDRetirement.markSeen(copy, rep.seasonYear);
+        rt.markSeen(copy, rep.seasonYear);
         return window.HDSaves.update(copy).then(function () { if (save === shown) save = copy; });
-      }).catch(function () { /* shown again next time */ });
+      });
+      first.then(function () {
+        var hof = window.HDHallOfFame, hofUI = window.HDHallOfFameUI;
+        if (!save || shown.id !== save.id || !hof || !hofUI) return;
+        var cls = hof.pendingClass(save), at = save;
+        if (!cls) return;
+        return hofUI.showClass(save).then(function () {
+          if (save !== at) return;
+          var copy = D().editableCopy(save);
+          hof.markSeen(copy, cls.year);
+          return window.HDSaves.update(copy).then(function () { if (save === at) save = copy; });
+        });
+      }).catch(function () { /* shown again next time */ }).then(function () { announcing = false; });
     }
 
     function clear() {
