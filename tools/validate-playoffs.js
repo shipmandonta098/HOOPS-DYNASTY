@@ -150,9 +150,11 @@ function run(fmt, seriesLength) {
 
   // 5) history: next season, change rules and a team's name; the old bracket stays
   var before = json(P.bracket(save, Y));
-  if (save.gmOffice) save.gmOffice.fired = null;   // a random season can get the user GM fired, which blocks the rollover (GM Office's own check)
+  // a random season can get the user GM fired at the season review, which blocks the rollover (GM Office's
+  // own check): run the review first, then clear the firing
+  if (save.gmOffice) { require('../scripts/gm-office.js').process(save, save.calendar.currentDate); save.gmOffice.fired = null; }
   var started = Gs.startNextSeason(save);
-  ok(started.started, 'next season started');
+  ok(started.started, 'next season started' + (started.started ? '' : ': ' + JSON.stringify(started).slice(0, 300)));
   save.league.rules.playoffFormat = fmt === 'sixteen' ? 'play-in' : 'sixteen';
   var t0 = save.teams.filter(function (t) { return t.id === s.postseason.champion; })[0]; t0.name = 'Renamed'; t0.fullName = 'Renamed Team';
   var after = P.bracket(save, Y);
