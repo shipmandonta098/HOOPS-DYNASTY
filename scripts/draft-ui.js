@@ -411,7 +411,7 @@
           var top = r.odds ? r.odds.reduce(function (s, v) { return s + v; }, 0) : null;
           var stt = r.selection ? 'Selected: ' + r.selection.name : r.status;
           return el('tr', { class: (r.ownerId === user ? 'is-user' : '') + (r.status === 'On the clock' ? ' is-clock' : '') }, [
-            el('td', { text: String(r.overall) }), el('td', { text: String(r.round) }),
+            el('td', null, [r.pickId ? wstar('pick', r.pickId, 'the No. ' + r.overall + ' pick in the ' + o.year + ' draft', el('span', { text: String(r.overall) })) : String(r.overall)]), el('td', { text: String(r.round) }),
             el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, r.originalTeamId))]),
             el('td', { class: 'st-col-text' }, [r.ownerId !== r.originalTeamId ? teamBadge(teamOf(save, r.ownerId)) : muted('Same')]),
             el('td', { text: r.record.w + '–' + r.record.l }),

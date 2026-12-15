@@ -290,7 +290,7 @@
         var pk = x.pick, why = x.issue ? T().ISSUES[x.issue] : null;
         return el('tr', { class: why ? 'is-off' : null }, [
           el('td', { class: 'tr-col-check' }, [el('input', { type: 'checkbox', 'data-tr-sel': 'pick:' + pk.id, checked: !!state.sel[pk.id], disabled: !!why, title: why, 'aria-label': 'Offer ' + T().pickLabel(save, pk) })]),
-          el('th', { scope: 'row', class: 'st-col-id tr-col-name', text: T().pickLabel(save, pk) }),
+          el('th', { scope: 'row', class: 'st-col-id tr-col-name' }, [wstar('pick', pk.id, T().pickLabel(save, pk), el('span', { text: T().pickLabel(save, pk) }))]),
           el('td', { class: 'st-col-text', colspan: '6', text: T().protectionLabel(pk) + ' · ' + T().projection(save, pk, C).text })
         ]);
       });
