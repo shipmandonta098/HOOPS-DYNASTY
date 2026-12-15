@@ -7,7 +7,7 @@
 
    WHEN (persisted, so reloading or opening profiles never re-rolls anything):
      Season end — process(save, date) from HDGameSim.advanceDay, the day the
-       Finals end (phase 'offseason'), BEFORE expansion protection, the
+       Finals end (phase 'offseason'; not players still on waivers), BEFORE expansion protection, the
        expansion draft, the rookie draft and free agency (retired players are
        gone before any of them). The draft lottery is held in May, during the
        playoffs; it only reads team records, so no player decision depends on
@@ -79,10 +79,12 @@
   var api = factory(function () {
     return node ? {
       R: require('./random.js'), Sn: require('./season.js'), Contracts: require('./contracts.js'), Coaches: require('./coaches.js'),
-      Roster: require('./roster.js'), News: require('./news.js'), CS: require('./career-stats.js'), Transactions: require('./transactions.js'), Morale: require('./morale.js')
+      Roster: require('./roster.js'), News: require('./news.js'), CS: require('./career-stats.js'), Transactions: require('./transactions.js'), Morale: require('./morale.js'),
+      RP: require('./retired-players.js')
     } : {
       R: root.HDRandom, Sn: root.HDSeason, Contracts: root.HDContracts, Coaches: root.HDCoaches,
-      Roster: root.HDRoster, News: root.HDNews, CS: root.HDCareerStats, Transactions: root.HDTransactions, Morale: root.HDMorale
+      Roster: root.HDRoster, News: root.HDNews, CS: root.HDCareerStats, Transactions: root.HDTransactions, Morale: root.HDMorale,
+      RP: root.HDRetiredPlayers
     };
   });
   if (node) module.exports = api;
@@ -155,7 +157,10 @@
       if (out.since == null || s.seasonYear < out.since) out.since = s.seasonYear;
     });
     out.recordedSeasons = Object.keys(seasons).length;
-    ((cs && cs.awards && cs.awards[p.id]) || []).forEach(function (a) { out.awards[a.code] = (out.awards[a.code] || 0) + 1; });
+    // honors: the recorded awards plus All-Star selections and championships (HDRetiredPlayers.honors)
+    var RP = deps().RP;
+    if (RP && RP.honors) { var h = RP.honors(save, p.id); Object.keys(h).forEach(function (k) { out.awards[k] = h[k].length; }); }
+    else ((cs && cs.awards && cs.awards[p.id]) || []).forEach(function (a) { out.awards[a.code] = (out.awards[a.code] || 0) + 1; });
     return out;
   }
   // Professional seasons: league experience before this season, plus this one if they were on a roster or played
@@ -320,7 +325,8 @@
     var st = ensure(save);
     if (st.done[Y]) return { ran: false, retired: [] };
     var ctx = context(save), out = [];
-    var list = (save.players || []).concat(save.freeAgents || []).filter(function (p) { return !p.prospect && !p.retired && typeof p.age === 'number'; });
+    // not a player still on waivers: the claim period decides where the player goes (decided next season)
+    var list = (save.players || []).concat(save.freeAgents || []).filter(function (p) { return !p.prospect && !p.retired && typeof p.age === 'number' && !(p.fa && p.fa.waivers); });
     list.forEach(function (p) {
       var ch = chance(save, p, Y, ctx);
       var rng = deps().R.rng('retire:' + save.id + ':' + Y + ':' + p.id);

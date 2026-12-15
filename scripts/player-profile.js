@@ -39,6 +39,8 @@
     var Career = window.HDPlayerCareer;
 
     var age = ctx.current ? ageOn(p.birthDate, save.calendar.currentDate) : p.age;
+    // a retired player: today's age and the retirement age; seasons and career span from the archive
+    var arch = p.retired && window.HDRetiredPlayers ? window.HDRetiredPlayers.row(save, p) : null;
 
     var relatives;
     if (!p.relatives || !p.relatives.length) {
@@ -80,7 +82,7 @@
       ['Height', heightLabel(p.heightIn)],
       ['Weight', weightLabel(p.weightLb)],
       ['Born', el('time', { datetime: p.birthDate, text: dateLabel(p.birthDate) })],
-      ['Age', String(age)],
+      ['Age', arch && arch.age != null ? age + ' (retired at ' + arch.age + ')' : String(age)],
       ['Birthplace', window.HDPlayerIdentity.birthplaceLabel(p)],
       ['Nationality', el('span', { class: 'pp-nationality' }, [
         el('span', { class: 'pp-country' }, [
@@ -98,7 +100,9 @@
       ['Development', window.HDPlayerIdentity.pathwayLabel(p)],
       ['Draft', Career.draftLabel(p.draft, save.league.name)],
       ['Debut', debut],
-      ['Experience', p.experience === 0 ? 'Rookie' : p.experience + (p.experience === 1 ? ' season' : ' seasons')]
+      arch ? ['Career', arch.seasons + (arch.seasons === 1 ? ' professional season' : ' professional seasons') +
+        (arch.debutSeason != null ? ' · ' + window.HDSeason.label(arch.debutSeason) + ' to ' + (arch.finalSeason != null ? window.HDSeason.label(arch.finalSeason) : '—') : '')]
+        : ['Experience', p.experience === 0 ? 'Rookie' : p.experience + (p.experience === 1 ? ' season' : ' seasons')]
     ];
 
     return el('section', { class: 'pp-section', 'aria-labelledby': 'pp-bio-title' }, [
@@ -270,7 +274,7 @@
 
   // Future: game log...
   function moraleSection(ctx) {
-    if (!ctx.current || !window.HDMorale || !ctx.save.morale || !ctx.player.teamId) return null;   // morale is about now, on a team
+    if (!ctx.current || !window.HDMorale || !ctx.save.morale || !ctx.player.teamId || ctx.player.retired) return null;   // morale is about now, on a team
     return window.HDMoraleUI.profileSection(ctx.save, ctx.player);
   }
 
@@ -313,6 +317,9 @@
     { id: 'ratings', label: 'Ratings', render: ratingsSection },
     { id: 'personality', label: 'Personality', render: personalitySection },
     { id: 'morale', label: 'Morale', render: moraleSection },
+    { id: 'accolades', label: 'Career Accolades', render: function (ctx) {   // full width: honors and statistical titles
+      return window.HDRetiredPlayersUI ? window.HDRetiredPlayersUI.accoladesSection(ctx) : null;
+    } },
     { id: 'development', label: 'Development', render: function (ctx) {   // full width: last offseason + rating history
       return window.HDDevelopmentUI ? window.HDDevelopmentUI.profileSection(ctx) : null;
     } },
@@ -335,6 +342,16 @@
       return window.HDTransactionsUI && ctx.save.transactions ? window.HDTransactionsUI.section(ctx) : null;
     } }
   ];
+
+  // Final overall (at retirement) and, when it was higher, the peak (end-of-season rating history)
+  function retiredBadges(save, p) {
+    var row = window.HDRetiredPlayers ? window.HDRetiredPlayers.row(save, p) : null;
+    var peak = row && row.peakOvr != null && row.peakOvr > p.overall ? row.peakOvr : null;
+    return el('div', { class: 'pp-badges' }, [
+      el('span', { class: 'pp-badge' }, [window.HDRatings.el(p.overall, { tag: 'strong', label: 'Final overall' }), el('span', { text: 'FINAL', 'aria-hidden': 'true' })]),
+      peak != null ? el('span', { class: 'pp-badge is-peak' }, [window.HDRatings.el(peak, { tag: 'strong', label: 'Peak overall' }), el('span', { text: 'PEAK', 'aria-hidden': 'true' })]) : null
+    ]);
+  }
 
   /* --- Dialog ------------------------------------------------------------- */
 
@@ -397,7 +414,7 @@
             injuryLine(save, player, current),
             window.HDRetirementUI && (current || player.retired) ? window.HDRetirementUI.statusLine(save, player) : null
           ]),
-          el('div', { class: 'pp-badges' }, [
+          player.retired ? retiredBadges(save, player) : el('div', { class: 'pp-badges' }, [
             el('span', { class: 'pp-badge' }, [window.HDRatings.el(shown.overall, { tag: 'strong', label: player.prospect && save.teamOps ? 'Overall (your scouts’ read)' : 'Overall' }), el('span', { text: 'OVR', 'aria-hidden': 'true' })]),
             el('span', { class: 'pp-badge' }, [window.HDRatings.el(shown.potential, { tag: 'strong', label: player.prospect && save.teamOps ? 'Potential (your scouts’ read)' : 'Potential' }), el('span', { text: 'POT', 'aria-hidden': 'true' })])
           ])

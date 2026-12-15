@@ -639,6 +639,8 @@ ok(dec.exercised > 0 && dec.declined > 0, 'options are both exercised and declin
 ok(missing === 0 && Object.keys(keys).every(function (k) { return keys[k] === 1; }), 'every option decision (' + decided + ') is recorded exactly once');
 ok(Object.keys(sv.contracts.contracts).map(function (k) { return sv.contracts.contracts[k]; }).every(function (c) { return c.status !== 'active' || c.years.every(function (y) { return !y.option || y.seasonYear > Y + 1 || y.optionStatus !== 'pending'; }); }), 'no option on a live deal for the new season is left undecided');
 ok(roll.freeAgency.waivers && !FA.waiverList(sv).length, 'waivers pending at the rollover are settled');
+// a player who retired after the season never reaches free agency (scripts/retirement.js)
+userExpIds = userExpIds.filter(function (id) { return !(sv.retiredPlayers || []).some(function (p) { return p.id === id; }); });
 ok(userExpIds.length > 0 && userExpIds.every(function (id) { return !sv.transactions.items.some(function (t) { return t.key === 're-sign:' + (Y + 1) + ':' + id; }); }) &&
   roll.freeAgency.userExpired === userExpIds.length, 'your expiring players aren’t re-signed automatically: all ' + userExpIds.length + ' reached free agency');
 var stillMine = sv.freeAgents.filter(function (p) { return p.fa.source === 'expired' && p.fa.fromTeamId === sv.userTeamId; });

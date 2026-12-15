@@ -126,7 +126,7 @@ ok(items.filter(function (n) { return n.category === 'clutch'; }).every(function
 console.log('C) injuries');
 var injStories = items.filter(function (n) { return n.category === 'injury' && /^story:injury:/.test(n.eventKey); });
 var history = {};
-save.players.concat(save.freeAgents || []).forEach(function (p) { (p.injuryHistory || []).concat(p.injury ? [p.injury] : []).forEach(function (j) { history[j.id] = { p: p, j: j }; }); });
+save.players.concat(save.freeAgents || [], save.retiredPlayers || []).forEach(function (p) { (p.injuryHistory || []).concat(p.injury ? [p.injury] : []).forEach(function (j) { history[j.id] = { p: p, j: j }; }); });
 var all = Object.keys(history).filter(function (k) { return history[k].j.date >= Season.phaseStartDate(Y, 'preseason'); });
 var orphan = injStories.filter(function (n) { return !history[n.eventKey.slice('story:injury:'.length)]; });
 ok(injStories.length > 0 && orphan.length === 0, injStories.length + ' injury reports, each tied to an injury record (' + orphan.length + ' orphans)');
