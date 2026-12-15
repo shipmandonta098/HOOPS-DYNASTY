@@ -1,0 +1,36 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Retired Players archive and Career Accolades
+   (scripts/retired-players-ui.js). The table builds on styles/stats.css.
+   Gold stays reserved for confirmed Hall of Fame inductees.
+   ========================================================================== */
+
+.rp-empty { margin: 1rem 0; color: var(--text-muted); font-size: 0.875rem; line-height: 1.5; }
+.rp-id { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.rp-portrait { flex: 0 0 auto; width: 1.75rem; height: 1.75rem; border-radius: 50%; overflow: hidden; background: var(--surface-raised); }
+.rp-portrait svg { display: block; width: 100%; height: 100%; }
+.rp-nat { display: inline-flex; align-items: center; gap: 0.35rem; }
+.rp-nat .hd-flag { width: 1.1rem; }
+.rp-table .st-col-id { left: 0; }      /* no rank column before it */
+.rp-table td.rp-col-awards { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-pager { display: flex; align-items: center; justify-content: center; gap: 0.75rem; flex-wrap: wrap; margin-top: 0.75rem; }
+.rp-page { font-size: 0.8125rem; color: var(--text-soft); }
+
+/* Career Accolades (player profile) */
+.pp-accolades { grid-column: 1 / -1; }
+@media (min-width: 1280px) {
+  .pp-sections .pp-accolades { border-top: 1px solid var(--border); }
+}
+.rp-acc { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.rp-acc-item { display: flex; align-items: center; gap: 0.65rem; padding: 0.5rem 0.65rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+.rp-acc-n { flex: 0 0 auto; min-width: 2rem; font-family: var(--font-display); font-size: 1.5rem; font-weight: 800; line-height: 1; text-align: center; color: var(--text); }
+.rp-acc-text { display: flex; flex-direction: column; min-width: 0; }
+.rp-acc-label { font-size: 0.8125rem; font-weight: 700; color: var(--text); }
+.rp-acc-detail { font-size: 0.75rem; color: var(--text-muted); line-height: 1.35; }
+.rp-acc-note { margin: 0.6rem 0 0; font-size: 0.75rem; line-height: 1.45; color: var(--text-muted); }
+
+/* Final and peak ratings on a retired player's profile */
+.pp-badge.is-peak { opacity: 0.85; }
+
+@media (max-width: 40rem) {
+  .rp-acc { grid-template-columns: 1fr; }
+}

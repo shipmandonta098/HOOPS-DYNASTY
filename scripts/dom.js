@@ -72,6 +72,7 @@
     news: '<path d="M4 4h9.5v12.5H5.5A1.5 1.5 0 0 1 4 15Z"/><path d="M13.5 7.5H16v7.5a1.5 1.5 0 0 1-3 0M6.5 7h4.5M6.5 10h4.5M6.5 13h3"/>',
     history: '<path d="M3.5 10a6.5 6.5 0 1 0 1.9-4.6"/><path d="M3.2 3.2v3h3"/><path d="M10 6.5V10l2.5 1.8"/>',
     star: '<path d="M10 2.6l2.2 4.6 5 .7-3.6 3.5.9 5L10 14l-4.5 2.4.9-5-3.6-3.5 5-.7Z"/>',
+    archive: '<path d="M3 4h14v3.2H3Z"/><path d="M4.5 7.2V16h11V7.2M8 10.4h4"/>',
     trophy: '<path d="M6 3h8v4.6a4 4 0 0 1-8 0Z"/><path d="M6 4.6H3.4v1.3a2.9 2.9 0 0 0 2.9 2.9M14 4.6h2.6v1.3a2.9 2.9 0 0 1-2.9 2.9"/><path d="M10 11.6v3M7 17.5h6l-.7-2.9H7.7Z"/>'
   };
   function icon(name, className) {

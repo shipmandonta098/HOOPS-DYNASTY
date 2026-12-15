@@ -478,6 +478,10 @@
       c.appendChild(sectionHeader(save, 'Awards', 'The season’s award races, top 10 for each award, and the final results once the regular season ends.'));
       window.HDAwardsUI.render(c, save, ctx);
     } },
+    { id: 'retired', label: 'Retired Players', icon: 'archive', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'Retired Players', 'Every player who has retired from this league: draft, career span, recorded career numbers, awards and championships.'));
+      window.HDRetiredPlayersUI.render(c, save, ctx);
+    } },
     { id: 'team-history', label: 'Team History', icon: 'history', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'Team History', 'Every franchise’s seasons in this league: records, ratings, coaches, general managers, playoff runs and championships.'));
       window.HDTeamHistoryUI.render(c, save, ctx);
