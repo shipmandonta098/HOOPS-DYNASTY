@@ -230,6 +230,12 @@
       if (hireBtn) hireBtn.addEventListener('click', function () { openHiring(save, team, ctx, body); });
     }
 
+    // Last offseason's rating changes (current season only; scripts/development-ui.js)
+    if (data.current && window.HDDevelopmentUI) {
+      var devPanel = window.HDDevelopmentUI.rosterPanel(save, team.id);
+      if (devPanel) body.appendChild(devPanel);
+    }
+
     var head = [
       ['Player', 'gs-sticky'], ['Pos'], ['OVR', 'is-num'], ['POT', 'is-num'], ['Age', 'is-num'],
       ['Born'], ['Ht', 'is-num'], ['Wt', 'is-num'], ['Exp', 'is-num', 'Seasons of league experience (R = rookie)'],
@@ -767,6 +773,11 @@
           if (rolled && rolled.started) {
             bits.push('Welcome to ' + window.HDSeason.label(rolled.seasonYear));
             var fx = rolled.freeAgency || {};
+            var dvRows = rolled.development && window.HDDevelopment ? window.HDDevelopment.report(copy, copy.userTeamId) : [];
+            if (dvRows.length) {
+              var dvUp = dvRows.filter(function (r) { return r.delta > 0; }).length, dvDown = dvRows.filter(function (r) { return r.delta < 0; }).length;
+              bits.push('offseason development: ' + dvUp + ' of your players improved, ' + dvDown + ' declined (Roster → Offseason Development)');
+            }
             if (fx.userExpired) bits.push(fx.userExpired + ' of your players reached free agency');
             if (fx.userSigned && fx.userSigned.length) bits.push('roster under ' + window.HDFreeAgency.CONFIG.userRosterFloor + ': ' + fx.userSigned.length + ' signed to 1-year minimum deals');
           }

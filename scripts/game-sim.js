@@ -26,9 +26,9 @@
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
       draft: require('./draft.js'), expansion: require('./expansion.js'),
-      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js')
+      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js'), development: require('./development.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, development: root.HDDevelopment };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -381,6 +381,9 @@
     if (d.expansion && save.expansion) d.expansion.completeForRollover(save);  // an expansion still pending: protection, the expansion draft
     var draft = d.draft && save.draft ? d.draft.completeForRollover(save) : null;      // rookies join for next season (not archived with this one)
     d.dynasty.archiveRosters(save);
+    // player development (scripts/development.js): growth and aging once per offseason, after the
+    // season's ratings are archived and before free agency, so re-signings see the new ratings
+    var development = d.development ? d.development.offseason(save, oldYear, faDate) : null;
     var nc = Sn.nextCalendar(save.calendar), Y = nc.seasonYear;
     save.calendar = nc;
     if (d.expansion && save.expansion) d.expansion.applyRealignment(save, Y);      // a planned realignment, before the schedule is made
@@ -410,7 +413,7 @@
     if (d.gmOffice && save.gmOffice) d.gmOffice.onNewSeason(save);    // the new season's mandates
     if (d.teamOps && save.teamOps) d.teamOps.onNewSeason(save);       // staff contracts and budgets
     if (d.reputation && save.reputation) d.reputation.onNewSeason(save);   // relationships drift back toward neutral
-    return { started: true, seasonYear: Y, resigned: resigned, freeAgency: freeAgency, draft: draft };
+    return { started: true, seasonYear: Y, resigned: resigned, freeAgency: freeAgency, draft: draft, development: development ? { applied: development.applied, players: development.players } : null };
   }
 
   /* --- news ------------------------------------------------------------------------ */

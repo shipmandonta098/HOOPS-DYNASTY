@@ -103,7 +103,8 @@
       teamOps: dep('HDTeamOps', './team-ops.js'),
       reputation: dep('HDReputation', './reputation.js'),
       expansion: dep('HDExpansion', './expansion.js'),
-      watchlist: dep('HDWatchList', './watchlist.js')
+      watchlist: dep('HDWatchList', './watchlist.js'),
+      development: dep('HDDevelopment', './development.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -1905,6 +1906,7 @@
     req(d.leagueRecords === undefined || deps().leagueRecords.isValid(d.leagueRecords), 'Invalid league records.');
     req(d.teamOps === undefined || deps().teamOps.isValid(d.teamOps), 'Invalid team operations data.');
     req(d.reputation === undefined || deps().reputation.isValid(d.reputation), 'Invalid reputation data.');
+    req(!deps().development || deps().development.isValid(d.development), 'Invalid development data.');
     req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
     req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
   }

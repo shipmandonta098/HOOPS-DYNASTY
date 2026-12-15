@@ -313,6 +313,9 @@
     { id: 'ratings', label: 'Ratings', render: ratingsSection },
     { id: 'personality', label: 'Personality', render: personalitySection },
     { id: 'morale', label: 'Morale', render: moraleSection },
+    { id: 'development', label: 'Development', render: function (ctx) {   // full width: last offseason + rating history
+      return window.HDDevelopmentUI ? window.HDDevelopmentUI.profileSection(ctx) : null;
+    } },
     { id: 'stats', label: 'Career Statistics', render: function (ctx) {     // full width, below everything else
       return window.HDCareerStatsUI && ctx.save.careerStats ? window.HDCareerStatsUI.section(ctx) : null;
     } },
