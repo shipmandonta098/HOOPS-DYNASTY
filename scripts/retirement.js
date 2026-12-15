@@ -7,7 +7,7 @@
 
    WHEN (persisted, so reloading or opening profiles never re-rolls anything):
      Season end — process(save, date) from HDGameSim.advanceDay, the day the
-       Finals end (phase 'offseason'), BEFORE expansion protection, the
+       Finals end (phase 'offseason'; not players still on waivers), BEFORE expansion protection, the
        expansion draft, the rookie draft and free agency (retired players are
        gone before any of them). The draft lottery is held in May, during the
        playoffs; it only reads team records, so no player decision depends on
@@ -325,7 +325,8 @@
     var st = ensure(save);
     if (st.done[Y]) return { ran: false, retired: [] };
     var ctx = context(save), out = [];
-    var list = (save.players || []).concat(save.freeAgents || []).filter(function (p) { return !p.prospect && !p.retired && typeof p.age === 'number'; });
+    // not a player still on waivers: the claim period decides where the player goes (decided next season)
+    var list = (save.players || []).concat(save.freeAgents || []).filter(function (p) { return !p.prospect && !p.retired && typeof p.age === 'number' && !(p.fa && p.fa.waivers); });
     list.forEach(function (p) {
       var ch = chance(save, p, Y, ctx);
       var rng = deps().R.rng('retire:' + save.id + ':' + Y + ':' + p.id);
