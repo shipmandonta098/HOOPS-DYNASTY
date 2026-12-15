@@ -10,6 +10,9 @@
      save.watchlist = { version,
        players: { [playerId]: Entry },   keyed by permanent ids: a trade, signing,
        teams:   { [teamId]: Entry },     release, draft or retirement never drops one
+       picks:   { [pickId]: Entry },     draft picks by permanent asset id (HDTrades' pick book)
+       games:   { [gameId]: { id, added, note } },  matchups the user marked to watch
+       radar:   { presets: [{ id, name, filters }] },  saved League Radar filters (HDWatchRadar)
        labels:  [string],                the user's custom labels (shared by players and teams)
        alerts:  [Alert],                 newest last, capped at CONFIG.maxAlerts
        nextAlert,                        alert id counter
@@ -20,8 +23,10 @@
        prefs:   { frequency } }          notification frequency (FREQUENCIES)
      Entry = { id, added (in-game date), seasonYear, categories: [id], labels: [string],
                note, notedAt, muted, archived (retirement date) | null,
-               snap }                    what the player or team looked like when added
+               snap,                     what the player / team / pick looked like when added
                                          (written once, never regenerated)
+               history: [Snap] }         a snapshot each CONFIG.history.every days while watched
+                                         (actual values at the time; thinned past CONFIG.history.max)
      Alert = { id 'wa-<n>', key (dedupe), date (in-game), seasonYear, kind 'player'|'team',
                entityId, category, importance 1-3, headline, detail, read }
                                          (alerts from before importance existed count as 2)
@@ -43,6 +48,10 @@
        complaint (the user's own players only: CPU complaints are private), and a CPU
        team's official strategy changing. Signals start quiet: the first look at a player
        records the current state without alerting. Repeats wait out CONFIG.cooldown.
+     · watched picks: a trade moving one (the transaction's pickIds), entering or leaving the
+       projected lottery (standings to date, labelled projected), the official order after the
+       lottery (labelled official), and its use on draft night (the selection).
+     · watched games: the final result once played.
    Notification frequency (prefs.frequency) decides which alerts are delivered (counted in
    the badge and shown by default); the rest are held, never deleted:
      'all' every alert at once · 'significant' importance 2+ · 'daily' the morning after ·
@@ -71,11 +80,12 @@
       Season: require('./season.js'), Tx: require('./transactions.js'), Contracts: require('./contracts.js'),
       Injuries: require('./injuries.js'), Trades: require('./trades.js'), CareerStats: require('./career-stats.js'),
       Standings: require('./standings.js'), Power: require('./power-rankings.js'), Roster: require('./roster.js'),
-      Morale: require('./morale.js'), Draft: require('./draft.js'), LS: require('./league-stats.js'), Intel: require('./watchlist-intel.js')
+      Morale: require('./morale.js'), Draft: require('./draft.js'), LS: require('./league-stats.js'), Intel: require('./watchlist-intel.js'),
+      Radar: require('./watchlist-radar.js')
     } : {
       Season: root.HDSeason, Tx: root.HDTransactions, Contracts: root.HDContracts, Injuries: root.HDInjuries,
       Trades: root.HDTrades, CareerStats: root.HDCareerStats, Standings: root.HDStandings, Power: root.HDPowerRankings,
-      Roster: root.HDRoster, Morale: root.HDMorale, Draft: root.HDDraft, LS: root.HDLeagueStats, Intel: root.HDWatchIntel
+      Roster: root.HDRoster, Morale: root.HDMorale, Draft: root.HDDraft, LS: root.HDLeagueStats, Intel: root.HDWatchIntel, Radar: root.HDWatchRadar
     };
   });
   if (node) module.exports = api;
@@ -85,7 +95,8 @@
 
   var VERSION = 1;
   var CONFIG = { maxAlerts: 500, maxNote: 1000, maxLabel: 24, maxLabels: 40,
-    cooldown: { streak: 21, trend: 30, role: 14, award: 14, mood: 21, direction: 21 } };
+    cooldown: { streak: 21, trend: 30, role: 14, award: 14, mood: 21, direction: 21, pick: 7 },
+    history: { every: 7, max: 60 }, maxGames: 200, maxPresets: 20, maxPresetName: 40 };
   var FREQUENCIES = [
     { id: 'all', label: 'All alerts' }, { id: 'significant', label: 'Significant only' }, { id: 'daily', label: 'Daily digest' },
     { id: 'weekly', label: 'Weekly digest' }, { id: 'muted', label: 'Muted' }
@@ -131,6 +142,8 @@
     { id: 'performance', label: 'Performance & Role' },
     { id: 'milestone', label: 'Milestones & Awards' },
     { id: 'outlook', label: 'Team Strategy' },
+    { id: 'pick', label: 'Draft Picks' },
+    { id: 'matchup', label: 'Watched Games' },
     { id: 'draft', label: 'Draft' },
     { id: 'retirement', label: 'Retirement' }
   ];
@@ -157,6 +170,10 @@
     if (w.version !== VERSION) w.version = VERSION;
     if (!isObj(w.players)) w.players = {};
     if (!isObj(w.teams)) w.teams = {};
+    if (!isObj(w.picks)) w.picks = {};
+    if (!isObj(w.games)) w.games = {};
+    if (!isObj(w.radar)) w.radar = {};
+    if (!Array.isArray(w.radar.presets)) w.radar.presets = [];
     if (!Array.isArray(w.labels)) w.labels = [];
     if (!Array.isArray(w.alerts)) w.alerts = [];
     if (!Number.isInteger(w.nextAlert) || w.nextAlert < 1) w.nextAlert = 1;
@@ -177,9 +194,14 @@
     if (!Number.isInteger(w.nextAlert) || !Number.isInteger(w.txSeq)) return false;
     if (w.prefs !== undefined && (!isObj(w.prefs) || FREQ_IDS.indexOf(w.prefs.frequency) === -1)) return false;
     if ((w.intel !== undefined && !isObj(w.intel)) || (w.cool !== undefined && !isObj(w.cool))) return false;
+    if (w.picks !== undefined && (!isObj(w.picks) || !Object.keys(w.picks).every(function (k) { return validEntry(w.picks[k], []) && w.picks[k].id === k; }))) return false;
+    if (w.games !== undefined && (!isObj(w.games) || !Object.keys(w.games).every(function (k) { return isObj(w.games[k]) && w.games[k].id === k && typeof w.games[k].added === 'string'; }))) return false;
+    if (w.radar !== undefined && (!isObj(w.radar) || !Array.isArray(w.radar.presets) || !w.radar.presets.every(function (x) { return isObj(x) && typeof x.id === 'string' && typeof x.name === 'string' && isObj(x.filters); }))) return false;
+    var allE = [w.players, w.teams, w.picks || {}];
+    if (!allE.every(function (b) { return Object.keys(b).every(function (k) { return b[k].history === undefined || Array.isArray(b[k].history); }); })) return false;
     if (!Object.keys(w.players).every(function (k) { return validEntry(w.players[k], PCAT) && w.players[k].id === k; })) return false;
     if (!Object.keys(w.teams).every(function (k) { return validEntry(w.teams[k], TCAT) && w.teams[k].id === k; })) return false;
-    return w.alerts.every(function (a) { return isObj(a) && typeof a.id === 'string' && typeof a.key === 'string' && (a.kind === 'player' || a.kind === 'team') && typeof a.headline === 'string'; });
+    return w.alerts.every(function (a) { return isObj(a) && typeof a.id === 'string' && typeof a.key === 'string' && ['player', 'team', 'pick', 'game'].indexOf(a.kind) !== -1 && typeof a.headline === 'string'; });
   }
 
   /* --- lookups ---------------------------------------------------------------- */
@@ -254,7 +276,7 @@
     var c = p.condition || {}, S = deps().Season;
     return !!(c.tradeRequestAt && c.tradeRequestAt >= S.isoDate(save.calendar.seasonYear, 7, 1));
   }
-  function tradeStatus(save, found) {
+  function tradeStatus(save, found, C0) {
     if (!found) return 'unavailable';
     var p = found.player, T = deps().Trades;
     if (found.where === 'retired') return 'retired';
@@ -266,7 +288,7 @@
       var st = T.statusOf(save, { kind: 'player', id: p.id });
       return st === 'block' ? 'block' : st === 'untouchable' ? 'untouchable' : 'own';
     }
-    var C = T.context(save), issue = T.playerIssue(save, p, p.teamId, C);
+    var C = C0 || T.context(save), issue = T.playerIssue(save, p, p.teamId, C);
     if (issue && issue !== 'not-on-team') return 'ineligible';
     var dir = T.direction(save, p.teamId, C), k = contractOf(save, p.id);
     if (dir === 'rebuilding' && ((p.age || 0) >= 28 || (k && k.finalYear))) return 'opportunity';
@@ -355,13 +377,27 @@
     return { date: today(save), seasonYear: save.calendar.seasonYear, name: row.name, abbr: row.abbr, w: row.w, l: row.l,
       confRank: row.confRank, ovr: row.ovr, payroll: row.payroll, power: row.power, direction: row.direction };
   }
+  function pickSnap(save, id) {
+    var R = deps().Radar, info = R ? R.pickInfo(save, id) : null;
+    if (!info) return null;
+    var pr = info.projection;
+    return { date: today(save), seasonYear: save.calendar.seasonYear, label: info.label, ownerId: info.ownerId, status: info.status,
+      projection: pr.text, overall: pr.overall == null ? null : pr.overall, lottery: pr.lottery == null ? null : pr.lottery, official: !!pr.official };
+  }
+  function snapOf(save, kind, id) { return kind === 'player' ? playerSnap(save, id) : kind === 'team' ? teamSnap(save, id) : kind === 'pick' ? pickSnap(save, id) : null; }
   // "When added" vs now. -> [{ key, label, then, now }] (values raw; the UI formats them)
   var P_COMPARE = [['teamAbbr', 'Team'], ['age', 'Age'], ['ovr', 'Overall'], ['pot', 'Potential'], ['salary', 'Salary'], ['morale', 'Morale'],
     ['ppg', 'PPG'], ['rpg', 'RPG'], ['apg', 'APG'], ['tradeStatus', 'Trade status']];
   var T_COMPARE = [['record', 'Record'], ['confRank', 'Conference rank'], ['ovr', 'Team overall'], ['power', 'Power rank'], ['payroll', 'Payroll'], ['direction', 'Direction']];
+  var K_COMPARE = [['ownerId', 'Owner'], ['projection', 'Projection'], ['status', 'Status']];
   function compare(save, kind, id) {
-    var w = ensure(save), e = (kind === 'player' ? w.players : w.teams)[id];
+    var w = ensure(save), e = (bucket(w, kind) || {})[id];
     if (!e || !e.snap) return [];
+    if (kind === 'pick') {
+      var nk = pickSnap(save, id);
+      if (!nk) return [];
+      return K_COMPARE.map(function (c) { return { key: c[0], label: c[1], then: e.snap[c[0]] == null ? null : e.snap[c[0]], now: nk[c[0]] == null ? null : nk[c[0]] }; });
+    }
     if (kind === 'player') {
       var r = playerRow(save, id);
       if (r.missing) return [];
@@ -380,7 +416,7 @@
 
   /* --- editing ---------------------------------------------------------------- */
 
-  function bucket(w, kind) { return kind === 'team' ? w.teams : kind === 'player' ? w.players : null; }
+  function bucket(w, kind) { return kind === 'team' ? w.teams : kind === 'player' ? w.players : kind === 'pick' ? (w.picks || (w.picks = {})) : null; }
   function isWatched(save, kind, id) { var w = save.watchlist, b = w && bucket(w, kind); return !!(b && b[id]); }
   // C (optional): HDTrades.context, built once per pass
   function observe(save, pid, C) {
@@ -399,11 +435,12 @@
     if (b[id]) return { ok: true, already: true };
     if (kind === 'player' && !findPlayer(save, id)) return { ok: false, reason: 'not-found' };
     if (kind === 'team' && !teamById(save, id)) return { ok: false, reason: 'not-found' };
-    var cats = (categories || []).filter(function (c) { return (kind === 'player' ? PCAT : TCAT).indexOf(c) !== -1; });
+    if (kind === 'pick' && !(deps().Radar && deps().Radar.pickInfo(save, id))) return { ok: false, reason: 'not-found' };
+    var cats = (categories || []).filter(function (c) { return (kind === 'player' ? PCAT : kind === 'team' ? TCAT : []).indexOf(c) !== -1; });
     if (!cats.length && kind === 'player') cats = [findPlayer(save, id).where === 'prospect' ? 'draft-prospect' : 'general'];
     b[id] = { id: id, added: today(save), seasonYear: save.calendar.seasonYear, categories: cats, labels: [], note: '', notedAt: null, muted: false,
-      archived: kind === 'player' && findPlayer(save, id).where === 'retired' ? today(save) : null, snap: null };
-    b[id].snap = kind === 'player' ? playerSnap(save, id) : teamSnap(save, id);
+      archived: kind === 'player' && findPlayer(save, id).where === 'retired' ? today(save) : null, snap: null, history: [] };
+    b[id].snap = snapOf(save, kind, id);
     if (kind === 'player') w.seen[id] = observe(save, id);
     return { ok: true };
   }
@@ -412,6 +449,7 @@
     if (!b || !b[id]) return false;
     delete b[id];
     if (kind === 'player') delete w.seen[id];
+    if (kind === 'pick') delete w.intel['pick:' + id];
     return true;
   }
   /** Toggles the star. -> true when now watched */
@@ -420,7 +458,7 @@
     return add(save, kind, id).ok;
   }
   function setCategories(save, kind, id, cats) {
-    var w = ensure(save), e = (bucket(w, kind) || {})[id], all = kind === 'player' ? PCAT : TCAT;
+    var w = ensure(save), e = (bucket(w, kind) || {})[id], all = kind === 'player' ? PCAT : kind === 'team' ? TCAT : [];
     if (!e) return false;
     e.categories = all.filter(function (c) { return (cats || []).indexOf(c) !== -1; });
     return true;
@@ -446,7 +484,7 @@
     if (!e) return false;
     e.labels = e.labels.filter(function (l) { return l !== label; });
     // a label nothing uses any more leaves the shared list
-    var used = [w.players, w.teams].some(function (b) { return Object.keys(b).some(function (k) { return b[k].labels.indexOf(label) !== -1; }); });
+    var used = [w.players, w.teams, w.picks].some(function (b) { return Object.keys(b).some(function (k) { return b[k].labels.indexOf(label) !== -1; }); });
     if (!used) w.labels = w.labels.filter(function (l) { return l !== label; });
     return true;
   }
@@ -507,6 +545,13 @@
         var text = pid ? playerNameIn(save, tx, pid) + ': ' + Tx.textOf(Tx.describe(save, tx, pid)) : ((type && type.label) || 'Transaction');
         var a = push(save, { key: 'tx:' + tx.id + ':' + tid, date: tx.date, kind: 'team', entityId: tid, category: cat, importance: imp,
           headline: (teamName(save, tid) || (tx.teamNames && tx.teamNames[tid]) || 'Team') + ': ' + ((type && type.label) || 'Transaction'), detail: text });
+        if (a) out.push(a);
+      });
+      (tx.pickIds || []).forEach(function (kid) {
+        if (!live(w, 'pick', kid)) return;
+        var R = deps().Radar, info = R && R.pickInfo(save, kid), to = info ? info.ownerId : null;
+        var a = push(save, { key: 'tx:' + tx.id + ':' + kid, date: tx.date, kind: 'pick', entityId: kid, category: 'pick', importance: 3,
+          headline: (info ? info.label : kid) + ': Traded', detail: 'Now owned by the ' + (teamName(save, to) || 'new team') + '.' });
         if (a) out.push(a);
       });
       w.txSeq = Math.max(w.txSeq, tx.seq || 0);
@@ -649,7 +694,113 @@
     date = date || today(save);
     var a = fromTransactions(save);
     a = a.concat(fromState(save, date));
-    return a.concat(fromIntel(save, date));
+    a = a.concat(fromIntel(save, date));
+    a = a.concat(fromPicks(save, date), fromGames(save, date));
+    snapshots(save, date);
+    return a;
+  }
+
+  /* --- picks, watched games, history ------------------------------------------- */
+
+  function fromPicks(save, date) {
+    var w = ensure(save), R = deps().Radar, out = [];
+    if (!R) return out;
+    Object.keys(w.picks).forEach(function (id) {
+      var e = w.picks[id], info = R.pickInfo(save, id), key = 'pick:' + id;
+      if (!info) return;
+      var pr = info.projection, st = w.intel[key];
+      var now = { mode: pr.mode, lottery: !!pr.lottery, overall: pr.overall == null ? null : pr.overall, status: info.status, year: info.year };
+      w.intel[key] = now;
+      if (!st || e.muted) return;
+      function emit(k, imp, headline, detail) {
+        var a = push(save, { key: 'pick:' + k + ':' + id, date: date, kind: 'pick', entityId: id, category: 'pick', importance: imp, headline: info.label + ': ' + headline, detail: detail });
+        if (a) out.push(a);
+      }
+      if (now.status === 'used' && st.status !== 'used') {
+        var y = save.draft && save.draft.years && save.draft.years[info.year], sel = y && (y.selections || []).filter(function (x) { return x.pickId === id; })[0];
+        emit('used', 3, 'Used', sel ? 'Pick ' + sel.overall + ': ' + sel.name + ' (' + (sel.position || '—') + ') to the ' + (teamName(save, sel.teamId) || 'team') + '.' : 'Used in the ' + info.year + ' draft.');
+        return;
+      }
+      if (pr.official && !(st.mode === 'official' || st.mode === 'complete')) {
+        emit('official:' + info.year, 3, 'Official draft position', 'Pick ' + pr.overall + (pr.lottery ? ' after the lottery.' : ' in the official order.'));
+        return;
+      }
+      if (!pr.official && st.mode === now.mode && st.lottery !== now.lottery && cooled(w, 'lot:' + id, date, CONFIG.cooldown.pick)) {
+        emit((now.lottery ? 'in' : 'out') + ':' + date, 2, now.lottery ? 'Projected in the lottery' : 'Projected out of the lottery',
+          'Projected at pick ' + now.overall + ' from the standings to date (a projection, not a lottery result).');
+      }
+    });
+    return out;
+  }
+  function fromGames(save, date) {
+    var w = ensure(save), R = deps().Radar, out = [];
+    if (!R) return out;
+    Object.keys(w.games).forEach(function (id) {
+      var g = R.gameById(save, id);
+      if (!g || g.status !== 'final') return;
+      var a = push(save, { key: 'game:' + id, date: g.date, kind: 'game', entityId: id, category: 'matchup', importance: 2,
+        headline: 'Watched game final: ' + teamName(save, g.awayId) + ' at ' + teamName(save, g.homeId), detail: R.resultText(save, g) + '.' });
+      if (a) out.push(a);
+    });
+    return out;
+  }
+  function watchGame(save, id, on) {
+    var w = ensure(save), R = deps().Radar, g = R && R.gameById(save, id);
+    if (on === false) { if (!w.games[id]) return false; delete w.games[id]; return true; }
+    if (!g || w.games[id] || Object.keys(w.games).length >= CONFIG.maxGames) return false;
+    w.games[id] = { id: id, added: today(save), note: '' };
+    return true;
+  }
+  function isGameWatched(save, id) { return !!(save.watchlist && save.watchlist.games && save.watchlist.games[id]); }
+  /** Periodic snapshots: actual values today, never rewritten. */
+  function snapshots(save, date, force) {
+    var w = ensure(save), H = CONFIG.history, S = deps().Season;
+    ['player', 'team', 'pick'].forEach(function (kind) {
+      var b = bucket(w, kind);
+      Object.keys(b).forEach(function (id) {
+        var e = b[id];
+        if (!Array.isArray(e.history)) e.history = [];
+        if (kind === 'player' && e.archived && e.history.length && e.history[e.history.length - 1].date >= e.archived) return;
+        var last = e.history[e.history.length - 1];
+        if (!force && last && S.daysBetween(last.date, date) < H.every) return;
+        if (!last && e.snap && S.daysBetween(e.snap.date, date) < H.every && !force) return;
+        var snap = snapOf(save, kind, id);
+        if (!snap) return;
+        snap.date = date;
+        e.history.push(snap);
+        if (e.history.length > H.max) {
+          var half = Math.floor(e.history.length / 2), old = e.history.slice(0, half).filter(function (x, i) { return i % 2 === 0; });
+          e.history = old.concat(e.history.slice(half));
+        }
+      });
+    });
+  }
+  /** History for the comparison view: when added, every stored snapshot, now. -> [Snap] (oldest first; the last is today, live) */
+  function timeline(save, kind, id) {
+    var e = (bucket(ensure(save), kind) || {})[id];
+    if (!e) return [];
+    var list = (e.snap ? [Object.assign({ point: 'added' }, e.snap)] : []).concat((e.history || []).map(function (x) { return Object.assign({ point: 'snapshot' }, x); }));
+    var now = snapOf(save, kind, id);
+    if (now && !(kind === 'player' && e.archived)) list.push(Object.assign({ point: 'now' }, now));
+    return list;
+  }
+
+  /* --- League Radar presets ----------------------------------------------------- */
+
+  function savePreset(save, name, filters) {
+    var w = ensure(save), R = deps().Radar, nm = String(name || '').replace(/\s+/g, ' ').trim().slice(0, CONFIG.maxPresetName);
+    if (!nm || !R || w.radar.presets.length >= CONFIG.maxPresets) return null;
+    var f = R.cleanFilter(filters), clash = w.radar.presets.filter(function (x) { return x.name.toLowerCase() === nm.toLowerCase(); })[0];
+    if (clash) { clash.filters = f; return clash; }
+    var id = 'rp-' + (w.radar.presets.reduce(function (m, x) { var n = Number(String(x.id).slice(3)); return isFinite(n) ? Math.max(m, n) : m; }, 0) + 1);
+    var p = { id: id, name: nm, filters: f };
+    w.radar.presets.push(p);
+    return p;
+  }
+  function removePreset(save, id) {
+    var w = ensure(save), n = w.radar.presets.length;
+    w.radar.presets = w.radar.presets.filter(function (x) { return x.id !== id; });
+    return w.radar.presets.length < n;
   }
 
   /* --- notification frequency --------------------------------------------------- */
@@ -725,7 +876,7 @@
       return !!(k && k.faYear === Y + 1);
     });
     return {
-      players: active.length, archived: pids.length - active.length, teams: Object.keys(w.teams).length, unread: unreadCount(save),
+      players: active.length, archived: pids.length - active.length, teams: Object.keys(w.teams).length, picks: Object.keys(w.picks).length, games: Object.keys(w.games).length, unread: unreadCount(save),
       tradeTargets: active.filter(function (id) { return w.players[id].categories.indexOf('trade-target') !== -1; }).length,
       upcomingFA: upcoming.length
     };
@@ -736,8 +887,10 @@
     TRADE_STATUS: TRADE_STATUS,
     ensure: ensure, isValid: isValid, findPlayer: findPlayer, isWatched: isWatched, add: add, remove: remove, toggle: toggle,
     setCategories: setCategories, toggleCategory: toggleCategory, addLabel: addLabel, removeLabel: removeLabel, setNote: setNote, setMuted: setMuted,
-    playerRow: playerRow, teamRow: teamRow, tradeStatus: tradeStatus, compare: compare, standingsOf: standingsOf, powerOf: powerOf, ratingsOf: ratingsOf,
-    process: process, alerts: alerts, unreadCount: unreadCount, delivered: delivered, setFrequency: setFrequency, held: held, markRead: markRead, markAllRead: markAllRead, removeAlert: removeAlert,
+    playerRow: playerRow, teamRow: teamRow, tradeStatus: tradeStatus, contractOf: contractOf, injuryOf: injuryOf, visibleRatings: visibleRatings,
+    fullName: fullName, teamName: teamName, capOf: capOf, compare: compare, standingsOf: standingsOf, powerOf: powerOf, ratingsOf: ratingsOf,
+    process: process, snapshots: snapshots, timeline: timeline, watchGame: watchGame, isGameWatched: isGameWatched,
+    savePreset: savePreset, removePreset: removePreset, alerts: alerts, unreadCount: unreadCount, delivered: delivered, setFrequency: setFrequency, held: held, markRead: markRead, markAllRead: markAllRead, removeAlert: removeAlert,
     overview: overview
   };
 });

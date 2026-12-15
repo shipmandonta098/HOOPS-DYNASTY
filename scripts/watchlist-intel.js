@@ -429,10 +429,25 @@
     return out;
   }
 
+  /** Every player in this season's latest official race snapshots. -> [{ id, award, label, rank, date, final }] */
+  function awardRanksAll(save, Y) {
+    var A = deps().Awards;
+    Y = Y == null ? save.calendar.seasonYear : Y;
+    var sr = save.awards && save.awards.seasons && save.awards.seasons[Y];
+    if (!A || !sr || !sr.races) return [];
+    var out = [];
+    (A.PLAYER_AWARDS || []).forEach(function (k) {
+      var race = sr.races[k];
+      if (!race || !race.rows || race.off) return;
+      race.rows.forEach(function (r) { out.push({ id: r.id, award: k, label: A.label(save, k), rank: r.rank, date: race.date, final: !!race.final }); });
+    });
+    return out;
+  }
+
   return {
     CONFIG: CONFIG, STATS: STATS, DIRECTION: DIRECTION, PROJECTION: PROJECTION, MATCHUP: MATCHUP,
     index: index, lineOf: lineOf, delta: delta, trends: trends, role: role, injuryTrack: injuryTrack,
     teamContext: teamContext, outlook: outlook, matchup: matchup, morale: morale, teamMorale: teamMorale,
-    careerTotals: careerTotals, fullHistory: fullHistory, milestones: milestones, reached: reached, awardRanks: awardRanks, ordinal: ordinal
+    careerTotals: careerTotals, fullHistory: fullHistory, milestones: milestones, reached: reached, awardRanks: awardRanks, awardRanksAll: awardRanksAll, ordinal: ordinal
   };
 });

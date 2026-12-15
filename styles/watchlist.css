@@ -167,3 +167,38 @@ button.wt-alert-head:focus-visible { outline: 2px solid var(--focus); outline-of
 .wt-name-row { display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
 .wt-name-row > h2 { min-width: 0; }
 .gs-roster-star { display: inline-flex; align-items: center; align-self: flex-end; }
+
+/* PR3: draft picks, matchups, cap outlook, history, League Radar */
+.wt-section > p { margin: 0.35rem 0 0; }
+.wt-section .st-scroll { margin-top: 0.25rem; }
+.wt-proj { font-style: italic; color: var(--text-soft); }
+td.wt-changed, .wt-trend-table td.wt-changed { font-weight: 700; color: var(--text); background: color-mix(in srgb, var(--focus) 10%, transparent); }
+.wt-h4 { margin: 0.4rem 0 0; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.wt-mu-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.6rem; }
+.wt-mu { display: grid; gap: 0.3rem; padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); min-width: 0; }
+.wt-mu.is-watched { border-color: var(--award-gold); }
+.wt-mu p { margin: 0; }
+.wt-mu-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.wt-mu-date { font-weight: 700; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.wt-mu-teams { display: inline-flex; align-items: center; gap: 0.35rem; flex: 1 1 auto; font-size: 0.875rem; }
+.wt-mu-reasons { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.2rem; font-size: 0.875rem; overflow-wrap: anywhere; }
+.wt-history { min-width: 0; }
+.wt-history > summary { cursor: pointer; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); padding: 0.25rem 0; }
+.wt-history > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wt-history > p { margin: 0.35rem 0 0; }
+.wt-history .st-scroll { width: fit-content; max-width: 100%; }
+.wt-radar-intro { margin: 0; font-size: 0.8125rem; }
+.wt-num { width: 6rem; }
+.wt-presets .hd-field { min-width: min(100%, 16rem); }
+.wt-radar-table .wt-col-latest { min-width: 16rem; max-width: 28rem; white-space: normal; }
+.wt-radar-table .wt-col-latest .wt-latest { white-space: normal; font-weight: 600; }
+.wt-radar-table .wt-col-latest .wt-sub { display: block; }
+.wt-radar-table td .wt-chip { white-space: nowrap; }
+.wt-pick-table th, .wt-pick-table td { white-space: nowrap; }
+@media (max-width: 40rem) {
+  .wt-num { width: 100%; }
+  .wt-radar-table .wt-col-latest { min-width: 13rem; }
+}
+.wt-radar-table th, .wt-radar-table td { height: auto; min-height: 2.75rem; padding-top: 0.4rem; padding-bottom: 0.4rem; }
+.wt-radar-table .wt-col-latest .wt-latest { overflow: visible; text-overflow: clip; }
+.wt-presets .wt-inline-form { flex: 1 1 24rem; }

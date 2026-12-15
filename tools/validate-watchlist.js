@@ -19,6 +19,17 @@
        quiet, fire once per change, respect cooldowns; milestones, award races, a CPU team's
        official strategy; team outlook (official vs projection) and the matchup
      J notification frequency: all / significant / daily / weekly / muted, held alerts, validation
+     K draft picks (HDWatchRadar): pick info (owner, original team, protection, swap rights), watched
+       by permanent id, projection = HDDraft.order (future drafts not projected), trade alert from a
+       logged trade, lottery in / out (a projection, with cooldown), official position, used
+     L cap outlook: payroll, space, next season's committed salary, expiring contracts and pending
+       options match HDContracts for every team
+     M matchups: division, blowout rematch, first meeting since a trade, buzzer-beater (news story);
+       watched games (listed, result alert once, unwatch); analysis changes nothing
+     N League Radar: scan (cached, user's own excluded), every filter, counts, presets (clean, rename,
+       limit, remove), nothing added automatically
+     O history and persistence: weekly snapshots, values of their day kept, timeline, thinning;
+       export / import roundtrip, invalid stores rejected, a PR2 store loads
    Usage: node tools/validate-watchlist.js [seed]
 */
 'use strict';
@@ -35,6 +46,9 @@ var K = require('../scripts/contracts.js');
 var S = require('../scripts/season.js');
 var W = require('../scripts/watchlist.js');
 var I = require('../scripts/watchlist-intel.js');
+var R = require('../scripts/watchlist-radar.js');
+var Tx = require('../scripts/transactions.js');
+var DR = require('../scripts/draft.js');
 
 var fails = 0;
 function ok(c, m) { console.log((c ? '  PASS ' : '  FAIL ') + m); if (!c) fails++; }
@@ -380,6 +394,173 @@ console.log('J) notification frequency');
   ok(!W.isValid(bad), 'bad frequency rejected');
   var old = clone(s.watchlist); delete old.prefs; delete old.intel; delete old.cool;
   ok(W.isValid(old), 'a PR1 store (no prefs / intel / cooldowns) is still valid');
+})();
+
+console.log('K) draft picks');
+(function () {
+  var s = clone(base), w = W.ensure(s), book = T.picks(s);
+  var mine = Object.keys(book).filter(function (id) { return book[id].ownerId === cpu && book[id].status === 'active' && book[id].round === 1; }).sort();
+  var id = mine[0], info = R.pickInfo(s, id);
+  ok(!!info && info.originalTeamId === cpu && info.ownerId === cpu && info.protection === T.protectionLabel(book[id]) && info.swap === 'Not supported', 'pick info: owner, original team, protection, swap rights (' + id + ')');
+  ok(W.add(s, 'pick', id).ok && w.picks[id].snap && w.picks[id].snap.projection === info.projection.text && Array.isArray(w.picks[id].history), 'watched by permanent id with a snapshot');
+  ok(!W.add(s, 'pick', 'pick-1999-r1-nope').ok && !w.picks['pick-1999-r1-nope'], 'unknown pick refused');
+  ok(W.isWatched(s, 'pick', id) && W.overview(s).picks === 1, 'counted in the overview');
+  // projection = HDDraft.order for the current draft; never "official" before the lottery
+  var o = DR.order(s), row = o.rows.filter(function (r) { return r.pickId === id; })[0];
+  if (row) ok(info.projection.overall === row.overall && info.projection.official === (o.mode === 'official' || o.mode === 'complete'), 'projection matches the draft order (' + o.mode + ', pick ' + row.overall + ')');
+  else ok(info.projection.mode === 'future' && /Too early/.test(info.projection.text), 'future draft: too early to project');
+  var fut = Object.keys(book).filter(function (k) { return book[k].year > o.year && book[k].ownerId === cpu; })[0];
+  ok(fut && R.pickInfo(s, fut).projection.mode === 'future' && !R.pickInfo(s, fut).projection.official, 'future pick not projected');
+  ok(R.teamPicks(s, cpu).every(function (k) { return k.ownerId === cpu && k.status === 'active'; }) && R.teamPicks(s, cpu).length > 0, 'team pick book');
+  // traded: a trade transaction that carries the pick
+  W.process(s, s.calendar.currentDate);
+  var other = cpuTeams[1].id;
+  book[id].ownerId = other; book[id].history.push({ date: s.calendar.currentDate, from: cpu, to: other, tradeId: 'chk' });
+  Tx.log(s, { type: 'trade', key: 'chk:pick-trade', date: s.calendar.currentDate, assets: [{ kind: 'pick', id: id, from: cpu, to: other, originalTeamId: cpu }] });
+  var a = W.process(s, s.calendar.currentDate).filter(function (x) { return x.kind === 'pick'; });
+  ok(a.length === 1 && /Traded/.test(a[0].headline) && a[0].importance === 3 && /owned by/.test(a[0].headline), 'trade alert: ' + (a[0] && a[0].headline));
+  var cmpRows = W.compare(s, 'pick', id), own = cmpRows.filter(function (r) { return r.key === 'ownerId'; })[0];
+  ok(own && own.then === cpu && own.now === other, 'when added vs now: owner change');
+  // lottery in/out (projection) and official / used (patched pick view)
+  var real = R.pickInfo;
+  function patched(mode, extra) { R.pickInfo = function (sv, k) { var x = real(sv, k); if (x && k === id) { x.projection = Object.assign({ mode: mode, overall: 5, slot: 5, lottery: true, official: false, text: 'x' }, extra); if (extra && extra.status) x.status = extra.status; } return x; }; }
+  try {
+    w.intel['pick:' + id] = { mode: 'projected', lottery: false, overall: 16, status: 'active', year: o.year };
+    patched('projected'); a = W.process(s, S.addDays(s.calendar.currentDate, 1)).filter(function (x) { return x.kind === 'pick'; });
+    ok(a.length === 1 && /Projected in the lottery/.test(a[0].headline) && /not a lottery result/.test(a[0].detail), 'projected into the lottery (labelled a projection)');
+    patched('projected', { lottery: false, overall: 15 }); a = W.process(s, S.addDays(s.calendar.currentDate, 2)).filter(function (x) { return x.kind === 'pick'; });
+    ok(a.length === 0, 'out again inside the cooldown: no alert');
+    patched('official', { official: true, overall: 3 }); a = W.process(s, S.addDays(s.calendar.currentDate, 3)).filter(function (x) { return x.kind === 'pick'; });
+    ok(a.length === 1 && /Official draft position/.test(a[0].headline) && /Pick 3/.test(a[0].detail), 'official position after the lottery');
+    patched('used', { official: true, status: 'used' }); a = W.process(s, S.addDays(s.calendar.currentDate, 4)).filter(function (x) { return x.kind === 'pick'; });
+    ok(a.length === 1 && /Used/.test(a[0].headline), 'pick used');
+  } finally { R.pickInfo = real; }
+  ok(W.isValid(s.watchlist) && !valid(s), 'valid with watched picks');
+  ok(W.remove(s, 'pick', id) && !w.picks[id] && !w.intel['pick:' + id], 'removed');
+})();
+
+console.log('L) cap outlook');
+(function () {
+  var s = clone(base), cap = W.capOf(s);
+  s.teams.forEach(function (t) {
+    var c = R.capOutlook(s, t.id), pay = K.teamPayroll(s, t.id, Y), next = K.teamPayroll(s, t.id, Y + 1);
+    if (c.payroll !== pay || c.space !== cap - pay || c.nextPayroll !== next || c.nextSpace !== cap - next) { ok(false, t.abbreviation + ' cap figures'); return; }
+    var exp = 0, opts = 0;
+    s.players.filter(function (p) { return p.teamId === t.id; }).forEach(function (p) {
+      var k = K.activeContract(s, p.id); if (!k) return;
+      k.years.forEach(function (y) { if (y.option && y.optionStatus === 'pending') opts++; });
+      var wk = W.contractOf(s, p.id); if (wk && wk.finalYear && !k.term) exp++;
+    });
+    if (c.expiring.length !== exp || c.options.length !== opts) ok(false, t.abbreviation + ' expiring / options');
+  });
+  ok(true, 'payroll, space, next season’s committed salary, expiring contracts and pending options match HDContracts for every team');
+  var c0 = R.capOutlook(s, cpu);
+  ok(c0.expiringTotal === c0.expiring.reduce(function (n, x) { return n + x.salary; }, 0) && c0.expiring.every(function (x, i, a) { return !i || a[i - 1].salary >= x.salary; }), 'expiring relief total, largest first');
+})();
+
+console.log('M) matchups and watched games');
+(function () {
+  var s = clone(base), games = s.schedule.seasons[Y].games.filter(function (g) { return g.status === 'scheduled' && g.phase === 'regular'; });
+  var st = require('../scripts/standings.js').compute(s, Y);
+  var div = games.filter(function (g) { return st.teams[g.homeId].division && st.teams[g.homeId].division === st.teams[g.awayId].division; })[0];
+  ok(div && R.reasons(s, div).some(function (r) { return r.id === 'division'; }), 'division rivalry');
+  var non = games.filter(function (g) { return st.teams[g.homeId].division !== st.teams[g.awayId].division; })[0];
+  ok(non && !R.reasons(s, non).some(function (r) { return r.id === 'division'; }), 'no division reason across divisions');
+  // blowout rematch: finish the first meeting of a pair by 25, then look at the second
+  var g1 = games[0], g2 = games.filter(function (g) { return g !== g1 && ((g.homeId === g1.homeId && g.awayId === g1.awayId) || (g.homeId === g1.awayId && g.awayId === g1.homeId)); })[0];
+  g1.status = 'final'; g1.homeScore = 125; g1.awayScore = 100;
+  var rs = R.reasons(s, g2);
+  ok(rs.some(function (r) { return r.id === 'blowout' && /25 points/.test(r.detail); }), 'rematch after a blowout');
+  ok(!R.reasons(s, g1).some(function (r) { return r.id === 'blowout'; }), 'the blowout itself is not its own rematch');
+  // first meeting since a trade between the two teams
+  Tx.log(s, { type: 'trade', key: 'chk:mu-trade', date: s.calendar.currentDate, fromTeamIds: [g2.homeId], toTeamIds: [g2.awayId] });
+  if (g1.date <= s.calendar.currentDate) ok(R.reasons(s, g2).some(function (r) { return r.id === 'trade'; }), 'first meeting since a trade');
+  else { g1.date = S.addDays(s.calendar.currentDate, -1); ok(R.reasons(s, g2).some(function (r) { return r.id === 'trade'; }), 'first meeting since a trade'); }
+  // clutch / buzzer from the News Feed story of the last meeting
+  s.news = s.news || { items: [] }; s.news.items = (s.news.items || []).concat([{ eventKey: 'story:clutch:' + g1.id, headline: 'Someone beats the buzzer to win it' }]);
+  ok(R.reasons(s, g2).some(function (r) { return r.id === 'buzzer'; }), 'previous buzzer-beater (from the news story)');
+  // watched games
+  var w = W.ensure(s);
+  ok(W.watchGame(s, g2.id) && W.isGameWatched(s, g2.id) && !W.watchGame(s, 'g-nope'), 'watch a game by id; unknown game refused');
+  var m = R.matchups(s, { games: w.games, days: 1 });
+  ok(m.some(function (x) { return x.game.id === g2.id && x.watched; }), 'a manually watched game is listed whatever the window');
+  ok(m.every(function (x) { return x.game.homeScore == null || x.game.status === 'scheduled'; }), 'only upcoming games; no outcome shown');
+  var before = JSON.stringify(g2);
+  R.matchups(s, { all: true }); ok(JSON.stringify(g2) === before, 'matchup analysis changes nothing');
+  W.process(s, s.calendar.currentDate);
+  g2.status = 'final'; g2.homeScore = 101; g2.awayScore = 99;
+  var a = W.process(s, s.calendar.currentDate).filter(function (x) { return x.kind === 'game'; });
+  ok(a.length === 1 && /Watched game final/.test(a[0].headline) && /101/.test(a[0].detail), 'watched game result alert');
+  ok(W.process(s, s.calendar.currentDate).filter(function (x) { return x.kind === 'game'; }).length === 0, 'reported once');
+  ok(W.watchGame(s, g2.id, false) && !W.isGameWatched(s, g2.id), 'unwatch');
+  ok(W.isValid(s.watchlist), 'valid');
+})();
+
+console.log('N) League Radar');
+(function () {
+  var s = clone(base), items = R.scan(s);
+  ok(items.length > 0 && items === R.scan(s), 'scan finds opportunities (' + items.length + ') and is cached for the day');
+  ok(items.every(function (x) { return x.kind !== 'player' || !s.players.some(function (p) { return p.id === x.id && p.teamId === user; }); }), 'the user’s own players are left out');
+  ok(items.every(function (x) { return R.TYPES.some(function (t) { return t.id === x.type && t.kind === x.kind; }); }), 'every item has a known type and kind');
+  var fa = R.filter(items, { type: 'free-agent' });
+  ok(fa.every(function (x) { return x.type === 'free-agent'; }), 'type filter');
+  var c = R.filter(items, { pos: 'C', ageMax: 26 });
+  ok(c.every(function (x) { return x.kind === 'player' && x.pos === 'C' && x.age <= 26; }), 'position + age (players only)');
+  var hi = R.filter(items, { ovrMin: 70, potMin: 70, salaryMax: 2e7 });
+  ok(hi.every(function (x) { return x.ovr >= 70 && x.pot >= 70 && x.salary != null && x.salary <= 2e7; }), 'OVR / POT / salary');
+  var tm = R.filter(items, { team: cpu });
+  ok(tm.every(function (x) { return x.teamId === cpu || (x.teams && x.teams.indexOf(cpu) !== -1); }), 'franchise filter');
+  var cn = R.counts(items, { pos: 'PG' }), tot = Object.keys(cn).reduce(function (n, k) { return n + cn[k]; }, 0);
+  ok(tot === R.filter(items, { pos: 'PG' }).length, 'type counts add up');
+  ok(JSON.stringify(R.cleanFilter({ ovrMin: '72', junk: 1, type: 'nope' })) === JSON.stringify(Object.assign({}, R.FILTER, { ovrMin: 72 })), 'filters cleaned');
+  ok(R.PRESETS.every(function (p) { R.filter(items, p.filters); return true; }), 'built-in presets run');
+  var w = W.ensure(s), p1 = W.savePreset(s, '  My   bigs ', { pos: 'C', ovrMin: '72' });
+  ok(p1 && p1.name === 'My bigs' && p1.filters.ovrMin === 72 && p1.filters.pos === 'C', 'preset saved, name and filters cleaned');
+  var p2 = W.savePreset(s, 'my BIGS', { pos: 'PF' });
+  ok(p2 === p1 && w.radar.presets.length === 1 && p1.filters.pos === 'PF', 'same name updates the preset');
+  ok(!W.savePreset(s, '   ', {}), 'blank name refused');
+  for (var i = 0; i < 30; i++) W.savePreset(s, 'P' + i, {});
+  ok(w.radar.presets.length === W.CONFIG.maxPresets, 'preset limit ' + W.CONFIG.maxPresets);
+  ok(W.removePreset(s, p1.id) && !W.removePreset(s, p1.id), 'remove preset');
+  ok(Object.keys(w.players).length === 0 && Object.keys(w.teams).length === 0 && Object.keys(w.picks).length === 0, 'nothing added automatically');
+  ok(W.isValid(s.watchlist), 'valid');
+})();
+
+console.log('O) history and persistence');
+(function () {
+  var s = clone(base), w = W.ensure(s), d0 = s.calendar.currentDate, book = T.picks(s);
+  var pid = roster(s, cpu)[0].id, kid = Object.keys(book).filter(function (k) { return book[k].ownerId === cpu; })[0];
+  W.add(s, 'player', pid); W.add(s, 'team', cpu); W.add(s, 'pick', kid);
+  W.snapshots(s, S.addDays(d0, 3));
+  ok(w.picks[kid].history.length === 0, 'no snapshot before ' + W.CONFIG.history.every + ' days');
+  W.snapshots(s, S.addDays(d0, 7));
+  ok(w.players[pid].history.length === 1 && w.teams[cpu].history.length === 1 && w.picks[kid].history.length === 1, 'weekly snapshot for players, teams and picks');
+  var first = clone(w.picks[kid].history[0]);
+  var other = cpuTeams[2].id; book[kid].ownerId = other;
+  W.snapshots(s, S.addDays(d0, 14));
+  ok(JSON.stringify(w.picks[kid].history[0]) === JSON.stringify(first) && w.picks[kid].history[1].ownerId === other && first.ownerId === cpu, 'snapshots keep the values of their day (never regenerated)');
+  var tl = W.timeline(s, 'pick', kid);
+  ok(tl.length === 4 && tl[0].point === 'added' && tl[1].point === 'snapshot' && tl[3].point === 'now' && tl[3].ownerId === other, 'timeline: added, snapshots, now');
+  var ptl = W.timeline(s, 'player', pid);
+  ok(ptl[0].ovr === w.players[pid].snap.ovr && ptl[ptl.length - 1].point === 'now', 'player timeline starts from the stored snapshot');
+  for (var i = 3; i < 100; i++) W.snapshots(s, S.addDays(d0, i * 7));
+  var h = w.teams[cpu].history;
+  ok(h.length <= W.CONFIG.history.max && h[0].date === S.addDays(d0, 7) && h.every(function (x, i) { return !i || h[i - 1].date < x.date; }), 'history thinned to ' + h.length + ' (oldest kept, in order)');
+  // save / load / export / import
+  W.watchGame(s, s.schedule.seasons[Y].games.filter(function (g) { return g.status === 'scheduled'; })[0].id);
+  W.savePreset(s, 'Wings', { pos: 'SF' });
+  var json = JSON.stringify(s), back = D.migrate(JSON.parse(json));
+  ok(W.isValid(back.watchlist) && !valid(back) && JSON.stringify(back.watchlist) === JSON.stringify(s.watchlist), 'export / import roundtrip: picks, games, presets and history intact');
+  var bad = clone(s.watchlist); bad.picks[kid].id = 'other';
+  ok(!W.isValid(bad), 'a pick entry under the wrong id is rejected');
+  bad = clone(s.watchlist); bad.radar.presets.push({ id: 1 });
+  ok(!W.isValid(bad), 'a broken preset is rejected');
+  bad = clone(s.watchlist); bad.teams[cpu].history = 'x';
+  ok(!W.isValid(bad), 'a non-array history is rejected');
+  var old = clone(s.watchlist); delete old.picks; delete old.games; delete old.radar;
+  Object.keys(old.players).forEach(function (k) { delete old.players[k].history; });
+  var o2 = clone(s); o2.watchlist = old;
+  ok(W.isValid(old) && W.ensure(o2) && o2.watchlist.picks && o2.watchlist.games && Array.isArray(o2.watchlist.radar.presets), 'a PR2 store (no picks / games / presets / history) loads and is filled in');
 })();
 
 console.log((fails ? fails + ' FAILED' : 'ALL PASS') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
