@@ -43,7 +43,8 @@
      it reaches the threshold. No quota: a class can have many players or none.
      Members: members[id] = { classYear, date, tier }. Classes: classes[C] =
      { year, date, inductees[], considered, seen }. ballot[id] = first eligible class.
-     News: the class (or that nobody was inducted) and every inductee.
+     News: the class (or that nobody reached the standard) and every inductee;
+     no story when nobody was on the ballot (a young league).
 
    STORE save.hallOfFame = { version, done{C: date}, classes{C}, members{id}, ballot{id} }
      (optional; ensure() defaults it; validateDynasty checks it with isValid).
@@ -107,7 +108,7 @@
 
   function isValid(h) {
     if (h === undefined) return true;
-    if (!h || typeof h !== 'object') return false;
+    if (!h || typeof h !== 'object' || Array.isArray(h)) return false;
     var ok = ['done', 'classes', 'members', 'ballot'].every(function (k) { return h[k] === undefined || (h[k] && typeof h[k] === 'object' && !Array.isArray(h[k])); });
     if (!ok) return false;
     var classes = h.classes || {}, members = h.members || {};
@@ -290,14 +291,14 @@
     list.forEach(function (ev) {
       if (!h.ballot[ev.id]) h.ballot[ev.id] = C;
       var years = Math.min(CONFIG.growthYears, Math.max(0, C - h.ballot[ev.id]));
-      var rng = deps().R.rng('hof:' + save.id + ':' + C + ':' + ev.id);
+      var rng = deps().R.rng('hof:' + save.id + ':' + C + ':' + ev.id).next;
       var support = ev.score + years * CONFIG.growth + (rng() * 2 - 1) * CONFIG.noise;
       if (support >= need) inducted.push(ev);
     });
     h.classes[C] = { year: C, date: date, inductees: inducted.map(function (ev) { return ev.id; }), considered: list.length, seen: false };
     inducted.forEach(function (ev) { h.members[ev.id] = { classYear: C, date: date, tier: ev.tier, firstEligible: h.ballot[ev.id] }; });
     h.done[C] = date;
-    news(save, C, date, inducted);
+    if (list.length) news(save, C, date, inducted);           // nobody on the ballot: no story
     return { ran: true, inductees: inducted.map(function (ev) { return ev.id; }), considered: list.length };
   }
 
