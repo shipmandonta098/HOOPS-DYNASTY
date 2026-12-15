@@ -103,8 +103,9 @@
    options for the new season are decided in context (decideOptions: market
    value against the option salary, age, rotation rank, upside, tax, team
    record), contracts expire, CPU teams re-sign or let players go (deal
-   structure from cpuStructure, checked against the player's evaluate), old unsigned players may retire, CPU teams
-   refill to the roster size from the pool, and only if the pool falls under
+   structure from cpuStructure, checked against the player's evaluate), CPU teams
+   refill to the roster size from the pool (retirements, free agents included, are
+   decided earlier, at the season's end: scripts/retirement.js), and only if the pool falls under
    CONFIG.poolFloorPerTeam per team is it topped up with generated players.
    The user's expiring players who weren't extended reach free agency (his
    team keeps their Bird rights there); the user's team options are
@@ -2157,18 +2158,7 @@
     });
     // A summer older (pool players who were already unsigned; rostered players aged with the league)
     before.forEach(function (p) { if (p.birthDate && d.Season.ageOn) p.age = d.Season.ageOn(p.birthDate, save.calendar.currentDate); else p.age++; });
-    // Old unsigned players may retire
-    pool(save).slice().forEach(function (p) {
-      var r = d.R.rng('fa-retire:' + sd + ':' + Y + ':' + p.id);
-      var unsignedYears = p.fa && p.fa.since ? Y - d.Season.parseDate(p.fa.since).year : 0;
-      var pr = p.age >= 36 ? 0.7 : p.age >= 34 && p.overall < 62 ? 0.5 : p.age >= 31 && p.overall < 50 ? 0.4 : unsignedYears >= 2 && p.overall < 55 ? 0.5 : 0;
-      if (!pr || !r.chance(pr)) return;
-      d.Contracts.retire(save, p.id, date);
-      save.freeAgents = save.freeAgents.filter(function (q) { return q.id !== p.id; });
-      var arch = JSON.parse(JSON.stringify(p)); arch.retiredDate = date; arch.retired = true;
-      (save.retiredPlayers = save.retiredPlayers || []).push(arch);
-      out.retired++;
-    });
+    // Retirement is decided at the season's end (scripts/retirement.js), free agents included
     // A draft class can push a CPU roster over the maximum: the least valuable players (cheapest
     // guarantees first) are released, and those waivers settle at once (summer moves, before the refill)
     var cut = trimRosters(save, Y, date);

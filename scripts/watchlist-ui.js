@@ -294,7 +294,8 @@
           el('span', { class: 'wt-id-text' }, [
             p ? el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': r.id, 'aria-haspopup': 'dialog', title: r.name }, [el('span', { class: 'st-name', text: r.name })])
               : el('span', { class: 'st-name', text: r.name }),
-            el('span', { class: 'wt-sub', text: r.where === 'prospect' ? 'Draft prospect · scouted ratings' : r.where === 'free-agent' ? 'Free agent' : r.where === 'retired' ? 'Retired' : (e.muted ? 'Muted' : '') })
+            el('span', { class: 'wt-sub', text: r.where === 'prospect' ? 'Draft prospect · scouted ratings' : r.where === 'free-agent' ? 'Free agent' : r.where === 'retired' ? 'Retired' : (e.muted ? 'Muted' : '') }),
+            p && window.HDRetirementUI ? window.HDRetirementUI.tag(s, p) : null
           ])
         ])
       ]);

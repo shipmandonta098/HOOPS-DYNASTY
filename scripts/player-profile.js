@@ -394,7 +394,8 @@
             el('p', { class: 'pp-sub', text: player.retired ? window.HDRoster.POSITION_NAMES[player.position] + ' · Retired ' + dateLabel(player.retiredDate)
               : player.prospect ? 'Draft prospect · ' + player.prospect.year + ' Draft · ' + window.HDRoster.POSITION_NAMES[player.position] + (window.HDDraft ? ' · ' + window.HDDraft.background(player) : '')
               : '#' + player.jerseyNumber + ' · ' + window.HDRoster.POSITION_NAMES[player.position] + (starterAt ? ' · Starter' : ' · Bench') }),
-            injuryLine(save, player, current)
+            injuryLine(save, player, current),
+            window.HDRetirementUI && (current || player.retired) ? window.HDRetirementUI.statusLine(save, player) : null
           ]),
           el('div', { class: 'pp-badges' }, [
             el('span', { class: 'pp-badge' }, [window.HDRatings.el(shown.overall, { tag: 'strong', label: player.prospect && save.teamOps ? 'Overall (your scouts’ read)' : 'Overall' }), el('span', { text: 'OVR', 'aria-hidden': 'true' })]),
