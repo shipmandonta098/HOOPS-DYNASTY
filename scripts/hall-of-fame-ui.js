@@ -38,12 +38,12 @@
   function countryName(code) { return code && window.HDPlayerBio ? window.HDPlayerBio.countryName(code) : code || DASH; }
   function span(r) { return r.debutSeason != null ? seasonLabel(r.debutSeason) + ' to ' + seasonLabel(r.finalSeason != null ? r.finalSeason : r.retiredSeason) : DASH; }
 
-  var HONOR_TEXT = [['MVP', 'MVP', 'MVPs'], ['FMVP', 'Finals MVP', 'Finals MVPs'], ['DPOY', 'DPOY', 'DPOYs'], ['ALL1', 'All-League 1st', 'All-League 1st'], ['ALL2', 'All-League 2nd', 'All-League 2nd'],
-    ['ALL3', 'All-League 3rd', 'All-League 3rd'], ['AS', 'All-Star', 'All-Star'], ['DEF1', 'All-Defensive 1st', 'All-Defensive 1st'], ['DEF2', 'All-Defensive 2nd', 'All-Defensive 2nd'], ['CHAMP', 'Champion', 'Championships']];
+  var HONOR_TEXT = [['MVP', 'MVP'], ['FMVP', 'Finals MVP'], ['DPOY', 'DPOY'], ['ALL1', 'All-League 1st'], ['ALL2', 'All-League 2nd'],
+    ['ALL3', 'All-League 3rd'], ['AS', 'All-Star'], ['DEF1', 'All-Defensive 1st'], ['DEF2', 'All-Defensive 2nd'], ['CHAMP', 'Champion']];
   function honorChips(honors) {
     return HONOR_TEXT.filter(function (h) { return honors[h[0]] && honors[h[0]].length; }).map(function (h) {
       var n = honors[h[0]].length;
-      return n === 1 ? h[1] : n + '× ' + h[2];
+      return n === 1 ? h[1] : n + '× ' + h[1];
     });
   }
 

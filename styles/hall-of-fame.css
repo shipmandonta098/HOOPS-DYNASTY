@@ -78,6 +78,7 @@
 .hf-dialog .hf-chips li { border-color: var(--hof-gold); color: var(--hof-gold); }
 .hf-dialog .hd-btn { border-color: var(--hof-gold); background: transparent; color: var(--hof-text); }
 .hf-dialog .hd-btn.is-primary { background: var(--hof-gold); color: var(--hof-panel); }
+.hf-dialog .hd-btn[hidden] { display: none; }
 .hf-dialog .hd-btn:focus-visible { outline: 2px solid var(--hof-gold); outline-offset: 2px; }
 
 @media (max-width: 40rem) {

@@ -61,7 +61,7 @@
   function ageNow(save, p) { return p.birthDate && Sn().ageOn ? Sn().ageOn(p.birthDate, save.calendar.currentDate) : p.age; }
   function wstar(kind, id, label, node) { var U = window.HDWatchListUI; return U ? U.withStar(kind, id, label, node) : node; }   // the Watch List star (watchlist-ui.js)
   function nameButton(p, label) {
-    return wstar('player', p.id, Id().fullName(p), el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': p.id, 'aria-haspopup': 'dialog', title: Id().fullName(p) }, [el('span', { class: 'st-name', text: label || Id().fullName(p) })]));
+    return withHof(p.id, wstar('player', p.id, Id().fullName(p), el('button', { class: 'st-player pp-trigger', type: 'button', 'data-player-id': p.id, 'aria-haspopup': 'dialog', title: Id().fullName(p) }, [el('span', { class: 'st-name', text: label || Id().fullName(p) })])));
   }
   function playerCell(p, sub) {
     return el('th', { scope: 'row', class: 'st-col-id dr-col-name' }, [
@@ -123,7 +123,12 @@
     });
   }
 
+  // The Hall of Fame badge (hall-of-fame-ui.js) after a member's name
+  var hofSave = null;
+  function withHof(id, node) { var b = window.HDHallOfFameUI && hofSave ? window.HDHallOfFameUI.badge(hofSave, id) : null; return b ? el('span', { class: 'hof-wrap' }, [node, b]) : node; }
+
   function render(container, save, ctx) {
+    hofSave = save;
     if (!state || state.saveId !== save.id) state = defaults(save);
     var user = save.userTeamId;
     var root = el('div', { class: 'st-root fa-root dr-root' });

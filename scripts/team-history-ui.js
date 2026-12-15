@@ -203,7 +203,7 @@
   }
   function whoCell(pl, Y) {
     return el('span', { class: 'th-player' }, [pl.portrait ? dom.portrait(pl.portrait, { className: 'th-portrait' }) : null,
-      el('span', null, [playerBtn(pl.id, pl.name, Y), pl.retired ? el('span', { class: 'th-tag', title: 'Retired', text: 'Retired' }) : null])]);
+      el('span', null, [playerBtn(pl.id, pl.name, Y), pl.retired ? el('span', { class: 'th-tag', title: 'Retired', text: 'Retired' }) : null, hofBadge(pl.id)])]);
   }
   function recTable(label, cols, rows, userTid) {
     return el('div', { class: 'cs-wrap', tabindex: '0', role: 'region', 'aria-label': label + ' (scrolls sideways)' }, [el('table', { class: 'cs-table th-table th-rec' }, [
@@ -588,7 +588,12 @@
     return true;
   }
 
+  // The Hall of Fame badge (hall-of-fame-ui.js) after a member's name
+  var hofSave = null;
+  function hofBadge(id) { return window.HDHallOfFameUI && hofSave ? window.HDHallOfFameUI.badge(hofSave, id) : null; }
+
   function render(container, save, ctx) {
+    hofSave = save;
     if (!state || state.saveId !== save.id) state = fresh(save, save.userTeamId, null);
     if (!(save.teams || []).some(function (t) { return t.id === state.teamId; })) state.teamId = save.userTeamId;
     var root = el('div', { class: 'th-root' });
