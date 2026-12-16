@@ -28,7 +28,7 @@
     MVP: [['pts', 'PTS', 'Points per game'], ['reb', 'REB', 'Rebounds per game'], ['ast', 'AST', 'Assists per game'], ['stl', 'STL', 'Steals per game'], ['blk', 'BLK', 'Blocks per game'],
       ['ts', 'TS%', 'True shooting percentage', 'pct'], ['per', 'PER', 'Player Efficiency Rating'], ['ws', 'WS', 'Win Shares'], ['bpm', 'BPM', 'Box Plus/Minus'], ['vorp', 'VORP', 'Value Over Replacement Player']],
     DPOY: [['stl', 'STL', 'Steals per game'], ['blk', 'BLK', 'Blocks per game'], ['drb', 'DRB', 'Defensive rebounds per game'], ['dws', 'DWS', 'Defensive Win Shares'],
-      ['dbpm', 'DBPM', 'Defensive Box Plus/Minus'], ['onDef', 'DRtg On', 'Opponent points per 100 possessions with him on the court', '1', 'low'], ['teamDef', 'Tm DRtg', 'Team defensive rating', '1', 'low']],
+      ['dbpm', 'DBPM', 'Defensive Box Plus/Minus'], ['onDef', 'DRtg On', 'Opponent points per 100 possessions with the player on the court', '1', 'low'], ['teamDef', 'Tm DRtg', 'Team defensive rating', '1', 'low']],
     SMOY: [['bench', 'Bench G', 'Games off the bench', 'int'], ['pts', 'PTS', 'Points per game'], ['reb', 'REB', 'Rebounds per game'], ['ast', 'AST', 'Assists per game'],
       ['ts', 'TS%', 'True shooting percentage', 'pct'], ['per', 'PER', 'Player Efficiency Rating'], ['ws', 'WS', 'Win Shares'], ['bpm', 'BPM', 'Box Plus/Minus']],
     ROY: [['pts', 'PTS', 'Points per game'], ['reb', 'REB', 'Rebounds per game'], ['ast', 'AST', 'Assists per game'], ['stl', 'STL', 'Steals per game'], ['blk', 'BLK', 'Blocks per game'],
@@ -130,11 +130,13 @@
 
   function winnersPanel(save, view) {
     var Y = view.seasonYear, W = view.season.winners, keys = A().ALL.filter(function (k) { return W[k]; });
-    if (!keys.length) return null;
+    var list = keys.map(function (k) { return W[k]; });
+    if (view.season.finalsMvp) list.push(view.season.finalsMvp);    // decided after the Finals
+    if (!list.length) return null;
     return el('section', { class: 'hd-panel aw-winners', 'aria-labelledby': 'aw-winners-title' }, [
       el('h2', { class: 'aw-h2', id: 'aw-winners-title', text: S().label(Y) + ' Award Winners' }),
-      el('ul', { class: 'aw-cards' }, keys.map(function (k) {
-        var w = W[k], t = ident(save, Y, w.teamId), who = null, port = null;
+      el('ul', { class: 'aw-cards' }, list.map(function (w) {
+        var t = ident(save, Y, w.teamId), who = null, port = null;
         if (w.kind === 'player') { var p = findPlayer(save, w.id); port = p && p.portrait ? dom.portrait(p.portrait, { className: 'aw-portrait', jersey: t.colors ? { primary: t.colors.primary, secondary: t.colors.secondary } : null }) : null; }
         if (w.kind === 'coach') { var c = findCoach(save, w.id); port = c && c.portrait ? dom.portrait(c.portrait, { className: 'aw-portrait' }) : null; }
         if (!port) port = t.logo ? el('img', { class: 'aw-portrait aw-logo', src: t.logo, alt: '', width: '56', height: '56' }) : null;
@@ -156,12 +158,48 @@
   function statLine(w) {
     var v = w.v || {};
     if (w.kind === 'player') {
+      if (w.award === 'FMVP') return [f1(v.pts) + ' PTS', f1(v.reb) + ' REB', f1(v.ast) + ' AST', pct3(v.fgPct) + ' FG%'].join(' · ') + ' · ' + w.gp + (w.gp === 1 ? ' Finals game' : ' Finals games');
       if (w.award === 'DPOY') return [f1(v.stl) + ' STL', f1(v.blk) + ' BLK', f1(v.dws) + ' DWS', signed(v.dbpm) + ' DBPM'].join(' · ');
       if (w.award === 'MIP') return [f1(v.pts) + ' PTS (' + signed(v.dPts) + ')', 'PER ' + f1(v.per) + ' (' + signed(v.dPer) + ')', 'BPM ' + signed(v.bpm)].join(' · ');
       return [f1(v.pts) + ' PTS', f1(v.reb) + ' REB', f1(v.ast) + ' AST', pct3(v.ts) + ' TS%', f1(v.ws) + ' WS'].join(' · ') + ' · ' + w.gp + ' GP';
     }
     if (w.kind === 'coach') return w.record + (v.expWins != null ? ' · expected ' + v.expWins + ' wins' : '') + (v.prevRecord ? ' · last season ' + v.prevRecord : '');
     return w.record + (v.prevRecord ? ' · last season ' + v.prevRecord : '') + (v.expWins != null ? ' · expected ' + v.expWins + ' wins' : '');
+  }
+  // All-League / All-Defensive teams of a finalized season
+  var SEL_COLS = {
+    ALL: [['pts', 'PTS', 'Points per game'], ['reb', 'REB', 'Rebounds per game'], ['ast', 'AST', 'Assists per game'], ['ts', 'TS%', 'True shooting percentage', 'pct'], ['ws', 'WS', 'Win Shares'], ['bpm', 'BPM', 'Box Plus/Minus']],
+    DEF: [['stl', 'STL', 'Steals per game'], ['blk', 'BLK', 'Blocks per game'], ['drb', 'DRB', 'Defensive rebounds per game'], ['dws', 'DWS', 'Defensive Win Shares'], ['dbpm', 'DBPM', 'Defensive Box Plus/Minus']]
+  };
+  var TEAM_ORD = ['First Team', 'Second Team', 'Third Team'];
+  function selectionsPanel(save, view, key) {
+    var Y = view.seasonYear, def = A().SELECTIONS[key], teams = view.season.selections && view.season.selections[key];
+    var title = def.label + ' Teams', cols = SEL_COLS[key];
+    var body;
+    if (!teams) body = [el('p', { class: 'aw-empty', text: 'Not selected: this season ended before ' + def.label + ' Teams were chosen.' })];
+    else if (!teams.length) body = [el('p', { class: 'aw-empty', text: 'No player met the eligibility requirements.' })];
+    else body = teams.map(function (t, i) {
+      var head = [el('th', { scope: 'col', class: 'is-text aw-name-col', text: 'Player' }), el('th', { scope: 'col', class: 'is-text', text: 'Pos' }), el('th', { scope: 'col', class: 'is-text', text: 'Team' }),
+        el('th', { scope: 'col', title: 'Games played', text: 'GP' })].concat(cols.map(function (c) { return el('th', { scope: 'col', title: c[2], text: c[1] }); }));
+      return el('div', { class: 'aw-sel' }, [
+        el('h3', { class: 'aw-sel-h', text: TEAM_ORD[i] }),
+        el('div', { class: 'aw-scroll', tabindex: '0', role: 'region', 'aria-label': def.label + ' ' + TEAM_ORD[i] + ' (scrolls sideways)' }, [
+          el('table', { class: 'aw-table' }, [el('caption', { class: 'hd-visually-hidden', text: S().label(Y) + ' ' + def.label + ' ' + TEAM_ORD[i] }),
+            el('thead', null, [el('tr', null, head)]),
+            el('tbody', null, t.players.map(function (r) {
+              return el('tr', null, [
+                el('th', { scope: 'row', class: 'is-text aw-name-col' }, [withHof(r.id, wstar('player', r.id, r.name, el('button', { class: 'aw-name pp-trigger', type: 'button', 'data-player-id': r.id, 'data-season': String(Y), 'aria-haspopup': 'dialog', text: r.name })))]),
+                el('td', { class: 'is-text', text: r.pos || '—' }), el('td', { class: 'is-text' }, [teamCell(save, Y, r.teamId)]), el('td', { text: String(r.gp) })
+              ].concat(cols.map(function (c) { return el('td', { text: fmt(r.v[c[0]], c[3]) }); })));
+            }))])
+        ])
+      ]);
+    });
+    return el('section', { class: 'hd-panel aw-race is-final', id: 'aw-' + key, 'aria-labelledby': 'aw-h-' + key, tabindex: '-1' }, [
+      el('div', { class: 'aw-race-head' }, [el('h2', { class: 'aw-h2', id: 'aw-h-' + key, text: title }), el('span', { class: 'aw-code', text: key === 'ALL' ? 'ALL-LG' : 'ALL-DEF' })]),
+      el('p', { class: 'aw-req', text: (key === 'ALL' ? 'The top 15 of the final Most Valuable Player rankings' : 'The top 10 of the final Defensive Player of the Year rankings') +
+        ', five per team, regardless of position. The same eligibility rules apply.' })
+    ].concat(body));
   }
   function findPlayer(save, id) { return [].concat(save.players || [], save.freeAgents || [], save.retiredPlayers || []).filter(function (p) { return p.id === id; })[0] || null; }
   function findCoach(save, id) { var it = save.coaches && save.coaches.items; if (!it) return null; var l = Array.isArray(it) ? it : Object.keys(it).map(function (k) { return it[k]; }); return l.filter(function (c) { return c.id === id; })[0] || null; }
@@ -194,8 +232,8 @@
       if (settingsBtn) settingsBtn.addEventListener('click', function () { openSettings(); });
       root.appendChild(el('div', { class: 'aw-toolbar' }, [
         el('label', { class: 'aw-year-field' }, [el('span', { class: 'hd-label', text: 'Season' }), sel]),
-        el('nav', { class: 'aw-jump', 'aria-label': 'Awards' }, races.map(function (k) {
-          return el('a', { class: 'aw-chip', href: '#aw-' + k, 'data-aw-jump': k, text: k === 'SMOY' ? view.sixthShort : k });
+        el('nav', { class: 'aw-jump', 'aria-label': 'Awards' }, races.concat(view.finalized ? ['ALL', 'DEF'] : []).map(function (k) {
+          return el('a', { class: 'aw-chip', href: '#aw-' + k, 'data-aw-jump': k, text: k === 'SMOY' ? view.sixthShort : k === 'ALL' ? 'All-League' : k === 'DEF' ? 'All-Defensive' : k });
         })),
         settingsBtn
       ]));
@@ -212,6 +250,7 @@
       }
       root.appendChild(el('div', { class: 'aw-notes', role: 'status' }, notes.map(function (n, i) { return el('p', { class: 'aw-note' + (i === 1 ? ' is-warn' : ''), text: n }); })));
       if (view.finalized) root.appendChild(winnersPanel(save, view));
+      if (view.finalized) { root.appendChild(selectionsPanel(save, view, 'ALL')); root.appendChild(selectionsPanel(save, view, 'DEF')); }
       if (!sr) return;
       races.forEach(function (k) {
         var race = sr.races[k], label = Aw.label(save, k, sr.winners[k] && sr.winners[k].gender);

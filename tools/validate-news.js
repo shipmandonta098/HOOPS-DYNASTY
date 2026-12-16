@@ -167,7 +167,9 @@ ok(races.every(function (n) { return /overtakes|moves back atop/.test(n.headline
 var sr = save.awards.seasons[Y];
 ok(races.every(function (n) { return Season.compareDates(n.date, sr.finalDate) < 0; }), 'race stories only before the results are final');
 ok(!races.some(function (n) { return /Most Improved/.test(n.headline); }), 'no MIP race in the inaugural season (MIP off)');
-ok(winners.length >= 5 && winners.every(function (n) { return n.date === sr.finalDate; }), winners.length + ' official winners, dated when the season ended');
+var regWinners = winners.filter(function (n) { return !/:FMVP$/.test(n.eventKey); });
+ok(regWinners.length >= 5 && regWinners.every(function (n) { return n.date === sr.finalDate; }), regWinners.length + ' official winners and team selections, dated when the season ended');
+ok(winners.filter(function (n) { return /:FMVP$/.test(n.eventKey); }).every(function (n) { return sr.finalsMvp && n.date === sr.finalsMvp.date && Season.compareDates(n.date, sr.finalDate) > 0; }), 'the Finals MVP story is dated at the Finals');
 var mvp = winners.filter(function (n) { return n.eventKey === 'season-award:' + Y + ':MVP'; })[0];
 ok(mvp && mvp.importance === 4 && mvp.body.indexOf(sr.winners.MVP.name) === 0, 'MVP Breaking: ' + (mvp && mvp.headline));
 

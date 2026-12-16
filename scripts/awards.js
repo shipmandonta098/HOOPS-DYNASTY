@@ -43,6 +43,19 @@
                 winners: { [award]: Winner }, events: [Event] }
      Row (stored at the snapshot, so history never changes): { id, rank, move:
        number | 'new', teamId, ...display values }
+     Season.selections (optional; seasons finalized from this version on):
+       { ALL: [Team × 3], DEF: [Team × 2] }, Team = { team: 1.., code: 'ALL1'.., players: [Row] }
+     Season.finalsMvp (optional): a Winner (award 'FMVP') with Finals per-game values
+   ALL-LEAGUE / ALL-DEFENSIVE TEAMS (selectTeams, at finalize): three All-League
+     teams from the final MVP ranking and two All-Defensive teams from the final
+     DPOY ranking, with those awards' eligibility rules (games and minutes).
+     Positionless (the NBA's rule since 2023–24): the First Team is ranks 1–5,
+     the Second 6–10, the Third 11–15.
+     Codes ALL1–ALL3 and DEF1–DEF2 go on the players' records; one news story each.
+   FINALS MVP (finalsMvp, the day the champion is decided; the rollover catches a
+     season that skipped it): the champion's player with the highest total Game
+     Score (Hollinger) over the Finals games, from the stored box scores (ties:
+     points, then games); code FMVP on the record, news story.
    Snapshots are taken once a date's regular-season games are all final
    (HDGameSim.finish); movement compares with the previous snapshot. Final
    results are frozen when the last regular-season game ends.
@@ -53,9 +66,9 @@
   var api = factory(function () {
     return node ? { CS: require('./career-stats.js'), LS: require('./league-stats.js'), Season: require('./season.js'), Schedule: require('./schedule.js'),
       Identity: require('./player-identity.js'), Coaches: require('./coaches.js'), News: require('./news.js'), Contracts: require('./contracts.js'),
-      FF: require('./franchise-finance.js') }
+      FF: require('./franchise-finance.js'), Log: require('./game-log.js') }
       : { CS: root.HDCareerStats, LS: root.HDLeagueStats, Season: root.HDSeason, Schedule: root.HDSchedule, Identity: root.HDPlayerIdentity,
-        Coaches: root.HDCoaches, News: root.HDNews, Contracts: root.HDContracts, FF: root.HDFranchiseFinance };
+        Coaches: root.HDCoaches, News: root.HDNews, Contracts: root.HDContracts, FF: root.HDFranchiseFinance, Log: root.HDGameLog };
   });
   if (node) module.exports = api;
   else root.HDAwards = api;
@@ -633,9 +646,107 @@
               (second ? ', ahead of ' + who(second) + '.' : '.') } });
       }
     });
+    selectTeams(save, Y, date, ctx);
     sr.finalized = true;
     sr.finalDate = date;
     return true;
+  }
+
+  /* --- All-League and All-Defensive teams --------------------------------------------------------- */
+
+  var SELECTIONS = {
+    ALL: { from: 'MVP', teams: 3, codes: ['ALL1', 'ALL2', 'ALL3'], label: 'All-League' },
+    DEF: { from: 'DPOY', teams: 2, codes: ['DEF1', 'DEF2'], label: 'All-Defensive' }
+  };
+  // Positionless teams of five from a ranking (best first)
+  function pickTeams(ranked, n) {
+    var teams = [];
+    for (var t = 0; t < n && t * 5 < ranked.length; t++) teams.push(ranked.slice(t * 5, t * 5 + 5));
+    return teams;
+  }
+  function namesList(list) { return list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1] : list[0] || ''; }
+  /** The season's All-League and All-Defensive teams (at finalize; idempotent). */
+  function selectTeams(save, Y, date, ctx) {
+    ensure(save);
+    var sr = seasonRec(save, Y);
+    if (sr.selections) return sr.selections;
+    ctx = ctx || playerContext(save, Y);
+    if (!ctx) return null;
+    var CS = deps().CS, News = deps().News, out = {};
+    Object.keys(SELECTIONS).forEach(function (key) {
+      var def = SELECTIONS[key], ranked = rankPlayers(save, Y, def.from, true, ctx);
+      var rankOf = {}; ranked.forEach(function (r, i) { rankOf[r.id] = i + 1; });
+      out[key] = pickTeams(ranked, def.teams).map(function (team, i) {
+        var players = team.map(function (r) { return playerRow(save, Y, def.from, r, rankOf[r.id], ctx); });
+        players.forEach(function (row) { CS.addAward(save, row.id, Y, def.codes[i]); });
+        return { team: i + 1, code: def.codes[i], players: players };
+      });
+      var teams = out[key];
+      if (!teams.length) return;
+      var ev = { id: 'award:' + save.id + ':' + Y + ':' + key, seasonYear: Y, type: key, code: key, date: date,
+        teams: teams.map(function (t) { return { code: t.code, ids: t.players.map(function (r) { return r.id; }) }; }) };
+      if (!sr.events.some(function (e) { return e.id === ev.id; })) sr.events.push(ev);
+      if (News && News.record) {
+        var ord = ['First', 'Second', 'Third'];
+        News.record(save, { type: 'season-award', key: Y + ':' + key, date: date, seasonYear: Y, data: {
+          headline: 'The ' + deps().Season.label(Y) + ' ' + def.label + ' Teams are announced.', importance: 3,
+          teamId: teams[0].players[0] && teams[0].players[0].teamId, playerIds: teams[0].players.map(function (r) { return r.id; }),
+          body: teams.map(function (t, i) { return ord[i] + ' Team: ' + namesList(t.players.map(function (r) { return r.name; })) + '.'; }).join(' ') } });
+      }
+    });
+    sr.selections = out;
+    return out;
+  }
+
+  /* --- Finals MVP ---------------------------------------------------------------------------------- */
+
+  // Hollinger's Game Score for one box-score line
+  function gameScore(l) {
+    var pts = 2 * (l.fg - l.tp) + 3 * l.tp + l.ft;
+    return pts + 0.4 * l.fg - 0.7 * l.fga - 0.4 * (l.fta - l.ft) + 0.7 * l.orb + 0.3 * l.drb + l.stl + 0.7 * l.ast + 0.7 * l.blk - 0.4 * l.pf - l.tov;
+  }
+  /** The Finals MVP of season Y, once the champion is decided (idempotent). */
+  function finalsMvp(save, Y) {
+    ensure(save);
+    if (Y == null) Y = save.calendar.seasonYear;
+    var d = deps(), sch = save.schedule && save.schedule.seasons && save.schedule.seasons[Y];
+    var champ = sch && sch.postseason && sch.postseason.champion;
+    if (!champ) return null;
+    var sr = seasonRec(save, Y);
+    if (sr.finalsMvp) return sr.finalsMvp;
+    var games = (sch.games || []).filter(function (g) { return g.phase === 'finals' && g.status === 'final' && (g.homeId === champ || g.awayId === champ); });
+    var by = {}, last = null;
+    games.forEach(function (g) {
+      var rec = d.Log && d.Log.get(save, g.id);
+      if (!rec) return;
+      if (!last || String(g.date) > last) last = g.date;
+      d.Log.statLines(rec, g.homeId === champ ? 1 : 0).forEach(function (l) {
+        if (!(l.mp > 0)) return;
+        var t = by[l.playerId] || (by[l.playerId] = { id: l.playerId, g: 0, gs: 0, mp: 0, pts: 0, trb: 0, ast: 0, stl: 0, blk: 0, fg: 0, fga: 0, tp: 0, tpa: 0 });
+        t.g++; t.gs += gameScore(l); t.mp += l.mp; t.pts += 2 * (l.fg - l.tp) + 3 * l.tp + l.ft; t.trb += l.orb + l.drb; t.ast += l.ast; t.stl += l.stl; t.blk += l.blk;
+        t.fg += l.fg; t.fga += l.fga; t.tp += l.tp; t.tpa += l.tpa;
+      });
+    });
+    var list = Object.keys(by).map(function (k) { return by[k]; })
+      .sort(function (a, b) { return b.gs - a.gs || b.pts - a.pts || b.g - a.g || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
+    var w = list[0];
+    if (!w) return null;
+    var p = anyPlayer(save, w.id), date = last || save.calendar.currentDate;
+    var mvp = { award: 'FMVP', code: 'FMVP', label: 'Finals MVP', kind: 'player', id: w.id, name: nameOf(p), teamId: champ, gender: p ? p.gender || null : null,
+      pos: p ? p.position : null, gp: w.g, mpg: r1(w.mp / w.g), date: date,
+      v: { pts: r1(w.pts / w.g), reb: r1(w.trb / w.g), ast: r1(w.ast / w.g), stl: r1(w.stl / w.g), blk: r1(w.blk / w.g), fgPct: w.fga ? r3(w.fg / w.fga) : null, tpPct: w.tpa ? r3(w.tp / w.tpa) : null } };
+    sr.finalsMvp = mvp;
+    d.CS.addAward(save, w.id, Y, 'FMVP');
+    var ev = { id: 'award:' + save.id + ':' + Y + ':FMVP', seasonYear: Y, type: 'FMVP', code: 'FMVP', winnerKind: 'player', winnerId: w.id, teamId: champ, date: date, stats: mvp.v };
+    if (!sr.events.some(function (e) { return e.id === ev.id; })) sr.events.push(ev);
+    if (d.News && d.News.record) {
+      var tm = teamById(save, champ);
+      d.News.record(save, { type: 'season-award', key: Y + ':FMVP', date: date, seasonYear: Y, data: {
+        headline: mvp.name + ' is named Finals MVP.', teamId: champ, playerId: w.id, importance: 4,
+        body: mvp.name + (tm ? ' led the ' + tm.fullName : ' led the champions') + ' with ' + mvp.v.pts.toFixed(1) + ' points, ' + mvp.v.reb.toFixed(1) + ' rebounds and ' + mvp.v.ast.toFixed(1) +
+          ' assists per game over ' + w.g + (w.g === 1 ? ' Finals game.' : ' Finals games.') } });
+    }
+    return mvp;
   }
 
   /* --- settings ------------------------------------------------------------------------------- */
@@ -683,7 +794,10 @@
     return Object.keys(a.seasons).every(function (y) {
       var s = a.seasons[y];
       return s && s.seasonYear === Number(y) && typeof s.races === 'object' && Array.isArray(s.events) && typeof s.winners === 'object' &&
-        Object.keys(s.races).every(function (k) { var r = s.races[k]; return ALL.indexOf(k) !== -1 && r && Array.isArray(r.rows) && r.rows.length <= 10; });
+        Object.keys(s.races).every(function (k) { var r = s.races[k]; return ALL.indexOf(k) !== -1 && r && Array.isArray(r.rows) && r.rows.length <= 10; }) &&
+        (s.selections === undefined || (s.selections && typeof s.selections === 'object' && Object.keys(s.selections).every(function (k) {
+          return SELECTIONS[k] && Array.isArray(s.selections[k]) && s.selections[k].every(function (t) { return t && Array.isArray(t.players) && t.players.length <= 5; });
+        }))) && (s.finalsMvp === undefined || (s.finalsMvp && typeof s.finalsMvp.id === 'string'));
     });
   }
 
@@ -692,6 +806,7 @@
     ensure: ensure, label: label, code: code, shortLabel: shortLabel, sixthLabel: sixthLabel, required: required, seasonLength: seasonLength,
     isRookie: isRookie, mipStatus: mipStatus, playerContext: playerContext, coachTenures: coachTenures, rankPlayers: rankPlayers, rankCoaches: rankCoaches, rankExecutives: rankExecutives,
     projection: projection, snapshotExpectation: snapshotExpectation, update: update, finalize: finalize,
+    SELECTIONS: SELECTIONS, selectTeams: selectTeams, finalsMvp: finalsMvp, gameScore: gameScore,
     validateSettings: validateSettings, setSettings: setSettings, years: years, view: view, isValid: isValid
   };
 });

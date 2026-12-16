@@ -139,3 +139,11 @@ button.aw-card-name:hover { text-decoration: underline; }
 .aw-check input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
 .aw-form-msg { margin: 0; font-size: 0.8125rem; color: var(--rating-poor); }
 .aw-form-msg:empty { display: none; }
+
+/* All-League / All-Defensive teams (one table per team) */
+.aw-sel + .aw-sel { margin-top: 1rem; }
+.aw-sel-h { margin: 0.75rem 0 0.4rem; font-size: 0.8125rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-soft); }
+.aw-sel .aw-table { table-layout: fixed; min-width: 40rem; }
+.aw-sel .aw-table thead th:nth-child(1) { width: 14rem; }
+.aw-sel .aw-table thead th:nth-child(2) { width: 3.5rem; }
+.aw-sel .aw-table thead th:nth-child(3) { width: 6.5rem; }

@@ -277,7 +277,7 @@
       return { category: 'signing', importance: 1, teamIds: d.teamId ? [d.teamId] : [], playerIds: d.playerId ? [d.playerId] : [], headline: d.headline, body: '' };
     },
     'season-award': function (save, d) {
-      return { category: 'award', importance: d.importance || 3, teamIds: d.teamId ? [d.teamId] : [], playerIds: d.playerId ? [d.playerId] : [], headline: d.headline, body: d.body || '' };
+      return { category: 'award', importance: d.importance || 3, teamIds: d.teamId ? [d.teamId] : [], playerIds: d.playerIds || (d.playerId ? [d.playerId] : []), headline: d.headline, body: d.body || '' };
     },
     'retirement': function (save, d) {
       var p = player(save, d.playerId);
