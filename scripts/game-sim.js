@@ -277,6 +277,7 @@
     if (cal.phase === 'playoffs' && s.postseason && s.postseason.champion) {
       cal.phase = 'offseason';
       if (d.news) d.news.record(save, { type: 'championship', key: String(Y), data: { teamId: s.postseason.champion, seasonYear: Y } });
+      if (d.awards && d.awards.finalsMvp) d.awards.finalsMvp(save, Y);      // Finals MVP from the Finals box scores
     }
   }
 
@@ -381,6 +382,7 @@
       var blockers = d.expansion.seasonBlockers(save, save.calendar.seasonYear + 1);
       if (blockers.length) return { started: false, reason: 'expansion-structure', issues: blockers };
     }
+    if (d.awards && d.awards.finalsMvp) d.awards.finalsMvp(save, save.calendar.seasonYear);   // a season that skipped it (older saves)
     var oldYear = save.calendar.seasonYear, faDate = Sn.isoDate(oldYear + 1, 6, 30);
     // close the season's books first: last paychecks, luxury tax, playoff / title hype, frozen history
     if (d.franchiseFinance && save.finances) d.franchiseFinance.closeSeason(save, save.calendar.currentDate);

@@ -97,7 +97,7 @@ ok(W.MVP && (save.careerStats.awards[W.MVP.id] || []).some(function (a) { return
 ok(W.SMOY && W.SMOY.code === '6MOY' && (save.careerStats.awards[W.SMOY.id] || []).some(function (a) { return a.code === '6MOY'; }), 'men’s league: 6MOY');
 var coach = save.coaches.items[W.COTY.id];
 ok(coach && (coach.awards || []).some(function (a) { return a.code === 'COTY' && a.seasonYear === Y; }), 'COTY on the coach’s record');
-ok(sr.events.length >= 6 && sr.events.every(function (e) { return e.id && e.seasonYear === Y && e.type && e.winnerId && e.teamId && e.date && e.rankings.length; }), 'structured award events (id, season, type, winner, franchise, date, stats, rankings)');
+ok(sr.events.length >= 6 && sr.events.filter(function (e) { return A.ALL.indexOf(e.type) !== -1; }).every(function (e) { return e.id && e.seasonYear === Y && e.type && e.winnerId && e.teamId && e.date && e.rankings.length; }), 'structured award events (id, season, type, winner, franchise, date, stats, rankings)');
 var heads = save.news.items.filter(function (n) { return n.eventKey && n.eventKey.indexOf('season-award:' + Y) === 0; });
 ok(heads.length === sr.events.length, heads.length + ' League News headlines: ' + heads.map(function (n) { return n.headline; }).join(' | '));
 console.log('     winners: ' + Object.keys(W).map(function (k) { return k + ' ' + (W[k].name || 'front office') + ' (' + W[k].record + ')'; }).join('; '));
@@ -113,7 +113,40 @@ var order2 = A.rankExecutives(save, Y, ctx).map(function (r) { return r.teamId; 
 save.userTeamId = keep;
 ok(order1 === order2, 'Executive of the Year ranks the same whichever team the user runs');
 var n0 = 0; while (save.calendar.phase !== 'offseason' && n0 < 120) { G.advanceDay(save); n0++; }
-ok(json(save.awards.seasons[Y]) === frozen && json(save.careerStats.awards) === awardsBefore, 'the playoffs change no regular-season award');
+// the playoffs change no regular-season award (the Finals MVP is added, nothing else)
+var afterPo = JSON.parse(json(save.awards.seasons[Y])), fm = afterPo.finalsMvp;
+delete afterPo.finalsMvp; afterPo.events = afterPo.events.filter(function (e) { return e.type !== 'FMVP'; });
+var awAfter = JSON.parse(json(save.careerStats.awards));
+Object.keys(awAfter).forEach(function (pid) { awAfter[pid] = awAfter[pid].filter(function (a) { return a.code !== 'FMVP'; }); if (!awAfter[pid].length) delete awAfter[pid]; });
+ok(json(afterPo) === frozen && json(awAfter) === awardsBefore, 'the playoffs change no regular-season award');
+
+console.log('All-League, All-Defensive, Finals MVP');
+var sel = sr.selections;
+ok(sel && sel.ALL.length === 3 && sel.DEF.length === 2 && sel.ALL.concat(sel.DEF).every(function (t) { return t.players.length === 5; }), 'three All-League and two All-Defensive teams of five');
+var mvpOrder = sr.races.MVP.rows.map(function (r) { return r.id; }), dpOrder = sr.races.DPOY.rows.map(function (r) { return r.id; });
+ok(json(sel.ALL[0].players.concat(sel.ALL[1].players).map(function (r) { return r.id; })) === json(mvpOrder.slice(0, 10)), 'All-League First and Second Teams = the final MVP top 10, in order');
+ok(json(sel.DEF[0].players.concat(sel.DEF[1].players).map(function (r) { return r.id; })) === json(dpOrder.slice(0, 10)), 'All-Defensive Teams = the final DPOY top 10, in order');
+var allIds = sel.ALL.reduce(function (a, t) { return a.concat(t.players.map(function (r) { return r.id; })); }, []);
+ok(allIds.length === 15 && allIds.filter(function (x, i) { return allIds.indexOf(x) === i; }).length === 15, 'no player on two All-League teams');
+ok(sel.ALL.concat(sel.DEF).every(function (t) { return t.players.every(function (r) { return r.gp >= A.required(save, Y, t.code.indexOf('DEF') === 0 ? 'DPOY' : 'MVP') && r.mpg >= 20; }); }), 'every selection met the eligibility rules');
+ok(sel.ALL.concat(sel.DEF).every(function (t) { return t.players.every(function (r) { return (save.careerStats.awards[r.id] || []).filter(function (a) { return a.seasonYear === Y && a.code === t.code; }).length === 1; }); }), 'ALL1–3 / DEF1–2 on the players’ records, once');
+ok(['ALL', 'DEF'].every(function (k) { return save.news.items.some(function (n) { return n.eventKey === 'season-award:' + Y + ':' + k && /Teams are announced/.test(n.headline) && /First Team: /.test(n.body); }); }), 'news: the team announcements');
+var champ = save.schedule.seasons[Y].postseason.champion;
+var finalsGames = save.schedule.seasons[Y].games.filter(function (g) { return g.phase === 'finals' && g.status === 'final'; });
+var Log = require('../scripts/game-log.js'), tot = {};
+finalsGames.forEach(function (g) { Log.statLines(Log.get(save, g.id), g.homeId === champ ? 1 : 0).forEach(function (l) { if (l.mp > 0) tot[l.playerId] = (tot[l.playerId] || 0) + A.gameScore(l); }); });
+var bestF = Object.keys(tot).sort(function (a, b) { return tot[b] - tot[a]; })[0];
+ok(fm && fm.id === bestF && fm.teamId === champ && fm.gp >= 1 && fm.gp <= finalsGames.length, 'Finals MVP: the champion’s top Game Score over the Finals (' + (fm && fm.name) + ', ' + (fm && fm.v.pts) + ' PPG over ' + (fm && fm.gp) + ')');
+ok((save.careerStats.awards[fm.id] || []).filter(function (a) { return a.seasonYear === Y && a.code === 'FMVP'; }).length === 1, 'FMVP on the record');
+ok(save.news.items.some(function (n) { return n.eventKey === 'season-award:' + Y + ':FMVP' && /is named Finals MVP/.test(n.headline); }), 'news: Finals MVP');
+var fmBefore = json(save.awards.seasons[Y]);
+ok(json(A.finalsMvp(save, Y)) === json(fm) && json(save.awards.seasons[Y]) === fmBefore, 'Finals MVP is decided once');
+var noFm = JSON.parse(json(save)); delete noFm.awards.seasons[Y].finalsMvp;
+ok(A.finalsMvp(noFm, Y).id === fm.id, 'a season that skipped it gets the same Finals MVP later (rollover)');
+var noSel = JSON.parse(json(save)); delete noSel.awards.seasons[Y].selections;
+ok(A.isValid(noSel) && D.validateDynasty(noSel).valid, 'older seasons without selections stay valid');
+var badSel = JSON.parse(json(save)); badSel.awards.seasons[Y].selections = { XYZ: [] };
+ok(!A.isValid(badSel), 'unknown selection data is rejected');
 
 console.log('Second season');
 G.startNextSeason(save);
