@@ -73,6 +73,26 @@
    than the salary shed.
    Team direction: win-now 0–1 from roster strength and record (ranked in the
    league), roster age and the GM's own lean; contending ≥ 0.62, rebuilding ≤ 0.38.
+   Stars (CONFIG.star; the same at every difficulty and for CPU-to-CPU trades):
+     · elite(p) 0..1: where his overall sits between the league's 30th-best and the
+       best, nudged by production (PER). Everyone outside the top ~30 is 0.
+     · premium: his ability value × (1 + 0.45 × elite^1.5), in anyone's hands, so one
+       star is worth more than his overall alone suggests.
+     · retention (his own team only, when he'd leave): × (1 + elite × reasons), reasons
+       summing about −0.35..+1.3: youth, being the team's best player and his
+       production, years left and the odds he re-signs, morale and a formal trade
+       request, the team's direction (contenders keep stars, rebuilders sell older
+       ones) and tax pressure. Never below ×0.8: a requested star keeps real value.
+       Nothing is absolute; an extraordinary return can still clear it.
+     · consolidation: when a star leaves, the best incoming asset counts in full and
+       each other one weighs 0.45..1 by its value against 45% of the star's talent
+       value (before salary), so a pile of rotation players doesn't add up to a star
+       while premium young players and valuable picks keep their worth.
+     · CPU-to-CPU, for a star only: a full seller may send back one or two cheap
+       end-of-bench players so a 2-for-1 or 3-for-1 fits its roster (never the user's
+       players; the user adds a throw-in in the builder).
+   Draft picks are valued one by one (original team's projected finish, year,
+   uncertainty): a projected lottery pick is worth several late firsts.
    A CPU accepts when its gain plus the GM's mood that day clears a margin set by
    difficulty (and the GM). The Trade Finder applies the same mood, so a deal it
    finds is accepted that day; it looks for deals both sides can live with and
@@ -125,7 +145,16 @@
     keepResolved: 40,
     // [absolute, relative to what the CPU gives up] gain a CPU needs, by difficulty (against you)
     margin: { 'rookie': [-0.008, -0.03], 'pro': [0.004, 0.04], 'all-star': [0.008, 0.08], 'hall-of-fame': [0.015, 0.13] },
-    cpuMargin: [0.002, 0.02]                       // between CPU teams
+    cpuMargin: [0.002, 0.02],                      // between CPU teams
+    // Stars (see the header's "Stars"): the same for every difficulty and for CPU-to-CPU trades.
+    star: {
+      rank: 30,                 // the league's top ~30 players can be stars; elite 0..1 from rank 30's overall to the best
+      span: 4,                  // at least this many overall points from rank 30's overall to elite 1
+      premium: 0.45,            // ability value × (1 + premium × elite^1.5), to whoever holds him
+      perAdj: 0.1,              // production nudges elite by up to ± this much
+      retain: { min: 0.8, cap: 1.3 },   // his own team: value × (1 + elite × reasons), never below min ×
+      consolidate: { from: 0.15, full: 0.45, floor: 0.45 }   // a star leaving: other incoming pieces weigh
+    }                                                        // floor..1 by their value vs full × the star's
   };
   var PREFERENCES = [
     { id: 'best', label: 'Best Available Offer' }, { id: 'win-now', label: 'Win-Now Talent' }, { id: 'young', label: 'Young Players' },
@@ -312,6 +341,8 @@
     if (!C.finCfg.taxRates) C.finCfg.taxRates = [1.5, 1.75, 2.5, 3.25];
     if (!C.finCfg.taxBracketSize) C.finCfg.taxBracketSize = 5000000;
     C.lg = leagueProfile(save, C);
+    var ovrs = (save.players || []).filter(function (p) { return p.teamId; }).map(function (p) { return p.overall; }).sort(function (a, b) { return b - a; });
+    C.elite = { top: ovrs[0] || 99, thr: ovrs[Math.min(ovrs.length - 1, CONFIG.star.rank - 1)] || 90, cache: {} };
     return C;
   }
 
@@ -363,6 +394,63 @@
   /* --- valuation (hidden) ------------------------------------------------------------------------- */
 
   function tv(ovr) { return 0.15 * Math.exp((ovr - 80) / 8.5); }
+
+  /* Stars. elite(p) 0..1: where his overall sits between the league's 30th-best and the best, nudged by
+     his production (PER). Elite players carry a premium in anyone's hands (premium), cost their own team
+     more to give up depending on his situation (retention), and a star can't be bought with a pile of
+     lesser pieces (consolidation, in evaluate). */
+  function elite(save, p, C) {
+    var E = C.elite;
+    if (!E) return 0;
+    if (E.cache[p.id] != null) return E.cache[p.id];
+    var S = CONFIG.star, x = (p.overall - E.thr) / Math.max(S.span, E.top - E.thr);
+    if (x > -0.1) {
+      var ln = line(save, p, C);
+      if (ln && ln.mpg >= 15 && ln.per != null) x += clamp((ln.per - 20) / 50, -S.perAdj, S.perAdj);
+    }
+    return (E.cache[p.id] = clamp(x, 0, 1));
+  }
+  // Value lost to consolidation when a star (elite e, talent value before salary starValue) leaves for these incoming values
+  function consolidation(ins, e, starValue) {
+    var K = CONFIG.star.consolidate, lost = 0;
+    if (!(e >= K.from) || ins.length < 2 || !(starValue > 0)) return 0;
+    var sorted = ins.filter(function (v) { return v > 0; }).sort(function (a, b) { return b - a; });
+    for (var i = 1; i < sorted.length; i++) lost += sorted[i] * (1 - (K.floor + (1 - K.floor) * Math.min(1, sorted[i] / (K.full * starValue))));
+    return lost;
+  }
+  function premium(save, p, C) { var e = elite(save, p, C); return 1 + CONFIG.star.premium * Math.pow(e, 1.5); }
+  /**
+   * How much more a star is worth to the team that has him than his trade value: × (1 + elite × reasons).
+   * Reasons (sum, about −0.35..+1.3): youth, his importance and production, years left and the odds he
+   * re-signs, morale and a trade request, the team's direction (contenders keep stars; rebuilders sell
+   * older ones) and tax pressure. Never below CONFIG.star.retain.min, so a requested star keeps real value.
+   * -> { mult, e, reasons: { key: amount } }
+   */
+  function retention(save, p, tp, C) {
+    var e = elite(save, p, C), R = { };
+    if (e <= 0) return { mult: 1, e: 0, reasons: R };
+    var d = deps(), age = p.age, dir = tp.dir;
+    R.age = age <= 24 ? 0.35 : age <= 27 ? 0.25 : age <= 30 ? 0.1 : age <= 32 ? -0.05 : -0.2;
+    if (dir === 'rebuilding') R.age += age >= 29 ? -0.25 : age <= 25 ? 0.1 : 0;
+    var rank = tp.rank[p.id] != null ? tp.rank[p.id] : 9;
+    R.role = rank === 0 ? 0.2 : rank === 1 ? 0.1 : 0;
+    var ln = line(save, p, C);
+    if (ln && ln.mpg >= 15 && ln.per != null) R.role += clamp((ln.per - 20) / 40, -0.1, 0.1);
+    var c = d.Contracts.activeContract(save, p.id), left = 0;
+    if (c) for (var k = 1; k <= 5; k++) { var y = d.Contracts.yearFor(c, C.baseYear + k); if (!y || y.optionStatus === 'declined') break; if (y.option === 'player' && y.optionStatus === 'pending') { left += 0.5; break; } left++; }
+    var m = p.condition && typeof p.condition.morale === 'number' ? p.condition.morale : 60;
+    var out = d.Morale && d.Morale.contractOutlook ? d.Morale.contractOutlook(m, p.personality, p.traits) : { resignWillingness: 0.6 };
+    R.contract = left >= 3 ? 0.2 : left >= 2 ? 0.1 : left >= 1 ? 0 : -0.25;
+    if (left < 1.5 && out.resignWillingness < 0.4) R.contract -= 0.2;                           // likely gone in free agency
+    var asked = p.condition && p.condition.tradeRequestAt && p.condition.tradeRequestAt >= d.Season.isoDate(save.calendar.seasonYear - (C.offseason ? 0 : 1), 7, 1);
+    R.morale = asked ? -0.6 : m < 30 ? -0.3 : m < 45 ? -0.15 : m >= 70 ? 0.05 : 0;
+    R.direction = dir === 'contending' ? 0.35 : dir === 'middle' ? 0.1 : -0.15;
+    var sal = salaryOf(save, p, C.baseYear), pay = d.Contracts.teamPayroll(save, tp.id, C.baseYear) || 0;
+    R.money = dir !== 'contending' && pay > C.tax && sal > 0.25 * C.cap ? -0.08 : 0;
+    var sum = 0; Object.keys(R).forEach(function (k) { sum += R[k]; });
+    sum = clamp(sum, -0.35, CONFIG.star.retain.cap);
+    return { mult: Math.max(CONFIG.star.retain.min, 1 + e * sum), e: e, reasons: R };
+  }
   function growth(age) { return age <= 20 ? 3.5 : age <= 22 ? 2.5 : age <= 24 ? 1.5 : age <= 26 ? 0.7 : age <= 29 ? 0 : age <= 31 ? -1 : age <= 33 ? -2 : -3; }
   var USE = [1, 1, 1, 1, 1, 0.9, 0.85, 0.8, 0.65, 0.6, 0.45, 0.4, 0.3, 0.25, 0.2, 0.15, 0.15];
   var W_NOW = [1, 0.7, 0.45, 0.3, 0.2], W_LATER = [0.55, 0.8, 0.9, 0.85, 0.75];
@@ -393,6 +481,7 @@
     var histF = Math.max(0.8, 1 - 0.04 * hist);
     var wn = tp.wn, costMult = 0.8 + 0.4 * (1 - wn);
     var o = p.overall, pot = Math.max(p.potential || o, o), age = p.age;
+    var prem = premium(save, p, C);                                                     // stars: scarce in anyone's hands
     var out = { net: 0, now: 0, future: 0, cost: 0 };
     for (var k = 0; k < 5; k++) {
       if (k > 0) { var g = growth(age + k - 1); o = g > 0 ? Math.min(pot, o + g) : o + g; }
@@ -402,7 +491,7 @@
       if (inj && k === 1 && inj.daysLeft > (C.daysLeft || 0) + 150) vf *= 0.5;
       var use = k === 0 ? use0 : 0.5 * use0 + 0.4;
       var w = wn * W_NOW[k] + (1 - wn) * W_LATER[k];
-      var raw = tv(o + (k === 0 ? adj : adj * 0.5)) * histF * vf;
+      var raw = tv(o + (k === 0 ? adj : adj * 0.5)) * histF * vf * prem;
       // a good player keeps resale value even buried on a deep bench
       var val = Math.max(raw * use * (k === 0 ? fit : 1), raw * 0.6);
       var y = c && K.yearFor(c, year);
@@ -624,19 +713,33 @@
     C = C || context(save);
     var d = deps(), assets = deal.assets;
     var before = teamCtx(save, tid, C, roster(save, tid)), after = teamCtx(save, tid, C, rosterAfter(save, tid, assets));
-    var r = { delta: 0, vin: 0, vout: 0, tax: 0, inNow: 0, outNow: 0, inCost: 0, picksIn: 0, inAges: [], salaryIn: 0, salaryOut: 0, top: null, topValue: -1, dir: before.dir, wn: before.wn };
+    var r = { delta: 0, vin: 0, vout: 0, tax: 0, inNow: 0, outNow: 0, inCost: 0, picksIn: 0, inAges: [], salaryIn: 0, salaryOut: 0, top: null, topValue: -1, dir: before.dir, wn: before.wn,
+      star: null, starValue: 0, consolidation: 0 };
+    var ins = [];
     assets.forEach(function (a) {
       if (a.to === tid) {
         var v = assetValue(save, a, after, C);
+        ins.push(v.net);
         r.vin += v.net; r.inNow += v.now; r.inCost += v.cost; if (a.kind === 'pick') r.picksIn += v.net;
         if (a.kind === 'player') { var p = playerById(save, a.id); if (p) { r.inAges.push(p.age); r.salaryIn += salaryOf(save, p, C.baseYear); } }
       } else if (a.from === tid) {
         var w = assetValue(save, a, before, C);
+        if (a.kind === 'player' && w.net > 0) {
+          var sp = playerById(save, a.id), ret = sp ? retention(save, sp, before, C) : null;
+          if (ret && ret.e > 0) {
+            if (ret.e > (r.star ? r.star.e : 0)) { r.star = { id: a.id, e: ret.e, mult: ret.mult, reasons: ret.reasons }; r.starValue = w.net + w.cost; }   // his talent, before salary
+            w = Object.assign({}, w, { net: w.net * ret.mult, now: w.now * ret.mult });       // what losing him costs this team
+          }
+        }
         r.vout += w.net; r.outNow += w.now;
         if (w.net + w.cost > r.topValue) { r.topValue = w.net + w.cost; r.top = a; }
         if (a.kind === 'player') { var q = playerById(save, a.id); if (q) r.salaryOut += salaryOf(save, q, C.baseYear); }
       }
     });
+    // A star leaving: the return can't be a pile of lesser pieces. The best incoming asset counts in full;
+    // the others weigh floor..1 by their value against `full` × the star's, so premium young players and
+    // valuable picks keep their worth while depth pieces add little (roster spots, replacement level).
+    if (r.star) { r.consolidation = consolidation(ins, r.star.e, r.starValue); r.vin -= r.consolidation; }
     var payroll = d.Contracts.teamPayroll(save, tid, C.baseYear) || 0;
     var dTax = d.Finance.taxBill(payroll - r.salaryOut + r.salaryIn, C.finCfg) - d.Finance.taxBill(payroll, C.finCfg);
     // Tax matters, but contenders live with it: a fraction of the bill, and relief never counts for more than the salary shed
@@ -766,19 +869,35 @@
     cands.forEach(function (a) {
       a.salary = salaryFor(save, a, C);
       a.vb = assetValue(save, a, bBefore, C).net;
+      if (a.kind === 'player' && a.vb > 0) a.vb *= retention(save, a.player, bBefore, C).mult;   // the buyer giving up its own star
       a.vs = a.kind === 'player' ? playerValue(save, a.player, sAdd(a.player), C).net : pickValue(save, a.pick, sBefore, C);
     });
     var bAfterRoster = roster(save, buyer).concat(target.filter(function (t) { return t.kind === 'player'; }).map(function (t) { return playerById(save, t.id); }).filter(Boolean));
     var bWith = teamCtx(save, buyer, C, bAfterRoster);
-    var tb = 0, ts = 0, tSal = 0;
+    var tb = 0, ts = 0, tSal = 0, tStar = null;
     target.forEach(function (a) {
       tb += assetValue(save, a, bWith, C).net;
-      ts += assetValue(save, a, sBefore, C).net;
+      var sv = assetValue(save, a, sBefore, C).net, tp = a.kind === 'player' ? playerById(save, a.id) : null;
+      var rt = tp && sv > 0 ? retention(save, tp, sBefore, C) : null;
+      if (rt && rt.e > 0 && (!tStar || rt.e > tStar.e)) { var tv0 = assetValue(save, a, sBefore, C); tStar = { e: rt.e, value: tv0.net + tv0.cost }; }
+      ts += rt ? sv * rt.mult : sv;
       tSal += a.kind === 'player' ? salaryOf(save, playerById(save, a.id), C.baseYear) : 0;
     });
     var info = { sellerPay: d.Contracts.teamPayroll(save, seller, C.baseYear) || 0, buyerPay: d.Contracts.teamPayroll(save, buyer, C.baseYear) || 0,
       sellerRoster: roster(save, seller).length, buyerRoster: roster(save, buyer).length, targetSalary: tSal, sellerUser: sellerUser };
     var thrB = threshold(save, buyer, 0, sellerUser, C), thrS = sellerUser ? 0 : threshold(save, seller, ts, false, C);
+    // CPU-to-CPU, for a star: a full seller can send back cheap end-of-bench players so a 2-for-1 or 3-for-1
+    // fits its roster (the way real teams make room); never the user's players (mode 'cpu' only)
+    var throws = [];
+    if (opts.mode === 'cpu' && tStar && tStar.e >= CONFIG.star.consolidate.from) {     // only for a star (other trades unchanged)
+      throws = tradableAssets(save, seller, C, excl, { noPicks: true }).filter(function (a) {
+        return (sBefore.rank[a.id] == null || sBefore.rank[a.id] >= 10) && salaryFor(save, a, C) <= 0.06 * C.cap;
+      }).map(function (a) {
+        a.salary = salaryFor(save, a, C);
+        a.vs = assetValue(save, a, sBefore, C).net; a.vb = assetValue(save, a, bWith, C).net;
+        return a;
+      }).sort(function (a, b) { return a.vs - b.vs; }).slice(0, 2);
+    }
     // keep the most relevant candidates: positive-sum ones first, plus salary filler
     cands.sort(function (a, b) { return (b.vs - b.vb) - (a.vs - a.vb); });
     var keep = cands.slice(0, 12);
@@ -793,10 +912,19 @@
     if (opts.allowEmpty) list.push([]);
     var scored = [];
     list.forEach(function (pkg) {
-      if (!quickLegal(save, C, seller, buyer, target, pkg, info)) return;
+      var tgt = target, inf = info, xb = 0, xs = 0;
+      var over = info.sellerRoster - target.filter(function (a) { return a.kind === 'player'; }).length + pkg.filter(function (a) { return a.kind === 'player'; }).length - C.rosterMax;
+      if (over > 0 && throws.length >= over && over > Math.max(0, info.sellerRoster - C.rosterMax)) {
+        var add = throws.slice(0, over);
+        tgt = target.concat(add.map(function (a) { return { kind: a.kind, id: a.id }; }));
+        inf = Object.assign({}, info, { targetSalary: info.targetSalary + add.reduce(function (s, a) { return s + a.salary; }, 0) });
+        xb = add.reduce(function (s, a) { return s + a.vb; }, 0); xs = add.reduce(function (s, a) { return s + a.vs; }, 0);
+      }
+      if (!quickLegal(save, C, seller, buyer, tgt, pkg, inf)) return;
       if (!prefOk(save, pkg, pref, opts.position, C, sellerUser ? seller : null, info)) return;
-      var dB = tb - pkg.reduce(function (s, a) { return s + a.vb; }, 0);
-      var dS = pkg.reduce(function (s, a) { return s + a.vs; }, 0) - ts;
+      var dB = tb + xb - pkg.reduce(function (s, a) { return s + a.vb; }, 0);
+      var dS = pkg.reduce(function (s, a) { return s + a.vs; }, 0) - ts - xs;
+      if (tStar) dS -= consolidation(pkg.map(function (a) { return a.vs; }), tStar.e, tStar.value);
       var needB = thrB + CONFIG.cpuMargin[1] * Math.max(0, pkg.reduce(function (s, a) { return s + a.vb; }, 0));
       if (dB < needB - 0.002) return;
       var score;
@@ -804,19 +932,19 @@
       if (opts.mode === 'finder') { if (dS < -Math.max(0.02, 0.6 * Math.abs(ts))) return; score = Math.min(dS, dB - needB) + 0.25 * dS + prefBonus(save, pkg, pref, C, info); }
       else if (opts.mode === 'offer') { if (dS < -0.1 * Math.abs(ts) - 0.005) return; score = dB + prefBonus(save, pkg, pref, C, info) * 0.5; }
       else { if (dS < thrS) return; score = Math.min(dB - needB, dS - thrS); }
-      scored.push({ pkg: pkg, score: score });
+      scored.push({ pkg: pkg, tgt: tgt, score: score });
     });
     scored.sort(function (a, b) { return b.score - a.score; });
     for (var i = 0; i < Math.min(6, scored.length); i++) {
       var pkg = scored[i].pkg;
-      var deal = makeDeal(seller, buyer, target, pkg);
+      var deal = makeDeal(seller, buyer, scored[i].tgt, pkg);
       var v = validate(save, deal, C);
       if (!v.ok) continue;
       var eb = evaluate(save, deal, buyer, C);
       if (eb.delta + noise(save, buyer) < threshold(save, buyer, eb.vout, sellerUser, C)) continue;   // the same answer decide() gives today
       var es = evaluate(save, deal, seller, C);
       if (opts.mode === 'cpu' && es.delta + noise(save, seller) < threshold(save, seller, es.vout, false, C)) continue;
-      return { pkg: pkg, deal: deal, evBuyer: eb, evSeller: es, check: v };
+      return { pkg: pkg, deal: deal, evBuyer: eb, evSeller: es, check: v, throwIns: scored[i].tgt.slice(target.length) };
     }
     return null;
   }
@@ -1338,7 +1466,8 @@
     gmOf: gmOf, tradeWindow: tradeWindow, deadlineOf: deadlineOf, context: context, direction: direction,
     picks: picks, pickById: pickById, pickLabel: pickLabel, pickPhrase: pickPhrase, protectionLabel: protectionLabel, projection: projection,
     assetsOf: assetsOf, playerIssue: playerIssue, pickIssue: pickIssue, assetName: assetName, tradableFrom: tradableFrom, salaryOf: salaryOf,
-    validate: validate, decide: decide, evaluate: evaluate, find: find, submit: submit, respond: respond, execute: execute,
+    validate: validate, decide: decide, evaluate: evaluate, find: find, elite: elite, retention: retention,
+    searchPackage: searchPackage,    submit: submit, respond: respond, execute: execute,   // searchPackage: internal (tools/validate-star-trades.js)
     proposals: proposals, proposalState: proposalState, proposalDeal: proposalDeal, makeDeal: makeDeal, why: why,
     setStatus: setStatus, statusOf: statusOf, setPreference: setPreference, talksLeft: talksLeft,
     process: process, onNewSeason: onNewSeason, overview: overview, pickBook: pickBook, history: history, isValid: isValid
