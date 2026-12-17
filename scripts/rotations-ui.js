@@ -213,7 +213,13 @@
               el('label', { class: 'ro-mini', for: 'ro-gt' }, [el('span', { text: 'Time left: under ' + g.minutes + ':00' }),
                 el('input', { type: 'range', id: 'ro-gt', min: '1', max: '12', step: '1', value: String(g.minutes), disabled: !g.enabled, 'data-ro-input': 'garbage-minutes', 'data-focus': 'gt' })])
             ]),
-            el('p', { class: 'ro-tactic-desc', text: g.enabled ? 'If leading or trailing by ' + g.margin + '+ points with under ' + g.minutes + ' minutes left in the 4th, the reserves (including players out of the rotation) come in.' : 'Off: the rotation plays on in blowouts.' })
+            el('p', { class: 'ro-tactic-desc', text: g.enabled ? 'If leading or trailing by ' + g.margin + '+ points with under ' + g.minutes + ' minutes left in the 4th, the reserves (including players out of the rotation) come in. The starters stay on the bench unless the lead shrinks well under that (never under 12, or your margin if smaller).' : 'Off: the rotation plays on in blowouts.' }),
+            (function () {
+              // without a saved rotation, the head coach's own habit decides (game engine version 17)
+              var Co = window.HDCoaches, c = Co && Co.forTeam ? Co.forTeam(save, teamId) : null;
+              return c && Co.garbageTime ? el('p', { class: 'ro-tactic-desc ro-coach-habit' }, [el('strong', { text: 'Your head coach: ' }),
+                document.createTextNode(Co.garbageTime(c).label.toLowerCase() + '. Without a saved rotation, he decides when the game is out of reach.')]) : null;
+            })()
           ])
         ])
       ]));
