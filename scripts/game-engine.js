@@ -123,7 +123,24 @@
   //    each player's in-game injury risk by a per-team factor stored in the snapshot (t.med,
   //    about 0.75–1.2, league average ≈ 1). Same stream and draws as version 14; versions
   //    1–14 (no factor) replay unchanged.
-  var VERSION = 15;
+  // 16: ball movement and steals (P.v16; balanced with tools/validate-sim.js against the
+  //    NBA 2023–24 averages of ~26.7 assists and ~7.5 steals per team game). Whether a
+  //    pass created a made basket now depends on who is finishing and who is passing:
+  //    a rim finish by a player who can't create their own shot (low Ball Handling / drive /
+  //    isolation: the roll man, the cutter, the big under the rim) comes off a pass far
+  //    more often than a star handler's drive; corner threes are nearly always set up;
+  //    a break that isn't the scorer's own steal or rebound is usually an ahead pass; a
+  //    kick-out is usually caught and fired (catch-and-shoot, not a pull-up). How often
+  //    depends on the passers on the floor (Pass, Basketball IQ, pass-first tendency),
+  //    and the assist goes mostly to the playmakers (pick-and-roll handlers, drive-and-kick
+  //    players). Self-created shots stay unassisted (same rules as version 9). Kick-outs
+  //    favour the shooters on the floor. Steals: a bad pass or lost ball from the
+  //    turnover roll is picked off or stripped (instead of going out of bounds) by the
+  //    defense's pressure: the ball handler's man and the passing lanes, their Steal /
+  //    Perimeter Defense ratings and gamble / on-ball pressure tendencies against the
+  //    handler's Ball Handling and Pass; every steal is still the other side of a turnover.
+  //    Versions 1–15 replay unchanged.
+  var VERSION = 16;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -179,7 +196,21 @@
     v10: { tech: 0.0075, coachTech: 0.003, volCenter: 40, volSpan: 30, discSpan: 40, second: 0.6, double: 0.15,
       close: 1.7, blowout: 1.5, offensive: 1.4, playoffs: 1.25 },
     // version 7: timeouts save some loose balls the defense would have stolen — a little more of the rest are steals
-    v7: { stealShare: 0.38 }
+    v7: { stealShare: 0.38 },
+    // version 16: ball movement and steals (see the version note above)
+    v16: {
+      // share of half-court rim finishes made without a pass, from a non-creator to a star creator (creation 0–1)
+      selfRim: [0.08, 0.58], selfClose: [0.25, 0.75], standing: 0.45,   // a standing dunk is mostly a dump-off / lob / roll
+      corner3: 0.97, three: 0.9, deep3: 0.62, mid: 0.68, long: 0.75, transition: 0.75,
+      kick: 0.9,                                // a made shot right after a kick-out / swing pass is assisted this often
+      handler: 1.5,                             // the possession's ball handler (who brought it up and runs the action) weighs × (1 + this)
+      pickExp: 4,                               // the assist goes to the passers: (Pass / 55) ^ this (ratings are compressed by P.talent)
+      resetPass: 4,                             // a called player's chance to move the ball on scales with (Pass / league mean) ^ this
+      kickCatch: [0.5, 0.45],                   // kick-out jumper caught and fired: base + catch-and-shoot tendency share
+      passing: { pass: 62, exp: 0.6, pf: 38, pfSpan: 0.25, iq: 60, iqSpan: 0.1, min: 0.75, max: 1.2 },   // the passers on the floor (league means)
+      kickShooter: 0.4,                          // after a kick, the next look leans to the better shooters (× this per 30 points of 3PT)
+      steal: { base: 0.66, span: 0.012, min: 0.4, max: 0.85, strip: 3 }  // stealable turnover → steal; the handler's man on a lost ball
+    }
   };
 
   /* --- Possession pipeline weights (version 2) ------------------------------------
@@ -617,6 +648,8 @@
       return loc.d >= 7 ? 'turnaround jump shot' : 'hook shot';
     }
     if (z === 'mid' || z === 'long') {
+      // version 16: a kick-out is usually caught and fired
+      if (ctx.kick && chance(st, P.v16.kickCatch[0] + P.v16.kickCatch[1] * ten(sh, 'catchShoot') / 100)) return 'catch-and-shoot jumper';
       var pull = 1 - ten(sh, 'catchShoot') / 100;
       var r2 = rand(st);
       if (ctx.lateClock && chance(st, 0.4)) return chance(st, 0.5) ? 'fadeaway jumper' : 'contested jump shot';
@@ -628,6 +661,7 @@
     }
     if (z === 'corner3') return 'corner three-pointer';
     if (z === 'deep3') return 'deep three-pointer';
+    if (ctx.kick && chance(st, P.v16.kickCatch[0] + P.v16.kickCatch[1] * ten(sh, 'catchShoot') / 100)) return 'catch-and-shoot three-pointer';   // version 16
     var r3 = rand(st);
     if (ctx.lateClock && chance(st, 0.3)) return 'contested three-pointer';
     if (r3 < ten(sh, 'catchShoot') / 140) return 'catch-and-shoot three-pointer';
@@ -1450,7 +1484,24 @@
       st.stats[t][who].tov++;
       emit(st, { t: 'tov', tm: t, p1: key(t, who), k: kind, v: st.stats[t][who].tov });
     }
-    if (stealable && chance(st, st.v >= 7 ? P.v7.stealShare : st.v >= 6 ? P.v6.stealShare : P.stealShare)) {
+    if (st.v >= 16 && stealable) {
+      // version 16: picked off / stripped (or thrown away out of bounds) by the defense's pressure
+      var SV = P.v16.steal, man = guard(st, t, who), hp = plr(st, t, who), lost = kind === 'lost ball';
+      var dScore = st.on[d].reduce(function (a, i) {
+        var p = plr(st, d, i), w = i === man ? 2 : 1;
+        return a + w * ((attr(p, 'steal') - 60) + 0.5 * (attr(p, lost ? 'perimeterDefense' : 'steal') - 60) + (ten(p, lost ? 'onBallPressure' : 'gamble') - 50) / 5);
+      }, 0) / 6;
+      var oScore = (attr(hp, lost ? 'ballHandling' : 'pass') - 60) + (ment(hp, 'iq') - 50) / 10;
+      if (chance(st, clamp(SV.base + SV.span * (dScore - oScore), SV.min, SV.max))) {
+        var thief16 = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (s) {
+          var p = plr(st, d, st.on[d][s]);
+          return Math.pow(attr(p, 'steal') / 50, 2) * (0.5 + ten(p, lost ? 'onBallPressure' : 'gamble') / 80) * (st.on[d][s] === man ? (lost ? SV.strip : 1.5) : 1);
+        })];
+        st.stats[d][thief16].stl++; st.stats[d][thief16].defl++;
+        emit(st, { t: 'steal', tm: d, p1: key(d, thief16), v: st.stats[d][thief16].stl });
+        return changePossession(st, t, { live: true, offTO: true, transition: chance(st, 0.55), entry: { k: 'steal', i: thief16 } });
+      }
+    } else if (stealable && chance(st, st.v >= 7 ? P.v7.stealShare : st.v >= 6 ? P.v6.stealShare : P.stealShare)) {
       var thief = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, d, st.on[d][s]); return Math.pow(attr(p, 'steal') / 50, 2) * (0.5 + ten(p, 'gamble') / 80); })];
       st.stats[d][thief].stl++;
       if (st.v >= 6) st.stats[d][thief].defl++;            // a steal is a deflection too
@@ -1485,7 +1536,12 @@
     });
     var play = pickWeighted(st, PLAYS, function (k) { return w[k]; });
     var slots = [0, 1, 2, 3, 4].filter(function (sl) { return st.on[t][sl] !== exclude; });
-    var target = st.on[t][pickWeighted(st, slots, function (sl) { var i = st.on[t][sl]; return usage(st, t, i) * (PLAYBOOK.positionFit[play][plr(st, t, i).pos] || 1); })];
+    var target = st.on[t][pickWeighted(st, slots, function (sl) {
+      var i = st.on[t][sl], w8 = usage(st, t, i) * (PLAYBOOK.positionFit[play][plr(st, t, i).pos] || 1);
+      // version 16: a kick-out finds the shooters
+      if (ctx.kicked && st.v >= 16 && (play === 'three' || play === 'mid')) w8 *= Math.pow(1 + P.v16.kickShooter * (attr(plr(st, t, i), play === 'three' ? 'threePoint' : 'midRange') - 60) / 30, 2);
+      return w8;
+    })];
     return { play: play, target: target };
   }
 
@@ -1494,7 +1550,7 @@
     var resets = 0, exclude = null, kickFrom = null, afterKick = false;
     st.pb = st.pb || { plays: 0, resets: 0, clashes: 0, clashChecks: 0, clashPass: 0, forced: 0, drawFoul: 0, floater: 0 };
     for (;;) {
-      var call = callPlay(st, t, { transition: ctx.transition, lateClock: ctx.lateClock, afterKick: afterKick }, exclude);
+      var call = callPlay(st, t, { transition: ctx.transition, lateClock: ctx.lateClock, afterKick: afterKick, kicked: kickFrom != null }, exclude);
       var p = plr(st, t, call.target), fit = playFit(p, call.play);
       var canReset = resets < PLAYBOOK.reset.maxPerPossession && st.shotClock > PLAYBOOK.reset.seconds[1] + 1 && st.clock > PLAYBOOK.reset.minPeriodClock && !ctx.transition;
       st.pb.plays++;
@@ -1517,6 +1573,7 @@
       // Stage 2 — his tendencies decide how he resolves it
       var R = PLAYBOOK.resolve, opts = { shoot: R.shoot * (0.5 + fit / 100) };
       if (canReset) opts.reset = R.reset * (ten(p, 'passFirst') + ten(p, 'driveKick')) / 200 * (0.6 + (st.teams[t].coach.move == null ? 0.5 : st.teams[t].coach.move));
+      if (canReset && st.v >= 16) opts.reset *= Math.pow(attr(p, 'pass') / P.v16.passing.pass, P.v16.resetPass);   // version 16: playmakers move it on
       if (call.play === 'rim' || call.play === 'post') opts.drawFoul = R.drawFoul * ten(p, 'rimAttack') / 100 * attr(p, 'strength') / 60;
       if (call.play === 'rim') opts.floater = R.floater * ten(p, 'floater') / 100;
       var act = pickWeighted(st, Object.keys(opts), function (k) { return opts[k]; });
@@ -1556,6 +1613,7 @@
   };
   // version 9: the teammate whose pass created this made shot, or null (self-created)
   function creditedPasser(st, t, shIdx, sh, zone, type, plan, ctx) {
+    if (st.v >= 16) return creditedPasser16(st, t, shIdx, sh, zone, type, plan, ctx);
     if (ctx.putback || ctx.heave || zone === 'heave' || ASSIST.selfMade.test(type)) return null;
     var mates = st.on[t].filter(function (i) { return i !== shIdx; });
     var kick = plan && plan.kickFrom != null && mates.indexOf(plan.kickFrom) !== -1 ? plan.kickFrom : null;
@@ -1575,6 +1633,50 @@
     return chance(st, pc) ? pick() : null;
   }
 
+  // version 16: how well a player creates their own shot (0 = only off a pass, 1 = a star creator)
+  function creation(p) { return clamp(0.45 * (attr(p, 'ballHandling') - 55) / 20 + 0.3 * ten(p, 'drive') / 100 + 0.25 * ten(p, 'iso') / 100, 0, 1); }
+  // version 16: the passers on the floor (Pass, Basketball IQ, pass-first tendency) scale how often a look comes off a pass
+  function passingFactor(st, t, mates) {
+    var G = P.v16.passing, n = mates.length || 1, pa = 0, pf = 0, iq = 0;
+    mates.forEach(function (i) { var p = plr(st, t, i); pa += attr(p, 'pass'); pf += ten(p, 'passFirst'); iq += ment(p, 'iq'); });
+    pa /= n; pf /= n; iq /= n;
+    return clamp(Math.pow(pa / G.pass, G.exp) * (1 + G.pfSpan * (pf - G.pf) / 50) * (1 + G.iqSpan * (iq - G.iq) / 50), G.min, G.max);
+  }
+  // version 16: the teammate whose pass created this made shot, or null (self-created). Same
+  // self-created rules as version 9; who is finishing and who is passing decide the rest.
+  function creditedPasser16(st, t, shIdx, sh, zone, type, plan, ctx) {
+    var V = P.v16;
+    if (ctx.putback || ctx.heave || zone === 'heave' || ASSIST.selfMade.test(type)) return null;
+    var mates = st.on[t].filter(function (i) { return i !== shIdx; });
+    var kick = plan && plan.kickFrom != null && mates.indexOf(plan.kickFrom) !== -1 ? plan.kickFrom : null;
+    var rimLook = zone === 'rim' || /driving|floater/.test(type), H = st.pz ? st.pz.H : null;
+    function pick() {
+      if (kick != null) return kick;                         // the kick-out / swing pass found the shooter
+      // the playmakers: pick-and-roll handlers feed the rim, drive-and-kick players the shooters
+      return mates[pickWeighted(st, [0, 1, 2, 3], function (s) {
+        var p = plr(st, t, mates[s]);
+        return Math.pow(attr(p, 'pass') / 55, V.pickExp) * (0.3 + ten(p, 'passFirst') / 80 + (rimLook ? ten(p, 'pnrHandler') : ten(p, 'driveKick')) / 100) * (0.8 + ment(p, 'iq') / 250) *
+          (mates[s] === H ? 1 + V.handler : 1);
+      })];
+    }
+    if (ASSIST.fromPass.test(type)) return pick();          // caught it and finished: the pass made the shot
+    if (plan && plan.forced) return null;                    // forced the shooter's own play (isolation, spacing broken)
+    var en = st.pz && st.pz.entry;                           // a basket off the scorer's own steal / offensive rebound, no pass after it
+    if (en && en.i === shIdx && (en.k === 'steal' || en.k === 'orb' || en.k === 'loose') && kick == null) return null;
+    var pc;
+    if (kick != null) pc = V.kick;
+    else {
+      var f = passingFactor(st, t, mates), c = creation(sh);
+      if (ctx.transition && zone === 'rim') pc = V.transition * f;                                     // the ahead / outlet pass
+      else if (zone === 'rim') pc = (1 - (V.selfRim[0] + (V.selfRim[1] - V.selfRim[0]) * c) * (/standing/.test(type) ? V.standing : 1)) * f;
+      else if (/driving|floater/.test(type)) pc = (1 - (V.selfClose[0] + (V.selfClose[1] - V.selfClose[0]) * c)) * f;
+      else if (ctx.style === 'post') pc = P.assisted.close * ASSIST.postUp * f;                         // the entry, then a quick finish
+      else if (zone === 'corner3') pc = V.corner3;
+      else pc = (V[zone] != null ? V[zone] : P.assisted[zone]) * f;
+    }
+    return chance(st, Math.min(0.98, pc)) ? pick() : null;
+  }
+
   // time passes while the ball moves (never past the shot clock or the period)
   function spend(st, sec) { run(st, Math.max(0, Math.min(sec, st.shotClock - 1, st.clock - 0.5))); }
 
@@ -1592,6 +1694,7 @@
     if (st.v >= 9) {
       // version 9: the look first (a lob is a designed play), then whether a pass created it
       ctx.alley = zone === 'rim' && !ctx.putback && !ctx.heave && !ctx.transition && !(plan && plan.forced) && chance(st, P.assisted.rim * ASSIST.lob);
+      if (st.v >= 16) ctx.kick = !!(plan && plan.kickFrom != null && plan.kickFrom !== shIdx && st.on[t].indexOf(plan.kickFrom) !== -1);
       type = shotType(st, sh, loc, ctx);
       passer = creditedPasser(st, t, shIdx, sh, zone, type, plan, ctx);
     } else {

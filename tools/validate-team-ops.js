@@ -97,9 +97,9 @@ console.log('B) effects');
 console.log('C) engine version 15');
 (function () {
   var s = clone(base), games = s.schedule.seasons[Y].games.filter(function (g) { return g.phase === 'regular'; }).slice(0, 120);
-  ok(E.VERSION === 15, 'engine VERSION ' + E.VERSION);
+  ok(E.VERSION >= 15, 'engine VERSION ' + E.VERSION + ' (15 or later)');
   var snap = E.snapshot(s, games[0]);
-  ok(snap.v === 15 && snap.teams.every(function (t) { return typeof t.med === 'number' && Math.abs(t.med - O.injuryRisk(s, t.id)) < 0.001; }), 'snapshot carries each team’s medical factor (' + snap.teams.map(function (t) { return t.med; }).join(', ') + ')');
+  ok(snap.v === E.VERSION && snap.teams.every(function (t) { return typeof t.med === 'number' && Math.abs(t.med - O.injuryRisk(s, t.id)) < 0.001; }), 'snapshot carries each team’s medical factor (' + snap.teams.map(function (t) { return t.med; }).join(', ') + ')');
   var same = 0, diff14 = 0, n = 0;
   games.slice(0, 40).forEach(function (g) {
     var sn = E.snapshot(s, g);
@@ -107,7 +107,7 @@ console.log('C) engine version 15');
     var v14b = clone(sn); v14b.v = 14; delete v14b.teams[0].med; delete v14b.teams[1].med;
     var a = E.restore(v14); E.run(a, 'end'); var b = E.restore(v14b); E.run(b, 'end');
     if (JSON.stringify(a.events) !== JSON.stringify(b.events)) diff14++;
-    var one = clone(sn); one.teams.forEach(function (t) { t.med = 1; });
+    var one = clone(sn); one.v = 15; one.teams.forEach(function (t) { t.med = 1; });   // pinned: version 16 changes play
     var c = E.restore(one); E.run(c, 'end');
     if (JSON.stringify(c.events) === JSON.stringify(b.events)) same++;
     n++;
