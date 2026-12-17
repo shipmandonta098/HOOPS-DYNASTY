@@ -308,6 +308,25 @@
   }
 
   /**
+   * Garbage-time habit (engine version 17): how soon he empties his bench once a game is out of
+   * reach, 1–100 (high = early). Derived like lateGame(): deep-rotation, youth-developing coaches
+   * get reserves in sooner; a strong veteran bias rides the starters; plus a fixed per-coach lean.
+   * -> { early, label }
+   */
+  function garbageTime(c) {
+    if (!c || !c.attributes) return { early: 50, label: garbageLabel(50) };
+    var a = c.attributes, h = 7;
+    for (var i = 0; i < c.id.length; i++) h = (h * 137 + c.id.charCodeAt(i)) >>> 0;
+    var lean = (h % 41) - 20;
+    var early = Math.round(Math.max(1, Math.min(100, 50 + (a.rotation - 50) * 0.35 + (a.youth - 50) * 0.25 - (a.veteranBias - 50) * 0.3 + lean)));
+    return { early: early, label: garbageLabel(early) };
+  }
+  function garbageLabel(v) {
+    return v >= 70 ? 'Empties the bench early' : v >= 55 ? 'Gets the reserves in a little early' : v > 45 ? 'Pulls his starters when it’s out of reach'
+      : v > 30 ? 'Keeps his starters in a little longer' : 'Rides his starters';
+  }
+
+  /**
    * Late-game fouling style (scripts/intentional-foul.js), 0–100 each:
    *   foul  how early and how readily he fouls when trailing late
    *   up3   how readily he fouls when up 3 in the final seconds
@@ -500,7 +519,7 @@
     VERSION: VERSION, ATTRIBUTES: ATTRIBUTES, KEYS: KEYS, GROUPS: GROUPS, SPECIALTIES: SPECIALTIES,
     ensure: ensure, newCoachRecord: newCoach, get: get, forTeam: forTeam, available: available, overall: overall, fullName: fullName,
     coachingInterest: coachingInterest, considerCoaching: considerCoaching, hire: hire,
-    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, lateGame: lateGame, timeoutAggression: timeoutAggression, progressionMultiplier: progressionMultiplier,
+    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, lateGame: lateGame, garbageTime: garbageTime, timeoutAggression: timeoutAggression, progressionMultiplier: progressionMultiplier,
     scoutingError: scoutingError, minutesScore: minutesScore, moraleFactor: moraleFactor, streakBuffer: streakBuffer,
     lobbying: lobbying, styleLabel: styleLabel, summary: summary, isValid: isValid
   };
