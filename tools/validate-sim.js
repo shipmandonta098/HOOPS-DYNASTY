@@ -36,9 +36,17 @@ games.forEach(function (g) {
     side.lines.forEach(function (l) { if (l.fg > l.fga || l.tp > l.fg || l.tpa > l.fga || l.ft > l.fta || l.pf > st.rules.foulLimit) problems.push(g.id + ' line ' + l.playerId); });
     var astFromEvents = st.events.filter(function (e) { return e.t === 'shot' && e.r && e.p2 && e.tm === t; }).length;
     if (astFromEvents !== T.ast) problems.push(g.id + ' assists');
+    if (T.ast > T.fg) problems.push(g.id + ' more assists than made field goals');
     var pm = side.lines.reduce(function (a, l) { return a + l.pm; }, 0);
     if (pm !== (st.score[t] - st.score[1 - t]) * 5) problems.push(g.id + ' plus/minus ' + pm);
   });
+  // every steal is the other side of a turnover: the event right before it is the opponent's turnover
+  st.events.forEach(function (e, i) {
+    if (e.t !== 'steal') return;
+    var pv = st.events[i - 1];
+    if (!pv || pv.t !== 'tov' || pv.tm !== 1 - e.tm) problems.push(g.id + ' steal without an opposing turnover');
+  });
+  b.forEach(function (side, t) { if (side.totals.stl > b[1 - t].totals.tov) problems.push(g.id + ' more steals than opposing turnovers'); });
   // clock never negative, events ordered
   var last = null;
   st.events.forEach(function (e) {

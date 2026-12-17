@@ -40,7 +40,8 @@ games.forEach(function (g) {
   var snap = E.snapshot(save, g);
   var s13 = JSON.parse(JSON.stringify(snap)); s13.v = 13;
   var a = E.restore(s13); E.run(a, 'end');
-  var b = E.restore(JSON.parse(JSON.stringify(snap))); E.run(b, 'end');
+  var s14 = JSON.parse(JSON.stringify(snap)); s14.v = 14;          // pinned: later versions (16: ball movement) change play
+  var b = E.restore(s14); E.run(b, 'end');
   ok(!a.events.some(function (e) { return e.t === 'injury'; }), 'version 13 game with an injury');
   b.stats.forEach(function (side) { side.forEach(function (s) { minutes += s.sec / 60; }); });
   var ev = b.events, hurt = {};
@@ -72,7 +73,7 @@ games.forEach(function (g) {
   }
 });
 var per10k = inj / minutes * 10000;
-console.log('Injuries — engine v' + E.VERSION + ', ' + N + ' regular-season games');
+console.log('Injuries — engine v14 (current v' + E.VERSION + '), ' + N + ' regular-season games');
 console.log('  in-game injuries: ' + inj + ' (' + (inj / N / 2).toFixed(3) + ' per team-game, ' + per10k.toFixed(2) + ' per 10,000 player-minutes; NBA ~6.2)');
 console.log('  injury-free games identical to v13: ' + sameNoInj + ', different: ' + diffNoInj);
 ok(per10k >= 4.5 && per10k <= 8.5, 'in-game injury rate out of range: ' + per10k.toFixed(2));
