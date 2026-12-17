@@ -1,0 +1,152 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Team Comparisons (scripts/team-compare-ui.js)
+   Theme tokens and rem only. Team colours arrive as --tc-a / --tc-b on .tc-root and
+   are used for bars, stripes and dots only (never for text); values keep the
+   HDRatings tier colours. Tables scroll inside .st-scroll (stats.css).
+   ========================================================================== */
+
+.tc-root { display: grid; gap: 1rem; min-width: 0; --tc-a: var(--accent); --tc-b: var(--text-muted); }
+.tc-note { margin: 0; font-size: 0.8125rem; color: var(--text-soft); line-height: 1.45; }
+.tc-empty { margin: 0; font-size: 0.875rem; color: var(--text-muted); }
+.tc-label { display: block; margin-bottom: 0.3rem; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+
+/* controls */
+.tc-controls { display: grid; gap: 0.75rem; min-width: 0; }
+.tc-pick { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: end; gap: 0.5rem; min-width: 0; }
+.tc-field { min-width: 0; }
+.tc-field .hd-select-wrap, .tc-field .hd-select { width: 100%; }
+.tc-swap { display: inline-flex; align-items: center; gap: 0.35rem; min-height: var(--tap); }
+.tc-opts { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; min-width: 0; }
+.tc-seg span { padding-left: 0.75rem; padding-right: 0.75rem; white-space: nowrap; }
+
+/* header cards */
+.tc-heads { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 0.75rem; min-width: 0; }
+.tc-vs { align-self: center; font-family: var(--font-display); font-size: 1.1rem; font-weight: 800; color: var(--text-muted); text-transform: uppercase; }
+.tc-team { min-width: 0; padding: 0.85rem 0.9rem; border: 1px solid var(--border); border-top: 0.3rem solid var(--tc-color); border-radius: var(--radius); background: var(--surface-raised); }
+.tc-team-top { display: flex; align-items: center; gap: 0.7rem; min-width: 0; }
+.tc-logo { flex: none; width: 3.5rem; height: 3.5rem; object-fit: contain; }
+.tc-team-id { display: flex; flex-direction: column; min-width: 0; }
+.tc-side { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.tc-team-name { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-family: var(--font-display); font-size: 1.15rem; font-weight: 800; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.tc-team-name:hover { text-decoration: underline; }
+.tc-team-name:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tc-team-sub { font-size: 0.75rem; color: var(--text-soft); overflow-wrap: anywhere; }
+.tc-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem 0.75rem; margin: 0.75rem 0 0; }
+.tc-fact { min-width: 0; }
+.tc-fact dt { font-size: 0.6875rem; font-weight: 700; color: var(--text-muted); }
+.tc-fact dd { margin: 0.1rem 0 0; font-size: 0.9375rem; font-weight: 600; color: var(--text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+/* blocks */
+.tc-block { display: grid; align-content: start; gap: 0.6rem; min-width: 0; padding: 0.9rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.tc-block-title { margin: 0; font-family: var(--font-display); font-size: 1.05rem; font-weight: 800; color: var(--text); }
+.tc-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; min-width: 0; }
+
+/* rating rows */
+.tc-ratings { display: grid; gap: 0.15rem; min-width: 0; }
+.tc-row { display: grid; grid-template-columns: minmax(7rem, 1.1fr) minmax(0, 1.4fr) minmax(0, 1.4fr) minmax(4.5rem, 0.7fr); align-items: center; gap: 0.6rem; min-width: 0; padding: 0.35rem 0.25rem; }
+.tc-row-head { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.tc-row-label { display: flex; align-items: center; gap: 0.35rem; min-width: 0; font-size: 0.875rem; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.tc-row.is-cat .tc-row-label { font-weight: 800; }
+.tc-row.is-attr .tc-row-label { padding-left: 1rem; font-weight: 500; color: var(--text-soft); }
+.tc-role { padding: 0 0.3rem; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 0.625rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.tc-row-side { display: grid; grid-template-columns: 2rem minmax(0, 1fr) 2.6rem; align-items: center; gap: 0.4rem; min-width: 0; }
+.tc-side-tag { display: none; font-size: 0.6875rem; font-weight: 800; color: var(--text-muted); }
+.tc-val { font-weight: 800; text-align: right; }
+.tc-rank { font-size: 0.75rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.tc-row-side .tc-rank { text-align: left; }
+.tc-bar { position: relative; display: block; height: 0.55rem; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent); overflow: visible; }
+.tc-bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--tc-a); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent); }
+.tc-bar.is-b .tc-bar-fill { background: var(--tc-b); }
+.tc-bar-avg { position: absolute; top: -0.15rem; bottom: -0.15rem; width: 2px; margin-left: -1px; background: var(--text); opacity: 0.55; }
+.tc-cat { border-top: 1px solid var(--border); }
+.tc-cat > summary { list-style: none; cursor: pointer; border-radius: var(--radius); }
+.tc-cat > summary::-webkit-details-marker { display: none; }
+.tc-cat > summary .tc-row-label::before { content: '▸'; display: inline-block; width: 0.8rem; color: var(--text-muted); transition: transform 0.15s var(--ease-out); }
+.tc-cat[open] > summary .tc-row-label::before { transform: rotate(90deg); }
+.tc-cat > summary:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.tc-cat > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.tc-attrs { padding-bottom: 0.4rem; }
+
+/* advantage marker: a dot in the team colour plus the abbreviation (never colour alone) */
+.tc-adv { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.75rem; font-weight: 700; color: var(--text); white-space: nowrap; }
+.tc-adv.is-even { color: var(--text-muted); font-weight: 600; }
+.tc-adv-dot { flex: none; width: 0.6rem; height: 0.6rem; border-radius: 999px; background: var(--tc-a); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 25%, transparent); }
+.is-b > .tc-adv-dot, .tc-adv.is-b .tc-adv-dot { background: var(--tc-b); }
+
+/* strengths and weaknesses, edges */
+.tc-sw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 1rem; }
+.tc-sw { min-width: 0; padding-left: 0.6rem; border-left: 0.25rem solid var(--tc-a); }
+.tc-sw.is-b { border-left-color: var(--tc-b); }
+.tc-sw-title { margin: 0; font-size: 0.9375rem; font-weight: 800; color: var(--text); overflow-wrap: anywhere; }
+.tc-sw-sub { margin: 0.5rem 0 0.25rem; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.tc-list, .tc-edges, .tc-notes { display: grid; gap: 0.35rem; margin: 0; padding: 0; list-style: none; }
+.tc-list li { display: grid; grid-template-columns: 1rem minmax(0, 1fr); gap: 0 0.3rem; font-size: 0.875rem; color: var(--text); }
+.tc-list-mark { font-size: 0.7rem; line-height: 1.5rem; }
+.tc-list.is-strong .tc-list-mark { color: var(--rating-great); }
+.tc-list.is-weak .tc-list-mark { color: var(--rating-poor); }
+.tc-list-label { font-weight: 700; }
+.tc-list-meta { grid-column: 2; font-size: 0.75rem; color: var(--text-soft); }
+.tc-edges li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.4rem; font-size: 0.875rem; color: var(--text); }
+.tc-edges .tc-list-meta { flex-basis: 100%; padding-left: 1rem; }
+
+/* roster construction */
+.tc-cons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; min-width: 0; }
+.tc-scroll { max-height: none; }
+.tc-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.tc-caption { padding-bottom: 0.35rem; text-align: left; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.tc-table th, .tc-table td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--border); text-align: left; }
+.tc-table thead th { font-size: 0.75rem; color: var(--text-muted); }
+.tc-table thead th.is-a { box-shadow: inset 0 -0.2rem 0 var(--tc-a); }
+.tc-table thead th.is-b { box-shadow: inset 0 -0.2rem 0 var(--tc-b); }
+.tc-table tbody th { font-weight: 600; color: var(--text-soft); }
+.tc-table td .tc-rank { margin-left: 0.4rem; }
+
+/* projected starting matchups */
+.tc-slots { display: grid; gap: 0.35rem; }
+.tc-slot { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+.tc-slot > summary { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr) auto minmax(0, 1fr) minmax(4rem, auto); align-items: center; gap: 0.5rem; min-height: var(--tap); padding: 0.4rem 0.6rem; list-style: none; cursor: pointer; }
+.tc-slot > summary::-webkit-details-marker { display: none; }
+.tc-slot > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.tc-slot-pos { font-weight: 800; color: var(--text-muted); }
+.tc-slot-pos::before { content: '▸ '; }
+.tc-slot[open] .tc-slot-pos::before { content: '▾ '; }
+.tc-slot-name { display: flex; align-items: center; gap: 0.4rem; min-width: 0; font-weight: 600; color: var(--text); }
+.tc-slot-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-slot-name.is-a { border-left: 0.2rem solid var(--tc-a); padding-left: 0.4rem; }
+.tc-slot-name.is-b { border-left: 0.2rem solid var(--tc-b); padding-left: 0.4rem; }
+.tc-slot-vs { font-size: 0.75rem; color: var(--text-muted); }
+.tc-slot-edge { justify-self: end; }
+.tc-slot-body { display: grid; gap: 0.5rem; padding: 0 0.6rem 0.7rem; }
+.tc-pcs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 0.6rem; }
+.tc-pc { min-width: 0; padding: 0.55rem 0.65rem; border-left: 0.25rem solid var(--tc-a); border-radius: var(--radius); background: var(--surface); }
+.tc-pc.is-b { border-left-color: var(--tc-b); }
+.tc-pc-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.tc-pc-name { min-width: 0; font-weight: 700; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.tc-pc-meta { margin: 0.2rem 0 0; font-size: 0.75rem; color: var(--text-soft); overflow-wrap: anywhere; }
+.tc-notes li { position: relative; padding-left: 0.9rem; font-size: 0.8125rem; color: var(--text); }
+.tc-notes li::before { content: '•'; position: absolute; left: 0.2rem; color: var(--text-muted); }
+
+/* narrow screens: stack the team cards and the two sides of each rating row */
+@media (max-width: 40rem) {
+  .tc-pick { grid-template-columns: minmax(0, 1fr); }
+  .tc-swap { justify-self: start; }
+  .tc-heads { grid-template-columns: minmax(0, 1fr); }
+  .tc-vs { justify-self: center; }
+  .tc-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tc-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 0.5rem; }
+  .tc-row-label { grid-column: 1; }
+  .tc-row-adv { grid-column: 2; grid-row: 1; justify-self: end; }
+  .tc-row-side { grid-column: 1 / -1; grid-template-columns: 2.6rem 2rem minmax(0, 1fr) 2.6rem; }
+  .tc-side-tag { display: block; }
+  .tc-row-head { display: none; }
+  .tc-row.is-attr .tc-row-label { padding-left: 0.5rem; }
+  .tc-slot > summary { grid-template-columns: 2.4rem minmax(0, 1fr) auto; }
+  .tc-slot-vs { display: none; }
+  .tc-slot-name.is-a { grid-column: 2; }
+  .tc-slot-name.is-b { grid-column: 2; grid-row: 2; }
+  .tc-slot-edge { grid-column: 3; grid-row: 1 / span 2; }
+  .tc-seg { display: flex; width: 100%; }
+  .tc-seg label { flex: 1 1 0; }
+  .tc-seg span { height: 100%; padding-left: 0.35rem; padding-right: 0.35rem; white-space: normal; text-align: center; justify-content: center; line-height: 1.2; }
+  .tc-opts .tc-field { flex: 1 1 100%; }
+}

@@ -498,6 +498,10 @@
       c.appendChild(sectionHeader(save, 'Trades', 'Offers from other general managers, the Trade Finder, your trading block, untouchables and draft picks.'));
       window.HDTradesUI.render(c, save, ctx);
     } },
+    { id: 'team-compare', label: 'Team Comparisons', icon: 'chart', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'Team Comparisons', 'Any two teams side by side: ratings built from their players, strengths and weaknesses against the league, roster construction and the projected starting matchups.'));
+      window.HDTeamCompareUI.render(c, save, ctx);
+    } },
     { id: 'watchlist', label: 'Watch List', icon: 'star', render: function (c, save, ctx) { window.HDWatchListUI.render(c, save, ctx); } },
     { id: 'draft', label: 'Draft', icon: 'draft', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'Draft', 'Prospects and the Big Board, the mock draft, the draft order and lottery, draft night and every past draft.'));
