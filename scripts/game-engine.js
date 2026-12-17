@@ -140,7 +140,14 @@
   //    Perimeter Defense ratings and gamble / on-ball pressure tendencies against the
   //    handler's Ball Handling and Pass; every steal is still the other side of a turnover.
   //    Versions 1–15 replay unchanged.
-  var VERSION = 16;
+  // 17: garbage time (see garbageTime). A lead is out of reach on a curve of the regulation time
+  //    left (about 25 with 12 minutes to go, 20 at 6:00, 17 at 3:00, 13 at 1:00; never earlier
+  //    than 18 minutes from the end, never in overtime, a little later in the playoffs), shifted
+  //    by each head coach's habit (HDCoaches.garbageTime). Once a coach empties his bench the
+  //    starters stay out unless the lead falls well under that line (hysteresis). The user's own
+  //    Rotations trigger (margin, minutes) keeps its meaning, with the same hysteresis.
+  //    Versions 1–16 replay unchanged.
+  var VERSION = 17;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -329,6 +336,7 @@
         var sys = Coaches() && Coaches().offenseSystem ? Coaches().offenseSystem(coach) : null;
         if (sys) { base.sys = sys.weights; base.move = sys.ballMovement; base.sysName = sys.name; }
         if (Coaches() && Coaches().lateGame) base.late = Coaches().lateGame(coach);   // { foul, up3 } (version 5)
+        if (Coaches() && Coaches().garbageTime) base.gt = Coaches().garbageTime(coach).early;   // 1–100 (version 17)
         if (Coaches() && Coaches().timeoutAggression) base.to = Coaches().timeoutAggression(coach);   // { aggr, clutch } (version 7)
         if (mods && typeof mods.technicalFouls === 'number') base.tech = mods.technicalFouls;          // Discipline: 0.5..1.5 (version 10)
         return base;
@@ -558,12 +566,44 @@
     if (sit.garbage) sc += p.starter ? -30 : 6;
     return sc;
   }
+  // version 17: is the game out of reach for team t's coach? (both coaches decide for themselves)
+  // Out of reach: margin ≥ need, need = 8 + 5·√(minutes left of regulation, on a 48-minute scale)
+  // shifted by his habit (early 100 → 6 sooner, 1 → 6 later) and +3 in the playoffs; only in the
+  // last 18 minutes, never in overtime, never under a 12-point lead (FLOOR). The user's saved Rotations
+  // trigger replaces the curve (margin, under this many minutes in the last quarter). Once on, it
+  // stays on until the lead falls HOLD points under the line (never under FLOOR, or the user's margin
+  // if smaller), so starters don't bounce back in for a garbage-time run.
+  var GT = { from: 18, base: 8, slope: 5, coach: 6, playoffs: 3, hold: 8, floor: 12 };
+  function garbageTime(st, t, margin) {
+    if (!st.gt) st.gt = [false, false];
+    var R = st.rules, team = st.teams[t], g = team.rot ? team.rot.garbage : null;
+    if (st.period > R.periods) return (st.gt[t] = false);
+    var need, live, floor = GT.floor;
+    if (g) {
+      if (!g.on) return (st.gt[t] = false);
+      live = st.period === R.periods && st.clock < g.sec;
+      need = g.margin;
+      floor = Math.min(g.margin, GT.floor);
+    } else {
+      var left = (R.periods - st.period) * R.periodSec + st.clock;             // regulation seconds left
+      var mins = left / (R.periods * R.periodSec) * 48;                         // on a 48-minute scale
+      live = mins <= GT.from;
+      var early = team.coach && typeof team.coach.gt === 'number' ? team.coach.gt : 50;
+      need = GT.base + GT.slope * Math.sqrt(mins) - (early - 50) / 50 * GT.coach
+        + (st.phase === 'playoffs' || st.phase === 'finals' || st.phase === 'play-in' ? GT.playoffs : 0);
+      need = Math.max(GT.floor, need);
+    }
+    st.gt[t] = live && (margin >= need || (st.gt[t] && margin >= Math.max(floor, need - GT.hold)));
+    return st.gt[t];
+  }
+
   function substitutions(st, t, reason) {
     var team = st.teams[t];
     var frac = elapsedFrac(st);
     var margin = Math.abs(st.score[0] - st.score[1]);
     var g = team.rot ? team.rot.garbage : null;      // Rotations: the user's blowout trigger
-    var sit = { garbage: g ? !!g.on && st.period >= st.rules.periods && st.clock < g.sec && margin >= g.margin : st.period >= st.rules.periods && st.clock < 360 && margin >= 18,
+    var sit = { garbage: st.v >= 17 ? garbageTime(st, t, margin)
+        : g ? !!g.on && st.period >= st.rules.periods && st.clock < g.sec && margin >= g.margin : st.period >= st.rules.periods && st.clock < 360 && margin >= 18,
       crunch: st.period >= st.rules.periods && st.clock < 300 && margin <= 10 };
     var changed = false;
     for (var n = 0; n < 5; n++) {
@@ -590,7 +630,7 @@
       st.on[t][worst] = best.i;
       st.played[t][best.i] = true;
       st.stint[t][best.i] = st.stats[t][best.i].sec;
-      emit(st, { t: 'sub', tm: t, p1: key(t, best.i), p2: key(t, cur), k: reason || '' });
+      emit(st, { t: 'sub', tm: t, p1: key(t, best.i), p2: key(t, cur), k: st.v >= 17 && sit.garbage && !st.out[t][cur] ? 'garbage time' : reason || '' });
       changed = true;
     }
     return changed;
