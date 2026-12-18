@@ -4,19 +4,22 @@
 
    Any two teams side by side. Team A defaults to the user's team, Team B to its next
    opponent (any other team when the season has no game left); a swap button flips them.
-   Controls: scope (Active Rotation · Starting Five · Full Roster; rotation by default) and
-   mode (Baseline · Game-ready: injuries removed and fatigue applied, ratings never changed).
-   Sections
-     header             logo, name (opens the team page), conference / division, record,
-                        live team overall, average age, roster size, season, head coach
-     Team ratings       the category bars in team colours (values coloured by the HDRatings
-                        tiers), league rank, advantage marker; each category expands to its
-                        attributes; a tick marks the league average
-     Strengths and weaknesses   against the league (ranks and SD), separate from
-     Matchup edges      one team's offence against the other's defence
-     Roster construction        starting / bench overall, depth, size, age, energy, injuries,
-                        80+ / 90+ players, positional depth
-     Projected starting matchups   PG…C, expandable: player cards, season line, notes
+   Below the header cards: the pregame header of the game this matchup is about (the game
+   opened with View Matchup, else the next meeting this season; scripts/team-matchup-ui.js), then
+   tabs:
+     Matchup            written analysis, availability (injuries, energy, projected minutes),
+                        team leaders
+     Ratings            scope (Active Rotation · Starting Five · Full Roster) and condition
+                        (Baseline · Game-ready) controls, then: team ratings by category in team
+                        colours (HDRatings tiers, league rank, edge marker, expandable to the
+                        attributes, league-average tick); strengths and weaknesses vs the league;
+                        matchup edges; roster construction; projected starting matchups (PG…C)
+     Statistics         completed-game stats with filters (season, last 5 / 10 / 20, home, road,
+                        competition), league ranks, edges; ratings vs results
+     Form & History     recent form of both teams, the head-to-head
+   View Matchup: every game dialog (HDScheduleUI.openGame: schedule list, calendar, league day,
+   upcoming cards, playoffs, news) offers it for an unplayed game; openMatchup(save, gameId)
+   sets the teams (your team as A when it plays) and the shell shows this section (configure).
    Nothing here writes the save.
    ========================================================================== */
 (function () {
@@ -263,13 +266,57 @@
 
   /* --- the section --------------------------------------------------------------------------------- */
 
+  var TABS = [['matchup', 'Matchup'], ['ratings', 'Ratings'], ['stats', 'Statistics'], ['history', 'Form & History']];
+  function MU() { return window.HDTeamMatchupUI; }
+  function MM() { return window.HDTeamMatchup; }
+  var hooks = { open: null }, pending = null;
+
+  /** The shell wires navigation once: open(gameId) shows this section for a game. */
+  function configure(h) { hooks = Object.assign(hooks, h || {}); }
+  function canOpen() { return !!hooks.open; }
+  /** View Matchup (from any game dialog): the two teams of a scheduled game, on the Matchup tab. */
+  function openMatchup(save, gameId) {
+    var g = window.HDSchedule.get(save, gameId);
+    if (!g || !hooks.open) return false;
+    var mine = g.homeId === save.userTeamId || g.awayId === save.userTeamId;
+    pending = { saveId: save.id, gameId: g.id, a: mine ? save.userTeamId : g.awayId, b: mine ? (g.homeId === save.userTeamId ? g.awayId : g.homeId) : g.homeId };
+    hooks.open(g.id);
+    return true;
+  }
+
   function render(container, save, ctx) {
     if (state.saveId !== save.id || !teamOf(save, state.a) || !teamOf(save, state.b) || state.a === state.b) {
-      var pair = M().defaultPair(save);
-      state = { saveId: save.id, a: pair.a, b: pair.b, scope: state.saveId === save.id ? state.scope : 'rotation', mode: state.saveId === save.id ? state.mode : 'baseline' };
+      var pair = M().defaultPair(save), same = state.saveId === save.id;
+      state = { saveId: save.id, a: pair.a, b: pair.b, scope: same ? state.scope : 'rotation', mode: same ? state.mode : 'baseline',
+        tab: same && state.tab ? state.tab : 'matchup', gameId: null, filters: same && state.filters ? state.filters : {} };
     }
+    if (pending && pending.saveId === save.id && teamOf(save, pending.a) && teamOf(save, pending.b)) {
+      state.a = pending.a; state.b = pending.b; state.gameId = pending.gameId; state.tab = 'matchup';
+    }
+    pending = null;
+    state.tab = state.tab || 'matchup'; state.filters = state.filters || {};
     var root = el('div', { class: 'tc-root' });
     container.appendChild(root);
+
+    function ratingsPanel(c, names) {
+      var out = [
+        el('div', { class: 'tc-opts' }, [
+          el('div', { class: 'tc-field' }, [el('span', { class: 'tc-label', text: 'Players' }), segmented('tc-scope', 'Players counted', M().SCOPES, state.scope)]),
+          el('div', { class: 'tc-field' }, [el('span', { class: 'tc-label', text: 'Condition' }), segmented('tc-mode', 'Injuries and fatigue', M().MODES, state.mode)])
+        ]),
+        el('p', { class: 'tc-note tc-mode-note', text: M().MODES.filter(function (m) { return m.id === state.mode; })[0].note })
+      ];
+      if (c.lineups.a.out.length || c.lineups.b.out.length) {
+        out.push(el('p', { class: 'tc-note', text: state.mode === 'ready'
+          ? 'Game-ready: ' + c.lineups.a.out.length + ' out for ' + names.aShort + ', ' + c.lineups.b.out.length + ' out for ' + names.bShort + '. Their minutes are shared out over the healthy rotation.'
+          : 'Injured players are included in Baseline. Switch to Game-ready to leave them out.' }));
+      }
+      out.push(ratingsSection(c, names));
+      out.push(el('div', { class: 'tc-two' }, [strengthsSection(c, names), edgesSection(c, names)]));
+      out.push(constructionSection(c, names));
+      out.push(matchupsSection(c, names));
+      return out;
+    }
 
     function draw() {
       // keep open categories and positions open across a redraw
@@ -281,6 +328,7 @@
       root.style.setProperty('--tc-a', col.a); root.style.setProperty('--tc-b', col.b);
       var names = { a: c.a.fullName, b: c.b.fullName, aShort: c.a.abbreviation || 'A', bShort: c.b.abbreviation || 'B' };
       var next = M().nextOpponent(save, save.userTeamId);
+      var g = MM() ? MM().game(save, state.a, state.b, state.gameId) : null;
 
       var selA = teamSelect(save, 'tc-team-a', state.a, 'Team A'), selB = teamSelect(save, 'tc-team-b', state.b, 'Team B');
       root.appendChild(el('div', { class: 'tc-controls' }, [
@@ -289,23 +337,29 @@
           el('button', { class: 'hd-btn is-quiet tc-swap', type: 'button', 'data-tc-swap': '', 'aria-label': 'Swap teams', title: 'Swap teams' }, [dom.icon('trade'), el('span', { text: 'Swap' })]),
           el('div', { class: 'tc-field' }, [el('label', { class: 'tc-label', for: 'tc-team-b', text: 'Team B' }), el('div', { class: 'hd-select-wrap' }, [selB])])
         ]),
-        el('div', { class: 'tc-opts' }, [
-          el('div', { class: 'tc-field' }, [el('span', { class: 'tc-label', text: 'Players' }), segmented('tc-scope', 'Players counted', M().SCOPES, state.scope)]),
-          el('div', { class: 'tc-field' }, [el('span', { class: 'tc-label', text: 'Condition' }), segmented('tc-mode', 'Injuries and fatigue', M().MODES, state.mode)])
-        ]),
-        el('p', { class: 'tc-note tc-mode-note', text: M().MODES.filter(function (m) { return m.id === state.mode; })[0].note +
-          (next && state.a === save.userTeamId && state.b === next.teamId ? ' Team B is your next opponent.' : '') })
+        next && state.a === save.userTeamId && state.b === next.teamId ? el('p', { class: 'tc-note', text: 'Team B is your next opponent.' }) : null
       ]));
       root.appendChild(el('div', { class: 'tc-heads' }, [headerCard(c.a, col.a, ctx, 'A'), el('span', { class: 'tc-vs', 'aria-hidden': 'true', text: 'vs' }), headerCard(c.b, col.b, ctx, 'B')]));
-      if (c.lineups.a.out.length || c.lineups.b.out.length) {
-        root.appendChild(el('p', { class: 'tc-note', text: state.mode === 'ready'
-          ? 'Game-ready: ' + c.lineups.a.out.length + ' out for ' + names.aShort + ', ' + c.lineups.b.out.length + ' out for ' + names.bShort + '. Their minutes are shared out over the healthy rotation.'
-          : 'Injured players are included in Baseline. Switch to Game-ready to leave them out.' }));
-      }
-      root.appendChild(ratingsSection(c, names));
-      root.appendChild(el('div', { class: 'tc-two' }, [strengthsSection(c, names), edgesSection(c, names)]));
-      root.appendChild(constructionSection(c, names));
-      root.appendChild(matchupsSection(c, names));
+      if (g && MU()) root.appendChild(MU().pregame(save, g));
+      else root.appendChild(el('p', { class: 'tc-note', text: 'These teams have no game left on this season’s schedule: the comparison uses what they’ve done so far.' }));
+
+      root.appendChild(el('div', { class: 'sc-tabs tc-tabs', role: 'tablist', 'aria-label': 'Team Comparisons' }, TABS.map(function (t) {
+        return el('button', { class: 'sc-tab', type: 'button', role: 'tab', id: 'tc-tab-' + t[0], 'aria-controls': 'tc-panel', 'aria-selected': String(state.tab === t[0]), 'data-tc-tab': t[0], text: t[1] });
+      })));
+      var panel = el('div', { class: 'tc-panel', id: 'tc-panel', role: 'tabpanel', 'aria-labelledby': 'tc-tab-' + state.tab });
+      var parts = state.tab === 'ratings' || !MU() ? ratingsPanel(c, names)
+        : state.tab === 'stats' ? MU().statsTab(save, state.a, state.b, state.filters, names)
+        : state.tab === 'history' ? MU().historyTab(save, state.a, state.b, names)
+        : MU().matchupTab(save, state.a, state.b, g, names);
+      parts.forEach(function (p) { if (p) panel.appendChild(p); });
+      root.appendChild(panel);
+      root.appendChild(el('nav', { class: 'tc-links', 'aria-label': 'More about these teams' }, [
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-open-team': state.a, text: names.aShort + ' roster' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-open-team': state.b, text: names.bShort + ' roster' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-tc-go': 'schedule', text: 'Schedule' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-tc-go': 'standings', text: 'Standings' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-tc-go': 'stats', text: 'Stats' })
+      ]));
 
       root.querySelectorAll('details[data-tc-open]').forEach(function (d) { if (opened[d.getAttribute('data-tc-open')]) d.open = true; });
       selA.addEventListener('change', function () { pick('a', selA.value); });
@@ -319,10 +373,22 @@
     root.addEventListener('click', function (e) {
       var t = e.target.closest('[data-tc-swap]');
       if (t) { var x = state.a; state.a = state.b; state.b = x; draw(); root.querySelector('[data-tc-swap]').focus(); return; }
+      if ((t = e.target.closest('[data-tc-tab]'))) { state.tab = t.getAttribute('data-tc-tab'); draw(); root.querySelector('[data-tc-tab="' + state.tab + '"]').focus(); return; }
+      if ((t = e.target.closest('[data-tm-game]'))) { if (window.HDScheduleUI) window.HDScheduleUI.openGame(save, t.getAttribute('data-tm-game'), null); return; }
+      if ((t = e.target.closest('[data-tc-go]'))) { if (ctx && ctx.go) ctx.go(t.getAttribute('data-tc-go')); return; }
       var team = e.target.closest('[data-open-team]');
       if (team && ctx && ctx.openTeam) ctx.openTeam(team.getAttribute('data-open-team'));
     });
     root.addEventListener('change', function (e) {
+      var f = e.target.closest('[data-tm-filter]');
+      if (f) {
+        var k = f.getAttribute('data-tm-filter');
+        state.filters[k] = k === 'season' ? Number(f.value) : f.value;
+        draw();
+        var back = root.querySelector(k === 'window' ? '[data-tm-filter="window"][value="' + f.value + '"]' : '[data-tm-filter="' + k + '"]');
+        if (back) back.focus();
+        return;
+      }
       var inp = e.target.closest('[data-tc]'); if (!inp) return;
       if (inp.getAttribute('data-tc') === 'tc-scope') state.scope = inp.value; else state.mode = inp.value;
       draw();
@@ -332,5 +398,5 @@
     draw();
   }
 
-  window.HDTeamCompareUI = { render: render };
+  window.HDTeamCompareUI = { render: render, configure: configure, canOpen: canOpen, openMatchup: openMatchup };
 })();
