@@ -185,7 +185,7 @@
       var spread = S().favoriteLine(save, g).text;
       var acts = [];
       if (final) {
-        if (Lg && Lg.get(save, g.id)) { acts.push(btn('box', g.id, 'Box Score')); acts.push(btn('pbp', g.id, 'Play-by-Play')); }
+        if (Lg && Lg.get(save, g.id)) { acts.push(btn('box', g.id, 'Box Score')); acts.push(btn('pbp', g.id, 'Play-by-Play')); acts.push(btn('pregame', g.id, 'Pregame')); }
         else acts.push(btn('details', g.id, 'Summary'));
       } else {
         if (Gs && Gs.canPlay(save, g).ok) { acts.push(btn('sim', g.id, 'Simulate', true)); acts.push(btn('live', g.id, g.status === 'in-progress' ? 'Resume Live' : 'Watch Live')); }

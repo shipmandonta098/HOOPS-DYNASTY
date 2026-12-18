@@ -3,10 +3,14 @@
    HDTeamMatchupUI). Model: scripts/team-matchup.js (HDTeamMatchup). Styles: styles/team-compare.css.
    Used by scripts/team-compare-ui.js:
      pregame(save, g, ctx)                 the pregame header of a scheduled game
-     matchupTab(save, a, b, g, names)      written analysis, availability, leaders
+     matchupTab(save, a, b, g, names, f)   written analysis, availability, leaders (f.leader: the
+                                           leader category, [data-tm-filter=leader])
      statsTab(save, a, b, filters, names)  stats comparison (filters, league ranks, edges) and
                                            ratings vs results
      historyTab(save, a, b, names)         recent form of both teams and the head-to-head
+     snapshot(save, gameId)                the pregame snapshot recorded at tip-off (scripts/matchup-
+                                           snapshots.js), or a note that none exists; used by the
+                                           game screen's Pregame tab (scripts/watch-live.js)
    Every number is the model's; anything missing shows "—". Nothing writes the save.
    Click hooks (delegated by the section): [data-tm-game] opens the game dialog,
    [data-tm-filter] / [data-tm-go] are handled by the section.
@@ -99,18 +103,32 @@
     ]);
   }
 
-  function leadersCard(save, teamId, side, names) {
-    var L = M().leaders(save, teamId);
+  var STATUS_TAG = { out: 'Out', 'day-to-day': 'Day-to-day' };
+  function leadersCard(save, teamId, side, names, stat, g) {
+    var L = M().leaders(save, teamId, { date: g ? g.date : null }), row = L.rows.filter(function (r) { return r.stat === stat; })[0];
     return el('div', { class: 'tm-leaders is-' + side }, [
       el('h3', { class: 'tc-sw-title', text: names[side] }),
-      L.rows.length ? el('dl', { class: 'tm-leader-list' }, L.rows.map(function (r) {
-        return el('div', null, [el('dt', { text: r.label }), el('dd', null, r.player ? [player(r.player.id, r.player.name), el('span', { class: 'tm-num', text: ' ' + r.player.value })] : [el('span', { text: '—' })])]);
-      })) : el('p', { class: 'tc-empty', text: 'No games played with this roster yet.' }),
-      L.rows.length ? el('p', { class: 'tc-note', text: 'Per game with this team, ' + (L.type === 'playoffs' ? 'postseason' : 'regular season') + ', at least ' + L.minGames + ' games.' }) : null
+      row && row.top.length ? el('ol', { class: 'tm-leader-top' }, row.top.map(function (x) {
+        var p = (save.players || []).filter(function (q) { return q.id === x.id; })[0];
+        return el('li', null, [
+          p && p.portrait && dom.portrait ? dom.portrait(p.portrait, { className: 'tm-portrait' }) : null,
+          el('span', { class: 'tm-leader-id' }, [player(x.id, x.name), el('span', { class: 'tc-team-sub', text: x.position + ' · ' + x.g + ' GP' })]),
+          x.status !== 'available' ? el('span', { class: 'tm-status is-' + x.status, title: x.injury || '', text: STATUS_TAG[x.status] }) : null,
+          el('strong', { class: 'tm-num tm-leader-val', text: fmt(x.value, row.fmt) })
+        ]);
+      })) : el('p', { class: 'tc-empty', text: L.rows.length ? 'No qualifying players yet.' : 'No games played with this roster yet.' }),
+      L.rows.length ? el('p', { class: 'tc-note', text: (L.type === 'playoffs' ? 'Postseason' : 'Regular season') + ' with this team, at least ' + L.minGames + ' games. Out / day-to-day: injury status on game day.' }) : null
     ]);
   }
+  function leaderPicker(stat) {
+    return el('div', { class: 'tc-field tm-leader-pick' }, [el('label', { class: 'tc-label', for: 'tm-leader', text: 'Category' }),
+      el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: 'tm-leader', 'data-tm-filter': 'leader' }, M().LEADER_STATS.map(function (s) {
+        return el('option', { value: s.id, text: s.label, selected: s.id === stat });
+      }))])]);
+  }
 
-  function matchupTab(save, a, b, g, names) {
+  function matchupTab(save, a, b, g, names, f) {
+    var stat = f && f.leader && M().LEADER_STATS.some(function (s) { return s.id === f.leader; }) ? f.leader : 'pts';
     var notes = M().analysis(save, a, b, g);
     var list = notes.length ? el('ul', { class: 'tm-analysis' }, notes.map(function (n) {
       var side = n.teamId ? sideOf(n.teamId, a) : null;
@@ -121,7 +139,7 @@
       block('Availability', g ? 'Injury status on game day; energy as of today (players recover overnight before the game). Projected minutes come from the game-ready rotation.' : 'Injury status and energy today. Projected minutes come from the game-ready rotation.', [
         el('div', { class: 'tm-pair' }, [availabilityCard(save, a, g, 'a', names), availabilityCard(save, b, g, 'b', names)])
       ]),
-      block('Team leaders', null, [el('div', { class: 'tm-pair' }, [leadersCard(save, a, 'a', names), leadersCard(save, b, 'b', names)])])
+      block('Team leaders', null, [leaderPicker(stat), el('div', { class: 'tm-pair' }, [leadersCard(save, a, 'a', names, stat, g), leadersCard(save, b, 'b', names, stat, g)])])
     ];
   }
 
@@ -218,8 +236,9 @@
     return el('div', { class: 'tm-form is-' + side }, [
       el('h3', { class: 'tc-sw-title', text: names[side] }),
       !f.games ? el('p', { class: 'tc-empty', text: 'No games played this season yet.' }) : el('dl', { class: 'tm-form-facts' }, [
-        ['Last 5', rec(f.last5)], ['Last 10', rec(f.last10)], ['Streak', streakText(f.streak)], ['Avg margin, last 10', fmt(f.margin10, 's1')],
-        ['Net rating, last 10', fmt(f.net10, 's1')], ['Net rating, season', fmt(f.netSeason, 's1')]
+        ['Last 5', rec(f.last5)], ['Last 10', rec(f.last10)], ['Streak', streakText(f.streak)],
+        ['Points, last ' + f.last10.g, fmt(f.pts10, 'n1')], ['Allowed, last ' + f.last10.g, fmt(f.opp10, 'n1')], ['Avg margin, last ' + f.last10.g, fmt(f.margin10, 's1')],
+        ['Net rating, last ' + f.last10.g, fmt(f.net10, 's1')], ['Net rating, season', fmt(f.netSeason, 's1')]
       ].map(function (x) { return el('div', null, [el('dt', { text: x[0] }), el('dd', { text: x[1] })]); })),
       f.games ? el('ol', { class: 'tm-results', 'aria-label': 'Last 10 results, newest first' }, f.results.map(function (r) { return resultItem(save, r); })) : null
     ]);
@@ -233,6 +252,21 @@
         el('span', { class: 'tm-date', text: Sn().formatDate(m.date, 'medium') })])]);
       return resultItem(save, m);
     })) : el('p', { class: 'tc-empty', text: 'These teams don’t meet this season.' });
+    var notMet = !sr.g ? el('p', { class: 'tc-empty', text: 'These teams have not met this season.' }) : null;
+    function pastList(list) {
+      return el('ul', { class: 'tm-results' }, list.map(function (m) {
+        return el('li', null, [el('button', { class: 'tm-game ' + (m.win ? 'is-win' : 'is-loss'), type: 'button', 'data-tm-game': m.gameId }, [
+          el('span', { class: 'tm-wl', text: m.win ? 'W' : 'L' }),
+          el('span', { text: names.aShort + (m.home ? ' vs ' : ' @ ') + names.bShort + ' ' + m.us + '–' + m.them + (m.ot ? ' (' + (m.ot > 1 ? m.ot : '') + 'OT)' : '') }),
+          el('span', { class: 'tm-date', text: Sn().formatDate(m.date, 'medium') })])]);
+      }));
+    }
+    var reg = h.history.filter(function (m) { return !m.postseason; }), post = h.history.filter(function (m) { return m.postseason; });
+    var past = h.history.length ? el('details', { class: 'tm-past' }, [
+      el('summary', { text: 'Every meeting on record (' + h.history.length + ')' }),
+      reg.length ? el('h4', { class: 'tc-sw-sub', text: 'Regular season · ' + names.aShort + ' ' + h.allTime.regular.w + '–' + h.allTime.regular.l }) : null, reg.length ? pastList(reg) : null,
+      post.length ? el('h4', { class: 'tc-sw-sub', text: 'Postseason · ' + names.aShort + ' ' + h.allTime.postseason.w + '–' + h.allTime.postseason.l }) : null, post.length ? pastList(post) : null
+    ]) : null;
     var since = h.allTime.since ? 'since ' + h.allTime.since + '–' + String(h.allTime.since + 1).slice(2) : '';
     function tally(t) { return t.g ? names.aShort + ' ' + t.w + '–' + t.l + ' (avg margin ' + fmt(t.margin, 's1') + ')' : 'No meetings'; }
     return [
@@ -246,7 +280,7 @@
           ['Postseason', tally(h.allTime.postseason)],
           ['Last meeting', h.last ? (h.last.win ? names.aShort : names.bShort) + ' won ' + Math.max(h.last.us, h.last.them) + '–' + Math.min(h.last.us, h.last.them) + ' · ' + Sn().formatDate(h.last.date, 'medium') : '—']
         ].map(function (x) { return el('div', null, [el('dt', { text: x[0] }), el('dd', { text: x[1] })]); })),
-        el('h3', { class: 'tc-sw-sub', text: 'This season’s meetings' }), meetings,
+        el('h3', { class: 'tc-sw-sub', text: 'This season’s meetings' }), notMet, h.season.meetings.length ? meetings : null, past,
         h.top.length ? el('h3', { class: 'tc-sw-sub', text: 'Best performances in this season’s meetings' }) : null,
         h.top.length ? el('ol', { class: 'tm-top' }, h.top.map(function (t) {
           var side = sideOf(t.teamId, a);
@@ -256,5 +290,56 @@
     ];
   }
 
-  window.HDTeamMatchupUI = { pregame: pregame, matchupTab: matchupTab, statsTab: statsTab, historyTab: historyTab };
+  /* --- pregame snapshot of a completed (or tipped-off) game ----------------------------------------------- */
+
+  var SNAP_ROWS = [['pts', 'Points', 'n1'], ['oppPts', 'Points allowed', 'n1'], ['ortg', 'Offensive rating', 'n1'], ['drtg', 'Defensive rating ↓', 'n1'],
+    ['net', 'Net rating', 's1'], ['pace', 'Pace', 'n1'], ['efg', 'Effective FG%', 'pct'], ['tpPct', '3P%', 'pct'], ['tovPct', 'Turnover % ↓', 'pct'], ['drbPct', 'Defensive rebound %', 'pct']];
+  function snapshot(save, gameId, opts) {
+    opts = opts || {};
+    var SN = window.HDMatchupSnapshots, s = SN ? SN.view(save, gameId) : null;
+    if (!s) return el('section', { class: 'tc-block tm-snap' }, [
+      el('h3', { class: 'tc-block-title', text: 'Pregame matchup' }),
+      el('p', { class: 'tc-empty', text: 'Unavailable: no pregame snapshot was recorded for this game, so how the matchup stood at tip-off isn’t known. Snapshots are kept for games played from this version on: other league games for ' + SN.CONFIG.leagueDays + ' days, your games and the postseason for ' + SN.CONFIG.keepSeasons + ' seasons.' })
+    ]);
+    var A = s.teams[0], H = s.teams[1];
+    function rest(t) { return !t.rest ? '—' : (t.rest.days == null ? 'First game' : t.rest.days + (t.rest.days === 1 ? ' day' : ' days')) + (t.rest.b2b === 'second' ? ' · 2nd of a back-to-back' : t.rest.b2b === 'first' ? ' · 1st of a back-to-back' : ''); }
+    function line(label, a, h) { return el('tr', null, [el('th', { scope: 'row', text: label }), el('td', { class: 'tm-num', text: a }), el('td', { class: 'tm-num', text: h })]); }
+    var rows = [
+      line('Record', rec({ w: A.rec[0], l: A.rec[1] }), rec({ w: H.rec[0], l: H.rec[1] })),
+      line('Last 10', A.l10 ? A.l10.join('–') : '—', H.l10 ? H.l10.join('–') : '—'),
+      line('Streak', A.streak || '—', H.streak || '—'),
+      line('Rest', rest(A), rest(H)),
+      line('Rotation energy', A.energy == null ? '—' : String(A.energy), H.energy == null ? '—' : String(H.energy))
+    ];
+    [['stats', 'Regular season to date'], ['post', 'Postseason to date']].forEach(function (k) {
+      if (!A[k[0]] && !H[k[0]]) return;
+      var ga = A[k[0]] ? A[k[0]].g : 0, gh = H[k[0]] ? H[k[0]].g : 0;
+      rows.push(el('tr', { class: 'tm-snap-sub' }, [el('th', { scope: 'rowgroup', colspan: '3', text: k[1] + ' (' + ga + ' / ' + gh + ' games)' })]));
+      if (!ga && !gh) return;
+      SNAP_ROWS.forEach(function (r) { rows.push(line(r[1], fmt(A[k[0]] && A[k[0]][r[0]], r[2]), fmt(H[k[0]] && H[k[0]][r[0]], r[2]))); });
+    });
+    function team(t) {
+      return el('div', { class: 'tm-snap-team' }, [
+        el('h4', { class: 'tc-sw-title', text: t.abbr }),
+        opts.starters !== false && t.starters.length ? el('ol', { class: 'tm-snap-starters', 'aria-label': t.abbr + ' starters' }, t.starters.map(function (p) {
+          return el('li', null, [el('span', { class: 'tm-snap-pos', text: p[2] }), player(p[0], p[1]), el('span', { class: 'tm-num', text: ' ' + p[3] })]);
+        })) : null,
+        t.out.length ? el('ul', { class: 'tm-snap-out', 'aria-label': t.abbr + ' unavailable' }, t.out.map(function (p) {
+          return el('li', null, [el('span', { class: 'tm-status is-' + (p[7] ? 'day-to-day' : 'out'), text: p[7] ? 'Day-to-day' : 'Out' }), player(p[0], p[1]),
+            el('span', { class: 'tc-team-sub', text: ' ' + p[2] + ' · ' + p[3] + ' · ' + p[4] + ', ' + p[5] + ' (back ' + Sn().formatDate(p[6], 'medium') + ')' })]);
+        })) : el('p', { class: 'tc-note', text: 'No injuries at tip-off.' })
+      ]);
+    }
+    return el('section', { class: 'tc-block tm-snap' }, [
+      el('h3', { class: 'tc-block-title', text: 'Pregame matchup' }),
+      el('p', { class: 'tc-note', text: 'As it stood at tip-off on ' + Sn().formatDate(s.date, 'long') + ' (recorded then; today’s rosters and stats don’t change it). Pregame line ' + s.spread.text + (s.series ? ' · ' + s.series : '') + '.' }),
+      el('div', { class: 'st-scroll tc-scroll' }, [el('table', { class: 'tc-table tm-table tm-snap-table' }, [
+        el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: '' }), el('th', { scope: 'col', class: 'tm-num', text: A.abbr }), el('th', { scope: 'col', class: 'tm-num', text: H.abbr })])]),
+        el('tbody', null, rows)
+      ])]),
+      el('div', { class: 'tm-pair' }, [team(A), team(H)])
+    ]);
+  }
+
+  window.HDTeamMatchupUI = { pregame: pregame, matchupTab: matchupTab, statsTab: statsTab, historyTab: historyTab, snapshot: snapshot };
 })();

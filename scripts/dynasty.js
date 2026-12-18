@@ -39,6 +39,7 @@
      finances:  { seasonYear, config{ salaryCap, luxuryTax, ... }, teams{} }
      leagueStats: { version, seasons{} }          // Stats section database (league-stats.js)
      gameHighs: { version, players{}, leagues{} } // player Game Highs (game-highs.js)
+     pregameSnapshots: { version, games{} }       // the matchup at tip-off, per game (matchup-snapshots.js)
      // Future systems (rosters, contracts, schedule, standings, history...)
      // add their own top-level keys. Unknown keys are preserved by
      // storage, export and import, so nothing is dropped between versions.
@@ -54,7 +55,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 46;
+  var SCHEMA_VERSION = 47;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -104,6 +105,7 @@
       reputation: dep('HDReputation', './reputation.js'),
       expansion: dep('HDExpansion', './expansion.js'),
       watchlist: dep('HDWatchList', './watchlist.js'),
+      snapshots: dep('HDMatchupSnapshots', './matchup-snapshots.js'),
       development: dep('HDDevelopment', './development.js'),
       retirement: dep('HDRetirement', './retirement.js'),
       hallOfFame: dep('HDHallOfFame', './hall-of-fame.js')
@@ -982,6 +984,8 @@
     deps().expansion.ensure(save);
     // Watch List (scripts/watchlist.js): nothing watched yet
     deps().watchlist.ensure(save);
+    // Pregame matchup snapshots (scripts/matchup-snapshots.js): one per game from tip-off on
+    deps().snapshots.ensure(save);
     // The draft (scripts/draft.js): the class of the season's draft
     deps().draft.ensure(save);
     deps().gmOffice.ensure(save);
@@ -1678,6 +1682,12 @@
       deps().watchlist.ensure(s);
       s.schemaVersion = 46;
       return s;
+    },
+    // 46 -> 47: pregame matchup snapshots (an empty store; games already played have none and say so)
+    46: function (s) {
+      deps().snapshots.ensure(s);
+      s.schemaVersion = 47;
+      return s;
     }
   };
 
@@ -1947,6 +1957,7 @@
     req(!deps().hallOfFame || deps().hallOfFame.isValid(d.hallOfFame), 'Invalid Hall of Fame data.');
     req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
     req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
+    req(d.pregameSnapshots === undefined || deps().snapshots.isValid(d.pregameSnapshots), 'Invalid pregame snapshots.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */

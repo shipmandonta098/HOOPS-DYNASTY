@@ -62,7 +62,7 @@ console.log('A) fresh dynasty: nothing fabricated');
   var g = M.game(s, user, opp), hd = M.header(s, g);
   ok(g && g.id === g0.id, 'game(): the next meeting (' + g.id + ')');
   ok(hd && hd.away.record.w === 0 && hd.home.record.l === 0 && hd.spread.text === S.favoriteLine(s, g).text, 'header: 0–0 records and the schedule\'s spread (' + hd.spread.text + ')');
-  ok(M.analysis(s, user, opp, g).every(function (n) { return ['ratings', 'spread', 'injury', 'rest'].indexOf(n.kind) !== -1; }), 'analysis: no stat, form or series notes without games');
+  ok(M.analysis(s, user, opp, g).every(function (n) { return ['ratings', 'bench', 'positions', 'spread', 'injury', 'rest'].indexOf(n.kind) !== -1; }), 'analysis: only rating, roster, rest and spread notes without games');
 })();
 
 // play into the season
@@ -187,7 +187,16 @@ console.log('E) form, head-to-head, leaders');
   ok(h.last && h.last.gameId === meet[meet.length - 1].id, 'last meeting');
   var L = M.leaders(s, user), pts = L.rows.filter(function (r) { return r.stat === 'pts'; })[0].player;
   ok(pts && s.players.filter(function (p) { return p.id === pts.id; })[0].teamId === user && pts.g >= L.minGames && pts.value > 5, 'points leader on the roster: ' + pts.name + ' ' + pts.value + ' in ' + pts.g + ' games');
-  ok(L.rows.map(function (r) { return r.stat; }).join() === 'pts,trb,ast,stl,blk', 'leaders: points, rebounds, assists, steals, blocks');
+  ok(L.rows.map(function (r) { return r.stat; }).join() === 'pts,trb,ast,stl,blk,tp,mp,per,ts,ws48,bpm', 'leader categories: points, rebounds, assists, steals, blocks, 3PM, minutes, PER, TS%, WS/48, BPM');
+  ok(L.rows.every(function (r) { return r.top.length <= 3 && r.top.every(function (x, i) { return x.g >= L.minGames && (i === 0 || x.value <= r.top[i - 1].value); }); }), 'top three per category, best first, all qualified');
+  var x = clone(s), lead = L.rows[0].top[0], q = x.players.filter(function (p) { return p.id === lead.id; })[0];
+  q.injury = { code: 'ankle-sprain', date: x.calendar.currentDate, days: 20, returnDate: Sn.addDays(x.calendar.currentDate, 20) };
+  ok(M.leaders(x, user).rows[0].top[0].status === 'out' && lead.status === 'available', 'an injured leader is flagged out');
+  var f2 = M.form(s, user), last10 = finals(user).slice(-10);
+  ok(near(f2.pts10, Math.round(last10.reduce(function (a, g) { return a + (g.homeId === user ? g.homeScore : g.awayScore); }, 0) / 10 * 10) / 10, 1e-9) &&
+    near(f2.opp10, Math.round(last10.reduce(function (a, g) { return a + (g.homeId === user ? g.awayScore : g.homeScore); }, 0) / 10 * 10) / 10, 1e-9), 'recent scoring: ' + f2.pts10 + ' for, ' + f2.opp10 + ' against over the last 10');
+  var hh = M.headToHead(s, user, met);
+  ok(hh.history.length === hh.allTime.regular.g + hh.allTime.postseason.g && hh.history.every(function (m, i) { return i === 0 || Sn.compareDates(m.date, hh.history[i - 1].date) <= 0; }), 'every meeting on record, newest first (' + hh.history.length + ')');
 })();
 
 console.log('F) availability and ratings vs results');
@@ -197,6 +206,8 @@ console.log('F) availability and ratings vs results');
   var p = x.players.filter(function (q) { return q.id === star.id; })[0];
   p.injury = { code: Object.keys(require('../scripts/injuries.js').CATALOG || { sprain: 1 })[0], date: x.calendar.currentDate, days: 30, returnDate: Sn.addDays(x.calendar.currentDate, 30) };
   var av = M.availability(x, user, g), r = av.rows.filter(function (q) { return q.id === star.id; })[0];
+  var notes = M.analysis(x, user, g.homeId === user ? g.awayId : g.homeId, g).filter(function (n) { return n.kind === 'injury'; });
+  ok(notes.some(function (n) { return /without their starting (point guard|shooting guard|small forward|power forward|center), /.test(n.text) && n.text.indexOf(star.name) !== -1 && /projects to start\.$/.test(n.text); }), 'a missing starter: named with the position and the projected replacement');
   ok(r.status === 'out' && r.injury.returnDate === p.injury.returnDate && r.minutes === 0 && !r.starter && av.out.some(function (q) { return q.id === star.id; }), 'an injured starter: out until ' + r.injury.returnDate + ', no minutes, not starting');
   var total = av.rows.reduce(function (a, q) { return a + q.minutes; }, 0);
   ok(Math.abs(total - 240) <= av.rows.length, 'projected minutes add up to the game (' + total + ')');
