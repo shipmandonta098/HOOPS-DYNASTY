@@ -286,6 +286,22 @@
       el('p', { class: 'th-legend', text: 'Official awards (frozen when the regular season ends) recorded with this franchise; an award won with another team counts there. All-Star selections aren’t recorded with a franchise, so they aren’t listed.' })
     ] : [el('p', { class: 'th-empty', text: 'No official awards won with this franchise yet.' })]);
   }
+  // Weekly and monthly honors won with this franchise (scripts/honors.js)
+  function honorsPanel(save, tid) {
+    var Hn = window.HDHonors;
+    if (!Hn || !save.honors) return null;
+    var list = Hn.list(save, { teamId: tid }), counts = {};
+    list.forEach(function (h) { counts[h.type] = (counts[h.type] || 0) + 1; });
+    function f1(v) { return v == null ? '—' : v.toFixed(1); }
+    return fold('honors', 'Weekly & Monthly Honors', list.length ? [
+      el('p', { class: 'th-sub th-award-sum', text: Hn.TYPES.filter(function (k) { return counts[k]; }).map(function (k) { return Hn.label(k) + ' ×' + counts[k]; }).join(' · ') }),
+      recTable('Weekly and monthly honors won with this franchise', [['Season', 'Season', function (h) { return seasonText(h.seasonYear); }, true],
+        ['Period', 'Award period', function (h) { return h.label; }, true], ['Award', 'Honor', function (h) { return (h.conferenceName ? h.conferenceName + ' ' : '') + Hn.label(h.type); }, true],
+        ['Player', 'Player', function (h) { return playerBtn(h.playerId, h.playerName, h.seasonYear); }, true], ['GP', 'Games played in the period', function (h) { return String(h.stats.gp); }],
+        ['PPG', 'Points per game', function (h) { return f1(h.stats.pts); }], ['RPG', 'Rebounds per game', function (h) { return f1(h.stats.reb); }], ['APG', 'Assists per game', function (h) { return f1(h.stats.ast); }]], list),
+      el('p', { class: 'th-legend', text: 'Player of the Week, Player of the Month and Rookie of the Month, newest first, credited to the team the player represented when the honor was announced.' })
+    ] : [el('p', { class: 'th-empty', text: 'No weekly or monthly honors won with this franchise yet.' })]);
+  }
   function staffPanel(save, tid) {
     var coaches = FH().coaches(save, tid), gms = FH().executives(save, tid);
     function tenure(x) { return x.fromSeason + (x.fromSeason === x.toSeason && !x.current ? '' : ' to ' + (x.current ? 'present' : x.toSeason)); }
@@ -619,6 +635,7 @@
       root.appendChild(leadersPanel(save, state.teamId));
       root.appendChild(recordsPanel(save, state.teamId));
       root.appendChild(awardsPanel(save, state.teamId));
+      var hp = honorsPanel(save, state.teamId); if (hp) root.appendChild(hp);
       if (window.HDHallOfFameUI) root.appendChild(fold('hof', 'Franchise Hall of Fame', [
         window.HDHallOfFameUI.franchiseSection(save, state.teamId),
         el('p', { class: 'th-legend', text: 'Hall of Fame members who played for this franchise, with only what they did here: seasons, totals and championships with this franchise, and awards from seasons spent mostly here.' })
