@@ -36,7 +36,7 @@ var t0 = Date.now();
 var base = D.createDynasty({ leagueName: 'Snapshot League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-004' }, F);
 var user = base.userTeamId, Y = base.calendar.seasonYear;
 console.log('League (seed ' + SEED + ') on ' + base.calendar.currentDate + ', ' + base.teams.length + ' teams');
-ok(base.schemaVersion === 47 && MS.isValid(base.pregameSnapshots) && !Object.keys(base.pregameSnapshots.games).length, 'a new dynasty starts with an empty store (schema 47)');
+ok(base.schemaVersion === D.SCHEMA_VERSION && MS.isValid(base.pregameSnapshots) && !Object.keys(base.pregameSnapshots.games).length, 'a new dynasty starts with an empty store (schema ' + D.SCHEMA_VERSION + ')');
 
 var s = clone(base);
 for (var i = 0; i < 400 && S.record(s, Y, user, 'regular').w + S.record(s, Y, user, 'regular').l < 25; i++) G.advanceDay(s);
@@ -142,7 +142,7 @@ console.log('E) compatibility');
 (function () {
   var old = clone(s); delete old.pregameSnapshots; old.schemaVersion = 46;
   var m = D.migrate(old);
-  ok(m.schemaVersion === 47 && MS.isValid(m.pregameSnapshots) && !Object.keys(m.pregameSnapshots.games).length, 'a schema-46 save migrates to an empty store');
+  ok(m.schemaVersion === D.SCHEMA_VERSION && MS.isValid(m.pregameSnapshots) && !Object.keys(m.pregameSnapshots.games).length, 'a schema-46 save migrates to an empty store');
   ok(MS.view(m, finals[0].id) === null, 'games played before: no snapshot (shown as unavailable)');
   var good = D.validateDynasty(clone(s)), broken = clone(s); broken.pregameSnapshots = { games: [] };
   var bad = D.validateDynasty(broken);

@@ -147,3 +147,34 @@ button.aw-card-name:hover { text-decoration: underline; }
 .aw-sel .aw-table thead th:nth-child(1) { width: 14rem; }
 .aw-sel .aw-table thead th:nth-child(2) { width: 3.5rem; }
 .aw-sel .aw-table thead th:nth-child(3) { width: 6.5rem; }
+
+/* Weekly & Monthly Honors (scripts/honors-ui.js) */
+.hn-root { display: grid; gap: 1rem; min-width: 0; }
+.hn-root > * { min-width: 0; }
+.hn-field { display: grid; gap: 0.25rem; min-width: 0; }
+.hn-field .hd-label { margin: 0; }
+.hn-field .hd-select { max-width: 100%; }
+.hn-toolbar .aw-settings-btn { margin-left: auto; }
+.hn-backfill { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.hn-backfill .aw-note { flex: 1 1 20rem; margin: 0; }
+.hn-who { display: inline-flex; align-items: center; gap: 0.5rem; }
+.hn-portrait { flex: 0 0 auto; width: 1.75rem; height: 1.75rem; border-radius: 50%; overflow: hidden; background: var(--surface-raised); }
+.hn-portrait svg { width: 100%; height: 100%; display: block; }
+.hn-table tr.is-winner .aw-name { color: var(--award-gold); }
+.hn-chip { display: inline-block; padding: 0.1rem 0.4rem; border: 1px solid var(--award-gold); border-radius: var(--radius); color: var(--award-gold); font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.04em; }
+.hn-set { display: grid; gap: 0.35rem; margin: 0 0 0.5rem; padding: 0; border: 0; }
+.hn-set legend { padding: 0; margin-bottom: 0.25rem; }
+/* the News Feed article header for an honor */
+.hn-card { display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0.75rem; margin-bottom: 0.5rem; border: 1px solid var(--border); border-left: 3px solid var(--award-gold); border-radius: var(--radius); background: var(--award-gold-bg); }
+.hn-card-portrait { flex: 0 0 auto; width: 3rem; height: 3rem; border-radius: 50%; overflow: hidden; background: var(--surface-raised); }
+.hn-card-portrait svg { width: 100%; height: 100%; display: block; }
+.hn-card-main { display: grid; gap: 0.15rem; min-width: 0; flex: 1 1 auto; }
+.hn-card-award { font-weight: 700; color: var(--award-gold); }
+.hn-card-meta, .hn-card-line { font-size: 0.8125rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.hn-card-logo { flex: 0 0 auto; width: 2.5rem; height: 2.5rem; object-fit: contain; }
+@media (max-width: 40rem) {
+  .hn-toolbar { display: grid; grid-template-columns: 1fr 1fr; }
+  .hn-toolbar .aw-settings-btn { grid-column: 1 / -1; margin-left: 0; justify-self: start; }
+  .hn-card-logo { display: none; }
+}
+.hn-table thead th.is-text .aw-sort { text-align: left; justify-content: flex-start; }

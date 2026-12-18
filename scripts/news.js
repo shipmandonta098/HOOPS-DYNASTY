@@ -19,6 +19,8 @@
        feed,          News Feed category (FEEDS; older items: derived from category)
        eventId,       the gameplay event (same as eventKey)
        gameId?, txId?, awardId?,   the game / transaction / award behind the story
+       honorId?,                   a weekly / monthly honor (scripts/honors.js, type 'honor')
+       ticker?: false              kept out of the ticker (honors with ticker announcements off)
        details?: [string],         extra facts shown when the story is expanded
        teamName?, teamLogo?        the lead franchise as it was when published
      }
@@ -279,6 +281,23 @@
     'season-award': function (save, d) {
       return { category: 'award', importance: d.importance || 3, teamIds: d.teamId ? [d.teamId] : [], playerIds: d.playerIds || (d.playerId ? [d.playerId] : []), headline: d.headline, body: d.body || '' };
     },
+    // A weekly or monthly honor (scripts/honors.js): written from the stored honor's real stats, no quotes
+    'honor': function (save, d) {
+      var h = d.honor, st = h.stats;
+      var award = { POTW: 'Player of the Week', POTM: 'Player of the Month', ROTM: 'Rookie of the Month' }[h.type] || h.type, conf = h.conferenceName ? h.conferenceName + ' ' : '';
+      function f1(v) { return v == null ? '—' : v.toFixed(1); }
+      function pct(v) { return v == null ? '—' : (v * 100).toFixed(1) + '%'; }
+      var body = h.playerName + ' (' + (h.teamName || h.teamAbbr || '—') + ') averaged ' + f1(st.pts) + ' points, ' + f1(st.reb) + ' rebounds and ' + f1(st.ast) + ' assists on ' +
+        pct(st.ts) + ' true shooting in ' + st.gp + ' game' + (st.gp === 1 ? '' : 's') + ' (' + h.label + '). ' + (st.w + st.l ? 'The team went ' + st.w + '-' + st.l + ' in that stretch.' : '');
+      var details = ['Award: ' + conf + award, 'Period: ' + h.label + ' (' + Season.formatDate(h.start, 'medium') + ' – ' + Season.formatDate(h.end, 'medium') + ')',
+        'Averages: ' + f1(st.pts) + ' PTS, ' + f1(st.reb) + ' REB, ' + f1(st.ast) + ' AST, ' + f1(st.stl) + ' STL, ' + f1(st.blk) + ' BLK in ' + f1(st.mpg) + ' MPG',
+        'Shooting: ' + pct(st.fgPct) + ' FG, ' + pct(st.tpPct) + ' 3P, ' + pct(st.ts) + ' TS', 'Team record in the period: ' + st.w + '-' + st.l];
+      (h.notable || []).forEach(function (g) {
+        details.push('Notable: ' + g.pts + ' PTS, ' + g.reb + ' REB, ' + g.ast + ' AST (' + g.fg + '-' + g.fga + ' FG) ' + (g.home ? 'vs ' : 'at ') + g.opp + ', ' + Season.formatDate(g.date, 'medium') + (g.win ? ' (W)' : ' (L)'));
+      });
+      return { category: 'award', importance: d.ticker === false ? 1 : 2, teamIds: h.teamId ? [h.teamId] : [], playerIds: [h.playerId], honorId: h.id, ticker: d.ticker !== false,
+        headline: h.playerName + ' named ' + conf + award + '.', body: body, details: details };
+    },
     'retirement': function (save, d) {
       var p = player(save, d.playerId);
       return { category: 'retirement', importance: 2, teamIds: [p.teamId], playerIds: [d.playerId],
@@ -351,7 +370,8 @@
       feed: FEED_OF[out.category] || null,
       eventId: key
     };
-    ['gameId', 'txId', 'awardId'].forEach(function (k) { if (out[k] || event[k]) item[k] = out[k] || event[k]; });
+    ['gameId', 'txId', 'awardId', 'honorId'].forEach(function (k) { if (out[k] || event[k]) item[k] = out[k] || event[k]; });
+    if (out.ticker === false) item.ticker = false;                // shown in the feed, not the ticker
     if (out.details && out.details.length) item.details = out.details.slice(0, 12);
     if (lead) { item.teamName = lead.fullName; if (lead.logo) item.teamLogo = lead.logo; }
     store.items.push(item);
@@ -448,7 +468,7 @@
    */
   function tickerItems(save, limit) {
     limit = limit || 15;
-    var today = save.calendar.currentDate, all = latest(save);
+    var today = save.calendar.currentDate, all = latest(save).filter(function (n) { return n.ticker !== false; });
     function age(n) { return Season.daysBetween(n.date, today); }
     var recent = all.filter(function (n) { return age(n) <= 14; });
     var big = recent.filter(function (n) { return n.importance >= 2; }).sort(function (a, b) {

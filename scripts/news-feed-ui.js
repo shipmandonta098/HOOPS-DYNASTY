@@ -77,6 +77,7 @@
       });
       if (gameStored(save, n.gameId)) links.push(el('button', { type: 'button', class: 'nf-link is-game', 'data-nf-game': n.gameId, text: 'Game summary' }));
       body = el('div', { class: 'nf-body', id: bodyId }, [
+        n.honorId && window.HDHonorsUI ? window.HDHonorsUI.card(save, n.honorId) : null,     // weekly / monthly honor: portrait, logo, award
         n.body ? el('p', { class: 'nf-text', text: n.body }) : null,
         n.details && n.details.length ? el('ul', { class: 'nf-details' }, n.details.map(function (d) { return el('li', { text: d }); })) : null,
         links.length ? el('div', { class: 'nf-links' }, links) : null
