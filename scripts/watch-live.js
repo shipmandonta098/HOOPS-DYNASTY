@@ -17,6 +17,8 @@
    The Summary tab (period scores, leaders, stat comparison, game information,
    notable events: discipline, injuries, clutch plays) is built by HDGameSummary from the same revealed events and
    box score as the other tabs, so it never shows a play before it happens.
+   The Pregame tab of a league game adds the pregame snapshot recorded at tip-off (or "unavailable"),
+   rendered by HDTeamMatchupUI.snapshot from scripts/matchup-snapshots.js.
    Styles: styles/watch-live.css
    ========================================================================== */
 (function () {
@@ -261,6 +263,8 @@
           el('p', { class: 'wl-note', text: 'Bench: ' + list.filter(function (p) { return !p.starter; }).slice(0, 5).map(function (p) { return p.short; }).join(', ') + (list.length > 10 ? '…' : '') })
         ]);
       })));
+      // the matchup as it stood at tip-off (scripts/matchup-snapshots.js via HDTeamMatchupUI; league games only)
+      if (!opts.source && window.HDTeamMatchupUI && window.HDTeamMatchupUI.snapshot && window.HDMatchupSnapshots) wrap.appendChild(window.HDTeamMatchupUI.snapshot(work, game.id, { starters: false }));
       if (mode === 'live' && !revealed) wrap.appendChild(el('p', { class: 'wl-note', text: 'You’re watching as a spectator. The result is decided by the same engine as Simulate — playback speed never changes it.' }));
       return wrap;
     }

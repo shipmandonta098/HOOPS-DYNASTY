@@ -350,7 +350,7 @@
       var parts = state.tab === 'ratings' || !MU() ? ratingsPanel(c, names)
         : state.tab === 'stats' ? MU().statsTab(save, state.a, state.b, state.filters, names)
         : state.tab === 'history' ? MU().historyTab(save, state.a, state.b, names)
-        : MU().matchupTab(save, state.a, state.b, g, names);
+        : MU().matchupTab(save, state.a, state.b, g, names, state.filters);
       parts.forEach(function (p) { if (p) panel.appendChild(p); });
       root.appendChild(panel);
       root.appendChild(el('nav', { class: 'tc-links', 'aria-label': 'More about these teams' }, [
@@ -358,7 +358,9 @@
         el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-open-team': state.b, text: names.bShort + ' roster' }),
         el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-tc-go': 'schedule', text: 'Schedule' }),
         el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-tc-go': 'standings', text: 'Standings' }),
-        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-tc-go': 'stats', text: 'Stats' })
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-tc-go': 'stats', text: 'Stats' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-tc-go': 'team-history', text: 'Team History' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-tc-go': 'watchlist', text: 'Watch List' })
       ]));
 
       root.querySelectorAll('details[data-tc-open]').forEach(function (d) { if (opened[d.getAttribute('data-tc-open')]) d.open = true; });

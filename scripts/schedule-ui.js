@@ -6,7 +6,8 @@
 
    HDScheduleUI.render(container, save, { header(title, intro) })
    The game dialog (openGame) offers View Matchup for an unplayed game of the current season,
-   which opens the Team Comparisons section for it (HDTeamCompareUI.openMatchup).
+   which opens the Team Comparisons section for it (HDTeamCompareUI.openMatchup); a completed game
+   offers Pregame Matchup (the Game Center's Pregame tab with the snapshot taken at tip-off).
    ========================================================================== */
 (function () {
   'use strict';
@@ -92,7 +93,7 @@
     opts = opts || {};
     var btns = [];
     if (g.status === 'final') {
-      if (Lg.get(save, g.id)) { btns.push(actBtn('box', g, 'View Box Score')); btns.push(actBtn('pbp', g, 'View Play-by-Play')); }
+      if (Lg.get(save, g.id)) { btns.push(actBtn('box', g, 'View Box Score')); btns.push(actBtn('pbp', g, 'View Play-by-Play')); btns.push(actBtn('pregame', g, 'Pregame Matchup')); }
     } else if (Gs.canPlay(save, g).ok) {
       btns.push(actBtn('sim', g, 'Simulate', true));
       btns.push(actBtn('live', g, g.status === 'in-progress' ? 'Resume Live' : 'Watch Live'));
@@ -549,14 +550,14 @@
   /* --- section ------------------------------------------------------------------------------- */
 
   /* --- game actions, shared with the Playoffs tab ------------------------------------
-     gameAction(save, kind, gameId, persist): 'box' | 'pbp' (history) · 'live' (Watch Live) ·
+     gameAction(save, kind, gameId, persist): 'box' | 'pbp' | 'pregame' (history: the pregame snapshot) · 'live' (Watch Live) ·
      'sim' (simulate it, then its box score) · 'until' (simulate up to it).
      persist(copy) stores a modified copy of the save and adopts it (-> Promise). */
   function gameAction(save, kind, gameId, persist) {
     var g = S().get(save, gameId);
     if (!g) return;
     var Gs = window.HDGameSim, WL = window.HDWatchLive;
-    if (kind === 'box' || kind === 'pbp') { WL.open(save, gameId, { mode: 'history', tab: kind }); return; }
+    if (kind === 'box' || kind === 'pbp' || kind === 'pregame') { WL.open(save, gameId, { mode: 'history', tab: kind }); return; }
     if (kind === 'live') { WL.open(save, gameId, { mode: 'live', persist: persist }); return; }
     if (kind === 'sim') {
       var copy = window.HDDynasty.editableCopy(save);

@@ -73,7 +73,7 @@ console.log('A) setup');
   ok(!valid(s), 'new dynasty validates ' + valid(s));
   var old = clone(base); delete old.watchlist; old.schemaVersion = 45;
   var m = D.migrate(old);
-  ok(m.schemaVersion === 46 && W.isValid(m.watchlist) && m.watchlist.txSeq === maxSeq(m) && !valid(m), 'migration 45 → 46: empty store, cursor at the end of history ' + valid(m));
+  ok(m.schemaVersion === D.SCHEMA_VERSION && W.isValid(m.watchlist) && m.watchlist.txSeq === maxSeq(m) && !valid(m), 'migration 45 → 46: empty store, cursor at the end of history ' + valid(m));
   ok(W.process(m, m.calendar.currentDate).length === 0, 'nothing old reported after migration');
 })();
 

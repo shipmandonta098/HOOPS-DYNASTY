@@ -18,21 +18,29 @@
                     edge when the gap is at least 0.3 league SD. Filters f: season, window
                     (season | last5 | last10 | last20 | home | away), competition (regular |
                     postseason | combined). Sample sizes are returned with every result.
-   form(save, teamId, opts)       the last 10 results, last 5 / 10 records, streak, average margin,
-                    last-10 net rating vs the season's
+   form(save, teamId, opts)       the last 10 results, last 5 / 10 records, streak, points for and
+                    against and average margin over the last 10, last-10 net rating vs the season's
    headToHead(save, aId, bId)     this season's meetings (played and to come), the season series,
                     every meeting the schedule still holds by competition, the last meeting, the
-                    top individual lines in this season's meetings (box scores)
-   leaders(save, teamId)          the current roster's per-game leaders with this team this season
+                    top individual lines in this season's meetings (box scores), and every
+                    completed meeting on record (history, newest first)
+   leaders(save, teamId, opts)    the current roster's leaders with this team this season, top three
+                    per LEADER_STATS category (points … minutes, PER, TS%, WS/48, BPM), each flagged
+                    out / day-to-day on game day (opts.date)
+   teamStats(save, Y, teamId, comp)   one team's key stats from its completed games, no league table
+                    (the pregame snapshots' numbers, scripts/matchup-snapshots.js)
    availability(save, teamId, g)  every rostered player: out (injury, estimate, return date) /
                     day-to-day / available, energy and its tier, projected minutes (game-ready
                     lineup of HDTeamCompare), projected starter; rest and back-to-back context
    ratingsVsResults(save, teamId, f)   team-rating ranks (HDTeamCompare) next to the matching result
                     ranks (e.g. Outside Scoring vs 3P%); a gap of a third of the league is called
                     out; under 10 games: too early
-   analysis(save, aId, bId, g)    short written notes built only from the numbers above (edges,
-                    pace contrast, form, rest, injuries, the series, the spread), each tagged with
-                    the team it favours; projections, not predictions
+   analysis(save, aId, bId, g)    short written notes built only from the numbers above (offense vs
+                    defense, pace contrast, 3P% / DRB% edges, turnovers forced vs ball security,
+                    rating edges "on paper", ratings and results that disagree, bench, projected
+                    starting matchups, form, rest vs rest, a missing starter with what the team
+                    loses against the replacement, other 75+ players out, the series, the spread),
+                    each tagged with the team it favours (or none); no predictions
    Per-game totals are cached by save and game id (a final score never changes); league tables
    are cached per save, date, filters and the completed games' count and scores.
    ========================================================================== */
@@ -128,12 +136,12 @@
 
   /* --- per-game team totals --------------------------------------------------------------------------- */
 
-  var gameCache = {}, gameCacheSave = null;
+  var gameCache = {}, gameCacheSave = null, gameCacheSize = 0;
   var KEYS = ['pts', 'fg', 'fga', 'tp', 'tpa', 'ft', 'fta', 'orb', 'drb', 'ast', 'stl', 'blk', 'tov', 'pf', 'sec'];
   var EXTRA = ['paint', 'fastBreak', 'second', 'bench'];
   /** -> { ids: [t0, t1], tot: [T0, T1] } from the stored box score, or null */
   function gameTotals(save, g) {
-    if (gameCacheSave !== save.id) { gameCache = {}; gameCacheSave = save.id; }   // game ids repeat across dynasties
+    if (gameCacheSave !== save.id || gameCacheSize > 6000) { gameCache = {}; gameCacheSave = save.id; gameCacheSize = 0; }   // game ids repeat across dynasties; bounded
     var key = g.id + ':' + g.awayScore + '-' + g.homeScore;
     if (gameCache[key] !== undefined) return gameCache[key];
     var rec = deps().Log.get(save, g.id), out = null;
@@ -143,9 +151,9 @@
         var o = {}; KEYS.forEach(function (k) { o[k] = side.totals[k] || 0; });
         EXTRA.forEach(function (k) { o[k] = typeof side.totals[k] === 'number' ? side.totals[k] : null; });
         return o;
-      }), lines: bx.map(function (side) { return side.lines; }) };
+      }) };
     }
-    gameCache[key] = out;
+    gameCache[key] = out; gameCacheSize++;
     return out;
   }
 
@@ -266,6 +274,17 @@
       sample: { a: { g: A.g, w: A.w, l: A.l, missing: A.missing }, b: { g: B.g, w: B.w, l: B.l, missing: B.missing } } };
   }
 
+  var SNAP_STATS = ['pts', 'oppPts', 'ortg', 'drtg', 'net', 'pace', 'efg', 'tpPct', 'tovPct', 'drbPct'];
+  /** One team's key stats from its completed games (no league table): the pregame snapshot's numbers. */
+  function teamStats(save, Y, teamId, comp) {
+    var A = aggregate(save, teamGames(save, Y, teamId, comp), teamId), out = { g: A.g, w: A.w, l: A.l };
+    SNAP_STATS.forEach(function (id) {
+      var s = STATS.filter(function (x) { return x.id === id; })[0], v = A.g ? s.f(A) : null;
+      out[id] = v == null || !isFinite(v) ? null : s.fmt === 'pct' ? Math.round(v * 1000) / 1000 : r1(v);
+    });
+    return out;
+  }
+
   /* --- form, head-to-head, leaders ------------------------------------------------------------------- */
 
   function resultOf(g, teamId) {
@@ -278,13 +297,14 @@
     opts = opts || {};
     var Y = opts.season || save.calendar.seasonYear;
     var list = teamGames(save, Y, teamId, 'combined'), res = list.map(function (g) { return resultOf(g, teamId); });
-    if (!res.length) return { games: 0, results: [], last5: null, last10: null, streak: null, margin10: null, net10: null, netSeason: null };
+    if (!res.length) return { games: 0, results: [], last5: null, last10: null, streak: null, margin10: null, pts10: null, opp10: null, net10: null, netSeason: null };
     function rec(n) { var x = res.slice(-n); return { w: x.filter(function (r) { return r.win; }).length, l: x.filter(function (r) { return !r.win; }).length, g: x.length }; }
     var streak = { type: res[res.length - 1].win ? 'W' : 'L', count: 0 };
     for (var i = res.length - 1; i >= 0 && (res[i].win ? 'W' : 'L') === streak.type; i--) streak.count++;
     var last = res.slice(-10), m10 = last.reduce(function (a, r) { return a + r.margin; }, 0) / last.length;
+    var p10 = last.reduce(function (a, r) { return a + r.us; }, 0) / last.length, o10 = last.reduce(function (a, r) { return a + r.them; }, 0) / last.length;
     function net(games) { var A = aggregate(save, games, teamId); return A.poss > 0 ? 100 * (A.T.pts - A.O.pts) / A.poss : null; }
-    return { games: res.length, results: last.slice().reverse(), last5: rec(5), last10: rec(10), streak: streak, margin10: r1(m10),
+    return { games: res.length, results: last.slice().reverse(), last5: rec(5), last10: rec(10), streak: streak, margin10: r1(m10), pts10: r1(p10), opp10: r1(o10),
       net10: r1(net(list.slice(-10))), netSeason: r1(net(list)) };
   }
 
@@ -302,12 +322,14 @@
     // top individual lines in this season's meetings (game score: PTS + 0.4 FG − 0.7 FGA − 0.4 (FTA − FT) + 0.7 ORB + 0.3 DRB + STL + 0.7 AST + 0.7 BLK − 0.4 PF − TOV)
     var top = [];
     seasonFinal.forEach(function (g) {
-      var gt = gameTotals(save, g); if (!gt) return;
-      gt.lines.forEach(function (side, t) {
+      var rec = deps().Log.get(save, g.id); if (!rec) return;
+      var bx = deps().Log.box(rec);
+      bx.forEach(function (sd) {
+        var side = sd.lines;
         side.forEach(function (l) {
           if (!l.played) return;
           var gs = l.pts + 0.4 * l.fg - 0.7 * l.fga - 0.4 * (l.fta - l.ft) + 0.7 * l.orb + 0.3 * l.drb + l.stl + 0.7 * l.ast + 0.7 * l.blk - 0.4 * l.pf - l.tov;
-          top.push({ gameId: g.id, date: g.date, teamId: gt.ids[t], playerId: l.playerId, name: l.name, pts: l.pts, reb: l.reb, ast: l.ast, gameScore: r1(gs) });
+          top.push({ gameId: g.id, date: g.date, teamId: sd.teamId, playerId: l.playerId, name: l.name, pts: l.pts, reb: l.reb, ast: l.ast, gameScore: r1(gs) });
         });
       });
     });
@@ -318,28 +340,46 @@
       season: { meetings: season.map(function (g) { return g.status === 'final' ? resultOf(g, aId) : { gameId: g.id, date: g.date, phase: g.phase, home: g.homeId === aId, upcoming: true, status: g.status }; }), record: tally(seasonFinal) },
       allTime: { regular: tally(regular), postseason: tally(post), since: firstYear || null },
       last: finals.length ? Object.assign(resultOf(finals[finals.length - 1], aId), { seasonYear: finals[finals.length - 1].seasonYear }) : null,
+      // every completed meeting the schedule holds, newest first (regular season and postseason kept apart by phase)
+      history: finals.slice().reverse().map(function (g) { return Object.assign(resultOf(g, aId), { seasonYear: g.seasonYear, postseason: g.phase !== 'regular' && g.phase !== 'preseason' }); }),
       top: top.slice(0, 5)
     };
   }
 
-  var LEADER_STATS = [['pts', 'Points'], ['trb', 'Rebounds'], ['ast', 'Assists'], ['stl', 'Steals'], ['blk', 'Blocks']];
-  /** Per-game leaders among the current roster, with this team this season (regular season, then the postseason if that's all there is). */
+  // [id, label, source, format]: per-game box stats and season advanced stats (HDCareerStats.line)
+  var LEADER_STATS = [
+    ['pts', 'Points', 'pg', 'n1'], ['trb', 'Rebounds', 'pg', 'n1'], ['ast', 'Assists', 'pg', 'n1'], ['stl', 'Steals', 'pg', 'n1'],
+    ['blk', 'Blocks', 'pg', 'n1'], ['tp', '3-pointers made', 'pg', 'n1'], ['mp', 'Minutes', 'pg', 'n1'],
+    ['per', 'PER', 'adv', 'n1'], ['ts', 'True shooting %', 'adv', 'pct'], ['ws48', 'Win shares / 48', 'adv', 'n3'], ['bpm', 'Box plus-minus', 'adv', 's1']
+  ].map(function (x) { return { id: x[0], label: x[1], source: x[2], fmt: x[3] }; });
+  /**
+   * Leaders among the current roster with this team this season (regular season, then the postseason if
+   * that's all there is): per stat the top three, each with game-day availability. Minimum games = 30% of
+   * the most anyone has played.
+   */
   function leaders(save, teamId, opts) {
-    var d = deps(), Y = (opts && opts.season) || save.calendar.seasonYear, roster = (save.players || []).filter(function (p) { return p.teamId === teamId; });
+    opts = opts || {};
+    var d = deps(), Y = opts.season || save.calendar.seasonYear, roster = (save.players || []).filter(function (p) { return p.teamId === teamId; });
+    var date = opts.date || save.calendar.currentDate;
+    if (d.Sn.compareDates(date, save.calendar.currentDate) < 0) date = save.calendar.currentDate;
     var b = d.LS.bucket(save, Y, 'regular', false), type = 'regular';
     if ((!b || !Object.keys(b.c.players).length) && d.LS.bucket(save, Y, 'playoffs', false)) { b = d.LS.bucket(save, Y, 'playoffs', false); type = 'playoffs'; }
     if (!b) return { type: type, rows: [], minGames: 0 };
     var lines = roster.map(function (p) {
       var ss = (b.c.players[p.id] || []).filter(function (s) { return s.seasonYear === Y && s.teamId === teamId && s.g > 0; });
       if (!ss.length) return null;
-      var L = d.CS.line(b.c, ss);
-      return { id: p.id, name: nameOf(p), position: p.position, g: L.totals.g, mpg: L.perGame.mp, pg: L.perGame };
+      var L = d.CS.line(b.c, ss), inj = d.Inj.status(save, p, date);
+      return { id: p.id, name: nameOf(p), position: p.position, portrait: p.portrait || null, g: L.totals.g, pg: L.perGame, adv: L.advanced,
+        status: !inj ? 'available' : inj.dayToDay ? 'day-to-day' : 'out', injury: inj ? inj.label : null };
     }).filter(Boolean);
     var maxG = lines.reduce(function (m, x) { return Math.max(m, x.g); }, 0), minG = Math.max(1, Math.floor(maxG * 0.3));
     var pool = lines.filter(function (x) { return x.g >= minG; });
+    function val(x, s) { var v = x[s.source][s.id]; return typeof v === 'number' && isFinite(v) ? v : null; }
     return { type: type, minGames: minG, rows: LEADER_STATS.map(function (s) {
-      var best = pool.slice().sort(function (x, y) { return (y.pg[s[0]] || 0) - (x.pg[s[0]] || 0); })[0];
-      return { stat: s[0], label: s[1], player: best ? { id: best.id, name: best.name, position: best.position, value: r1(best.pg[s[0]]), g: best.g } : null };
+      var top = pool.filter(function (x) { return val(x, s) != null; }).sort(function (x, y) { return val(y, s) - val(x, s); }).slice(0, 3).map(function (x) {
+        return { id: x.id, name: x.name, position: x.position, portrait: x.portrait, value: s.fmt === 'n1' || s.fmt === 's1' ? r1(val(x, s)) : val(x, s), g: x.g, status: x.status, injury: x.injury };
+      });
+      return { stat: s.id, label: s.label, fmt: s.fmt, player: top[0] || null, top: top };
     }) };
   }
 
@@ -399,6 +439,15 @@
 
   /* --- written analysis ------------------------------------------------------------------------------ */
 
+  var SLOT_NAME = { PG: 'point guard', SG: 'shooting guard', SF: 'small forward', PF: 'power forward', C: 'center' };
+  var CAT_PHRASE = { inside: 'inside scoring', outside: 'outside shooting', playmaking: 'playmaking', defense: 'defense', rebounding: 'rebounding', athleticism: 'athleticism', mental: 'decision-making' };
+  function list(xs) { return xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; }
+  /** The categories where a replacement falls furthest short of the player they replace (≥ 5 points, two at most). */
+  function categoryLoss(gone, rep) {
+    function cat(p, keys) { var v = keys.map(function (k) { var a = p.attributes && p.attributes[k] != null ? p.attributes[k] : p.mental ? p.mental[k] : null; return a; }).filter(function (x) { return typeof x === 'number'; }); return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null; }
+    return deps().TC.catalog().map(function (c) { var a = cat(gone, c.keys), b = cat(rep, c.keys); return { id: c.id, gap: a != null && b != null ? a - b : 0 }; })
+      .filter(function (x) { return x.gap >= 5 && CAT_PHRASE[x.id]; }).sort(function (x, y) { return y.gap - x.gap; }).slice(0, 2).map(function (x) { return CAT_PHRASE[x.id]; });
+  }
   function ord(n) { var s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
   function analysis(save, aId, bId, g) {
     var d = deps(), out = [], names = {}, N = (save.teams || []).length;
@@ -422,12 +471,39 @@
       if (tp.edge) { var sh = tp.edge === 'a' ? aId : bId; out.push({ kind: 'shooting', teamId: sh, text: names[sh] + ' shoot it better from three (' + ord(tp.edge === 'a' ? tp.rankA : tp.rankB) + ' in 3P%).' }); }
       var rb = row('drbPct');
       if (rb.edge) { var rr = rb.edge === 'a' ? aId : bId; out.push({ kind: 'glass', teamId: rr, text: names[rr] + ' finish defensive possessions better (' + ord(rb.edge === 'a' ? rb.rankA : rb.rankB) + ' in defensive rebound %).' }); }
+      // turnover production against the other side's ball security
+      var force = row('oppTovPct'), give = row('tovPct'), third = Math.ceil(N / 3);
+      [[aId, 'rankA', 'rankB'], [bId, 'rankB', 'rankA']].forEach(function (x) {
+        if (force[x[1]] != null && give[x[2]] != null && force[x[1]] <= third && give[x[2]] > N - third)
+          out.push({ kind: 'turnovers', teamId: x[0], text: names[x[0]] + ' force turnovers (' + ord(force[x[1]]) + ' in opponent turnover %), and ' + names[other(x[0])] + ' rank ' + ord(give[x[2]]) + ' in ball security.' });
+      });
     }
     // 2. team ratings: the strongest edges of HDTeamCompare
     var cmp = d.TC.compare(save, aId, bId, { scope: 'rotation', mode: 'ready' });
     var EDGE = { inside: 'scoring inside against the other side’s rim protection', outside: 'outside shooting against the other side’s perimeter defense',
       glass: 'the offensive glass', ball: 'taking care of the ball against the other side’s pressure', size: 'size' };
     if (cmp) cmp.advantages.slice(0, 2).forEach(function (x) { out.push({ kind: 'ratings', teamId: x.teamId, text: 'On paper (player ratings), ' + names[x.teamId] + ' have the edge in ' + (EDGE[x.id] || x.label.toLowerCase()) + '.' }); });
+    if (cmp && st && st.sample.a.g >= CONFIG.minGames && st.sample.b.g >= CONFIG.minGames) {
+      // ratings and results that point opposite ways (theory vs this season's games)
+      [['defense', 'drtg', 'defensive', 'Defensive Rating'], ['outside', 'tpPct', 'outside-shooting', '3P%']].forEach(function (x) {
+        var c = cmp.categories.filter(function (k) { return k.id === x[0]; })[0], r = row(x[1]);
+        if (!c || !r || !r.edge || c.a == null || c.b == null || Math.abs(c.a - c.b) < 2) return;
+        var onPaper = c.a > c.b ? aId : bId, inGames = r.edge === 'a' ? aId : bId;
+        if (onPaper !== inGames) out.push({ kind: 'contrast', teamId: null, text: names[onPaper] + ' have the stronger ' + x[2] + ' ratings, but ' + names[inGames] + ' have posted the better ' + x[3] + ' this season.' });
+      });
+    }
+    if (cmp) {
+      var ba = cmp.construction.a.benchOverall, bb = cmp.construction.b.benchOverall;
+      if (ba != null && bb != null && Math.abs(ba - bb) >= 3) {
+        var deep = ba > bb ? aId : bId;
+        out.push({ kind: 'bench', teamId: deep, text: names[deep] + ' have the stronger bench (reserves’ minutes-weighted overall ' + Math.round(Math.max(ba, bb)) + ' vs ' + Math.round(Math.min(ba, bb)) + ').' });
+      }
+      var spots = {}; spots[aId] = []; spots[bId] = [];
+      cmp.matchups.forEach(function (m) { if (m.edgeTeamId) spots[m.edgeTeamId].push(m.slot); });
+      [aId, bId].forEach(function (id) {
+        if (spots[id].length >= 3) out.push({ kind: 'positions', teamId: id, text: 'In the projected starting matchups, ' + names[id] + ' have the edge ' + (spots[id].length === d.TC.POSITIONS.length ? 'at every position' : 'at ' + list(spots[id])) + '.' });
+      });
+    }
     // 3. form
     [aId, bId].forEach(function (id) {
       var f = form(save, id);
@@ -437,12 +513,27 @@
     // 4. rest and injuries
     if (g && d.S.context) [aId, bId].forEach(function (id) {
       var c = d.S.context(save, g, id);
-      if (c && c.backToBack === 'second') out.push({ kind: 'rest', teamId: other(id), text: names[id] + ' are on the second night of a back-to-back.' });
+      if (!c || c.backToBack !== 'second') return;
+      var o = d.S.context(save, g, other(id)), rest = o && o.restDays >= 1 ? ', while ' + names[other(id)] + ' have had ' + o.restDays + (o.restDays === 1 ? ' day' : ' days') + ' of rest' : '';
+      out.push({ kind: 'rest', teamId: other(id), text: names[id] + ' are on the second night of a back-to-back' + rest + '.' });
     });
     [aId, bId].forEach(function (id) {
-      var av = availability(save, id, g);
-      var hurt = av.out.filter(function (r) { return r.status === 'out'; }).sort(function (a, b) { return b.overall - a.overall; }).filter(function (r) { return r.overall >= CONFIG.injuryOverall; });
-      if (hurt.length) out.push({ kind: 'injury', teamId: other(id), text: names[id] + ' will be without ' + hurt.slice(0, 2).map(function (r) { return r.name + ' (' + r.overall + ')'; }).join(' and ') + (hurt.length > 2 ? ' and ' + (hurt.length - 2) + ' more' : '') + '.' });
+      var av = availability(save, id, g), out0 = av.out.filter(function (r) { return r.status === 'out'; });
+      if (!out0.length) return;
+      // a missing starter: who steps in, and what the team loses (the player against the replacement, by category)
+      var base = d.TC.lineup(save, id, 'baseline'), ready = d.TC.lineup(save, id, 'ready'), slotOf = {};
+      d.TC.POSITIONS.forEach(function (k) { if (base.starters[k]) slotOf[base.starters[k]] = k; });
+      var said = {};
+      out0.filter(function (r) { return slotOf[r.id]; }).sort(function (x, y) { return y.overall - x.overall; }).slice(0, 2).forEach(function (r) {
+        var k = slotOf[r.id], repId = ready.starters[k], rep = repId ? (save.players || []).filter(function (p) { return p.id === repId; })[0] : null;
+        var gone = (save.players || []).filter(function (p) { return p.id === r.id; })[0];
+        var lost = gone && rep ? categoryLoss(gone, rep) : [];
+        out.push({ kind: 'injury', teamId: other(id), text: names[id] + ' will be without their starting ' + (SLOT_NAME[k] || k) + ', ' + r.name + ' (' + r.overall + ')' +
+          (lost.length ? ', potentially reducing their ' + list(lost) : '') + (rep ? '; ' + nameOf(rep) + ' (' + rep.overall + ') projects to start.' : '.') });
+        said[r.id] = true;
+      });
+      var hurt = out0.filter(function (r) { return !said[r.id] && r.overall >= CONFIG.injuryOverall; }).sort(function (a, b) { return b.overall - a.overall; });
+      if (hurt.length) out.push({ kind: 'injury', teamId: other(id), text: names[id] + (Object.keys(said).length ? ' will also be without ' : ' will be without ') + hurt.slice(0, 2).map(function (r) { return r.name + ' (' + r.overall + ')'; }).join(' and ') + (hurt.length > 2 ? ' and ' + (hurt.length - 2) + ' more' : '') + '.' });
     });
     // 5. the series and the spread
     var h = headToHead(save, aId, bId);
@@ -458,7 +549,7 @@
   }
 
   return {
-    WINDOWS: WINDOWS, COMPETITIONS: COMPETITIONS, CONFIG: CONFIG, STATS: STATS,
+    WINDOWS: WINDOWS, COMPETITIONS: COMPETITIONS, CONFIG: CONFIG, STATS: STATS, LEADER_STATS: LEADER_STATS, teamStats: teamStats,
     game: game, header: header, stats: stats, seasons: seasons, form: form, headToHead: headToHead, leaders: leaders,
     availability: availability, ratingsVsResults: ratingsVsResults, analysis: analysis, filters: filters
   };
