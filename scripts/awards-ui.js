@@ -3,7 +3,8 @@
    Shows what HDAwards (scripts/awards.js) stored: the latest snapshot of each
    race (top 10, movement since the previous snapshot) or the frozen final
    results, for the current or any past season. Opening the tab never
-   recalculates anything. Award Settings edits save.awards.settings.
+   recalculates anything. Award Settings edits save.awards.settings. The
+   Weekly & Monthly Honors sub-tab is scripts/honors-ui.js.
    Styles: styles/awards.css.
 
    HDAwardsUI.render(container, save, ctx)   ctx: { replaceSave(next), openTeam }
@@ -15,7 +16,7 @@
   function wstar(kind, id, label, node) { var U = window.HDWatchListUI; return U ? U.withStar(kind, id, label, node) : node; }   // the Watch List star (watchlist-ui.js)
   function A() { return window.HDAwards; }
   function S() { return window.HDSeason; }
-  var state = { year: null, sort: {} };
+  var state = { year: null, sort: {}, tab: 'season' };
 
   function ident(save, Y, id) { return window.HDSchedule.identity(save, Y, id) || { fullName: id, abbreviation: '—', logo: '' }; }
   function f1(v) { return v == null ? '—' : v.toFixed(1); }
@@ -215,12 +216,28 @@
     Aw.ensure(save);
     var years = Aw.years(save);
     if (state.year == null || years.indexOf(state.year) === -1) state.year = save.calendar.seasonYear;
+    // sub-tabs: the season's awards, and weekly and monthly honors (scripts/honors-ui.js)
+    var hasHonors = !!(window.HDHonorsUI && window.HDHonors && save.honors);
+    if (!hasHonors) state.tab = 'season';
+    var tabs = hasHonors ? el('div', { class: 'st-tabs-row' }, [el('div', { class: 'sc-tabs st-views', role: 'tablist', 'aria-label': 'Awards' }, [['season', 'Season Awards'], ['honors', 'Weekly & Monthly Honors']].map(function (t) {
+      return el('button', { class: 'sc-tab', type: 'button', role: 'tab', 'aria-selected': String(state.tab === t[0]), 'data-aw-tab': t[0], text: t[1] });
+    }))]) : null;
+    if (tabs) container.appendChild(tabs);
     var root = el('div', { class: 'aw-root' });
     container.appendChild(root);
+    if (tabs) tabs.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-aw-tab]');
+      if (!b || b.getAttribute('data-aw-tab') === state.tab) return;
+      state.tab = b.getAttribute('data-aw-tab');
+      tabs.querySelectorAll('[data-aw-tab]').forEach(function (x) { x.setAttribute('aria-selected', String(x.getAttribute('data-aw-tab') === state.tab)); });
+      draw();
+    });
+    var honorsCtx = Object.assign({}, ctx, { replaceSave: ctx.replaceSave ? function (next) { save = next; hofSave = next; ctx.replaceSave(next); } : null });
     draw();
 
     function draw() {
       root.textContent = '';
+      if (state.tab === 'honors') { window.HDHonorsUI.render(root, save, honorsCtx); return; }
       var Y = state.year, view = Aw.view(save, Y), sr = view.season;
       var races = Aw.RACES.concat(view.finalized ? ['EOTY'] : []).filter(function (k) { return view.settings.enabled[k] || (sr && sr.races[k]); });
       // toolbar: season, quick navigation, settings
@@ -356,7 +373,9 @@
   }
 
   /** Opens Awards on season Y next time it renders (League History links). */
-  function showSeason(save, Y) { state.year = Y; }
+  function showSeason(save, Y) { state.year = Y; state.tab = 'season'; }
+  /** Opens the Weekly & Monthly Honors sub-tab next time Awards renders. */
+  function showHonors() { state.tab = 'honors'; }
 
-  window.HDAwardsUI = { render: render, showSeason: showSeason };
+  window.HDAwardsUI = { render: render, showSeason: showSeason, showHonors: showHonors };
 })();

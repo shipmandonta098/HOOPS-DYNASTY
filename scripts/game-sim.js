@@ -26,10 +26,10 @@
       contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js'),
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
-      draft: require('./draft.js'), expansion: require('./expansion.js'), snapshots: require('./matchup-snapshots.js'),
+      draft: require('./draft.js'), expansion: require('./expansion.js'), snapshots: require('./matchup-snapshots.js'), honors: require('./honors.js'),
       gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js'), development: require('./development.js'), retirement: require('./retirement.js'), hallOfFame: require('./hall-of-fame.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, snapshots: root.HDMatchupSnapshots, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, development: root.HDDevelopment, retirement: root.HDRetirement, hallOfFame: root.HDHallOfFame };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, snapshots: root.HDMatchupSnapshots, honors: root.HDHonors, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, development: root.HDDevelopment, retirement: root.HDRetirement, hallOfFame: root.HDHallOfFame };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -224,6 +224,8 @@
     if (d.gmOffice && save.gmOffice) d.gmOffice.process(save, next);
     // Power Rankings: the official week (opening night, every 7 days, the final one; no randomness)
     if (d.powerRankings && save.powerRankings) d.powerRankings.process(save, next);
+    // weekly and monthly honors: every period that has ended, in order (scripts/honors.js; no randomness)
+    if (d.honors && save.honors) d.honors.process(save, next);
     // preseason expectations (award races) follow roster moves until opening night
     if (d.awards && save.calendar.phase !== 'playoffs' && save.calendar.phase !== 'offseason') d.awards.snapshotExpectation(save);
     // the Watch List: alerts about today's transactions and watched players' injuries, requests, contracts (no randomness)
