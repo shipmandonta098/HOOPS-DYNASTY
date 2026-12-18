@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /* Garbage time check (engine version 17; see garbageTime() in game-engine.js and
-   HDCoaches.garbageTime). Plays N regular-season games at the current engine version and
-   at version 16 on the same snapshots, and checks:
+   HDCoaches.garbageTime). Plays N regular-season games at version 17 and at version 16
+   on the same snapshots (pinned to 17: later engine versions change who shoots, and so the
+   results), and checks:
    - blowouts: in games with a 20+ lead under 6:00 of the 4th that end 22+ apart, the starters
      are on the bench at the final buzzer; up 25+ after three quarters, starters barely play the 4th;
    - close games are untouched: starters' 4th-quarter minutes within 10 points after three
@@ -22,6 +23,7 @@ var F = require(R + '/data/franchises.js');
 var D = require(R + '/scripts/dynasty.js');
 var E = require(R + '/scripts/game-engine.js');
 var Co = require(R + '/scripts/coaches.js');
+var GT_V = 17;   // the garbage-time version: later engines change shot selection, so results are compared at 17
 var N = Number(process.argv[2]) || 500;
 var t0 = Date.now(), fails = 0, checks = 0;
 function ok(c, msg) { checks++; console.log((c ? '  PASS ' : '  FAIL ') + msg); if (!c) fails++; }
@@ -82,10 +84,10 @@ function play(version, tweak) {
   return o;
 }
 
-var neu = play(E.VERSION), old = play(16);
-console.log('Garbage time — ' + N + ' games, v' + E.VERSION + ' vs v16');
-console.log('  starters left at the buzzer in 20+ point games (of 10): v' + E.VERSION + ' ' + avg(neu.left).toFixed(2) + ', v16 ' + avg(old.left).toFixed(2) + ' (' + neu.big + ' games)');
-console.log('  starters\' 4th-quarter minutes up 25+ after three: v' + E.VERSION + ' ' + avg(neu.q25).toFixed(1) + ', v16 ' + avg(old.q25).toFixed(1) + '; within 10: v' + E.VERSION + ' ' + avg(neu.close).toFixed(1) + ', v16 ' + avg(old.close).toFixed(1));
+var neu = play(GT_V), old = play(16);
+console.log('Garbage time — ' + N + ' games, v' + GT_V + ' vs v16');
+console.log('  starters left at the buzzer in 20+ point games (of 10): v' + GT_V + ' ' + avg(neu.left).toFixed(2) + ', v16 ' + avg(old.left).toFixed(2) + ' (' + neu.big + ' games)');
+console.log('  starters\' 4th-quarter minutes up 25+ after three: v' + GT_V + ' ' + avg(neu.q25).toFixed(1) + ', v16 ' + avg(old.q25).toFixed(1) + '; within 10: v' + GT_V + ' ' + avg(neu.close).toFixed(1) + ', v16 ' + avg(old.close).toFixed(1));
 ok(neu.leftFinal.length > 20 && avg(neu.leftFinal) <= 0.3, 'blowouts end with the starters on the bench (' + avg(neu.leftFinal).toFixed(2) + ' of 10 at the buzzer in games won by 22+, v16 ' + avg(old.leftFinal).toFixed(2) + ')');
 ok(neu.q25.length > 5 && avg(neu.q25) <= 2.5, 'up 25+ after three quarters, starters barely play the 4th');
 ok(Math.abs(avg(neu.close) - avg(old.close)) <= 0.5, 'close games: starters\' 4th-quarter minutes unchanged');
@@ -98,8 +100,8 @@ var flips = neu.wins.filter(function (w, i) { return w !== old.wins[i]; }).lengt
 ok(flips / N < 0.03, 'results unchanged where the game was decided (' + flips + ' of ' + N + ' winners differ)');
 
 console.log('Coaches differ');
-var early = play(E.VERSION, function (s) { s.teams.forEach(function (t) { t.coach.gt = 100; }); });
-var late = play(E.VERSION, function (s) { s.teams.forEach(function (t) { t.coach.gt = 1; }); });
+var early = play(GT_V, function (s) { s.teams.forEach(function (t) { t.coach.gt = 100; }); });
+var late = play(GT_V, function (s) { s.teams.forEach(function (t) { t.coach.gt = 1; }); });
 console.log('  first garbage-time sub, seconds before the end of regulation: early coaches ' + avg(early.firstGt).toFixed(0) + ', ride-the-starters coaches ' + avg(late.firstGt).toFixed(0));
 ok(avg(early.firstGt) > avg(late.firstGt) + 30 && early.gtSubs > late.gtSubs, 'an early coach empties his bench sooner and more often');
 var lab = {};
@@ -108,11 +110,11 @@ ok(Object.keys(lab).length >= 3, 'the league\'s head coaches have different habi
 
 console.log('The user\'s Rotations trigger');
 function withRot(g) { return function (s) { s.teams.forEach(function (t) { t.rot = { closing: [], bench: [], sec: {}, garbage: g }; }); }; }
-var off = play(E.VERSION, withRot({ on: 0, margin: 20, sec: 300 }));
+var off = play(GT_V, withRot({ on: 0, margin: 20, sec: 300 }));
 ok(off.gtSubs === 0 && avg(off.left) >= 4, 'trigger off: the starters play it out (' + avg(off.left).toFixed(1) + ' of 10 at the buzzer)');
-var wide = play(E.VERSION, withRot({ on: 1, margin: 40, sec: 300 }));
+var wide = play(GT_V, withRot({ on: 1, margin: 40, sec: 300 }));
 ok(avg(wide.left) > 3 && wide.gtSubs < neu.gtSubs / 3, 'a 40-point margin doesn\'t fire on a 20-point lead');
-var usual = play(E.VERSION, withRot({ on: 1, margin: 20, sec: 300 }));
+var usual = play(GT_V, withRot({ on: 1, margin: 20, sec: 300 }));
 ok(avg(usual.leftFinal) <= 0.3 && usual.bounce === 0, '20 points under 5:00: starters out, and they stay out (' + avg(usual.leftFinal).toFixed(2) + ' of 10 at the buzzer in games won by 22+)');
 
 console.log('\n' + checks + ' checks, ' + fails + ' failures (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
