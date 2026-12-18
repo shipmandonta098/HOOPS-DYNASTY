@@ -5,6 +5,8 @@
    Styles: styles/schedule.css.
 
    HDScheduleUI.render(container, save, { header(title, intro) })
+   The game dialog (openGame) offers View Matchup for an unplayed game of the current season,
+   which opens the Team Comparisons section for it (HDTeamCompareUI.openMatchup).
    ========================================================================== */
 (function () {
   'use strict';
@@ -109,11 +111,13 @@
     var fav = S().favoriteLine(save, g);
     var final = g.status === 'final';
     var teamNow = function (tid) { return (save.teams || []).filter(function (t) { return t.id === tid; })[0]; };
+    // the roster's overall now (the stored team.overall isn't refreshed after roster moves)
+    var liveOverall = function (tid) { return window.HDRoster ? window.HDRoster.teamOverall((save.players || []).filter(function (p) { return p.teamId === tid; })) : teamNow(tid).overall; };
     function side(t, tid, rec, score, won) {
       return el('div', { class: 'sc-gd-side' + (won ? ' is-winner' : '') }, [
         logo(badge(t), 64, 'sc-gd-logo'),
         el('strong', { class: 'sc-gd-name', text: t.fullName }),
-        el('span', { class: 'sc-gd-rec', text: recText(rec) + (teamNow(tid) && !final ? ' · ' + teamNow(tid).overall + ' OVR' : '') }),
+        el('span', { class: 'sc-gd-rec', text: recText(rec) + (teamNow(tid) && !final ? ' · ' + liveOverall(tid) + ' OVR' : '') }),
         final ? el('span', { class: 'sc-gd-score', text: String(score) }) : null
       ]);
     }
@@ -161,6 +165,9 @@
         return el('tr', null, [el('th', { scope: 'row', text: r[0].abbreviation })].concat(r[1].map(function (v) { return el('td', { text: String(v) }); })).concat([el('td', { class: 'sc-total', text: String(r[2]) })]));
       }))
     ]) : null;
+    // View Matchup (Team Comparisons, scripts/team-compare-ui.js): unplayed games of the current season
+    var TCU = window.HDTeamCompareUI;
+    var canMatchup = !!(TCU && TCU.canOpen && TCU.canOpen() && !final && g.status !== 'canceled' && g.seasonYear === save.calendar.seasonYear);
     var d = el('dialog', { class: 'hd-dialog sc-game-dialog', 'aria-labelledby': 'sc-gd-title' }, [
       el('div', { class: 'sc-gd-head' }, [
         el('h2', { class: 'hd-dialog-title', id: 'sc-gd-title', text: final ? 'Game Summary' : 'Matchup Preview' }),
@@ -177,9 +184,10 @@
         el('h3', { class: 'sc-gd-sub', text: 'Top players' }),
         el('p', null, [el('strong', { text: away.abbreviation + ': ' }), document.createTextNode(leaders(g.awayId) || '—')]),
         el('p', null, [el('strong', { text: home.abbreviation + ': ' }), document.createTextNode(leaders(g.homeId) || '—')]),
-        el('p', { class: 'sc-gd-note', text: 'Statistical leaders appear once games are played. Injury reports aren’t tracked yet.' })
+        el('p', { class: 'sc-gd-note', text: canMatchup ? 'View Matchup has the full preview: leaders, injuries and availability, form, head-to-head and team stats.' : 'Highest-rated players on each roster.' })
       ]) : null,
       final && !g.boxScoreRef ? el('p', { class: 'sc-gd-note', text: 'A full box score wasn’t recorded for this game.' }) : null,
+      canMatchup ? el('div', { class: 'sc-actions sc-gd-matchup' }, [el('button', { class: 'hd-btn', type: 'button', 'data-sc-matchup': g.id, text: 'View Matchup' })]) : null,
       onAction ? gameActions(save, g, { until: true }) : null,
       el('div', { class: 'sc-gd-block' }, [
         el('h3', { class: 'sc-gd-sub', text: 'Previous meetings' }),
@@ -192,6 +200,8 @@
     document.body.appendChild(d);
     d.addEventListener('close', function () { setTimeout(function () { d.remove(); }, 0); });
     d.addEventListener('click', function (e) {
+      var mu = e.target.closest('[data-sc-matchup]');
+      if (mu) { d.close(); TCU.openMatchup(save, mu.getAttribute('data-sc-matchup')); return; }
       var a = e.target.closest('[data-sc-act]');
       if (a && onAction) { d.close(); onAction(a.getAttribute('data-sc-act'), a.getAttribute('data-act-game')); return; }
       if (e.target.closest('[data-sc-close]') || e.target === d) d.close();

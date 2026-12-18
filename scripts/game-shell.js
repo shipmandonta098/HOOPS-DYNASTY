@@ -652,6 +652,8 @@
       badge.textContent = n > 99 ? '99+' : String(n);
       item.setAttribute('aria-description', n + what);
     }
+    // View Matchup from any game dialog opens Team Comparisons for that game
+    if (window.HDTeamCompareUI) window.HDTeamCompareUI.configure({ open: function () { if (save) show('team-compare', true); } });
     // the Watch List star on every screen: it changes the live save in place and saves it
     if (window.HDWatchListUI) window.HDWatchListUI.configure({ save: function () { return save; }, changed: function () { if (save) renderChrome(); } });
 
