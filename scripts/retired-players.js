@@ -60,8 +60,8 @@
   var node = typeof module === 'object' && module.exports;
   var api = factory(function () {
     return node ? {
-      Sn: require('./season.js'), CS: require('./career-stats.js'), Dev: require('./development.js')
-    } : { Sn: root.HDSeason, CS: root.HDCareerStats, Dev: root.HDDevelopment };
+      Sn: require('./season.js'), CS: require('./career-stats.js'), Dev: require('./development.js'), Hon: require('./honors.js')
+    } : { Sn: root.HDSeason, CS: root.HDCareerStats, Dev: root.HDDevelopment, Hon: root.HDHonors };
   });
   if (node) module.exports = api;
   else root.HDRetiredPlayers = api;
@@ -335,6 +335,9 @@
       allDef: (aw.DEF1 || 0) + (aw.DEF2 || 0), def1: aw.DEF1 || 0, def2: aw.DEF2 || 0,
       roy: aw.ROY || 0, mip: aw.MIP || 0, sixthMan: (aw.SMOY || 0) + (aw['6MOY'] || 0), sixthWoman: aw['6WOY'] || 0
     };
+    // weekly and monthly honors (scripts/honors.js; every one counts, several a season)
+    var hon = deps().Hon && save.honors ? deps().Hon.counts(save, pid) : { POTW: 0, POTM: 0, ROTM: 0 };
+    counts.potw = hon.POTW; counts.potm = hon.POTM; counts.rotm = hon.ROTM;
     var any = Object.keys(counts).some(function (k) { return counts[k] > 0; }) || TITLE_STATS.some(function (t) { return titles[t[1]].length; });
     return { counts: counts, titles: titles, since: since, any: any };
   }

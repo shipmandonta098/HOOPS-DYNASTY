@@ -10,6 +10,8 @@
 
    HDHonorsUI.render(container, save, ctx)   ctx: { replaceSave(next) }
    HDHonorsUI.card(save, honorId)            the article header used by the News Feed (or null)
+   HDHonorsUI.playerHistory(save, playerId)  the profile's expandable honors history (or null)
+   HDHonorsUI.showSeason(save, Y)            open on season Y next time (League History)
    ========================================================================== */
 (function () {
   'use strict';
@@ -255,6 +257,41 @@
     }
   }
 
+  /** A player's profile: every weekly / monthly honor, expandable (Career Accolades), or null. */
+  function playerHistory(save, pid) {
+    var Hn = H();
+    if (!Hn || !save.honors) return null;
+    var list = Hn.forPlayer(save, pid);
+    if (!list.length) return null;
+    var rows = list.map(function (h) {
+      return el('tr', null, [
+        el('td', { class: 'is-text' }, [el('span', { class: 'hn-chip', title: Hn.label(h.type), text: h.type })]),
+        el('td', { class: 'is-text', text: S().label(h.seasonYear) }),
+        el('td', { class: 'is-text', text: h.label }),
+        el('td', { class: 'is-text', title: h.teamName || '', text: h.teamAbbr || DASH }),
+        el('td', { class: 'is-text', text: h.conferenceName || 'League-wide' }),
+        el('td', { text: String(h.stats.gp) }),
+        el('td', { text: f1(h.stats.pts) }), el('td', { text: f1(h.stats.reb) }), el('td', { text: f1(h.stats.ast) }),
+        el('td', { text: pct(h.stats.ts) }), el('td', { text: h.stats.w + '-' + h.stats.l })
+      ]);
+    });
+    var head = [['Award', 'Honor'], ['Season', 'Season'], ['Period', 'Award period'], ['Team', 'Franchise at the time'], ['Conf', 'Conference'], ['GP', 'Games played'],
+      ['PPG', 'Points per game'], ['RPG', 'Rebounds per game'], ['APG', 'Assists per game'], ['TS%', 'True shooting'], ['W-L', 'Team record in the period']];
+    return el('details', { class: 'hn-history' }, [
+      el('summary', { class: 'hn-history-sum', text: 'Weekly & Monthly Honors history (' + list.length + ')' }),
+      el('div', { class: 'aw-scroll', tabindex: '0', role: 'region', 'aria-label': 'Weekly and monthly honors history (scrolls sideways)' }, [
+        el('table', { class: 'aw-table hn-hist-table' }, [
+          el('caption', { class: 'hd-visually-hidden', text: 'Weekly and monthly honors, newest first' }),
+          el('thead', null, [el('tr', null, head.map(function (x, i) { return el('th', { scope: 'col', class: i < 5 ? 'is-text' : null, title: x[1] }, [el('span', { text: x[0] })]); }))]),
+          el('tbody', null, rows)
+        ])
+      ])
+    ]);
+  }
+
+  /** Opens the honors sub-tab on season Y next time it renders (League History links). */
+  function showSeason(save, Y) { state = { saveId: save.id, year: Y, type: '', conf: '', month: '', week: '', sort: null }; }
+
   /** The News Feed article header for an honor story: portrait, logo, award, conference, period, announcement. */
   function card(save, honorId) {
     var Hn = H();
@@ -273,5 +310,5 @@
     ]);
   }
 
-  window.HDHonorsUI = { render: render, card: card };
+  window.HDHonorsUI = { render: render, card: card, playerHistory: playerHistory, showSeason: showSeason };
 })();

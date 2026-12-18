@@ -178,3 +178,8 @@ button.aw-card-name:hover { text-decoration: underline; }
   .hn-card-logo { display: none; }
 }
 .hn-table thead th.is-text .aw-sort { text-align: left; justify-content: flex-start; }
+/* the profile's honors history (Career Accolades) */
+.hn-history { margin-top: 0.75rem; min-width: 0; }
+.hn-history-sum { cursor: pointer; font-weight: 600; color: var(--award-gold); padding: 0.35rem 0; }
+.hn-history-sum:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.hn-hist-table { margin-top: 0.5rem; }

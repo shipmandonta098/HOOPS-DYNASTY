@@ -18,6 +18,9 @@
      G existing saves: a schema-47 save migrates with no invented past winners; backfill decides the
        earlier periods once, on request
      H ticker: honors are importance 2 (ticker) by default, kept out of the ticker when the rule is off
+     I careers: Career Accolades count every honor (several a season); counts survive a trade and
+       retirement; franchise lists credit the team at the time; the Hall of Fame adds a small, capped
+       weight (no more than CONFIG.periodicCap) on top of the season awards
    Usage: node tools/validate-honors.js [seed]
 */
 'use strict';
@@ -33,6 +36,8 @@ var Aw = require('../scripts/awards.js');
 var T = require('../scripts/trades.js');
 var N = require('../scripts/news.js');
 var H = require('../scripts/honors.js');
+var RP = require('../scripts/retired-players.js');
+var HOF = require('../scripts/hall-of-fame.js');
 
 var fails = 0;
 function ok(c, m) { console.log((c ? '  PASS ' : '  FAIL ') + m); if (!c) fails++; }
@@ -252,6 +257,31 @@ console.log('H) ticker');
   var y = clone(base); toFirstWeek(y);
   var t2 = N.tickerItems(y, 15);
   ok(t2.some(function (t) { return / named .* Player of the Week\./.test(t.headline); }) && new Set(t2.map(function (t) { return t.id; })).size === t2.length, 'ticker shows the headline once');
+})();
+
+console.log('I) careers, franchises, Hall of Fame');
+(function () {
+  var x = clone(s), items = x.honors.items;
+  var by = {}; items.forEach(function (h) { by[h.playerId] = (by[h.playerId] || 0) + 1; });
+  var top = Object.keys(by).sort(function (a, b) { return by[b] - by[a]; })[0];
+  var c = H.counts(x, top), acc = RP.accolades(x, top).counts;
+  ok(acc.potw === c.POTW && acc.potm === c.POTM && acc.rotm === c.ROTM && c.POTW + c.POTM + c.ROTM === by[top], 'Career Accolades count every honor (' + c.POTW + '× POTW, ' + c.POTM + '× POTM, ' + c.ROTM + '× ROTM)');
+  ok(c.POTW > 1 || Object.keys(by).some(function (k) { return H.counts(x, k).POTW > 1; }), 'several in one season are all counted (no per-season dedupe)');
+  var teams = {}; H.forPlayer(x, top).forEach(function (h) { teams[h.teamId] = 1; });
+  ok(Object.keys(teams).every(function (t) { return H.list(x, { teamId: t }).filter(function (h) { return h.playerId === top; }).length === H.forPlayer(x, top).filter(function (h) { return h.teamId === t; }).length; }), 'franchise lists credit the team at the time');
+  // a trade, then retirement: nothing changes
+  var pl = x.players.filter(function (p) { return p.id === top; })[0], before = JSON.stringify(H.forPlayer(x, top));
+  pl.teamId = x.teams.filter(function (t) { return t.id !== pl.teamId; })[0].id;
+  ok(JSON.stringify(H.forPlayer(x, top)) === before, 'a later trade changes no stored honor');
+  x.players = x.players.filter(function (p) { return p.id !== top; }); pl.teamId = null; pl.retired = true;
+  x.retiredPlayers = (x.retiredPlayers || []).concat([pl]);
+  ok(JSON.stringify(H.forPlayer(x, top)) === before && RP.accolades(x, top).counts.potw === c.POTW, 'kept through retirement');
+  var ev = HOF.evaluate(x, pl), expect = Math.min(HOF.CONFIG.periodicCap, c.POTW * HOF.CONFIG.periodic.POTW + c.POTM * HOF.CONFIG.periodic.POTM + c.ROTM * HOF.CONFIG.periodic.ROTM);
+  ok(near(ev.periodic, expect, 1e-9) && ev.periodic <= HOF.CONFIG.periodicCap, 'Hall of Fame: ' + ev.periodic.toFixed(2) + ' points from honors (cap ' + HOF.CONFIG.periodicCap + ')');
+  var y = clone(x); y.honors.items = [];
+  var ev0 = HOF.evaluate(y, pl);
+  ok(near(ev.score - ev0.score, ev.periodic, 1e-9), 'and nothing else in the score changes (' + ev0.score.toFixed(1) + ' -> ' + ev.score.toFixed(1) + ')');
+  ok(HOF.CONFIG.periodicCap < HOF.CONFIG.honor.ALL1 && HOF.CONFIG.periodic.POTM < HOF.CONFIG.honor.AS, 'modest: the whole cap is below one All-League First Team, a monthly honor below an All-Star selection');
 })();
 
 console.log(fails ? '\n' + fails + ' FAILED' : '\nALL PASS (' + Math.round((Date.now() - t0) / 1000) + ' s)');

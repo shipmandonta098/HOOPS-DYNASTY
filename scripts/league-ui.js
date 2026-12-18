@@ -561,7 +561,16 @@
   /* --- League History ---------------------------------------------------------------------------- */
 
   function history(save) {
-    var R = window.HDLeagueRecords, Aw = window.HDAwards, rows = R.history(save);
+    var R = window.HDLeagueRecords, Aw = window.HDAwards, rows = R.history(save), Hn = window.HDHonors && save.honors ? window.HDHonors : null;
+    // the season's most Player of the Week honors (scripts/honors.js), ties shared
+    function potwCell(Y) {
+      var c = {}, names = {};
+      Hn.list(save, { seasonYear: Y, type: 'POTW' }).forEach(function (h) { c[h.playerId] = (c[h.playerId] || 0) + 1; names[h.playerId] = h.playerName; });
+      var top = Math.max.apply(null, [0].concat(Object.keys(c).map(function (k) { return c[k]; })));
+      if (!top) return el('span', { class: 'lg-muted', text: '—' });
+      return el('span', { class: 'lg-who' }, Object.keys(c).filter(function (k) { return c[k] === top; }).sort().map(function (k) { return playerBtn(k, names[k]); })
+        .concat([el('span', { class: 'lg-muted', text: '×' + top })]));
+    }
     var sixth = Aw && Aw.sixthLabel ? Aw.sixthLabel(save) : 'Sixth Man of the Year';
     var AW = { MVP: ['MVP', 'Most Valuable Player'], DPOY: ['DPOY', 'Defensive Player of the Year'], ROY: ['ROY', 'Rookie of the Year'], SMOY: [/Woman/.test(sixth) ? '6WOY' : '6MOY', sixth],
       MIP: ['MIP', 'Most Improved Player'], COTY: ['COTY', 'Coach of the Year'], EOTY: ['EOTY', 'Executive of the Year'] };
@@ -573,7 +582,8 @@
       return el('span', { text: w.name || ((t ? t.fullName : 'Team') + ' front office') + (w.user ? ' (you)' : '') });
     }
     var head = [['season', 'Season', 'Season'], ['champ', 'Champion', 'League champion'], ['ru', 'Runner-up', 'Finals runner-up'], ['fin', 'Finals', 'Finals series result'],
-      ['best', 'Best record', 'Best regular-season record']].concat(R.AWARD_COLS.map(function (k) { return [k, AW[k][0], AW[k][1]]; })).concat([['links', 'Season pages', 'Standings, bracket, awards, draft and statistics for the season']]);
+      ['best', 'Best record', 'Best regular-season record']].concat(R.AWARD_COLS.map(function (k) { return [k, AW[k][0], AW[k][1]]; }))
+      .concat(Hn ? [['potw', 'Most POTW', 'Most Player of the Week honors that season']] : []).concat([['links', 'Season pages', 'Standings, bracket, awards, draft and statistics for the season']]);
     if (!rows.length) return [panel('history', 'League History', [el('p', { class: 'lg-empty', text: 'No seasons yet.' })])];
     var table = el('div', { class: 'cs-wrap', tabindex: '0', role: 'region', 'aria-label': 'League history (scrolls sideways)' }, [el('table', { class: 'cs-table lg-table lg-history' }, [
       el('caption', { class: 'hd-visually-hidden', text: 'League history by season' }),
@@ -584,6 +594,7 @@
           el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'standings', 'data-lg-y': String(Y), text: 'Standings' }),
           r.postseasonStarted ? el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'playoffs', 'data-lg-y': String(Y), text: 'Bracket' }) : null,
           el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'awards', 'data-lg-y': String(Y), text: 'Awards' }),
+          Hn ? el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'honors', 'data-lg-y': String(Y), text: 'Honors' }) : null,
           r.draftYear ? el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'draft', 'data-lg-y': String(r.draftYear), text: 'Draft' }) : null,
           el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'stats', 'data-lg-y': String(Y), text: 'Stats' })
         ]);
@@ -593,7 +604,8 @@
           el('td', { class: 'is-text' }, [r.finals ? teamBtn(r.finals.runnerUpTeam, r.finals.runnerUp, r.finals.runnerUpTeam ? r.finals.runnerUpTeam.fullName : r.finals.runnerUp) : el('span', { class: 'lg-muted', text: '—' })]),
           el('td', { class: 'is-text', text: r.finals ? r.finals.score : '—' }),
           el('td', { class: 'is-text' }, [r.best ? el('span', { class: 'lg-who' }, r.best.map(function (b) { return el('span', { class: 'lg-who' }, [smallTeam(b.team, Y), el('span', { class: 'lg-muted', text: b.w + '–' + b.l })]); })) : el('span', { class: 'lg-muted', text: r.current ? 'In progress' : '—' })])
-        ].concat(R.AWARD_COLS.map(function (k) { return el('td', { class: 'is-text' }, [winnerCell(r.awards[k], r)]); })).concat([el('td', { class: 'is-text' }, [links])]));
+        ].concat(R.AWARD_COLS.map(function (k) { return el('td', { class: 'is-text' }, [winnerCell(r.awards[k], r)]); }))
+          .concat(Hn ? [el('td', { class: 'is-text' }, [potwCell(Y)])] : []).concat([el('td', { class: 'is-text' }, [links])]));
       }))
     ])]);
     return [panel('history', 'League History', [table,
@@ -645,6 +657,7 @@
         if (where === 'awards' && window.HDAwardsUI && window.HDAwardsUI.showSeason) window.HDAwardsUI.showSeason(save, Yg);
         if (where === 'draft' && window.HDDraftUI && window.HDDraftUI.showYear) window.HDDraftUI.showYear(save, Yg);
         if (where === 'stats' && window.HDStatsUI && window.HDStatsUI.show) window.HDStatsUI.show(save, { year: Yg });
+        if (where === 'honors') { if (window.HDHonorsUI) window.HDHonorsUI.showSeason(save, Yg); if (window.HDAwardsUI && window.HDAwardsUI.showHonors) window.HDAwardsUI.showHonors(); where = 'awards'; }
         if (ctx && ctx.go) ctx.go(where);
         return;
       }

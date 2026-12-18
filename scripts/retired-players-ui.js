@@ -233,6 +233,10 @@
     add(c.mip, 'Most Improved Player', 'Most Improved Player awards');
     add(c.sixthMan, 'Sixth Man of the Year', 'Sixth Man of the Year awards');
     add(c.sixthWoman, 'Sixth Woman of the Year', 'Sixth Woman of the Year awards');
+    // weekly and monthly honors (scripts/honors.js): "18× Player of the Week"
+    [['potw', 'Player of the Week'], ['potm', 'Player of the Month'], ['rotm', 'Rookie of the Month']].forEach(function (x) {
+      if (c[x[0]]) items.push({ n: c[x[0]] + '×', label: x[1], detail: null });
+    });
     RP().TITLE_STATS.forEach(function (t) {
       var ys = a.titles[t[1]];
       add(ys.length, t[2], t[3], ys.map(seasonLabel).join(', '));
@@ -253,6 +257,8 @@
         ]);
       })));
     }
+    var hist = window.HDHonorsUI && window.HDHonorsUI.playerHistory ? window.HDHonorsUI.playerHistory(ctx.save, p.id) : null;
+    if (hist) nodes.push(hist);
     if (a.since != null) nodes.push(el('p', { class: 'rp-acc-note', text: 'From recorded seasons in this league (since ' + seasonLabel(a.since) + '). Statistical titles are per-game leads in completed regular seasons, with the Stats tab’s qualifying minimums.' }));
     return el('section', { class: 'pp-section pp-accolades', 'aria-labelledby': 'pp-acc-title' }, nodes);
   }
