@@ -147,7 +147,18 @@
   //    starters stay out unless the lead falls well under that line (hysteresis). The user's own
   //    Rotations trigger (margin, minutes) keeps its meaning, with the same hysteresis.
   //    Versions 1–16 replay unchanged.
-  var VERSION = 17;
+  // 18: guard production (P.v18). Point guards were the least-used starters (about 18.7% usage
+  //    and 12.9 points against 22–23% for wings) because usage() cut a pass-first player's shots
+  //    hard and nothing in the engine paid for Ball Handling or Speed on a shot. Now usage
+  //    leans less on the pass-first tendency and adds the player's shot creation (creation():
+  //    Ball Handling, drive, isolation), so a creator gets the ball whatever their position; the
+  //    play call fits point guards to threes, drives and pull-ups better (P.v18.fit); a creator
+  //    called to attack (rim / mid) passes it on less (resetCreate); a self-created look
+  //    (pull-up, stepback, fadeaway, running jumper, driving layup / floater / dunk) gains or
+  //    loses a little by Ball Handling (handleEdge), and a drive also by Speed; guards rebound
+  //    a bit more of their team's share (team rebounding unchanged). Checked by
+  //    tools/validate-guards.js. Versions 1–17 replay unchanged.
+  var VERSION = 18;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -217,6 +228,15 @@
       passing: { pass: 62, exp: 0.6, pf: 38, pfSpan: 0.25, iq: 60, iqSpan: 0.1, min: 0.75, max: 1.2 },   // the passers on the floor (league means)
       kickShooter: 0.4,                          // after a kick, the next look leans to the better shooters (× this per 30 points of 3PT)
       steal: { base: 0.66, span: 0.012, min: 0.4, max: 0.85, strip: 3 }  // stealable turnover → steal; the handler's man on a lost ball
+    },
+    // version 18: guard production (see the version note above)
+    v18: {
+      usage: { base: 0.55, passFirst: 320, iso: 260, create: 0.35 },   // base + (100 − pass-first) / passFirst + iso / iso + create × creation()
+      fit: { three: { PG: 1.35 }, rim: { PG: 1.3 }, post: {}, mid: { PG: 1.2 } },   // position fit overrides (PLAYBOOK.positionFit: PG 1.2 / 1.1 / 0.2 / 1.0)
+      resetCreate: 0.7,                     // a rim / mid call: the target's reset weight × (1 − this × creation())
+      handle: 0.002,                        // make-% per (compressed) point of Ball Handling over 62 on a self-created look
+      drive: { handle: 0.6, speed: 0.4 },   // a drive's handle rating: this mix of Ball Handling and Speed
+      reb: { C: 1.7, PF: 1.45, SF: 1, SG: 0.9, PG: 0.8 }   // rebound share weights by position (version 17: SG 0.75, PG 0.62)
     }
   };
 
@@ -733,6 +753,7 @@
     if (/dunk/.test(type)) p += 0.14;
     if (ctx.penalty) p -= ctx.penalty;                 // forced against the system / attacking for contact
     if (/alley/.test(type)) p -= 0.04;
+    if (st.v >= 18) p += handleEdge(sh, z, type, ctx);
     if (st.teams[t].home) p += P.homeEdge;
     if (st.teams[t].tired && st.v < 3) p -= P.b2bShot;  // v1–2: back-to-back penalty (v3: the players' actual energy instead)
     if (st.v >= 3 && typeof sh.mo === 'number') p += clamp((sh.mo - 60) / 40, -1.5, 1) * P.v3.moraleShot;   // morale: confidence, a small edge
@@ -741,6 +762,16 @@
     if (clutchTime(st)) p += (ment(sh, 'clutch') - 55) * 0.0012;
     p += (ment(sh, 'iq') - 55) * 0.0005;
     return clamp(p, 0.01, 0.97);
+  }
+
+  // version 18: a self-created look gains (or loses) by the shooter's handle; a drive also by Speed
+  var SELF18 = /pull-up|stepback|fadeaway|running jumper|driving/;
+  function handleEdge(sh, z, type, ctx) {
+    if (ctx.putback || ctx.transition || z === 'heave') return 0;
+    var V = P.v18, drive = /driving/.test(type) || (z === 'rim' && !/standing|alley/.test(type));
+    if (!drive && !SELF18.test(type)) return 0;
+    var h = drive ? attr(sh, 'ballHandling') * V.drive.handle + attr(sh, 'speed') * V.drive.speed : attr(sh, 'ballHandling');
+    return (h - 62) * V.handle;
   }
 
   function ftChance(sh) { return clamp(P.ft.base + attr(sh, 'freeThrow') * P.ft.scale, 0.35, 0.95); }
@@ -775,7 +806,7 @@
     var orbP = clamp(P.orb * Math.pow(o / dd, 1.4), 0.12, 0.4);
     var side = chance(st, orbP) ? t : 1 - t;
     var off = side === t;
-    var POSW = { C: 1.7, PF: 1.45, SF: 1, SG: 0.75, PG: 0.62 };
+    var POSW = st.v >= 18 ? P.v18.reb : { C: 1.7, PF: 1.45, SF: 1, SG: 0.75, PG: 0.62 };
     var idx = pickWeighted(st, st.on[side], function (i) {
       var p = plr(st, side, i);
       return POSW[p.pos] * Math.pow(attr(p, off ? 'offensiveRebounding' : 'defensiveRebounding') / 50, 2) * (0.5 + ten(p, off ? 'crashGlass' : 'boxOut') / 100);
@@ -1354,8 +1385,10 @@
 
   // Ball handler / shooter selection: usage from overall + tendencies
   function usage(st, t, i) {
-    var p = plr(st, t, i);
-    return Math.pow((60 + (p.ovr - 60) * P.talent) / 60, 3) * (0.45 + (100 - ten(p, 'passFirst')) / 160 + ten(p, 'iso') / 260) * fatigue(st, t, i);
+    var p = plr(st, t, i), U = P.v18.usage;
+    var style = st.v >= 18 ? U.base + (100 - ten(p, 'passFirst')) / U.passFirst + ten(p, 'iso') / U.iso + U.create * creation(p)   // version 18: creators get the ball
+      : 0.45 + (100 - ten(p, 'passFirst')) / 160 + ten(p, 'iso') / 260;
+    return Math.pow((60 + (p.ovr - 60) * P.talent) / 60, 3) * style * fatigue(st, t, i);
   }
 
   function possession(st) {
@@ -1577,7 +1610,8 @@
     var play = pickWeighted(st, PLAYS, function (k) { return w[k]; });
     var slots = [0, 1, 2, 3, 4].filter(function (sl) { return st.on[t][sl] !== exclude; });
     var target = st.on[t][pickWeighted(st, slots, function (sl) {
-      var i = st.on[t][sl], w8 = usage(st, t, i) * (PLAYBOOK.positionFit[play][plr(st, t, i).pos] || 1);
+      var i = st.on[t][sl], pos = plr(st, t, i).pos, fit = st.v >= 18 && P.v18.fit[play][pos] != null ? P.v18.fit[play][pos] : PLAYBOOK.positionFit[play][pos];
+      var w8 = usage(st, t, i) * (fit || 1);
       // version 16: a kick-out finds the shooters
       if (ctx.kicked && st.v >= 16 && (play === 'three' || play === 'mid')) w8 *= Math.pow(1 + P.v16.kickShooter * (attr(plr(st, t, i), play === 'three' ? 'threePoint' : 'midRange') - 60) / 30, 2);
       return w8;
@@ -1614,6 +1648,7 @@
       var R = PLAYBOOK.resolve, opts = { shoot: R.shoot * (0.5 + fit / 100) };
       if (canReset) opts.reset = R.reset * (ten(p, 'passFirst') + ten(p, 'driveKick')) / 200 * (0.6 + (st.teams[t].coach.move == null ? 0.5 : st.teams[t].coach.move));
       if (canReset && st.v >= 16) opts.reset *= Math.pow(attr(p, 'pass') / P.v16.passing.pass, P.v16.resetPass);   // version 16: playmakers move it on
+      if (canReset && st.v >= 18 && (call.play === 'rim' || call.play === 'mid')) opts.reset *= 1 - P.v18.resetCreate * creation(p);   // version 18: a creator called to attack keeps it
       if (call.play === 'rim' || call.play === 'post') opts.drawFoul = R.drawFoul * ten(p, 'rimAttack') / 100 * attr(p, 'strength') / 60;
       if (call.play === 'rim') opts.floater = R.floater * ten(p, 'floater') / 100;
       var act = pickWeighted(st, Object.keys(opts), function (k) { return opts[k]; });
