@@ -191,7 +191,9 @@
           el('div', { class: 'wl-team' }, [
             el('span', { class: 'wl-abbr', text: ident[t].abbreviation }),
             el('span', { class: 'wl-name', text: ident[t].fullName }),
-            el('span', { class: 'wl-rec', text: recs[t] + (v.p ? ' · Fouls ' + v.fouls[t] + ' · TO ' + v.tos[t] : '') })
+            // each part stays whole; on a narrow board the line wraps only at the separators
+            el('span', { class: 'wl-rec' }, [el('span', { class: 'wl-rec-part', text: recs[t] })].concat(v.p ? [
+              ' · ', el('span', { class: 'wl-rec-part', text: 'Fouls ' + v.fouls[t] }), ' · ', el('span', { class: 'wl-rec-part', text: 'TO ' + v.tos[t] })] : []))
           ]),
           el('span', { class: 'wl-score', text: String(score) }),
           el('span', { class: 'wl-ball', 'aria-label': v.poss === t ? 'Possession' : null, text: v.poss === t ? '●' : '' })
