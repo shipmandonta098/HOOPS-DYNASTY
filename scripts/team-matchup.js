@@ -41,6 +41,16 @@
                     starting matchups, form, rest vs rest, a missing starter with what the team
                     loses against the replacement, other 75+ players out, the series, the spread),
                     each tagged with the team it favours (or none); no predictions
+   GLOSSARY / define(id)          what each stat means and how it's computed (the stats table, the
+                    leaders, ratings vs results, the pregame snapshot and the availability
+                    columns), for the tooltips; null for an unknown id
+   sortStats(rows, sort)          a stats table's rows in the order picked: sort = { key, dir } with
+                    key order (the table's own order) | label (A–Z) | rankA | rankB (1st first)
+                    | edge (Team A's edges, then even, then Team B's; style stats last) and dir
+                    1 / -1 (-1 reverses); rows without a value stay last either way
+   sortAvailability(rows, sort)   availability rows: key minutes (the model's order: projected
+                    minutes, then overall) | name | status (available, day-to-day, out) |
+                    energy | starter (PG … C, then the rest)
    Per-game totals are cached by save and game id (a final score never changes); league tables
    are cached per save, date, filters and the completed games' count and scores.
    ========================================================================== */
@@ -548,7 +558,100 @@
     return out;
   }
 
+  /* --- glossary and table sorting (pure: no save) --------------------------------------------------- */
+
+  var GLOSSARY = {
+    pts: 'Points scored per game.',
+    oppPts: 'Points allowed per game. Lower is better.',
+    margin: 'Average point differential: points scored minus points allowed, per game.',
+    fgPct: 'Field-goal percentage: field goals made ÷ field goals attempted (2s and 3s).',
+    tpPct: '3-point percentage: 3-pointers made ÷ 3-pointers attempted.',
+    ftPct: 'Free-throw percentage: free throws made ÷ free throws attempted.',
+    tp: '3-pointers made per game.',
+    tpa: '3-point attempts per game. A style stat: more isn’t better or worse.',
+    fta: 'Free-throw attempts per game.',
+    reb: 'Total rebounds (offensive + defensive) per game.',
+    trb: 'Total rebounds (offensive + defensive) per game.',
+    orb: 'Offensive rebounds per game.',
+    ast: 'Assists per game: passes that led directly to a made basket.',
+    stl: 'Steals per game.',
+    blk: 'Blocked shots per game.',
+    tov: 'Turnovers per game. Lower is better.',
+    pf: 'Personal fouls per game. Lower is better.',
+    paint: 'Points scored in the paint per game (games with a full box score).',
+    fastBreak: 'Fast-break points per game (games with a full box score).',
+    second: 'Second-chance points per game: scored after an offensive rebound (games with a full box score).',
+    bench: 'Points by players who didn’t start, per game. A style stat.',
+    pace: 'Pace: possessions per 48 minutes. A style stat: faster isn’t better or worse.',
+    ortg: 'Offensive rating: points scored per 100 possessions.',
+    drtg: 'Defensive rating: points allowed per 100 possessions. Lower is better.',
+    net: 'Net rating: offensive rating minus defensive rating (point differential per 100 possessions).',
+    efg: 'Effective field-goal percentage: (FG + 0.5 × 3P) ÷ FGA, crediting a 3-pointer as 1.5 makes.',
+    ts: 'True shooting percentage: points ÷ (2 × (FGA + 0.44 × FTA)), shooting efficiency including free throws.',
+    tovPct: 'Turnover percentage: turnovers ÷ (FGA + 0.44 × FTA + turnovers), the share of possessions lost. Lower is better.',
+    orbPct: 'Offensive rebound percentage: offensive rebounds ÷ (offensive rebounds + the opponent’s defensive rebounds).',
+    drbPct: 'Defensive rebound percentage: defensive rebounds ÷ (defensive rebounds + the opponent’s offensive rebounds).',
+    ftr: 'Free-throw rate: free-throw attempts ÷ field-goal attempts.',
+    tpar: '3PA rate: 3-point attempts ÷ field-goal attempts, the share of shots from three. A style stat.',
+    astRate: 'Assisted FG%: assists ÷ field goals made, the share of baskets that came off a pass. A style stat.',
+    oppEfg: 'Opponent effective field-goal percentage allowed. Lower is better.',
+    oppTovPct: 'Opponent turnover percentage: the share of the opponent’s possessions that end in a turnover.',
+    mp: 'Minutes played per game.',
+    per: 'Player Efficiency Rating: per-minute production adjusted for pace, league average 15.',
+    ws48: 'Win shares per 48 minutes: the wins a player produced, per 48 minutes played. League average is about .100.',
+    bpm: 'Box plus-minus: points per 100 possessions a player adds over a league-average player, from the box score.',
+    energy: 'Energy today: how rested the player is going into the game (100% = fully rested), with its tier.',
+    minutes: 'Projected minutes in the game-ready rotation (injured players out, energy counted).',
+    starter: 'The position the player is projected to start at.'
+  };
+  function define(id) { return GLOSSARY[id] || null; }
+
+  function sortStats(rows, sort) {
+    var key = sort && sort.key || 'order', dir = sort && sort.dir === -1 ? -1 : 1;
+    var list = rows.map(function (r, i) { return { r: r, i: i }; });
+    function edgeVal(r) { return !r.better ? null : r.edge === 'a' ? 0 : r.edge === 'b' ? 2 : r.a == null || r.b == null ? null : 1; }
+    function val(x) {
+      var r = x.r;
+      if (key === 'label') return r.label.toLowerCase();
+      if (key === 'rankA') return r.rankA == null ? null : r.rankA;
+      if (key === 'rankB') return r.rankB == null ? null : r.rankB;
+      if (key === 'edge') return edgeVal(r);
+      return x.i;
+    }
+    list.sort(function (x, y) {
+      var a = val(x), b = val(y);
+      if (a == null || b == null) return a == null && b == null ? x.i - y.i : a == null ? 1 : -1;   // missing values last either way
+      var c = a < b ? -1 : a > b ? 1 : 0;
+      if (!c && key === 'edge') c = (x.r.rankA == null ? 99 : x.r.rankA - (x.r.rankB || 0)) - (y.r.rankA == null ? 99 : y.r.rankA - (y.r.rankB || 0));   // biggest rank gap first
+      return (c * dir) || (x.i - y.i);
+    });
+    return list.map(function (x) { return x.r; });
+  }
+
+  var STATUS_ORDER = { available: 0, 'day-to-day': 1, out: 2 };
+  var SLOT_ORDER = { PG: 0, SG: 1, SF: 2, PF: 3, C: 4 };
+  function sortAvailability(rows, sort) {
+    var key = sort && sort.key || 'minutes', dir = sort && sort.dir === -1 ? -1 : 1;
+    var list = rows.map(function (r, i) { return { r: r, i: i }; });
+    function val(x) {
+      var r = x.r;
+      if (key === 'name') return (r.name || '').toLowerCase();
+      if (key === 'status') return STATUS_ORDER[r.status] != null ? STATUS_ORDER[r.status] : 3;
+      if (key === 'energy') return r.energy == null ? null : -r.energy;   // most rested first
+      if (key === 'starter') return r.starter ? SLOT_ORDER[r.starter] : 5;
+      return x.i;
+    }
+    list.sort(function (x, y) {
+      var a = val(x), b = val(y);
+      if (a == null || b == null) return a == null && b == null ? x.i - y.i : a == null ? 1 : -1;
+      var c = a < b ? -1 : a > b ? 1 : 0;
+      return (c * dir) || (x.i - y.i);
+    });
+    return list.map(function (x) { return x.r; });
+  }
+
   return {
+    GLOSSARY: GLOSSARY, define: define, sortStats: sortStats, sortAvailability: sortAvailability,
     WINDOWS: WINDOWS, COMPETITIONS: COMPETITIONS, CONFIG: CONFIG, STATS: STATS, LEADER_STATS: LEADER_STATS, teamStats: teamStats,
     game: game, header: header, stats: stats, seasons: seasons, form: form, headToHead: headToHead, leaders: leaders,
     availability: availability, ratingsVsResults: ratingsVsResults, analysis: analysis, filters: filters

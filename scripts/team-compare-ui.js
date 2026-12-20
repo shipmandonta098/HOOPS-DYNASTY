@@ -17,6 +17,9 @@
      Statistics         completed-game stats with filters (season, last 5 / 10 / 20, home, road,
                         competition), league ranks, edges; ratings vs results
      Form & History     recent form of both teams, the head-to-head
+   The Statistics and Matchup tabs' tables sort by their column headers (state.filters.sort, kept
+   while the section is open) and every stat label explains itself on hover or tap
+   (scripts/team-matchup-ui.js).
    View Matchup: every game dialog (HDScheduleUI.openGame: schedule list, calendar, league day,
    upcoming cards, playoffs, news) offers it for an unplayed game; openMatchup(save, gameId)
    sets the teams (your team as A when it plays) and the shell shows this section (configure).
@@ -376,6 +379,13 @@
       var t = e.target.closest('[data-tc-swap]');
       if (t) { var x = state.a; state.a = state.b; state.b = x; draw(); root.querySelector('[data-tc-swap]').focus(); return; }
       if ((t = e.target.closest('[data-tc-tab]'))) { state.tab = t.getAttribute('data-tc-tab'); draw(); root.querySelector('[data-tc-tab="' + state.tab + '"]').focus(); return; }
+      if ((t = e.target.closest('[data-tm-sort]'))) {   // sortable tables: a new column ascending, again descending, a third time back to the table's own order
+        var sk = t.getAttribute('data-tm-sort'), parts = sk.split('|'), sorts = state.filters.sort = state.filters.sort || {}, cur = sorts[parts[0]];
+        sorts[parts[0]] = !cur || cur.key !== parts[1] ? { key: parts[1], dir: 1 } : cur.dir === 1 ? { key: parts[1], dir: -1 } : null;
+        draw();
+        var back = root.querySelector('[data-tm-sort="' + sk + '"]'); if (back) back.focus();
+        return;
+      }
       if ((t = e.target.closest('[data-tm-game]'))) { if (window.HDScheduleUI) window.HDScheduleUI.openGame(save, t.getAttribute('data-tm-game'), null); return; }
       if ((t = e.target.closest('[data-tc-go]'))) { if (ctx && ctx.go) ctx.go(t.getAttribute('data-tc-go')); return; }
       var team = e.target.closest('[data-open-team]');
