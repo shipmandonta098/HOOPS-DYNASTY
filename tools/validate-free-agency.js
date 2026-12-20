@@ -228,32 +228,61 @@ ok(!Object.keys(sv2.lineups[tm]).some(function (k) { return sv2.lineups[tm][k] =
 // the team keeps him out of the starting five on short minutes (a saved rotation): a broken promise
 var Ro = require('../scripts/rotations.js');
 var twin = JSON.parse(JSON.stringify(sv2)); delete twin.players.filter(function (p) { return p.id === star.id; })[0].promise;
+// The team keeps him on 6 minutes off the bench for the whole stretch, the way a user re-saves a
+// rotation: injured players come out of the lineup, minutes and units (the engine sets aside a
+// saved rotation that counts on an injured player, and the injury fill-in would start him), and
+// a rotation reset by a CPU trade is saved again. Called before every game day.
+var Inj = require('../scripts/injuries.js'), POS5 = ['PG', 'SG', 'SF', 'PF', 'C'];
 function bench(sv) {
-  var lu = sv.lineups[tm];
-  Object.keys(lu).forEach(function (k) { if (lu[k] === star.id) { var alt = sv.players.filter(function (p) { return p.teamId === tm && p.position === k && p.id !== star.id; })[0]; if (alt) lu[k] = alt.id; } });
-  var rot = Ro.defaults(sv, tm), spare = (rot.minutes[star.id] || 0) - 6;
-  if (spare <= 0) return true;
-  rot.minutes[star.id] = 6;
-  var others = Object.keys(rot.minutes).filter(function (id) { return id !== star.id; }).sort(function (x, y) { return rot.minutes[x] - rot.minutes[y]; });
+  var out = {}; Inj.gameRoster(sv, tm).out.forEach(function (p) { out[p.id] = 1; });
+  var mine = sv.players.filter(function (p) { return p.teamId === tm; });
+  var free = function (p) { return p.id !== star.id && !out[p.id]; };
+  var lu = sv.lineups[tm], used = {};
+  POS5.forEach(function (k) { if (lu[k] && lu[k] !== star.id && !out[lu[k]] && mine.some(function (p) { return p.id === lu[k]; })) used[lu[k]] = 1; else lu[k] = null; });
+  POS5.forEach(function (k) {
+    if (lu[k]) return;
+    var alt = mine.filter(function (p) { return free(p) && !used[p.id] && p.position === k; })[0] || mine.filter(function (p) { return free(p) && !used[p.id]; })[0];
+    if (alt) { lu[k] = alt.id; used[alt.id] = 1; }
+  });
+  var rot = Ro.defaults(sv, tm), spare = 0;
+  Object.keys(rot.minutes).forEach(function (id) {
+    var cap = out[id] ? 0 : id === star.id ? 6 : null;
+    if (cap != null && rot.minutes[id] > cap) { spare += rot.minutes[id] - cap; rot.minutes[id] = cap; }
+  });
+  var others = Object.keys(rot.minutes).filter(function (id) { return id !== star.id && !out[id]; }).sort(function (x, y) { return rot.minutes[x] - rot.minutes[y]; });
   for (var i = 0; spare > 0 && i < others.length; i++) { var room = Math.min(spare, 36 - rot.minutes[others[i]]); if (room > 0) { rot.minutes[others[i]] += room; spare -= room; } }
+  ['bench', 'closing'].forEach(function (u) {
+    POS5.forEach(function (k) {
+      var id = rot.units[u][k];
+      if (id && !out[id] && rot.minutes[id] > 0) return;
+      var inUnit = POS5.map(function (q) { return rot.units[u][q]; });
+      rot.units[u][k] = others.filter(function (x) { return rot.minutes[x] > 0 && inUnit.indexOf(x) === -1; }).sort(function (x, y) { return rot.minutes[y] - rot.minutes[x]; })[0] || null;
+    });
+  });
   return Ro.store(sv, tm, rot).valid !== false;
 }
-G.advanceTo(sv2, G.milestones(sv2)[0].date); G.advanceTo(twin, G.milestones(twin)[0].date);
+var benchFrom = G.milestones(sv2)[0].date;
+G.advanceTo(sv2, benchFrom); G.advanceTo(twin, G.milestones(twin)[0].date);
 ok(bench(sv2) && bench(twin), 'the team saves a rotation with him on 6 minutes off the bench');
 var me = function (sv) { return sv.players.filter(function (p) { return p.id === star.id; })[0]; };
 var m0 = M.evaluate(sv2, me(sv2)).value;
+bench(sv2); bench(twin);
 G.advanceDay(sv2); G.advanceDay(twin);
 var one = M.evaluate(sv2, me(sv2)).factors.filter(function (f) { return f.id === 'role'; })[0];
 ok(one.impact >= 0, 'after one game the promise isn’t held against the team yet (' + one.detail + ')');
 var base = null;                                          // first stored (smoothed) morale value: the trajectory's start
 var traj = [];
+var benchedAll = true;
 for (var g = 0; g < 24; g++) {
+  benchedAll = bench(sv2) && bench(twin) && benchedAll;
   G.advanceDay(sv2); G.advanceDay(twin);
   var mv = me(sv2).condition && me(sv2).condition.morale;
   if (base == null && typeof mv === 'number') base = mv;
   if (g % 6 === 5) traj.push(Math.round(mv));
 }
 var after = me(sv2), afterT = me(twin);
+var lastLog = (after.condition.log || []).filter(function (x) { return x.d >= benchFrom; });
+ok(benchedAll && after.teamId === tm && lastLog.length >= 8 && lastLog.every(function (x) { return x.m <= 20; }) && lastLog.reduce(function (a, x) { return a + x.m; }, 0) / lastLog.length <= 14, 'he stays on the bench on short minutes for the whole stretch, far below a starter’s 26 (' + lastLog.map(function (x) { return Math.round(x.m); }).join(' ') + ' MPG)');
 var fr = M.evaluate(sv2, after).factors.filter(function (f) { return f.id === 'role'; })[0];
 console.log('       morale ' + Math.round(base) + ' → ' + traj.join(' → ') + ' (same player, no promise: ' + Math.round(afterT.condition.morale) + ') · ' + fr.detail.slice(0, 100));
 ok(fr.impact < 0 && /Promised a starter/.test(fr.detail), 'sustained bench minutes break the promise (role factor ' + fr.impact + ')');

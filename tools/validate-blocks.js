@@ -8,8 +8,8 @@
      and teams spread out with their rim protectors;
    - rim protectors stand out: the top shot blocker's share of his team's blocks, a 2+
      blocks-a-game leader, centers well ahead of guards, some 5+ block games;
-   - scoring unchanged against version 11 (points, FG%, inside FG%) and version 11 games
-     have the old rates.
+   - scoring unchanged by the block change: version 12 against version 11 (points, FG%,
+     inside FG%; later versions move scoring on purpose), and version 11 games have the old rates.
    node tools/validate-blocks.js [games=1230] */
 'use strict';
 var path = require('path');
@@ -65,7 +65,9 @@ function play(version) {
   };
 }
 
-var neu = play(E.VERSION), old = play(11);
+// the block rates are checked at the current version; "scoring unchanged" isolates the block change
+// itself (v12 vs v11): later versions move scoring on purpose (v18 guards, v19 centers)
+var neu = play(E.VERSION), old = play(11), b12 = E.VERSION === 12 ? neu : play(12);
 function line(v, x) {
   return 'v' + v + ': ' + x.perTeam.toFixed(2) + ' blocks per team game (teams ' + x.lo.toFixed(1) + '–' + x.hi.toFixed(1) + '), leader ' + x.leader.toFixed(2) +
     ' a game, top blocker ' + Math.round(x.share * 100) + '% of his team\'s, C ' + x.c.toFixed(2) + ' / G ' + x.g.toFixed(2) + ' a game, 5+ block games ' + x.big +
@@ -73,6 +75,7 @@ function line(v, x) {
 }
 console.log('Shot blocking — ' + N + ' games');
 console.log('  ' + line(E.VERSION, neu));
+if (b12 !== neu) console.log('  ' + line(12, b12));
 console.log('  ' + line(11, old));
 
 ok(neu.bad === 0, neu.bad + ' blocks not on a blocked miss by the right defender');
@@ -84,8 +87,8 @@ if (N >= 600) {
   ok(neu.big >= 20, 'too few 5+ block games: ' + neu.big);
 }
 ok(neu.c >= 2.5 * neu.g, 'centers not well ahead of guards: C ' + neu.c.toFixed(2) + ' G ' + neu.g.toFixed(2));
-ok(Math.abs(neu.pts - old.pts) <= 1.0, 'scoring moved: ' + neu.pts.toFixed(1) + ' vs ' + old.pts.toFixed(1));
-ok(Math.abs(neu.fgp - old.fgp) <= 0.006 && Math.abs(neu.inside - old.inside) <= 0.01, 'shooting moved');
+ok(Math.abs(b12.pts - old.pts) <= 1.0, 'blocks moved scoring: v12 ' + b12.pts.toFixed(1) + ' vs v11 ' + old.pts.toFixed(1));
+ok(Math.abs(b12.fgp - old.fgp) <= 0.006 && Math.abs(b12.inside - old.inside) <= 0.01, 'blocks moved shooting (v12 vs v11)');
 ok(old.perTeam < 4.3 && old.bad === 0, 'version 11 rates changed: ' + old.perTeam.toFixed(2));
 
 console.log('\n' + checks + ' checks, ' + fails + ' failures');
