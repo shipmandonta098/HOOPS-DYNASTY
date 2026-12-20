@@ -15,6 +15,8 @@
      G analysis: every note names a team in the matchup (or none) and reflects its numbers
      H no side effects: the save is byte-identical and no random numbers are drawn
      I custom league size (teams removed) and game length (10-minute quarters)
+     J the stat glossary (every stat defined, lower-is-better and style stats say so) and the
+       table sorts (ranks, names, edges, availability; missing values last; input untouched)
    Usage: node tools/validate-team-matchup.js [seed]
 */
 'use strict';
@@ -277,6 +279,45 @@ console.log('I) league size and game length');
   ok(row(sy, 'pts').a < row(M.stats(s, user, opp, {}), 'pts').a, 'points per game reflect the shorter games');
   var avy = M.availability(y, user, gy), tot = avy.rows.reduce(function (a, q) { return a + q.minutes; }, 0);
   ok(Math.abs(tot - 200) <= avy.rows.length && avy.rows.every(function (q) { return q.minutes <= 40; }), 'projected minutes: a 200-minute pool (' + tot + ')');
+})();
+
+console.log('J) stat glossary and table sorting');
+(function () {
+  var ids = M.STATS.map(function (x) { return x.id; }).concat(M.LEADER_STATS.map(function (x) { return x.id; }), ['energy', 'minutes', 'starter']);
+  var missing = ids.filter(function (id) { return !M.define(id); });
+  ok(!missing.length, 'every stat, leader category and availability column has a definition' + (missing.length ? ' (missing ' + missing.join(', ') + ')' : ''));
+  ok(M.define('nope') === null && M.define(null) === null, 'an unknown id has no definition');
+  ok(M.STATS.filter(function (x) { return x.better === -1; }).every(function (x) { return /Lower is better/.test(M.define(x.id)); }), 'every lower-is-better stat says so');
+  ok(M.STATS.filter(function (x) { return x.better === 0; }).every(function (x) { return /style stat/i.test(M.define(x.id)); }), 'every style stat says so');
+  var st = M.stats(s, user, opp, {}), trad = st.rows.filter(function (r) { return r.group === 'traditional'; });
+  var before = JSON.stringify(trad);
+  ok(JSON.stringify(M.sortStats(trad, null)) === before && JSON.stringify(M.sortStats(trad, { key: 'order', dir: 1 })) === before, 'default order is the table’s own');
+  ok(JSON.stringify(trad) === before, 'sorting never changes the rows it was given');
+  function ranksOk(list, k, dir) {
+    var v = list.map(function (r) { return r[k]; }), seenNull = false;
+    for (var i = 0; i < v.length; i++) { if (v[i] == null) { seenNull = true; continue; } if (seenNull) return false; if (i && v[i - 1] != null && (v[i] - v[i - 1]) * dir < 0) return false; }
+    return true;
+  }
+  ok(ranksOk(M.sortStats(trad, { key: 'rankA', dir: 1 }), 'rankA', 1) && ranksOk(M.sortStats(trad, { key: 'rankA', dir: -1 }), 'rankA', -1), 'sort by Team A rank, both ways, missing ranks last');
+  ok(ranksOk(M.sortStats(trad, { key: 'rankB', dir: 1 }), 'rankB', 1), 'sort by Team B rank');
+  var lab = M.sortStats(trad, { key: 'label', dir: 1 }).map(function (r) { return r.label.toLowerCase(); });
+  ok(lab.every(function (x, i) { return !i || lab[i - 1] <= x; }), 'sort by stat name A–Z');
+  var adv = st.rows.filter(function (r) { return r.group === 'advanced'; }), byEdge = M.sortStats(adv, { key: 'edge', dir: 1 });
+  function ev(r) { return !r.better ? 9 : r.edge === 'a' ? 0 : r.edge === 'b' ? 2 : 1; }
+  var e = byEdge.map(ev);
+  ok(e.every(function (x, i) { return !i || e[i - 1] <= x; }) && byEdge.length === adv.length, 'sort by edge: Team A’s edges, then even, then Team B’s, style stats last');
+  var e2 = M.sortStats(adv, { key: 'edge', dir: -1 }).map(ev), styled = e2.filter(function (x) { return x === 9; }).length;
+  ok(e2.slice(0, e2.length - styled).every(function (x, i, a) { return !i || a[i - 1] >= x; }) && e2.slice(e2.length - styled).every(function (x) { return x === 9; }), 'reversed edge order keeps style stats last');
+  var av = M.availability(s, user, nextOpp(s, user)).rows;
+  ok(JSON.stringify(M.sortAvailability(av, null)) === JSON.stringify(av), 'availability default order is the model’s (projected minutes)');
+  var en = M.sortAvailability(av, { key: 'energy', dir: 1 }).map(function (r) { return r.energy; });
+  ok(en.every(function (x, i) { return !i || en[i - 1] >= x; }), 'availability by energy: most rested first');
+  var so = M.sortAvailability(av, { key: 'status', dir: 1 }).map(function (r) { return { available: 0, 'day-to-day': 1, out: 2 }[r.status]; });
+  ok(so.every(function (x, i) { return !i || so[i - 1] <= x; }), 'availability by status: available, day-to-day, out');
+  var sl = M.sortAvailability(av, { key: 'starter', dir: 1 }).slice(0, 5).map(function (r) { return r.starter; });
+  ok(sl.join() === 'PG,SG,SF,PF,C' || sl.filter(Boolean).length < 5, 'availability by starter: PG … C first (' + sl.join(' ') + ')');
+  var nm = M.sortAvailability(av, { key: 'name', dir: -1 }).map(function (r) { return r.name.toLowerCase(); });
+  ok(nm.every(function (x, i) { return !i || nm[i - 1] >= x; }) && nm.length === av.length, 'availability by name, Z–A');
 })();
 
 console.log((fails ? fails + ' FAILED' : 'ALL PASS') + ' in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's');

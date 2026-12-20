@@ -13,7 +13,14 @@
                                            game screen's Pregame tab (scripts/watch-live.js)
    Every number is the model's; anything missing shows "—". Nothing writes the save.
    Click hooks (delegated by the section): [data-tm-game] opens the game dialog,
-   [data-tm-filter] / [data-tm-go] are handled by the section.
+   [data-tm-filter] / [data-tm-go] / [data-tm-sort] are handled by the section.
+   Sortable tables: the stats tables (f.sort.traditional / f.sort.advanced) and the availability
+   tables (f.sort['avail-a'] / f.sort['avail-b']); each header is a button with data-tm-sort =
+   "table|key" and aria-sort, the order comes from HDTeamMatchup.sortStats / sortAvailability.
+   Stat tooltips: every stat label is a button ([data-tc-tip]) whose title is the stat's definition
+   (HDTeamMatchup.define) for hover, and a tap / click shows the definition under it (aria-expanded,
+   hidden); one document-level listener handles them, so they also work in the game screen's
+   Pregame tab.
    ========================================================================== */
 (function () {
   'use strict';
@@ -39,6 +46,34 @@
   function dot(side) { return el('span', { class: 'tc-adv-dot is-' + side, 'aria-hidden': 'true' }); }
   function edgeTag(side, names) { return el('span', { class: 'tc-adv is-' + side }, [dot(side), names[side + 'Short']]); }
   function player(id, name) { return el('button', { class: 'st-player pp-trigger tm-player', type: 'button', 'data-player-id': id, 'aria-haspopup': 'dialog', text: name }); }
+  // a stat label with its definition: hover (title) or tap to show it under the label
+  function tip(id, label, suffix) {
+    var def = M().define(id);
+    if (!def) return el('span', { text: label + (suffix || '') });
+    var defEl = el('span', { class: 'tc-tip-def', hidden: true, text: def });
+    return el('span', { class: 'tc-tipwrap' }, [
+      el('button', { class: 'tc-tip', type: 'button', 'data-tc-tip': '', 'aria-expanded': 'false', title: def, text: label }),
+      suffix ? el('span', { text: suffix }) : null, defEl
+    ]);
+  }
+  if (typeof document !== 'undefined' && !window.__hdTcTips) {
+    window.__hdTcTips = true;
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('[data-tc-tip]');
+      if (!b) return;
+      var d = b.parentNode.querySelector('.tc-tip-def'), open = b.getAttribute('aria-expanded') !== 'true';
+      b.setAttribute('aria-expanded', String(open));
+      if (d) d.hidden = !open;
+    });
+  }
+  // a sortable column header: data-tm-sort "table|key"; sort = { key, dir } of that table
+  function sortTh(table, key, label, sort, cls, title) {
+    var on = sort && sort.key === key, dir = on && sort.dir === -1 ? -1 : 1;
+    return el('th', { scope: 'col', class: cls || null, 'aria-sort': on ? (dir === 1 ? 'ascending' : 'descending') : null }, [
+      el('button', { class: 'st-sort tm-sort', type: 'button', 'data-tm-sort': table + '|' + key, title: (title ? title + ' — ' : '') + 'Sort by ' + label }, [
+        el('span', { text: label }), el('span', { class: 'st-arrow', 'aria-hidden': 'true', text: on ? (dir === 1 ? '▲' : '▼') : '' })])
+    ]);
+  }
   function streakText(s) { return s && s.count ? s.type + s.count : '—'; }
 
   /* --- pregame header -------------------------------------------------------------------------------- */
@@ -78,12 +113,12 @@
   /* --- Matchup tab ----------------------------------------------------------------------------------- */
 
   var STATUS = { available: 'Available', 'day-to-day': 'Day-to-day', out: 'Out' };
-  function availabilityCard(save, teamId, g, side, names) {
-    var av = M().availability(save, teamId, g);
+  function availabilityCard(save, teamId, g, side, names, sort) {
+    var av = M().availability(save, teamId, g), table = 'avail-' + side;
     var rest = av.rest ? (av.rest.days == null ? 'First game of the season' : av.rest.days + (av.rest.days === 1 ? ' day' : ' days') + ' of rest') +
       (av.rest.backToBack === 'second' ? ' · second night of a back-to-back' : av.rest.backToBack === 'first' ? ' · first night of a back-to-back' : '') +
       (av.rest.road > 1 ? ' · game ' + av.rest.road + ' of a road trip' : '') : 'No game set';
-    var rows = av.rows.map(function (r) {
+    var rows = M().sortAvailability(av.rows, sort).map(function (r) {
       var status = r.injury ? STATUS[r.status] + ': ' + r.injury.text.replace(/^(a|an) /, '') + ' (' + r.injury.label + (r.injury.seasonEnding ? '' : ', back ' + Sn().formatDate(r.injury.returnDate, 'medium')) + ')' : STATUS[r.status];
       return el('tr', { class: r.status !== 'available' ? 'is-out' : '' }, [
         el('th', { scope: 'row' }, [player(r.id, r.name), el('span', { class: 'tm-pos', text: ' ' + r.position })]),
@@ -97,7 +132,11 @@
       el('h3', { class: 'tc-sw-title', text: names[side] }),
       el('p', { class: 'tc-note', text: rest + ' · ' + av.out.length + ' unavailable · rotation energy ' + (av.energy == null ? '—' : av.energy + '%') }),
       el('div', { class: 'st-scroll tc-scroll' }, [el('table', { class: 'tc-table tm-table' }, [
-        el('thead', null, [el('tr', null, ['Player', 'Status', 'Energy today', 'Proj. min', 'Starts'].map(function (x, i) { return el('th', { scope: 'col', class: i === 3 ? 'tm-num' : '', text: x }); }))]),
+        el('thead', null, [el('tr', null, [
+          sortTh(table, 'name', 'Player', sort), sortTh(table, 'status', 'Status', sort),
+          sortTh(table, 'energy', 'Energy today', sort, null, M().define('energy')),
+          sortTh(table, 'minutes', 'Proj. min', sort, 'tm-num', M().define('minutes')),
+          sortTh(table, 'starter', 'Starts', sort, null, M().define('starter'))])]),
         el('tbody', null, rows)
       ])])
     ]);
@@ -127,6 +166,7 @@
       }))])]);
   }
 
+  function sortOf(f, table) { return f && f.sort && f.sort[table] || null; }
   function matchupTab(save, a, b, g, names, f) {
     var stat = f && f.leader && M().LEADER_STATS.some(function (s) { return s.id === f.leader; }) ? f.leader : 'pts';
     var notes = M().analysis(save, a, b, g);
@@ -137,9 +177,9 @@
     return [
       block('Matchup analysis', 'Written from the numbers on this page: completed games, player ratings, form, rest, injuries and the schedule’s spread. The dot marks the team a note favours (an open dot: neither). These describe the matchup; they aren’t predictions.', [list]),
       block('Availability', g ? 'Injury status on game day; energy as of today (players recover overnight before the game). Projected minutes come from the game-ready rotation.' : 'Injury status and energy today. Projected minutes come from the game-ready rotation.', [
-        el('div', { class: 'tm-pair' }, [availabilityCard(save, a, g, 'a', names), availabilityCard(save, b, g, 'b', names)])
+        el('div', { class: 'tm-pair' }, [availabilityCard(save, a, g, 'a', names, sortOf(f, 'avail-a')), availabilityCard(save, b, g, 'b', names, sortOf(f, 'avail-b'))])
       ]),
-      block('Team leaders', null, [leaderPicker(stat), el('div', { class: 'tm-pair' }, [leadersCard(save, a, 'a', names, stat, g), leadersCard(save, b, 'b', names, stat, g)])])
+      block('Team leaders', M().define(stat), [leaderPicker(stat), el('div', { class: 'tm-pair' }, [leadersCard(save, a, 'a', names, stat, g), leadersCard(save, b, 'b', names, stat, g)])])
     ];
   }
 
@@ -160,12 +200,12 @@
     ]);
   }
 
-  function statsTable(res, group, names) {
-    var rows = res.rows.filter(function (r) { return r.group === group; }).map(function (r) {
+  function statsTable(res, group, names, sort) {
+    var rows = M().sortStats(res.rows.filter(function (r) { return r.group === group; }), sort).map(function (r) {
       var edge = !r.better ? el('span', { class: 'tm-style', title: 'A style stat: higher isn’t better or worse', text: 'style' })
         : r.edge ? edgeTag(r.edge, names) : el('span', { class: 'tc-adv is-even', text: r.a == null || r.b == null ? '—' : 'Even' });
       return el('tr', null, [
-        el('th', { scope: 'row', text: r.label + (r.better === -1 ? ' ↓' : '') }),
+        el('th', { scope: 'row' }, [tip(r.id, r.label, r.better === -1 ? ' ↓' : '')]),
         el('td', { class: 'is-a tm-num' }, [el('strong', { text: fmt(r.a, r.fmt) }), el('span', { class: 'tc-rank', text: ordinal(r.rankA) })]),
         el('td', { class: 'is-b tm-num' }, [el('strong', { text: fmt(r.b, r.fmt) }), el('span', { class: 'tc-rank', text: ordinal(r.rankB) })]),
         el('td', { class: 'tm-num tm-lg', text: fmt(r.league, r.fmt) }),
@@ -174,8 +214,10 @@
     });
     return el('div', { class: 'st-scroll tc-scroll' }, [el('table', { class: 'tc-table tm-table tm-stats' }, [
       el('caption', { class: 'tc-caption', text: group === 'advanced' ? 'Advanced' : 'Traditional (per game)' }),
-      el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: 'Stat' }), el('th', { scope: 'col', class: 'is-a tm-num', text: names.aShort }),
-        el('th', { scope: 'col', class: 'is-b tm-num', text: names.bShort }), el('th', { scope: 'col', class: 'tm-num', text: 'League' }), el('th', { scope: 'col', text: 'Edge' })])]),
+      el('thead', null, [el('tr', null, [sortTh(group, 'label', 'Stat', sort),
+        sortTh(group, 'rankA', names.aShort, sort, 'is-a tm-num', names.a + '’s league rank'),
+        sortTh(group, 'rankB', names.bShort, sort, 'is-b tm-num', names.b + '’s league rank'),
+        el('th', { scope: 'col', class: 'tm-num', text: 'League' }), sortTh(group, 'edge', 'Edge', sort)])]),
       el('tbody', null, rows)
     ])]);
   }
@@ -192,7 +234,7 @@
             el('thead', null, [el('tr', null, ['Rating (rank)', 'Result (rank)', ''].map(function (x) { return el('th', { scope: 'col', text: x }); }))]),
             el('tbody', null, r.rows.map(function (x) {
               return el('tr', null, [el('th', { scope: 'row', text: x.rating + ' · ' + ordinal(x.ratingRank) }),
-                el('td', { text: x.stat + ' · ' + ordinal(x.statRank) }),
+                el('td', null, [tip(x.statId, x.stat, ' · ' + ordinal(x.statRank))]),
                 el('td', { class: 'tm-verdict is-' + (x.verdict || 'none'), text: x.verdict ? VERDICT[x.verdict] : '—' })]);
             }))
           ])])
@@ -204,14 +246,14 @@
   }
 
   function statsTab(save, a, b, f, names) {
-    var res = M().stats(save, a, b, f);
+    var res = M().stats(save, a, b, f), sorts = f && f.sort || {};
     if (!res) return [el('p', { class: 'tc-empty', text: 'No statistics available.' })];
     f = res.filters;
     var s = res.sample;
     function sample(x, side) { return names[side + 'Short'] + ' ' + x.g + (x.g === 1 ? ' game' : ' games') + (x.g ? ' (' + x.w + '–' + x.l + ')' : '') + (x.missing ? ', ' + x.missing + ' without a box score' : ''); }
     var small = s.a.g < 5 || s.b.g < 5;
     var body = !s.a.g && !s.b.g ? [el('p', { class: 'tc-empty', text: 'No completed games in this view yet.' })]
-      : [statsTable(res, 'traditional', names), statsTable(res, 'advanced', names)];
+      : [statsTable(res, 'traditional', names, sorts.traditional), statsTable(res, 'advanced', names, sorts.advanced)];
     return [
       block('Statistical comparison', 'From completed games only. Rank is among all ' + res.teams + ' teams in the same view (1st = best; ↓ = lower is better). Style stats such as pace and 3PA rate are ranked high to low and never called better or worse. An edge needs a gap of at least ' + M().CONFIG.edgeSD + ' league standard deviations.', [
         filterBar(save, f),
@@ -303,20 +345,23 @@
     ]);
     var A = s.teams[0], H = s.teams[1];
     function rest(t) { return !t.rest ? '—' : (t.rest.days == null ? 'First game' : t.rest.days + (t.rest.days === 1 ? ' day' : ' days')) + (t.rest.b2b === 'second' ? ' · 2nd of a back-to-back' : t.rest.b2b === 'first' ? ' · 1st of a back-to-back' : ''); }
-    function line(label, a, h) { return el('tr', null, [el('th', { scope: 'row', text: label }), el('td', { class: 'tm-num', text: a }), el('td', { class: 'tm-num', text: h })]); }
+    function line(id, label, a, h) {
+      var down = / ↓$/.test(label);
+      return el('tr', null, [el('th', { scope: 'row' }, [tip(id, label.replace(/ ↓$/, ''), down ? ' ↓' : '')]), el('td', { class: 'tm-num', text: a }), el('td', { class: 'tm-num', text: h })]);
+    }
     var rows = [
-      line('Record', rec({ w: A.rec[0], l: A.rec[1] }), rec({ w: H.rec[0], l: H.rec[1] })),
-      line('Last 10', A.l10 ? A.l10.join('–') : '—', H.l10 ? H.l10.join('–') : '—'),
-      line('Streak', A.streak || '—', H.streak || '—'),
-      line('Rest', rest(A), rest(H)),
-      line('Rotation energy', A.energy == null ? '—' : String(A.energy), H.energy == null ? '—' : String(H.energy))
+      line(null, 'Record', rec({ w: A.rec[0], l: A.rec[1] }), rec({ w: H.rec[0], l: H.rec[1] })),
+      line(null, 'Last 10', A.l10 ? A.l10.join('–') : '—', H.l10 ? H.l10.join('–') : '—'),
+      line(null, 'Streak', A.streak || '—', H.streak || '—'),
+      line(null, 'Rest', rest(A), rest(H)),
+      line(null, 'Rotation energy', A.energy == null ? '—' : String(A.energy), H.energy == null ? '—' : String(H.energy))
     ];
     [['stats', 'Regular season to date'], ['post', 'Postseason to date']].forEach(function (k) {
       if (!A[k[0]] && !H[k[0]]) return;
       var ga = A[k[0]] ? A[k[0]].g : 0, gh = H[k[0]] ? H[k[0]].g : 0;
       rows.push(el('tr', { class: 'tm-snap-sub' }, [el('th', { scope: 'rowgroup', colspan: '3', text: k[1] + ' (' + ga + ' / ' + gh + ' games)' })]));
       if (!ga && !gh) return;
-      SNAP_ROWS.forEach(function (r) { rows.push(line(r[1], fmt(A[k[0]] && A[k[0]][r[0]], r[2]), fmt(H[k[0]] && H[k[0]][r[0]], r[2]))); });
+      SNAP_ROWS.forEach(function (r) { rows.push(line(r[0], r[1], fmt(A[k[0]] && A[k[0]][r[0]], r[2]), fmt(H[k[0]] && H[k[0]][r[0]], r[2]))); });
     });
     function team(t) {
       return el('div', { class: 'tm-snap-team' }, [

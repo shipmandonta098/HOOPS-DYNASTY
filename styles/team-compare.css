@@ -255,3 +255,16 @@
   .tm-filters .tc-field { flex: 1 1 100%; }
   .tm-seg label { flex: 1 1 30%; }
 }
+
+/* Sortable headers (st-sort from stats.css) and stat tooltips */
+.tc-table th .tm-sort { justify-content: flex-start; min-height: 2.75rem; }
+.tc-table th.tm-num .tm-sort { justify-content: flex-end; }
+.tc-table thead th[aria-sort] { color: var(--text); }
+.tm-table thead th { vertical-align: middle; }
+.tc-tipwrap { display: inline; }
+.tc-tip { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: help;
+  text-decoration: underline dotted; text-decoration-color: var(--text-muted); text-underline-offset: 0.2em; }
+.tc-tip:hover, .tc-tip[aria-expanded="true"] { color: var(--text); text-decoration-color: var(--accent-text); }
+.tc-tip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 0.125rem; }
+.tc-tip-def { display: block; max-width: 22rem; margin-top: 0.25rem; font-size: 0.75rem; font-weight: 400; line-height: 1.4; color: var(--text-muted); white-space: normal; }
+.tc-tip-def[hidden] { display: none; }
