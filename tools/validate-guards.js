@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /* Guard production check (engine version 18; see P.v18, usage(), handleEdge() and
-   callPlay() in game-engine.js). Plays N regular-season games at the current engine
-   version and at version 17 on the same snapshots, and checks:
+   callPlay() in game-engine.js). Plays N regular-season games at version 18 and at
+   version 17 on the same snapshots (pinned to 18: later engine versions change who shoots),
+   and checks:
    - point guards get their shots: starting PGs' points and field-goal attempts rise from
      version 17 and land close to starting shooting guards' (within 85% of their points);
    - they still run the offense: starting PGs keep the most assists of any position;
@@ -19,6 +20,7 @@ var R = path.resolve(__dirname, '..');
 var F = require(R + '/data/franchises.js');
 var D = require(R + '/scripts/dynasty.js');
 var E = require(R + '/scripts/game-engine.js');
+var GV = 18;   // the guard version: later engines change who shoots (version 19's roll man), so compare 18 with 17
 var N = Number(process.argv[2]) || 400;
 var t0 = Date.now(), fails = 0, checks = 0;
 function ok(c, msg) { checks++; console.log((c ? '  PASS ' : '  FAIL ') + msg); if (!c) fails++; }
@@ -56,13 +58,13 @@ function measure(v) {
   return out;
 }
 
-console.log('Guard production: ' + N + ' games, engine v' + E.VERSION + ' vs v17');
-var a = measure(17), b = measure(E.VERSION);
+console.log('Guard production: ' + N + ' games, engine v' + GV + ' vs v17');
+var a = measure(17), b = measure(GV);
 ['PG', 'SG', 'SF', 'PF', 'C'].forEach(function (k) {
   var x = a.pos[k], y = b.pos[k];
-  console.log('  ' + k + '  v17 ' + f(x.pts) + ' pts ' + f(x.fga) + ' fga ' + f(x.ast) + ' ast ' + f(x.reb) + ' reb   →   v' + E.VERSION + ' ' + f(y.pts) + ' pts ' + f(y.fga) + ' fga ' + f(y.ast) + ' ast ' + f(y.reb) + ' reb');
+  console.log('  ' + k + '  v17 ' + f(x.pts) + ' pts ' + f(x.fga) + ' fga ' + f(x.ast) + ' ast ' + f(x.reb) + ' reb   →   v' + GV + ' ' + f(y.pts) + ' pts ' + f(y.fga) + ' fga ' + f(y.ast) + ' ast ' + f(y.reb) + ' reb');
 });
-console.log('  league v17 ' + f(a.league.pts) + ' pts ' + f(a.league.ast) + ' ast ' + f(a.league.fga) + ' fga ' + f(a.league.fgPct, 3) + ' fg%   →   v' + E.VERSION + ' ' + f(b.league.pts) + ' pts ' + f(b.league.ast) + ' ast ' + f(b.league.fga) + ' fga ' + f(b.league.fgPct, 3) + ' fg%');
+console.log('  league v17 ' + f(a.league.pts) + ' pts ' + f(a.league.ast) + ' ast ' + f(a.league.fga) + ' fga ' + f(a.league.fgPct, 3) + ' fg%   →   v' + GV + ' ' + f(b.league.pts) + ' pts ' + f(b.league.ast) + ' ast ' + f(b.league.fga) + ' fga ' + f(b.league.fgPct, 3) + ' fg%');
 
 var PG = b.pos.PG, SG = b.pos.SG;
 ok(PG.pts > a.pos.PG.pts + 1.5, 'starting PG points up from v17 (' + f(a.pos.PG.pts) + ' → ' + f(PG.pts) + ')');
@@ -94,7 +96,7 @@ ok(hi > 0.005 && hi > lo + 0.008, 'handlers 80+ gain on self-created looks (' + 
 
 var g0 = games[0], h = function (st) { return JSON.stringify(st.events) + JSON.stringify(st.stats); };
 ok(h(play(g0, 17)) === h(play(g0, 17)), 'a version 17 game replays identically');
-ok(h(play(g0, 17)) !== h(play(g0, E.VERSION)), 'version ' + E.VERSION + ' plays the same game differently (gated)');
+ok(h(play(g0, 17)) !== h(play(g0, GV)), 'version ' + GV + ' plays the same game differently (gated)');
 
 console.log((fails ? fails + ' of ' + checks + ' checks FAILED' : checks + ' checks, all passed') + ' (' + Math.round((Date.now() - t0) / 1000) + ' s)');
 process.exit(fails ? 1 : 0);

@@ -158,7 +158,17 @@
   //    loses a little by Ball Handling (handleEdge), and a drive also by Speed; guards rebound
   //    a bit more of their team's share (team rebounding unchanged). Checked by
   //    tools/validate-guards.js. Versions 1–17 replay unchanged.
-  var VERSION = 18;
+  // 19: center production (P.v19). Starting centers had become the least-used starters (about
+  //    10.7 points on 8.4 shots, under half of their makes assisted) because the play call
+  //    treated the big as an afterthought on rim plays and lobs almost never went to the
+  //    players who catch them. Now the rim call looks for the roll / dive man (C and PF
+  //    position fit), a handler's rim call can end at the rolling screener instead (rollMan:
+  //    by the handler's pick-and-roll tendency, screeners first, bigs first; the handler gets
+  //    the assist), point guards get a few more jumper calls back for the drives they give up,
+  //    and a lob is thrown far more often to a big who can finish above the rim (by position,
+  //    only for a player who can dunk). Checked by tools/validate-centers.js. Versions 1–18
+  //    replay unchanged.
+  var VERSION = 19;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -237,6 +247,16 @@
       handle: 0.002,                        // make-% per (compressed) point of Ball Handling over 62 on a self-created look
       drive: { handle: 0.6, speed: 0.4 },   // a drive's handle rating: this mix of Ball Handling and Speed
       reb: { C: 1.7, PF: 1.45, SF: 1, SG: 0.9, PG: 0.8 }   // rebound share weights by position (version 17: SG 0.75, PG 0.62)
+    },
+    // version 19: center production (see the version note above)
+    v19: {
+      // position fit overrides on top of version 18 (playbook rim: C 0.9, PF 1.0; version 18 PG three 1.35, mid 1.2): the roll man
+      // takes some of the handler's rim calls, so point guards get a little more of the jumpers back
+      fit: { three: { PG: 1.5 }, rim: { C: 1.3, PF: 1.15 }, post: {}, mid: { PG: 1.35 } },
+      lob: { C: 3.5, PF: 2.5, SF: 1.2, SG: 0.8, PG: 0.5 },                 // lob share × this for a player who can dunk (ASSIST.lob; others unchanged)
+      // roll man: a rim call ends at the rolling screener with base × handler's pick-and-roll tendency / 100
+      // (scaled down when the floor's screeners add up to less than full); screener weight = ((100 − pnrHandler) / 100)² × pos × finishing / 60
+      roll: { base: 0.25, full: 0.8, pos: { C: 1.5, PF: 1, SF: 0.4, SG: 0.15, PG: 0.1 } }
     }
   };
 
@@ -772,6 +792,12 @@
     if (!drive && !SELF18.test(type)) return 0;
     var h = drive ? attr(sh, 'ballHandling') * V.drive.handle + attr(sh, 'speed') * V.drive.speed : attr(sh, 'ballHandling');
     return (h - 62) * V.handle;
+  }
+
+  // version 19: lobs go to the players who catch them (a big who can dunk)
+  function lobFactor(st, sh) {
+    if (st.v < 19 || !(attr(sh, 'dunk') >= 60 && attr(sh, 'vertical') >= 50)) return 1;
+    return P.v19.lob[sh.pos] || 1;
   }
 
   function ftChance(sh) { return clamp(P.ft.base + attr(sh, 'freeThrow') * P.ft.scale, 0.35, 0.95); }
@@ -1598,6 +1624,27 @@
   }
   function naturalPlay(p) { return PLAYS.slice().sort(function (a, b) { return playFit(p, b) - playFit(p, a); })[0]; }
 
+  // version 19: on a rim call the handler may find the screener rolling to the basket instead.
+  // How often: the handler's pick-and-roll tendency; who: the screeners on the floor (low
+  // pick-and-roll handler tendency = screener), bigs first, by their finishing. -> index or null
+  function rollMan(st, t, hIdx, h) {
+    var V = P.v19.roll, mates = st.on[t].filter(function (i) { return i !== hIdx; });
+    var w = mates.map(function (i) {
+      var q = plr(st, t, i), scr = (100 - ten(q, 'pnrHandler')) / 100;
+      return Math.pow(scr, 2) * (V.pos[q.pos] || 0) * Math.max(attr(q, 'layups'), attr(q, 'dunk')) / 60;
+    });
+    var tot = w.reduce(function (a, b) { return a + b; }, 0);
+    if (!tot || !chance(st, V.base * ten(h, 'pnrHandler') / 100 * Math.min(1, tot / V.full))) return null;
+    return mates[pickWeighted(st, [0, 1, 2, 3], function (k) { return w[k]; })];
+  }
+
+  // position fit for a play call: version 19, then version 18 overrides, then the playbook
+  function positionFit(st, play, pos) {
+    if (st.v >= 19 && P.v19.fit[play][pos] != null) return P.v19.fit[play][pos];
+    if (st.v >= 18 && P.v18.fit[play][pos] != null) return P.v18.fit[play][pos];
+    return PLAYBOOK.positionFit[play][pos];
+  }
+
   // Stage 1 — the coach's system calls a play and a target
   function callPlay(st, t, ctx, exclude) {
     var coach = st.teams[t].coach, sys = coach.sys || SYS_DEFAULT, w = {};
@@ -1610,8 +1657,7 @@
     var play = pickWeighted(st, PLAYS, function (k) { return w[k]; });
     var slots = [0, 1, 2, 3, 4].filter(function (sl) { return st.on[t][sl] !== exclude; });
     var target = st.on[t][pickWeighted(st, slots, function (sl) {
-      var i = st.on[t][sl], pos = plr(st, t, i).pos, fit = st.v >= 18 && P.v18.fit[play][pos] != null ? P.v18.fit[play][pos] : PLAYBOOK.positionFit[play][pos];
-      var w8 = usage(st, t, i) * (fit || 1);
+      var i = st.on[t][sl], w8 = usage(st, t, i) * (positionFit(st, play, plr(st, t, i).pos) || 1);
       // version 16: a kick-out finds the shooters
       if (ctx.kicked && st.v >= 16 && (play === 'three' || play === 'mid')) w8 *= Math.pow(1 + P.v16.kickShooter * (attr(plr(st, t, i), play === 'three' ? 'threePoint' : 'midRange') - 60) / 30, 2);
       return w8;
@@ -1658,6 +1704,10 @@
         spend(st, between(st, PLAYBOOK.reset.seconds[0], PLAYBOOK.reset.seconds[1]));
         exclude = call.target; kickFrom = call.target; afterKick = call.play === 'rim';
         continue;
+      }
+      if (st.v >= 19 && act === 'shoot' && call.play === 'rim' && !ctx.transition) {   // version 19: the handler hits the roll man
+        var roller = rollMan(st, t, call.target, p);
+        if (roller != null) { st.pb.roll = (st.pb.roll || 0) + 1; kickFrom = call.target; return finish(roller, 'rim', 'shoot', -PLAYBOOK.systemLook, false); }
       }
       return finish(call.target, call.play, act, -PLAYBOOK.systemLook, false);   // negative penalty = bonus
     }
@@ -1768,7 +1818,7 @@
     var passer = null, type;
     if (st.v >= 9) {
       // version 9: the look first (a lob is a designed play), then whether a pass created it
-      ctx.alley = zone === 'rim' && !ctx.putback && !ctx.heave && !ctx.transition && !(plan && plan.forced) && chance(st, P.assisted.rim * ASSIST.lob);
+      ctx.alley = zone === 'rim' && !ctx.putback && !ctx.heave && !ctx.transition && !(plan && plan.forced) && chance(st, P.assisted.rim * ASSIST.lob * lobFactor(st, sh));
       if (st.v >= 16) ctx.kick = !!(plan && plan.kickFrom != null && plan.kickFrom !== shIdx && st.on[t].indexOf(plan.kickFrom) !== -1);
       type = shotType(st, sh, loc, ctx);
       passer = creditedPasser(st, t, shIdx, sh, zone, type, plan, ctx);
