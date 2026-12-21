@@ -4,6 +4,8 @@
    reproducible from a seed. Generated data is still SAVED; the seed only
    guarantees the same result if generation ever has to be repeated
    (e.g. migrating an older save).
+   seedOf(save): the league's seed for every random draw (save.seed when the
+   league was created with one, else the save id). Use it, never save.id.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -51,5 +53,10 @@
     };
   }
 
-  return { hash: hash, rng: rng };
+  // The seed a save's generated content and simulation draw from: save.seed when the league
+  // was created with one (HDDynasty.createDynasty setup.seed), else the save id (older saves,
+  // and leagues created without a seed: unchanged). Never use save.id for randomness directly.
+  function seedOf(save) { return save ? (save.seed != null && save.seed !== '' ? String(save.seed) : save.id) : undefined; }
+
+  return { hash: hash, rng: rng, seedOf: seedOf };
 });

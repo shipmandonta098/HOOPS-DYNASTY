@@ -299,7 +299,7 @@
     list.forEach(function (ev) {
       if (!h.ballot[ev.id]) h.ballot[ev.id] = C;
       var years = Math.min(CONFIG.growthYears, Math.max(0, C - h.ballot[ev.id]));
-      var rng = deps().R.rng('hof:' + save.id + ':' + C + ':' + ev.id).next;
+      var rng = deps().R.rng('hof:' + deps().R.seedOf(save) + ':' + C + ':' + ev.id).next;
       var support = ev.score + years * CONFIG.growth + (rng() * 2 - 1) * CONFIG.noise;
       if (support >= need) inducted.push(ev);
     });

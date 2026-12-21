@@ -122,7 +122,7 @@
   function ownerOf(save, teamId) { return (save.owners || []).filter(function (o) { return o.teamId === teamId; })[0] || null; }
   function fullName(s) { var I = deps().Identity; return s ? (I && I.fullName ? I.fullName(s) : s.firstName + ' ' + s.lastName) : null; }
   function seasonLabel(y) { var S = deps().Season; return S && S.label ? S.label(y) : String(y); }
-  function seedOf(save) { return String(save.seed != null ? save.seed : save.id); }
+  function seedOf(save) { return String(deps().R.seedOf(save)); }
 
   /* --- store --------------------------------------------------------------------------------- */
 
@@ -134,12 +134,12 @@
     var st = save.teamOps, id = 'staff-' + (st.nextId++), r = deps().R.rng('team-ops:' + st.seed + ':' + id + ':' + salt);
     var C = CONFIG.rating, rating = Math.round(clamp(C.mean + r.normal() * C.sd, C.min, C.max));
     var age = r.int(30, 66), gender = (save.league && save.league.rules && save.league.rules.playerGender) === 'female' && r.next() < 0.5 ? 'F' : r.next() < 0.12 ? 'F' : 'M';
-    var idn = deps().Identity.generateIdentity({ id: id, age: age, gender: gender }, save.id + ':staff', { usShare: 0.8 });
+    var idn = deps().Identity.generateIdentity({ id: id, age: age, gender: gender }, seedOf(save) + ':staff', { usShare: 0.8 });
     var P = deps().Portraits;
     return {
       id: id, role: role, firstName: idn.firstName, lastName: idn.lastName, suffix: idn.suffix || null, nameOrder: idn.nameOrder || null,
       gender: gender, age: age, nationality: idn.nationality || null,
-      portrait: P && P.generate ? P.generate('staff:' + save.id + ':' + id, { older: age >= 45, female: gender === 'F' }) : null,
+      portrait: P && P.generate ? P.generate('staff:' + seedOf(save) + ':' + id, { older: age >= 45, female: gender === 'F' }) : null,
       rating: rating, trait: r.pick(Object.keys(TRAITS[role])), salary: salaryFor(save, rating), contract: null, teamId: null, agedIn: Y(save)
     };
   }

@@ -307,7 +307,7 @@
 
   // The current contract of one player at the start of the dynasty
   function generateFor(save, p, ctx) {
-    var r = R.rng('contract:' + save.id + ':' + p.id);
+    var r = R.rng('contract:' + R.seedOf(save) + ':' + p.id);
     var S = ctx.seasonYear, C = ctx.cap, start = ctx.startDate;
     var exp = Number.isInteger(p.experience) ? p.experience : 0;
     var dr = p.draft || { year: S - exp, undrafted: true };

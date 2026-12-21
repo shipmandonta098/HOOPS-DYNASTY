@@ -619,7 +619,7 @@
     return list.length ? list[0] : null;
   }
   // A seeded random stream for one purpose (never Math.random: replays stay identical)
-  function rng(save, key) { return deps().R.rng('expansion:' + save.id + ':' + key); }
+  function rng(save, key) { return deps().R.rng('expansion:' + deps().R.seedOf(save) + ':' + key); }
 
   /** Opens the protection period of season S's expansion (the day after the Finals). */
   function openProtection(save, S, date) {

@@ -329,7 +329,7 @@
     var list = (save.players || []).concat(save.freeAgents || []).filter(function (p) { return !p.prospect && !p.retired && typeof p.age === 'number' && !(p.fa && p.fa.waivers); });
     list.forEach(function (p) {
       var ch = chance(save, p, Y, ctx);
-      var rng = deps().R.rng('retire:' + save.id + ':' + Y + ':' + p.id);
+      var rng = deps().R.rng('retire:' + deps().R.seedOf(save) + ':' + Y + ':' + p.id);
       if (ch.p < 1 && !rng.chance(ch.p)) return;
       var announced = (st.announced[Y] || []).indexOf(p.id) !== -1;
       var res = retire(save, p, date, { seasonYear: Y, announced: announced, reasons: ch.reasons });
@@ -380,7 +380,7 @@
       var uy = unsignedYears(p, Y);
       if (p.age < M.age && uy < 2) return;                          // a real reason: age, or seasons unsigned
       var ch = chance(save, p, Y, ctx);
-      if (!deps().R.rng('retire-mid:' + save.id + ':' + Y + ':' + p.id).chance(ch.p * M.share)) return;
+      if (!deps().R.rng('retire-mid:' + deps().R.seedOf(save) + ':' + Y + ':' + p.id).chance(ch.p * M.share)) return;
       var res = retire(save, p, date, { seasonYear: Y, midseason: true, reasons: ch.reasons });
       var row = reportRow(save, res.player, res.career, Y);
       addToReport(save, Y, date, row);
@@ -417,7 +417,7 @@
       // the chance of retiring after S, judged now: this season's age with last season's role and record
       var q = chance(save, p, S - 1, ctx).p;
       if (q < F.min) return;
-      if (!deps().R.rng('farewell:' + save.id + ':' + S + ':' + p.id).chance(q * F.share)) return;
+      if (!deps().R.rng('farewell:' + deps().R.seedOf(save) + ':' + S + ':' + p.id).chance(q * F.share)) return;
       cands.push({ p: p, q: q });
     });
     cands.sort(function (a, b) { return b.q - a.q || (b.p.overall - a.p.overall); });

@@ -130,11 +130,11 @@
   }
 
   function newCoach(save, seed, opts) {
-    var r = R.rng('coach:' + save.id + ':' + seed);
+    var r = R.rng('coach:' + R.seedOf(save) + ':' + seed);
     var age = Math.min(opts.age || r.int(36, 68), save.calendar.seasonYear - 2);   // very early inaugural years: no birth before year 1
     var gender = opts.gender || genderFor(r, (save.league.rules && save.league.rules.playerGender) || 'male');
     var stub = { id: 'coach-' + seed, age: age, gender: gender };
-    var idn = Identity().generateIdentity(stub, save.id + ':coach', { usShare: 0.85, used: opts.used });
+    var idn = Identity().generateIdentity(stub, R.seedOf(save) + ':coach', { usShare: 0.85, used: opts.used });
     return {
       id: 'coach-' + seed,
       firstName: idn.firstName, lastName: idn.lastName, suffix: idn.suffix, nameOrder: idn.nameOrder, nameOrigin: idn.nameOrigin,
@@ -143,7 +143,7 @@
       nationality: idn.nationality, birthCity: idn.birthCity, birthRegion: idn.birthRegion, birthCountry: idn.birthCountry,
       college: idn.college,
       relatives: [],
-      portrait: Portraits().generate('coach:' + save.id + ':' + seed, { older: age >= 45, female: gender === 'F' }),
+      portrait: Portraits().generate('coach:' + R.seedOf(save) + ':' + seed, { older: age >= 45, female: gender === 'F' }),
       teamId: null, status: 'available',
       attributes: generateAttributes(r, age),
       specialty: r.pick(Object.keys(SPECIALTIES)),
@@ -181,7 +181,7 @@
       c.teamId = t.id; c.status = 'employed';
       // Hired before the league began: the date isn't on record
       c.career.push({ teamId: t.id, teamName: t.fullName, role: 'Head Coach', from: null, to: null });
-      linkRelatives(save, c, R.rng('coach-rel:' + save.id + ':' + t.id));
+      linkRelatives(save, c, R.rng('coach-rel:' + R.seedOf(save) + ':' + t.id));
       s.items[c.id] = c;
       s.byTeam[t.id] = c.id;
     });
@@ -238,7 +238,7 @@
     var s = store(save);
     var id = 'coach-p-' + player.id;
     if (s.items[id]) return s.items[id];
-    var r = R.rng('coach-career:' + save.id + ':' + player.id);
+    var r = R.rng('coach-career:' + R.seedOf(save) + ':' + player.id);
     if (!r.chance(coachingInterest(player))) return null;
     var c = {
       id: id,

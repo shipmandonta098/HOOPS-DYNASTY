@@ -125,7 +125,7 @@
   function store(save) {
     if (!save.draft || typeof save.draft !== 'object') save.draft = { version: VERSION, seed: null, prospects: [], years: {} };
     var s = save.draft;
-    if (!s.seed) s.seed = String(save.id || 'draft');
+    if (!s.seed) s.seed = String(deps().R.seedOf(save) || 'draft');
     if (!Array.isArray(s.prospects)) s.prospects = [];
     if (!s.years || typeof s.years !== 'object') s.years = {};
     s.version = VERSION;

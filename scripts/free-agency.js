@@ -179,9 +179,9 @@
 
   function store(save) {
     if (!Array.isArray(save.freeAgents)) save.freeAgents = [];
-    if (!save.freeAgency || typeof save.freeAgency !== 'object') save.freeAgency = { version: VERSION, seed: save.id, initialized: false, talks: {} };
+    if (!save.freeAgency || typeof save.freeAgency !== 'object') save.freeAgency = { version: VERSION, seed: deps().R.seedOf(save), initialized: false, talks: {} };
     if (!save.freeAgency.talks) save.freeAgency.talks = {};
-    if (!save.freeAgency.seed) save.freeAgency.seed = save.id;
+    if (!save.freeAgency.seed) save.freeAgency.seed = deps().R.seedOf(save);
     return save.freeAgency;
   }
   function seed(save) { return store(save).seed; }

@@ -205,7 +205,7 @@
   function store(save) {
     if (!save.trades || typeof save.trades !== 'object') save.trades = { version: VERSION };
     var s = save.trades;
-    if (!s.seed) s.seed = save.id;
+    if (!s.seed) s.seed = deps().R.seedOf(save);
     if (!s.block || typeof s.block !== 'object') s.block = { players: [], picks: [], preference: 'best', position: null };
     if (!Array.isArray(s.block.players)) s.block.players = [];
     if (!Array.isArray(s.block.picks)) s.block.picks = [];

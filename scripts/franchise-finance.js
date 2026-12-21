@@ -294,7 +294,7 @@
     if (!home || !away || home.games[g.id] || home.closed) return null;
     var k = scale(save), t = teamRec(save, g.homeId), price = t.ticketPrice;
     var share = demandShare(save, g.homeId, { opponentId: g.awayId, date: g.date, playoffs: playoffs, price: price });
-    share *= 1 + deps().R.rng('fin-att:' + save.id + ':' + g.id).normal() * MODEL.attendance.noise;
+    share *= 1 + deps().R.rng('fin-att:' + deps().R.seedOf(save) + ':' + g.id).normal() * MODEL.attendance.noise;
     var att = seatsFor(save, g.homeId, share), cap = capacity(save, g.homeId);
     var gate = playoffs ? Math.round(att * price * MODEL.playoffPrice) : Math.round(att * price);
     home.games[g.id] = 1;

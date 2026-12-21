@@ -433,7 +433,7 @@
     var qMin = quarterMinutes(rules);
     return {
       v: VERSION, gameId: game.id, seasonYear: game.seasonYear, phase: game.phase, date: game.date,
-      rng: hashSeed('game:' + save.id + ':' + game.id + ':' + (opts.seedSalt || '')),
+      rng: hashSeed('game:' + (save.seed != null && save.seed !== '' ? String(save.seed) : save.id) + ':' + game.id + ':' + (opts.seedSalt || '')),
       rules: { periods: 4, periodSec: qMin * 60, otSec: overtimeMinutes(rules) * 60, shotClock: Number(rules.shotClock) || 24, orbReset: 14, foulLimit: Number(rules.foulLimit) || 6, bonus: 5 },
       teams: [teamSide(save, game.awayId, false), teamSide(save, game.homeId, true)].map(function (t) {
         // second night of a back-to-back (no rest): the team starts a little tired

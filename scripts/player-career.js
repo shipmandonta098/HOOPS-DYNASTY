@@ -56,7 +56,7 @@
     if (!teams.length) return save;
     var needs = players.filter(function (p) { return !p.draft; });
     if (!needs.length) return save;
-    var rng = R.rng('career:' + save.id);
+    var rng = R.rng('career:' + R.seedOf(save));
     var teamById = {};
     teams.forEach(function (t) { teamById[t.id] = t; });
 

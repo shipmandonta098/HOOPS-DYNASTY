@@ -130,7 +130,7 @@
     var g = save.gmOffice;
     if (!g || typeof g !== 'object') g = save.gmOffice = {};
     if (!g.version) g.version = VERSION;
-    if (!g.seed) g.seed = String(save.id || 'gm') + ':gm';
+    if (!g.seed) g.seed = String(deps().R.seedOf(save) || 'gm') + ':gm';
     if (DIRECTIONS.indexOf(g.direction) === -1) g.direction = 'auto';
     if (typeof g.standing !== 'number') g.standing = 0;
     if (!g.seasons || typeof g.seasons !== 'object') g.seasons = {};

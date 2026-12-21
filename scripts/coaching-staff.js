@@ -138,11 +138,11 @@
   }
 
   function newAssistant(save, seed, used) {
-    var r = R.rng('assistant:' + save.id + ':' + seed);
+    var r = R.rng('assistant:' + R.seedOf(save) + ':' + seed);
     var age = Math.min(r.int(30, 65), save.calendar.seasonYear - 2);
     var mode = (save.league.rules && save.league.rules.playerGender) || 'male';
     var gender = mode === 'female' ? (r.chance(0.65) ? 'F' : 'M') : mode === 'mixed' ? (r.chance(0.5) ? 'F' : 'M') : 'M';
-    var idn = Identity().generateIdentity({ id: 'asst-' + seed, age: age, gender: gender }, save.id + ':assistant', { usShare: 0.85, used: used });
+    var idn = Identity().generateIdentity({ id: 'asst-' + seed, age: age, gender: gender }, R.seedOf(save) + ':assistant', { usShare: 0.85, used: used });
     var ratings = generateRatings(r, age);
     var traits = generateTraits(r, ratings);
     var m = r.int(1, 12), y = save.calendar.seasonYear - age - (m >= 10 ? 1 : 0);
@@ -152,7 +152,7 @@
       gender: gender, birthDate: Season.isoDate(y, m, r.int(1, 28)),
       nationality: idn.nationality, birthCity: idn.birthCity, birthRegion: idn.birthRegion, birthCountry: idn.birthCountry,
       college: idn.college, relatives: [],
-      portrait: Portraits().generate('assistant:' + save.id + ':' + seed, { older: age >= 45, female: gender === 'F' }),
+      portrait: Portraits().generate('assistant:' + R.seedOf(save) + ':' + seed, { older: age >= 45, female: gender === 'F' }),
       teamId: null, status: 'available', role: 'assistant', interim: false,
       attributes: headAttributesFrom(r, ratings, traits),
       specialty: traits.indexOf('shotDoctor') !== -1 ? 'shooting' : traits.indexOf('bigManGuru') !== -1 ? 'post' : r.pick(['playmaking', 'defense', 'athleticism', 'shooting', 'post']),
@@ -180,14 +180,14 @@
       if (h.interim === undefined) h.interim = false;
       if (!h.history) h.history = [];
       if (h.contract === undefined) {
-        var r = R.rng('coach-contract:' + save.id + ':' + h.id);
+        var r = R.rng('coach-contract:' + R.seedOf(save) + ':' + h.id);
         var L = r.int(2, 5);
         h.contract = contractFor(save, h, L, r, null, r.int(0, L - 1));
       }
       var list = s.assistantsByTeam[t.id] = s.assistantsByTeam[t.id] || [];
       for (var i = list.length; i < ASSISTANTS_PER_TEAM; i++) {
         var a = newAssistant(save, t.id + '-' + (i + 1), used);
-        var ra = R.rng('asst-contract:' + save.id + ':' + a.id);
+        var ra = R.rng('asst-contract:' + R.seedOf(save) + ':' + a.id);
         a.status = 'employed'; a.teamId = t.id;
         var La = ra.int(1, 3);
         a.contract = contractFor(save, a, La, ra, null, ra.int(0, La - 1));
