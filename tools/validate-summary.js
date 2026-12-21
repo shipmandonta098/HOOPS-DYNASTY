@@ -47,7 +47,9 @@ games.forEach(function (g) {
   [0, 1].forEach(function (t) {
     var tot = sum.periods[t].reduce(function (a, v) { return a + (v || 0); }, 0);
     if (tot !== st.score[t]) prob(g.id, 'periods add to ' + tot + ', score ' + st.score[t]);
-    if (!eq(sum.periods[t], st.periodScores[t].map(function (v) { return v || 0; }))) prob(g.id, 'period scores differ from the engine');
+    // the engine never opens a period entry for a side that scores nothing in it (a scoreless overtime), so pad with 0
+    var eng = sum.periods[t].map(function (v, k) { return st.periodScores[t][k] || 0; });
+    if (st.periodScores[t].length > sum.periods[t].length || !eq(sum.periods[t], eng)) prob(g.id, 'period scores differ from the engine');
   });
   if (!eq(sum.score, st.score)) prob(g.id, 'score');
   var ot = st.period - reg;

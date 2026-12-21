@@ -168,7 +168,17 @@
   //    and a lob is thrown far more often to a big who can finish above the rim (by position,
   //    only for a player who can dunk). Checked by tools/validate-centers.js. Versions 1–18
   //    replay unchanged.
-  var VERSION = 19;
+  // 20: star usage (P.v20). The best players couldn't take over: usage() weighed overall by
+  //    ((60 + (ovr − 60) × talent) / 60)³, so a 95 got about 1.4 times the looks of a 75 and the
+  //    league topped out near 30% usage (1–4 players a season at 30%+, the scoring leader at
+  //    25–28 PPG; the NBA has about 10 and 30–34). Star guards, who don't pile up rebounds and
+  //    blocks, never reached a 25 PER (tools/audit-positions.js). The exponent is now 5.5 (a 95
+  //    gets about 1.9 times a 75's looks), and a player's weight is capped softly against the
+  //    average of the five on the floor (over 1.6 × the average only 30% counts), so a star on a
+  //    thin roster doesn't take half the shots. Role players lose a little. League totals and
+  //    shooting are unchanged (the same plays, given to different players). Checked by
+  //    tools/validate-usage.js. Versions 1–19 replay unchanged.
+  var VERSION = 20;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -257,7 +267,10 @@
       // roll man: a rim call ends at the rolling screener with base × handler's pick-and-roll tendency / 100
       // (scaled down when the floor's screeners add up to less than full); screener weight = ((100 − pnrHandler) / 100)² × pos × finishing / 60
       roll: { base: 0.25, full: 0.8, pos: { C: 1.5, PF: 1, SF: 0.4, SG: 0.15, PG: 0.1 } }
-    }
+    },
+    // version 20: star usage (see the version note above)
+    v20: { usageExp: 5.5,   // usage() rating-curve exponent (versions 1–19: 3)
+      cap: 1.6, capSoft: 0.3 }   // weight over cap × the floor's average counts only capSoft
   };
 
   /* --- Possession pipeline weights (version 2) ------------------------------------
@@ -1411,10 +1424,20 @@
 
   // Ball handler / shooter selection: usage from overall + tendencies
   function usage(st, t, i) {
+    if (st.v < 20) return rawUsage(st, t, i);
+    // version 20: a steeper talent curve, then a soft ceiling on a player's weight against the floor's
+    // average, so a star on a thin roster doesn't take half the shots (only ratios within the floor matter)
+    var C = P.v20, raw = rawUsage(st, t, i), on = st.on[t], sum = 0;
+    if (on.indexOf(i) === -1) return raw;
+    for (var k = 0; k < on.length; k++) sum += on[k] === i ? raw : rawUsage(st, t, on[k]);
+    var r = raw / (sum / on.length);
+    return r > C.cap ? C.cap + (r - C.cap) * C.capSoft : r;
+  }
+  function rawUsage(st, t, i) {
     var p = plr(st, t, i), U = P.v18.usage;
     var style = st.v >= 18 ? U.base + (100 - ten(p, 'passFirst')) / U.passFirst + ten(p, 'iso') / U.iso + U.create * creation(p)   // version 18: creators get the ball
       : 0.45 + (100 - ten(p, 'passFirst')) / 160 + ten(p, 'iso') / 260;
-    return Math.pow((60 + (p.ovr - 60) * P.talent) / 60, 3) * style * fatigue(st, t, i);
+    return Math.pow((60 + (p.ovr - 60) * P.talent) / 60, st.v >= 20 ? P.v20.usageExp : 3) * style * fatigue(st, t, i);
   }
 
   function possession(st) {
