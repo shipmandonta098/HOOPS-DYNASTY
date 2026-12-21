@@ -56,7 +56,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 49;
+  var SCHEMA_VERSION = 50;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -115,7 +115,8 @@
       development: dep('HDDevelopment', './development.js'),
       retirement: dep('HDRetirement', './retirement.js'),
       hallOfFame: dep('HDHallOfFame', './hall-of-fame.js'),
-      compareSaved: dep('HDPlayerCompareSaved', './player-compare-saved.js')
+      compareSaved: dep('HDPlayerCompareSaved', './player-compare-saved.js'),
+      rivalries: dep('HDRivalries', './rivalries.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -180,6 +181,13 @@
       'after-free-agency': { label: 'After free agency', detail: 'At the end of the offseason, after the draft and free agency.' },
       'after-finals': { label: 'After the Finals', detail: 'The day the Finals end, right after the season’s retirements.' }
     },
+    // Rivalries (scripts/rivalries.js)
+    rivalries: { 'on': { label: 'On', detail: 'Rivalries grow from close games, overtimes, comebacks, playoff series, confrontations and trades, and fade without them.' }, 'off': { label: 'Off', detail: 'No rivalry tracking. Rivalries already on record are kept but don’t change.' } },
+    rivalryTeams: { 'on': { label: 'On', detail: 'Rivalries between franchises.' }, 'off': { label: 'Off', detail: 'No franchise rivalries are tracked.' } },
+    rivalryPlayers: { 'on': { label: 'On', detail: 'Rivalries between players: scoring duels, game-winners, double technicals, playoff series and award races.' }, 'off': { label: 'Off', detail: 'No player rivalries are tracked.' } },
+    rivalryGeo: { 'on': { label: 'On', detail: 'Nearby cities and division opponents start with a small foundation (never a rivalry on its own).' }, 'off': { label: 'Off', detail: 'Every rivalry starts from nothing.' } },
+    rivalryGrowth: { 'slow': { label: 'Slow', detail: 'Rivalries take longer to build.' }, 'standard': { label: 'Standard', detail: 'The standard pace.' }, 'fast': { label: 'Fast', detail: 'Rivalries build faster from the same events.' } },
+    rivalryDecay: { 'slow': { label: 'Slow', detail: 'Rivalries cool slowly between meetings.' }, 'standard': { label: 'Standard', detail: 'Rivalries cool by about a fifth each season without meaningful meetings.' }, 'fast': { label: 'Fast', detail: 'Rivalries fade quickly without new meetings.' } },
     expansionRookie: {
       'after-lottery': { label: 'After the lottery picks', detail: 'A new franchise picks right after the drawn lottery selections, outside the weighted lottery.' },
       'first-non-lottery': { label: 'After all lottery teams', detail: 'A new franchise picks after every lottery team and before the playoff teams.' },
@@ -248,6 +256,12 @@
     hofWait: 3,
     hofStandard: 'standard',
     hofTiming: 'after-free-agency',
+    rivalries: 'on',
+    rivalryTeams: 'on',
+    rivalryPlayers: 'on',
+    rivalryGeo: 'on',
+    rivalryGrowth: 'standard',
+    rivalryDecay: 'standard',
     playerGender: 'male',
     salaryCap: 141000000,
     luxuryTax: 171300000,
@@ -265,6 +279,8 @@
     travelOptimization: 'on',
     densityRules: 'modern'
   });
+
+  var RIVALRY_RULES = ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay'];
 
   // Accepts form values (strings OK; money may be given in $M via
   // salaryCapM / luxuryTaxM). -> { valid, errors{}, values }
@@ -303,7 +319,7 @@
       v[k] = input[k] != null && input[k] !== '' ? num(input[k]) : DEFAULT_RULES[k];
       if (!Number.isInteger(v[k]) || v[k] < o[k].min || v[k] > o[k].max) errors[k] = EXP_LABEL[k] + ' must be ' + o[k].min + '–' + o[k].max + '.';
     });
-    ['expansionOrder', 'expansionRookie', 'hofEnabled', 'hofStandard', 'hofTiming'].forEach(function (k) {
+    ['expansionOrder', 'expansionRookie', 'hofEnabled', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES).forEach(function (k) {
       v[k] = input[k] || DEFAULT_RULES[k];
       if (!Object.prototype.hasOwnProperty.call(o[k], v[k])) errors[k] = 'Choose an option for ' + k + '.';
     });
@@ -374,7 +390,7 @@
    */
   var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
-    'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'];
+    'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES);
   var RULE_TIMING = Object.freeze({
     seasonGames: 'next-season',     // the schedule is set when the regular season starts
     playoffFormat: 'next-season',   // seeding races depend on it
@@ -398,7 +414,9 @@
     expansionProtect: 'anytime', expansionMaxLoss: 'anytime', expansionPicks: 'anytime', expansionPerYear: 'anytime',
     expansionOrder: 'anytime', expansionRookie: 'anytime',
     // the Hall of Fame reads its rules at each ceremony
-    hofEnabled: 'anytime', hofWait: 'anytime', hofStandard: 'anytime', hofTiming: 'anytime'
+    hofEnabled: 'anytime', hofWait: 'anytime', hofStandard: 'anytime', hofTiming: 'anytime',
+    // rivalries read their rules at every event
+    rivalries: 'anytime', rivalryTeams: 'anytime', rivalryPlayers: 'anytime', rivalryGeo: 'anytime', rivalryGrowth: 'anytime', rivalryDecay: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffFormat: 'Playoff format', seriesLength: 'Playoff series',
@@ -409,7 +427,9 @@
     expansionProtect: 'Expansion: protected players', expansionMaxLoss: 'Expansion: players a team can lose',
     expansionPicks: 'Expansion: draft selections per new team', expansionPerYear: 'Expansion: new franchises per offseason',
     expansionOrder: 'Expansion: draft order', expansionRookie: 'Expansion: first rookie-draft pick',
-    hofEnabled: 'Hall of Fame', hofWait: 'Hall of Fame waiting period', hofStandard: 'Hall of Fame standard', hofTiming: 'Hall of Fame ceremony'
+    hofEnabled: 'Hall of Fame', hofWait: 'Hall of Fame waiting period', hofStandard: 'Hall of Fame standard', hofTiming: 'Hall of Fame ceremony',
+    rivalries: 'Rivalries', rivalryTeams: 'Franchise rivalries', rivalryPlayers: 'Player rivalries', rivalryGeo: 'Geographic rivalries',
+    rivalryGrowth: 'Rivalry growth', rivalryDecay: 'Rivalry decay'
   });
 
   // True while the regular season or playoffs are under way
@@ -423,7 +443,7 @@
   }
 
   // Rules added after a league was created read as their defaults (no change is reported)
-  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'];
+  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES);
   function withLaterRules(r) {
     LATER_RULES.forEach(function (k) { if (r && r[k] === undefined) r[k] = DEFAULT_RULES[k]; });
     return r;
@@ -453,7 +473,8 @@
       case 'tradePickYears': return value + ' drafts';
       case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
       case 'expansionPerYear': return value + (value === 1 ? ' franchise' : ' franchises');
-      case 'expansionOrder': case 'expansionRookie': case 'hofEnabled': case 'hofStandard': case 'hofTiming': return (o[key][value] || {}).label || String(value);
+      case 'expansionOrder': case 'expansionRookie': case 'hofEnabled': case 'hofStandard': case 'hofTiming':
+      case 'rivalries': case 'rivalryTeams': case 'rivalryPlayers': case 'rivalryGeo': case 'rivalryGrowth': case 'rivalryDecay': return (o[key][value] || {}).label || String(value);
       case 'hofWait': return value + (value === 1 ? ' year' : ' years');
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
@@ -998,6 +1019,8 @@
     deps().watchlist.ensure(save);
     // Saved player comparisons (scripts/player-compare-saved.js): none yet
     if (deps().compareSaved) deps().compareSaved.ensure(save);
+    // Rivalries (scripts/rivalries.js): every franchise pair's geographic / divisional foundation
+    if (deps().rivalries) deps().rivalries.ensure(save);
     // Pregame matchup snapshots (scripts/matchup-snapshots.js): one per game from tip-off on
     deps().snapshots.ensure(save);
     // Weekly and monthly honors (scripts/honors.js): every period from opening night on
@@ -1717,6 +1740,15 @@
       if (deps().compareSaved) deps().compareSaved.ensure(s);
       s.schemaVersion = 49;
       return s;
+    },
+    // 49 -> 50: rivalries. Rebuilt from the stored results (every final score, overtime and
+    // series; kept box scores and comebacks; final award races; trades), seasons decaying
+    // between them. Nothing a record doesn't support (old technicals, buzzer-beaters whose
+    // play-by-play is gone) is reconstructed; tracking is complete from today on.
+    49: function (s) {
+      if (deps().rivalries) deps().rivalries.ensure(s, { backfill: true });
+      s.schemaVersion = 50;
+      return s;
     }
   };
 
@@ -1989,6 +2021,7 @@
     req(d.pregameSnapshots === undefined || deps().snapshots.isValid(d.pregameSnapshots), 'Invalid pregame snapshots.');
     req(d.honors === undefined || deps().honors.isValid(d.honors), 'Invalid weekly and monthly honors.');
     req(!deps().compareSaved || deps().compareSaved.isValid(d.playerCompare), 'Invalid saved player comparisons.');
+    req(d.rivalries === undefined || !deps().rivalries || deps().rivalries.isValid(d.rivalries), 'Invalid rivalries.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */

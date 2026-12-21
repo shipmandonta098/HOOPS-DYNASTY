@@ -111,6 +111,28 @@
       ]);
     }
 
+    // A starting franchise rivalry set by the league (recorded as such; it then grows or cools like any other)
+    function seedField() {
+      var RV = window.HDRivalries;
+      if (!RV || !save.rivalries) return null;
+      var teams = (save.teams || []).slice().sort(function (a, b) { return a.fullName.localeCompare(b.fullName); });
+      function teamSelect(k, label) {
+        return el('div', { class: 'hd-field' }, [el('label', { class: 'hd-label', for: id + '-seed-' + k, text: label }),
+          el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: id + '-seed-' + k, 'data-seed': k },
+            [el('option', { value: '', text: 'Choose a team' })].concat(teams.map(function (t) { return el('option', { value: t.id, text: t.fullName }); })))])]);
+      }
+      return el('fieldset', { class: 'hd-field nd-fieldset gss-field gss-seed' }, [
+        el('legend', { class: 'hd-label', text: 'Starting Rivalry' }),
+        el('p', { class: 'hd-hint', text: 'Optional: give two franchises a rivalry to start from (for example, a history from before this dynasty). It’s marked as set in League Rules, then grows or cools like any other.' }),
+        teamSelect('a', 'Team'), teamSelect('b', 'Rival'),
+        el('div', { class: 'hd-field' }, [el('label', { class: 'hd-label', for: id + '-seed-level', text: 'Starting level' }),
+          el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: id + '-seed-level', 'data-seed': 'level' },
+            Object.keys(RV.SEED_LEVELS).map(function (k) { return el('option', { value: k, text: RV.classify(RV.SEED_LEVELS[k]).label + ' (' + RV.SEED_LEVELS[k] + ')' }); }))])]),
+        el('button', { class: 'hd-btn', type: 'button', 'data-seed-add': '', text: 'Add rivalry' }),
+        el('p', { class: 'hd-error', 'data-seed-error': '', role: 'alert' })
+      ]);
+    }
+
     var rosterInput = el('input', { class: 'hd-input nd-year-input', id: id + '-rosterSize', type: 'text', inputmode: 'numeric', maxlength: '2', 'data-rule': 'rosterSize', value: String(next.rosterSize), 'aria-describedby': id + '-roster-hint ' + id + '-rosterSize-error' });
     var rosterField = el('div', { class: 'hd-field gss-field', 'data-field': 'rosterSize' }, [
       el('label', { class: 'hd-label', for: id + '-rosterSize', text: 'Roster Size' }),
@@ -170,6 +192,17 @@
         selectField('hofWait', 'Waiting Period', range(O.hofWait).map(function (n) { return { value: n, label: n + (n === 1 ? ' year' : ' years') + ' after retiring' + (n === Dy.DEFAULT_RULES.hofWait ? ' (standard)' : '') }; })),
         selectField('hofStandard', 'Induction Standard', Object.keys(O.hofStandard).map(function (k) { return { value: k, label: O.hofStandard[k].label }; })),
         selectField('hofTiming', 'Ceremony', Object.keys(O.hofTiming).map(function (k) { return { value: k, label: O.hofTiming[k].label }; }))
+      ]),
+      el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-rivalries' }, [
+        el('h2', { class: 'hd-eyebrow', id: id + '-h-rivalries', text: 'Rivalries' }),
+        el('p', { class: 'hd-hint', text: 'Rivalries grow only from what happens in the league and appear in League › Rivalries. They don’t change how games are played.' }),
+        segField('rivalries', 'Rivalries', Object.keys(O.rivalries).map(function (k) { return { value: k, label: O.rivalries[k].label }; })),
+        segField('rivalryTeams', 'Franchise Rivalries', Object.keys(O.rivalryTeams).map(function (k) { return { value: k, label: O.rivalryTeams[k].label }; })),
+        segField('rivalryPlayers', 'Player Rivalries', Object.keys(O.rivalryPlayers).map(function (k) { return { value: k, label: O.rivalryPlayers[k].label }; })),
+        segField('rivalryGeo', 'Geographic Rivalries', Object.keys(O.rivalryGeo).map(function (k) { return { value: k, label: O.rivalryGeo[k].label }; })),
+        segField('rivalryGrowth', 'Rivalry Growth', Object.keys(O.rivalryGrowth).map(function (k) { return { value: k, label: O.rivalryGrowth[k].label }; })),
+        segField('rivalryDecay', 'Rivalry Decay', Object.keys(O.rivalryDecay).map(function (k) { return { value: k, label: O.rivalryDecay[k].label }; })),
+        seedField()
       ])
     ]));
 
@@ -212,7 +245,7 @@
       var gl = Dy.gameLength(v);
       form.querySelector('[data-detail="quarterMinutes"]').textContent = 'Regulation: ' + gl.regulation + '-minute games (4 × ' + gl.quarter + '). Rotations share ' + gl.pool + ' minutes.';
       form.querySelector('[data-detail="overtimeMinutes"]').textContent = 'Each overtime period, if the game is tied after regulation.';
-      ['hofEnabled', 'hofStandard', 'hofTiming'].forEach(function (k) { form.querySelector('[data-detail="' + k + '"]').textContent = (O[k][v[k]] || {}).detail || ''; });
+      ['hofEnabled', 'hofStandard', 'hofTiming', 'rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay'].forEach(function (k) { form.querySelector('[data-detail="' + k + '"]').textContent = (O[k][v[k]] || {}).detail || ''; });
       form.querySelector('[data-detail="hofWait"]').textContent = 'Years between a player’s retirement and the first ceremony they can be inducted at.';
       var dirty = JSON.stringify(v) !== initial;
       saveBtn.disabled = !dirty;
@@ -248,7 +281,9 @@
     }
 
     // Persist a modified copy; the shell adopts it only once it's saved.
+    var busy = false;   // a save in flight: this form's save is about to be replaced, so nothing else may build on it
     function persist(copy, message) {
+      busy = true;
       saveBtn.disabled = true;
       status.textContent = 'Saving…';
       return window.HDSaves.update(copy).then(function () {
@@ -258,6 +293,7 @@
         status.textContent = 'Your changes weren’t saved. ' + (err && err.message ? err.message : '');
         status.classList.add('is-error');
         saveBtn.disabled = false;
+        busy = false;
       });
     }
 
@@ -266,7 +302,7 @@
 
     form.addEventListener('click', function (e) {
       var b = e.target.closest('button');
-      if (!b) return;
+      if (!b || busy) return;
       var step = b.getAttribute('data-step');
       if (step) {
         var n = parseInt(rosterInput.value, 10);
@@ -289,9 +325,20 @@
         form.querySelector('[data-rule="overtimeMinutes"]').value = String(d.overtimeMinutes);
         ['hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears', 'hofWait', 'hofStandard', 'hofTiming'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"]').value = String(d[k]); });
         form.querySelector('[data-rule="hofEnabled"][value="' + d.hofEnabled + '"]').checked = true;
+        ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"][value="' + d[k] + '"]').checked = true; });
         showErrors({});
         refresh();
         status.textContent = 'Defaults filled in. Save to apply them.';
+        return;
+      }
+      if (b.hasAttribute('data-seed-add')) {
+        var sa = form.querySelector('[data-seed="a"]').value, sb = form.querySelector('[data-seed="b"]').value, lv = form.querySelector('[data-seed="level"]').value;
+        var err = form.querySelector('[data-seed-error]');
+        if (!sa || !sb || sa === sb) { err.textContent = 'Choose two different franchises.'; return; }
+        var sc = window.HDDynasty.editableCopy(save), out = window.HDRivalries.seed(sc, sa, sb, lv);
+        if (!out.ok) { err.textContent = out.reason === 'already' ? 'Those franchises’ rivalry is already at that level or higher.' : 'That rivalry can’t be set.'; return; }
+        var na = (save.teams.filter(function (t) { return t.id === sa; })[0] || {}).fullName, nb = (save.teams.filter(function (t) { return t.id === sb; })[0] || {}).fullName;
+        persist(sc, 'Starting rivalry set: ' + na + ' and ' + nb + '.');
         return;
       }
       var key = b.getAttribute('data-cancel');
@@ -304,6 +351,7 @@
 
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      if (busy) return;
       var check = refresh();
       if (!check.valid) {
         showErrors(check.errors);

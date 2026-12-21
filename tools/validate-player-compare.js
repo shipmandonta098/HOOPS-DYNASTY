@@ -169,7 +169,7 @@ ok(JSON.stringify(save) === before, 'the save is unchanged after every call');
 /* --- saved comparisons (on a copy: the only part that writes) ---------------------------- */
 var SV = require(R + '/scripts/player-compare-saved.js');
 var cp = JSON.parse(before);
-ok(D.SCHEMA_VERSION === 49 && cp.playerCompare && Array.isArray(cp.playerCompare.saved) && cp.playerCompare.saved.length === 0, 'a new league starts with an empty saved list (schema 49)');
+ok(D.SCHEMA_VERSION >= 49 && cp.playerCompare && Array.isArray(cp.playerCompare.saved) && cp.playerCompare.saved.length === 0, 'a new league starts with an empty saved list (schema 49)');
 var r1 = SV.add(cp, star.id, other.id, ''), r2 = SV.add(cp, other.id, star.id, 'Bigs');
 ok(r1 === r2 && cp.playerCompare.saved.length === 1 && r2.name === 'Bigs' && r2.a === other.id, 'saving the same pair again renames it instead of duplicating');
 ok(SV.add(cp, star.id, star.id, '') === null, 'a player can’t be saved against themselves');
@@ -180,7 +180,7 @@ ok(SV.remove(cp, cp.playerCompare.saved[0].id) && cp.playerCompare.saved.length 
 ok(!SV.isValid({ version: 1, nextId: 1, saved: [{ id: 'x', a: 'p', b: 'p', name: 'n', created: '2026-01-01' }] }), 'validation rejects a pair of the same player');
 var old = JSON.parse(before); delete old.playerCompare; old.schemaVersion = 48;
 var mig = D.migrate(old);
-ok(mig.schemaVersion === 49 && mig.playerCompare && mig.playerCompare.saved.length === 0, 'a schema 48 save migrates with an empty saved list');
+ok(mig.schemaVersion === D.SCHEMA_VERSION && mig.playerCompare && mig.playerCompare.saved.length === 0, 'a schema 48 save migrates with an empty saved list');
 
 console.log('\n' + (checks - fails) + '/' + checks + ' checks passed');
 process.exit(fails ? 1 : 0);
