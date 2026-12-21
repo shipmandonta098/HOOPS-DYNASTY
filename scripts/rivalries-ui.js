@@ -32,7 +32,7 @@
 
   var state = null;
   var STATUS = [['active', 'Active'], ['developing', 'Developing'], ['established', 'Established'], ['heated', 'Heated'], ['historic', 'Historic'], ['dormant', 'Dormant'], ['all', 'All on record']];
-  var KIND_LABEL = { game: 'Game', series: 'Series', movement: 'Trade', duel: 'Duel', clutch: 'Game-winner', confront: 'Confrontation', award: 'Award race', seed: 'League Rules', level: 'Milestone', dormant: 'Dormant', reignited: 'Reignited' };
+  var KIND_LABEL = { game: 'Game', series: 'Series', movement: 'Trade', duel: 'Duel', clutch: 'Game-winner', confront: 'Confrontation', award: 'Award race', seed: 'League Rules', level: 'Milestone', dormant: 'Dormant', reignited: 'Reignited', streak: 'Streak' };
 
   function teamOf(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
   function playerOf(save, id) {
