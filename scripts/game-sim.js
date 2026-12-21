@@ -27,9 +27,9 @@
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
       draft: require('./draft.js'), expansion: require('./expansion.js'), snapshots: require('./matchup-snapshots.js'), honors: require('./honors.js'),
-      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js'), development: require('./development.js'), retirement: require('./retirement.js'), hallOfFame: require('./hall-of-fame.js')
+      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js'), rivalries: require('./rivalries.js'), development: require('./development.js'), retirement: require('./retirement.js'), hallOfFame: require('./hall-of-fame.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, snapshots: root.HDMatchupSnapshots, honors: root.HDHonors, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, development: root.HDDevelopment, retirement: root.HDRetirement, hallOfFame: root.HDHallOfFame };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, snapshots: root.HDMatchupSnapshots, honors: root.HDHonors, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, rivalries: root.HDRivalries, development: root.HDDevelopment, retirement: root.HDRetirement, hallOfFame: root.HDHallOfFame };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -113,6 +113,8 @@
     // Award races: a new snapshot once the date's regular-season games are all final (scripts/awards.js)
     if (d.awards && g.phase === 'regular') d.awards.update(save, g.date);
     publishNews(save, g, rec);
+    // Rivalries: close games, overtimes, comebacks, buzzer-beaters, confrontations, series (scripts/rivalries.js)
+    if (d.rivalries && save.rivalries) d.rivalries.afterGame(save, g, rec, st);
     // News Feed: clutch plays, performances, milestones, comebacks, series (scripts/news-events.js)
     if (d.newsEvents) d.newsEvents.afterGame(save, g, rec, st, pre);
     // Injuries from the game (engine v14 'injury' events; scripts/injuries.js)
@@ -201,6 +203,7 @@
     if (d.standings) d.standings.syncLegacy(save);
     if (d.energy) d.energy.recover(save, today(save), travelFor(save, next));   // tonight's rest
     d.dynasty.advanceDate(save, next);
+    if (d.rivalries && save.rivalries) d.rivalries.daily(save);       // trades between franchises (scripts/rivalries.js)
     // waivers that cleared overnight (own seeded streams: game results are untouched)
     // offer sheets whose matching window ended, and CPU teams' signings, swaps, buyouts
     // and offer sheets during the regular season (same)
@@ -429,6 +432,7 @@
     if (d.gmOffice && save.gmOffice) d.gmOffice.onNewSeason(save);    // the new season's mandates
     if (d.teamOps && save.teamOps) d.teamOps.onNewSeason(save);       // staff contracts and budgets
     if (d.reputation && save.reputation) d.reputation.onNewSeason(save);   // relationships drift back toward neutral
+    if (d.rivalries && save.rivalries) { d.rivalries.daily(save); d.rivalries.onNewSeason(save, oldYear); }   // award races, decay, dormancy
     var farewells = d.retirement ? d.retirement.announce(save, Y, nc.currentDate) : [];   // prominent veterans' final seasons
     // the Hall of Fame induction ceremony of this offseason: after the draft and free agency (or the one
     // that should have run after the Finals); once per class year

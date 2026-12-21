@@ -58,6 +58,10 @@
   /* Award winners (scripts/awards-ui.js): gold text >= 4.5:1, a faint gold wash for the row */
   --award-gold: #e8b931;
   --award-gold-bg: rgba(232, 185, 49, 0.12);
+  /* Rivalries (scripts/rivalries-ui.js): Established blue; orange / red only for Heated / Historic. Text-safe (>= 4.5:1). */
+  --rv-established: #60a5fa;
+  --rv-heated: #f59e0b;
+  --rv-historic: #ef4444;
   /* Hall of Fame announcement (scripts/hall-of-fame-ui.js): black and gold in every mode;
      gold and text >= 7:1 on the black panel */
   --hof-panel: #0c0b08;
@@ -103,6 +107,9 @@
   --rating-poor: #f87171;      /* #ef4444 is under 4.5:1 on these charcoal panels */
   --award-gold: #e9c25a;
   --award-gold-bg: rgba(233, 194, 90, 0.13);
+  --rv-established: #7fb0ec;
+  --rv-heated: #f59e0b;
+  --rv-historic: #f87171;
   --morale-high: #39ff88;
   --morale-mid: #ffe84d;
   --morale-low: #ff4d6d;
@@ -142,6 +149,9 @@
   --rating-poor: #b91c1c;
   --award-gold: #8a5d00;
   --award-gold-bg: rgba(214, 160, 20, 0.14);
+  --rv-established: #1d5fb8;
+  --rv-heated: #a14a07;
+  --rv-historic: #b91c1c;
   /* Neon washes out on white: deeper shades, no glow */
   --morale-high: #0f8a3c;
   --morale-mid: #8a6a00;

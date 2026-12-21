@@ -47,7 +47,7 @@ function toFirstWeek(x) { var wk = H.periods(x, x.calendar.seasonYear, 'week')[0
 function near(a, b, e) { return a == null && b == null || Math.abs(a - b) <= (e || 0.051); }
 
 var t0 = Date.now();
-var base = D.createDynasty({ leagueName: 'Honors League', gmName: 'Val', inauguralYear: '2026', franchiseId: 'fr-004' }, F);
+var base = D.createDynasty({ leagueName: 'Honors League', gmName: 'Val', inauguralYear: '2026', franchiseId: 'fr-004', seed: 'honors-' + SEED }, F);   // a fixed seed: the default is the save id, which has the clock in it
 var Y = base.calendar.seasonYear;
 var regular = S.games(base, Y).filter(function (g) { return g.phase === 'regular'; });
 
