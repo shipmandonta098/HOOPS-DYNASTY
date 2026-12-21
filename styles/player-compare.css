@@ -128,11 +128,47 @@
 .pc-sub { margin: 0.25rem 0 0; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
 .pc-list { display: grid; gap: 0.25rem; margin: 0; padding-left: 1.1rem; font-size: 0.875rem; line-height: 1.4; color: var(--text); }
 
+/* careers: game links, expandable seasons, gold award rows, tables */
+.pc-game { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--text) 40%, transparent); text-underline-offset: 0.15em; cursor: pointer; white-space: nowrap; }
+.pc-game.is-win { font-weight: 800; }
+.pc-game:hover { text-decoration-color: currentColor; }
+.pc-game:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pc-game.is-off { text-decoration: none; cursor: default; }
+.pc-times { font-size: 0.75rem; font-weight: 700; color: var(--text-soft); white-space: nowrap; }
+.pc-val.is-zero { color: var(--text-muted); }
+.pc-years { min-width: 0; max-width: 100%; }
+.pc-years > summary { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 0.35rem; min-height: 1.75rem; cursor: pointer; list-style-position: inside; }
+.pc-cell.is-a .pc-years > summary { flex-direction: row-reverse; }
+.pc-years > summary::-webkit-details-marker { display: none; }
+.pc-years > summary::after { content: '▾'; font-size: 0.75rem; color: var(--text-muted); }
+.pc-years[open] > summary::after { content: '▴'; }
+.pc-years > summary .pc-dot { align-self: center; }
+.pc-years > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pc-year-list { display: flex; flex-wrap: wrap; gap: 0.2rem 0.6rem; margin: 0.25rem 0 0; padding: 0; list-style: none; font-size: 0.8125rem; color: var(--text-soft); }
+.pc-cell.is-a .pc-year-list { justify-content: flex-end; }
+.pc-row.is-gold { background: var(--award-gold-bg) !important; box-shadow: inset 0.2rem 0 0 var(--award-gold), inset -0.2rem 0 0 var(--award-gold); }
+.pc-row.is-gold .pc-label-cell { color: var(--text); }
+.pc-yrs { flex-basis: 100%; font-size: 0.75rem; color: var(--text-soft); overflow-wrap: anywhere; }
+.pc-row.is-bio .pc-val { white-space: normal; overflow-wrap: anywhere; hyphens: auto; }
+.pc-list.is-plain { padding-left: 0; list-style: none; }
+.pc-fr-name { font-weight: 700; }
+.pc-fr-span { color: var(--text-soft); font-size: 0.8125rem; }
+.pc-h2h-wrap { min-width: 0; overflow-x: auto; }
+.pc-h2h { width: 100%; border-collapse: collapse; font-size: 0.8125rem; font-variant-numeric: tabular-nums; color: var(--text); }
+.pc-h2h th { padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--border-strong); font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); text-align: left; white-space: nowrap; }
+.pc-h2h td { padding: 0.35rem 0.5rem; border-top: 1px solid var(--border); vertical-align: top; }
+.pc-h2h tbody tr:nth-child(even) { background: color-mix(in srgb, var(--text) 3%, transparent); }
+.pc-h2h-type { font-size: 0.75rem; color: var(--text-soft); }
+.pc-ctable td { white-space: nowrap; }
+.pc-ctable tr.is-past td { color: var(--text-muted); }
+
 /* phones: header cards stack, swap sits between them */
 @media (max-width: 40rem) {
   .pc-heads { grid-template-columns: minmax(0, 1fr); }
   .pc-swap { justify-self: center; }
   .pc-row { grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 0.9fr) minmax(0, 1fr); gap: 0.4rem; }
+  .pc-row-head .pc-tag { font-size: 0.75rem; gap: 0.25rem; }
+  .pc-label-cell { font-size: 0.6875rem; letter-spacing: 0.01em; overflow-wrap: normal; word-break: normal; hyphens: auto; }
   .pc-rrow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .pc-rrow > .pc-rlabel { grid-column: 1 / -1; }
   .pc-rrow.pc-row-head > :first-child { display: none; }

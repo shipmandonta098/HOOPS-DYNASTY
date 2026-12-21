@@ -665,6 +665,6 @@
     STATUS_LABELS: STATUS_LABELS, PERIODS: PERIODS, COMPS: COMPS, MODES: MODES, TRAD: TRAD, ADV: ADV, AREAS: AREAS, ROLE: ROLE,
     find: find, search: search, header: header, biography: biography, seasons: seasons, stats: stats,
     ratings: ratings, tendencies: tendencies, profile: profile, observations: observations, overview: overview, edge: edge,
-    accomplishments: accomplishments
+    accomplishments: accomplishments, boxIndex: boxIndex, nameOf: nameOf, teamInfo: teamInfo
   };
 });
