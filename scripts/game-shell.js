@@ -502,6 +502,10 @@
       c.appendChild(sectionHeader(save, 'Team Comparisons', 'Any two teams side by side: ratings built from their players, strengths and weaknesses against the league, roster construction and the projected starting matchups.'));
       window.HDTeamCompareUI.render(c, save, ctx);
     } },
+    { id: 'player-compare', label: 'Player Comparisons', icon: 'stats', render: function (c, save, ctx) {
+      c.appendChild(sectionHeader(save, 'Player Comparisons', 'Any two players side by side: active players, free agents, retired players and Hall of Famers. Biography, statistics, ratings, tendencies, strengths and weaknesses.'));
+      window.HDPlayerCompareUI.render(c, save, ctx);
+    } },
     { id: 'watchlist', label: 'Watch List', icon: 'star', render: function (c, save, ctx) { window.HDWatchListUI.render(c, save, ctx); } },
     { id: 'draft', label: 'Draft', icon: 'draft', render: function (c, save, ctx) {
       c.appendChild(sectionHeader(save, 'Draft', 'Prospects and the Big Board, the mock draft, the draft order and lottery, draft night and every past draft.'));
@@ -654,6 +658,8 @@
     }
     // View Matchup from any game dialog opens Team Comparisons for that game
     if (window.HDTeamCompareUI) window.HDTeamCompareUI.configure({ open: function () { if (save) show('team-compare', true); } });
+    // Compare from a player profile opens Player Comparisons with that player
+    if (window.HDPlayerCompareUI) window.HDPlayerCompareUI.configure({ open: function () { if (save) { profile.close(); show('player-compare', true); } } });
     // the Watch List star on every screen: it changes the live save in place and saves it
     if (window.HDWatchListUI) window.HDWatchListUI.configure({ save: function () { return save; }, changed: function () { if (save) renderChrome(); } });
 

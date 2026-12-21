@@ -280,6 +280,30 @@
         to = sub || cand.filter(function (id) { return units.starters.indexOf(id) === -1; })[0];
         if (!to) return null;
         units.starters[si] = to;
+        // the player moving up plays the starter's minutes instead of his own (the larger of the two), not
+        // both; his old minutes go to the reserve who fills his place in the second unit
+        var own = m[to] || 0;
+        if (own > 0 && left > 0) {
+          var keep = Math.max(own, left), freed = own + left - keep;
+          m[to] = keep; left = 0;
+          var bj = units.bench.indexOf(to);
+          // only players already in the rotation (a player saved at 0 minutes stays out): a reserve not in the
+          // second unit (at the spot first), else a starter doubling in it
+          var free = function (id) { return id !== to && (m[id] || 0) > 0 && units.bench.indexOf(id) === -1; };
+          var fill = cand.filter(function (id) { return free(id) && units.starters.indexOf(id) === -1 && covers(id, k); })[0]
+            || cand.filter(function (id) { return free(id) && units.starters.indexOf(id) === -1; })[0]
+            || cand.filter(function (id) { return free(id); })[0];
+          if (bj !== -1 && fill) units.bench[bj] = fill;
+          // the freed minutes: shared by the reserves in the rotation in proportion to their minutes (at the
+          // spot first), then by everyone in it; never to one player, never to a player saved at 0
+          if (freed > 0) {
+            var bench = function (id) { return id !== to && (m[id] || 0) > 0 && units.starters.indexOf(id) === -1; };
+            freed = spread(healthy.filter(function (id) { return bench(id) && covers(id, k); }), freed);
+            if (freed > 0) freed = spread(healthy.filter(bench), freed);
+            if (freed > 0) freed = spread(healthy.filter(function (id) { return id !== to && (m[id] || 0) > 0; }), freed);
+            if (freed > 0) return null;
+          }
+        }
       } else if (left > 0) {
         // a reserve's minutes: the next player at his spot who isn't starting (else anyone at it)
         to = cand.filter(function (id) { return (m[id] || 0) > 0 && units.starters.indexOf(id) === -1 && covers(id, k); })[0] || cand[0];
