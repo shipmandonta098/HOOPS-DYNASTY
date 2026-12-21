@@ -155,7 +155,7 @@
   function developPlayer(save, p, Y, ctx) {
     var d = deps(), C = d.C, A = d.A, PR = d.PR, G = C.AGING;
     if (!p || !p.attributes || typeof p.overall !== 'number') return null;
-    var rng = d.R.rng('dev:' + save.id + ':' + Y + ':' + p.id);
+    var rng = d.R.rng('dev:' + d.R.seedOf(save) + ':' + Y + ':' + p.id);
     var a = p.age, gender = p.gender === 'F' ? 'F' : 'M';
     var tf = (ctx && ctx.teams && p.teamId && ctx.teams[p.teamId]) || teamFactors(save, p.teamId);
     var mods = d.PM && p.traits ? d.PM.progressionModifiers(p.traits) : { trainingPoints: CONFIG.trainingCentre, peakExtensionYears: 0 };

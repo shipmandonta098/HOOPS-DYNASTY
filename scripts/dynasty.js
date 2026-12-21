@@ -63,11 +63,15 @@
   function dep(name, path) {
     return isNode ? require(path) : (typeof self !== 'undefined' ? self : this)[name];
   }
+  // the seed generation and the sim draw from (HDRandom.seedOf: save.seed, else the save id)
+  function seedOf(save) { return deps().random.seedOf(save); }
+
   function deps() {
     return {
       franchises: dep('HDFranchises', '../data/franchises.js'),
       owners: dep('HDOwners', '../data/owners.js'),
       roster: dep('HDRoster', './roster.js'),
+      random: dep('HDRandom', './random.js'),
       ownership: dep('HDOwnership', './ownership.js'),
       stats: dep('HDStats', './stats.js'),
       finance: dep('HDFinance', './finance.js'),
@@ -869,6 +873,9 @@
   /**
    * Build a new dynasty.
    * @param {object} setup       { leagueName, gmName, inauguralYear, franchiseId, rules, teams? }
+   *                              seed = optional: the same seed (with the same setup) builds
+   *                              the same league; without one the league is random. Stored
+   *                              as save.seed either way (it defaults to the save id).
    *                              inauguralYear = year the first season ENDS
    *                              teams = the league as customized in setup
    *                              (HDTeams editable teams); default league if omitted
@@ -904,9 +911,11 @@
     // expansion never rewrite an existing dynasty's history.
     var teams = source.map(function (f) { return teamRecord(f, f.id === userTeam.id ? 'human' : 'cpu'); });
 
+    var id = makeId(), seed = setup.seed != null && String(setup.seed).trim() !== '' ? String(setup.seed).trim().slice(0, 64) : id;
     var save = {
       schemaVersion: SCHEMA_VERSION,
-      id: makeId(),
+      id: id,
+      seed: seed,
       createdAt: stamp,
       updatedAt: stamp,
       lastPlayedAt: stamp,
@@ -941,10 +950,10 @@
     // Personalities, then mental attributes and personality stats, then
     // captains (chosen with the leadership stat) — scripts/morale.js,
     // scripts/player-mental.js
-    deps().morale.addPersonalities(save.players, save.id);
-    deps().mental.addMissing(save.players, save.id);
+    deps().morale.addPersonalities(save.players, seedOf(save));
+    deps().mental.addMissing(save.players, seedOf(save));
     // Tendencies for the game sim (from attributes, mental and personality)
-    deps().tendencies.addMissing(save.players, save.id);
+    deps().tendencies.addMissing(save.players, seedOf(save));
     // Head coaches (scripts/coaches.js): their style shapes rotations and morale
     deps().coaches.ensure(save);
     // Assistant coaches, coach contracts and the hiring pool
@@ -1037,7 +1046,7 @@
       gmName: save.gm.name,
       conferenceName: conferenceName(save, t.conference),
       marketLabel: market ? market.label : 'local',
-      seed: save.id,
+      seed: seedOf(save),
       seasonGames: rules.seasonGames,
       isUserTeam: t.id === save.userTeamId
     });
@@ -1232,7 +1241,7 @@
 
     // Rosters first: team strength is then derived from the roster.
     if (!Array.isArray(save.players)) {
-      var league = x.roster.generateLeague(save.teams, save.id, { rosterSize: rules.rosterSize, gender: rules.playerGender || 'male' });
+      var league = x.roster.generateLeague(save.teams, seedOf(save), { rosterSize: rules.rosterSize, gender: rules.playerGender || 'male' });
       save.players = league.players;
       save.lineups = league.lineups;
       save.teams.forEach(function (t) {
@@ -1244,10 +1253,10 @@
     // Identity (nationality, birthplace, college, pathway; names only for
     // nameless players), then weight / birthdate / experience. Fills
     // missing fields only; never overwrites.
-    x.playerIdentity.addMissing(save.players, save.id);
-    x.playerBio.addBios(save.players, save.id, save.calendar.seasonYear);
+    x.playerIdentity.addMissing(save.players, seedOf(save));
+    x.playerBio.addBios(save.players, seedOf(save), save.calendar.seasonYear);
     // Attribute ratings (needs position, overall, height, weight, age)
-    x.playerAttributes.addAttributes(save.players, save.id);
+    x.playerAttributes.addAttributes(save.players, seedOf(save));
     // Draft, debut and relatives (needs bios: uses experience).
     x.playerCareer.addCareers(save);
     if (!Array.isArray(save.rosterHistory)) save.rosterHistory = [];
@@ -1325,8 +1334,8 @@
     // v4: players had no bio data and there was no roster history. Adds
     // both; existing player ratings, ages, teams and lineups are untouched.
     4: function (s) {
-      deps().playerIdentity.addMissing(s.players || [], s.id);
-      deps().playerBio.addBios(s.players || [], s.id, s.calendar.seasonYear);
+      deps().playerIdentity.addMissing(s.players || [], seedOf(s));
+      deps().playerBio.addBios(s.players || [], seedOf(s), s.calendar.seasonYear);
       if (!Array.isArray(s.rosterHistory)) s.rosterHistory = [];
       s.schemaVersion = 5;
       return s;
@@ -1342,7 +1351,7 @@
     // background, development pathway). Existing names, nationalities,
     // colleges and ratings are kept exactly; only missing fields are added.
     6: function (s) {
-      deps().playerIdentity.addMissing(s.players || [], s.id);
+      deps().playerIdentity.addMissing(s.players || [], seedOf(s));
       s.schemaVersion = 7;
       return s;
     },
@@ -1371,8 +1380,8 @@
     // archived players; overall, potential and everything else unchanged.
     8: function (s) {
       var A = deps().playerAttributes;
-      A.addAttributes(s.players || [], s.id);
-      (s.rosterHistory || []).forEach(function (h) { A.addAttributes(h.players || [], s.id); });
+      A.addAttributes(s.players || [], seedOf(s));
+      (s.rosterHistory || []).forEach(function (h) { A.addAttributes(h.players || [], seedOf(s)); });
       s.schemaVersion = 9;
       return s;
     },
@@ -1401,8 +1410,8 @@
     // v12: no mental attributes or personality stats. Added to current
     // players (from their existing personality); ratings and captains kept.
     12: function (s) {
-      deps().morale.addPersonalities(s.players || [], s.id);
-      deps().mental.addMissing(s.players || [], s.id);
+      deps().morale.addPersonalities(s.players || [], seedOf(s));
+      deps().mental.addMissing(s.players || [], seedOf(s));
       s.schemaVersion = 13;
       return s;
     },
@@ -1442,9 +1451,9 @@
     // mental attributes and personality (nothing else changes).
     17: function (s) {
       var T = deps().tendencies;
-      T.addMissing(s.players, s.id);
-      T.addMissing(s.retiredPlayers, s.id);
-      (s.rosterHistory || []).forEach(function (h) { T.addMissing(h.players, s.id); });
+      T.addMissing(s.players, seedOf(s));
+      T.addMissing(s.retiredPlayers, seedOf(s));
+      (s.rosterHistory || []).forEach(function (h) { T.addMissing(h.players, seedOf(s)); });
       s.schemaVersion = 18;
       return s;
     },

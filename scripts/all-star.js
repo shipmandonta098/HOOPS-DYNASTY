@@ -38,6 +38,8 @@
   };
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  // same rule as HDRandom.seedOf (this module keeps its own small generator)
+  function seedOf(save) { return save.seed != null && save.seed !== '' ? String(save.seed) : save.id; }
   function rng(seed) {
     var h = 2166136261 >>> 0;
     for (var i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
@@ -199,7 +201,7 @@
   }
   function spec(save, Y, key) {
     var dt = dates(save, Y);
-    return { id: gameId(Y, key), seasonYear: Y, phase: 'all-star', date: key === 'game' ? dt.sunday : dt.friday, seed: save.id, rules: STYLE[key].rules, teams: teamsFor(save, Y, key) };
+    return { id: gameId(Y, key), seasonYear: Y, phase: 'all-star', date: key === 'game' ? dt.sunday : dt.friday, seed: seedOf(save), rules: STYLE[key].rules, teams: teamsFor(save, Y, key) };
   }
   /** Engine state for an All-Star game (saved in-progress state, or a fresh tip). */
   function startGame(save, key) {
@@ -330,7 +332,7 @@
     feed.push({ round: 'Final', text: name(player(save, fin[0].playerId)) + ' wins the Skills Challenge!', winner: true, playerId: fin[0].playerId });
     return { kind: 'contest', unit: 's', lowWins: true, rounds: rounds, feed: feed, winnerId: fin[0].playerId };
   }
-  function rand(save, Y, key) { return rng('allstar:' + save.id + ':' + Y + ':' + key); }
+  function rand(save, Y, key) { return rng('allstar:' + seedOf(save) + ':' + Y + ':' + key); }
 
   var CONTESTS = { three: threePoint, dunk: dunk, skills: skills };
   /** Simulate a contest (deterministic) and record it. */

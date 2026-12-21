@@ -906,7 +906,7 @@
     for (attempts = 1; attempts <= 8 && !regular; attempts++) {
       // regenerations get a fresh draw (the first schedule keeps its original seed)
       var regen = st.regens && st.regens[Y] ? ':r' + st.regens[Y] : '';
-      var r = R.rng('schedule:' + save.id + ':' + Y + ':' + attempts + regen);
+      var r = R.rng('schedule:' + R.seedOf(save) + ':' + Y + ':' + attempts + regen);
       if (struct) directed = standardGames(teams, struct, Y).games;
       else {
         var W = rules.scheduleFormat === 'balanced' ? { division: 1, conference: 1, other: 1 } : CONFIG.weights;
@@ -923,7 +923,7 @@
       fail.cause = lastErr;
       throw fail;
     }
-    var r2 = R.rng('schedule-times:' + save.id + ':' + Y);
+    var r2 = R.rng('schedule-times:' + R.seedOf(save) + ':' + Y);
     var pre = placePreseason(teams, cal, preseasonCount(rules), r2);
     var games = [];
     function add(list, phase, prefix) {
@@ -1233,7 +1233,7 @@
     }
     var s = season(save, seasonYear);
     var ids = Object.keys(s.teams).filter(function (id) { return s.teams[id].conference === conf && teamById(save, id); });
-    var tb = R.rng('seeding:' + save.id + ':' + seasonYear);
+    var tb = R.rng('seeding:' + R.seedOf(save) + ':' + seasonYear);
     var rows = ids.map(function (id) { var r = record(save, seasonYear, id, 'regular'); return { id: id, pct: r.w + r.l ? r.w / (r.w + r.l) : 0, diff: r.pf - r.pa, coin: tb.next() }; });
     rows.sort(function (a, b) { return b.pct - a.pct || b.diff - a.diff || a.coin - b.coin; });
     return rows.map(function (x) { return x.id; });
@@ -1255,7 +1255,7 @@
     series.wins[o.topId] = 0; series.wins[o.bottomId] = 0;
     var pattern = homePattern(len);
     var phase = o.round === 'finals' ? 'finals' : o.round === 'play-in' ? 'play-in' : 'playoffs';
-    var r = R.rng('series:' + save.id + ':' + id);
+    var r = R.rng('series:' + R.seedOf(save) + ':' + id);
     // One day of rest between games, two before the series changes venue (2-2-1-1-1)
     var OFFSETS = { 1: [0], 3: [0, 2, 4], 5: [0, 2, 5, 7, 9], 7: [0, 2, 5, 7, 9, 11, 13] };
     for (var i = 0; i < len; i++) {

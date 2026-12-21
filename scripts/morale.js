@@ -115,7 +115,7 @@
     if (!save.morale || typeof save.morale !== 'object') save.morale = { captains: {}, events: [] };
     if (!save.morale.captains) save.morale.captains = {};
     if (!Array.isArray(save.morale.events)) save.morale.events = [];
-    addPersonalities(save.players, save.id);
+    addPersonalities(save.players, R.seedOf(save));
     save.teams.forEach(function (t) {
       var roster = save.players.filter(function (p) { return p.teamId === t.id; });
       var cur = save.morale.captains[t.id];
@@ -403,7 +403,7 @@
     if (cf) add('coach', 'Head coach', cf.impact, cf.detail);
 
     // Temperament (seeded)
-    var temper = R.rng('temper:' + save.id + ':' + player.id).normal() * CONFIG.TEMPERAMENT_SD;
+    var temper = R.rng('temper:' + R.seedOf(save) + ':' + player.id).normal() * CONFIG.TEMPERAMENT_SD;
 
     // Swings: personality / room amplify or buffer every factor's distance from neutral
     var total = factors.reduce(function (s, f) { return s + f.impact; }, 0);

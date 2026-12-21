@@ -103,7 +103,7 @@
     return list[list.length - 1];
   }
 
-  function seedOf(save) { return save.seed != null ? save.seed : save.id; }
+  function seedOf(save) { return R.seedOf(save); }
   function team(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
 
   /** The last day of the season in progress (the last scheduled game, or an estimate before the postseason exists). */
