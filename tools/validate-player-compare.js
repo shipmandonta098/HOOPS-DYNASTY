@@ -150,7 +150,11 @@ var sAge = PC.stats(save, star.id, { period: 'age', age: ag[0], comp: 'regular' 
 atAge.forEach(function (x) { gAge += x.g; pAge += x.pts; });
 ok(sAge.games === gAge && near(sAge.modes.totals.pts, pAge) && near(sAge.modes.perGame.pts, pAge / gAge), 'same age: that age’s stints summed (' + gAge + ' games at ' + ag[0] + ')');
 ok(PC.stats(save, star.id, { period: 'age', age: 99, comp: 'regular' }).games === 0, 'an age without games is an empty sample');
-var mid = Season.addDays(first, Math.floor(DAYS / 2)), today = save.calendar.currentDate;
+// the range starts at the star's middle kept game (a fixed mid-season date can fall after an injury)
+var starDates = Object.keys(save.gameLog.games).map(function (id) { return save.gameLog.games[id]; }).filter(function (r) {
+  return r.phase === 'regular' && r.box && [0, 1].some(function (t) { return Log.statLines(r, t).some(function (l) { return l.playerId === star.id && l.mp > 0; }); });
+}).map(function (r) { return r.date; }).sort();
+var mid = starDates.length ? starDates[Math.floor(starDates.length / 2)] : Season.addDays(first, Math.floor(DAYS / 2)), today = save.calendar.currentDate;
 var rg = PC.stats(save, star.id, { period: 'range', from: mid, to: today, comp: 'regular' }), gR = 0, pR = 0;
 Object.keys(save.gameLog.games).forEach(function (id) {
   var r = save.gameLog.games[id];

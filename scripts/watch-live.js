@@ -367,7 +367,9 @@
         el('thead', null, [el('tr', null, head)]),
         el('tbody', null, b.map(function (side, t) {
           var cells = [el('th', { scope: 'row', text: ident[t].abbreviation })];
-          for (var q = 0; q < nP; q++) cells.push(el('td', { text: side.periods[q] != null ? String(side.periods[q]) : '' }));
+          // a period either side has scored in has started for both: a side without an entry there scored 0
+          var begun = Math.max(b[0].periods.length, b[1].periods.length);
+          for (var q = 0; q < nP; q++) cells.push(el('td', { text: q < begun ? String(side.periods[q] || 0) : '' }));
           cells.push(el('td', { class: 'wl-total', text: String(side.totals.pts) }));
           return el('tr', null, cells);
         }))

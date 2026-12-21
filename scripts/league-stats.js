@@ -241,9 +241,10 @@
     Object.keys(tr.players).forEach(function (k) {
       var a = k.split(':'), t = +a[0], p = st.teams[t].players[+a[1]];
       var key = p.id + '|' + st.teams[t].id;
-      // a game played = the box score's rule (minutes > 0 at one decimal), as career stats count it
+      // a game played = the box score's rule (minutes > 0 at one decimal), as career stats count it: the
+      // stored box rounds seconds to a tenth first (HDGameLog.pack), so 2.9999… seconds is 0.1 minutes there too
       var s = st.stats[t][+a[1]];
-      tr.players[k][0] = st.played[t][+a[1]] && Math.round(s.sec / 6) / 10 > 0 ? 1 : 0;
+      tr.players[k][0] = st.played[t][+a[1]] && Math.round(Math.round(s.sec * 10) / 10 / 6) / 10 > 0 ? 1 : 0;
       addOn(b.on[key] || (b.on[key] = newOn()), tr.players[k]);
     });
     Object.keys(tr.lineups).forEach(function (k) {

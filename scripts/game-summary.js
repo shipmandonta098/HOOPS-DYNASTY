@@ -199,7 +199,10 @@
       info.ot = Math.max(0, maxP - reg);
     } else {
       // box score only (older league games)
-      out.periods = box.map(function (s) { return (s.periods || []).slice(); });
+      // a finished game: every period either side played counts for both (the engine opens no entry for a
+      // side that scores nothing in a period, e.g. a scoreless overtime), so missing entries are 0
+      var played = Math.max.apply(null, box.map(function (s) { return (s.periods || []).length; }));
+      out.periods = box.map(function (s) { var r = []; for (var k = 0; k < played; k++) r.push((s.periods || [])[k] || 0); return r; });
       out.score = box.map(function (s) { return s.totals.pts; });
       var x = o.extra || {};
       info.leadChanges = num(x.leadChanges); info.ties = num(x.ties);
