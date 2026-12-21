@@ -15,6 +15,7 @@
         · finalization when the last regular-season game ends: winners, awards on the
           player / coach / GM records, events, news; idempotent; playoffs change nothing
         · history kept into the next season; save / load; the 32 → 33 migration
+        · All-Defensive Teams from the position-adjusted DPOY ranking; the DPOY race stays league-wide
      B) A 29-game women's league: requirements scale, "Sixth Woman of the Year" / 6WOY.
      node tools/validate-awards.js */
 'use strict';
@@ -125,7 +126,15 @@ var sel = sr.selections;
 ok(sel && sel.ALL.length === 3 && sel.DEF.length === 2 && sel.ALL.concat(sel.DEF).every(function (t) { return t.players.length === 5; }), 'three All-League and two All-Defensive teams of five');
 var mvpOrder = sr.races.MVP.rows.map(function (r) { return r.id; }), dpOrder = sr.races.DPOY.rows.map(function (r) { return r.id; });
 ok(json(sel.ALL[0].players.concat(sel.ALL[1].players).map(function (r) { return r.id; })) === json(mvpOrder.slice(0, 10)), 'All-League First and Second Teams = the final MVP top 10, in order');
-ok(json(sel.DEF[0].players.concat(sel.DEF[1].players).map(function (r) { return r.id; })) === json(dpOrder.slice(0, 10)), 'All-Defensive Teams = the final DPOY top 10, in order');
+// All-Defensive: the DPOY score with blocks, defensive rebounds, DWS and DBPM measured half against the league and half
+// within the position group (guards / forwards / centers); the DPOY race itself stays league-wide
+var dctx = A.playerContext(save, Y), dLeague = A.rankPlayers(save, Y, 'DPOY', true, dctx), dPos = A.rankPlayers(save, Y, 'DPOY', true, dctx, true);
+var defIds = sel.DEF[0].players.concat(sel.DEF[1].players).map(function (r) { return r.id; });
+ok(json(dLeague.slice(0, dpOrder.length).map(function (r) { return r.id; })) === json(dpOrder), 'the DPOY race is the league-wide ranking (no positional blend)');
+ok(json(defIds) === json(dPos.slice(0, 10).map(function (r) { return r.id; })), 'All-Defensive Teams = the top 10 of the position-adjusted DPOY ranking, in order');
+var guards = function (list) { return list.filter(function (r) { return r.pos === 'PG' || r.pos === 'SG'; }).length; };
+ok(guards(dPos.slice(0, 10)) >= guards(dLeague.slice(0, 10)), 'the positional blend never pushes guards out (' + guards(dLeague.slice(0, 10)) + ' → ' + guards(dPos.slice(0, 10)) + ' in the top 10)');
+console.log('     All-Defensive positions: ' + dPos.slice(0, 10).map(function (r) { return r.pos; }).join(' ') + ' (league-only: ' + dLeague.slice(0, 10).map(function (r) { return r.pos; }).join(' ') + ')');
 var allIds = sel.ALL.reduce(function (a, t) { return a.concat(t.players.map(function (r) { return r.id; })); }, []);
 ok(allIds.length === 15 && allIds.filter(function (x, i) { return allIds.indexOf(x) === i; }).length === 15, 'no player on two All-League teams');
 ok(sel.ALL.concat(sel.DEF).every(function (t) { return t.players.every(function (r) { return r.gp >= A.required(save, Y, t.code.indexOf('DEF') === 0 ? 'DPOY' : 'MVP') && r.mpg >= 20; }); }), 'every selection met the eligibility rules');
@@ -169,9 +178,11 @@ ok(mip && mip.rows.length > 0 && !mip.off, 'MIP ranked in the second season (' +
 ok(mip.rows.every(function (r) { return !A.isRookie(save, r.id, Y2) && r.v.dPts != null; }), 'MIP: no rookies, compared with last season');
 console.log('     MIP: ' + mip.rows.slice(0, 4).map(function (r) { return r.name + ' PTS ' + r.v.pts + ' (' + r.v.dPts + '), BPM ' + r.v.bpm + ' (' + r.v.dBpm + '), MPG ' + r.v.dMpg; }).join('; '));
 // rookie rules: age is no factor; earlier league games disqualify
-var vet = save.players.filter(function (p) { return p.teamId; })[0];
+var vet = save.players.filter(function (p) {
+  return p.teamId && (save.careerStats.players[p.id] || []).some(function (st) { return st.seasonYear < Y2 && st.competition === 'regular' && st.g > 0; });
+})[0];
 var keepExp = vet.experience; vet.experience = 0;
-ok(A.isRookie(save, vet.id, Y2) === false, 'a player with earlier league games is not a rookie, whatever his experience field says');
+ok(A.isRookie(save, vet.id, Y2) === false, 'a player with earlier league games is not a rookie, whatever their experience field says');
 vet.experience = keepExp;
 var fresh = JSON.parse(JSON.stringify(save.players[0])); fresh.id = 'p-test-rookie'; fresh.experience = 0; fresh.age = 31; save.players.push(fresh);
 ok(A.isRookie(save, fresh.id, Y2) === true, 'a 31-year-old first-year professional is a rookie');

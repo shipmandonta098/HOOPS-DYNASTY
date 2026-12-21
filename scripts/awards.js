@@ -48,7 +48,12 @@
      Season.finalsMvp (optional): a Winner (award 'FMVP') with Finals per-game values
    ALL-LEAGUE / ALL-DEFENSIVE TEAMS (selectTeams, at finalize): three All-League
      teams from the final MVP ranking and two All-Defensive teams from the final
-     DPOY ranking, with those awards' eligibility rules (games and minutes).
+     DPOY scoring with a positional blend (CONFIG.positional: blocks, defensive
+     rebounds, DWS and DBPM scored half against the league and half within the
+     player's group: guards PG/SG, forwards SF/PF, centers C; steals, on-court and
+     team defence stay league-wide), with those awards' eligibility rules (games
+     and minutes). The DPOY race and winner use the league-wide score only: bigs
+     win DPOY, while the best defensive guards still make All-Defensive teams.
      Positionless (the NBA's rule since 2023–24): the First Team is ranks 1–5,
      the Second 6–10, the Third 11–15.
      Codes ALL1–ALL3 and DEF1–DEF2 go on the players' records; one news story each.
@@ -103,6 +108,10 @@
     },
     // Preseason expectation from roster strength (top-8 overall, weighted): win% = 0.5 + slope × (strength − league mean)
     expectation: { weights: [1, 1, 1, 1, 1, 0.8, 0.6, 0.5], slope: 0.03, min: 0.1, max: 0.9 },
+    // All-Defensive selection: blocks, defensive rebounds, DWS and DBPM (box-score defence that comes with
+    // playing near the rim) score as a blend of the league z-score and the z-score within the player's
+    // position group, so the best defensive guards make the teams; the DPOY race itself stays league-wide
+    positional: { share: 0.5, minGroup: 8, keys: ['blk', 'drb', 'dws', 'dbpm'], groups: { G: ['PG', 'SG'], F: ['SF', 'PF'], C: ['C'] } },
     acquisitionVorp: 6                             // EOTY: this much VORP added (replacement-adjusted) = 1.0
   };
 
@@ -248,14 +257,39 @@
   function poolStats(ctx) {
     var maxGp = ctx.records.maxGp, pool = ctx.rows.filter(function (r) { return r.g >= Math.max(1, CONFIG.pool.gamesShare * maxGp) && r.mpg >= CONFIG.pool.mpg; });
     if (pool.length < 20) pool = ctx.rows.filter(function (r) { return r.mpg >= CONFIG.pool.mpg / 2; });
+    var st = moments(pool, METRICS);
+    // the same moments within each position group (guards, forwards, centers): the All-Defensive blend
+    var P = CONFIG.positional;
+    st.group = {};
+    Object.keys(P.groups).forEach(function (g) {
+      var sub = pool.filter(function (r) { return P.groups[g].indexOf(r.pos) !== -1; });
+      st.group[g] = sub.length >= P.minGroup ? moments(sub, P.keys) : null;
+    });
+    return st;
+  }
+  function moments(pool, keys) {
     var st = {};
-    METRICS.forEach(function (k) {
+    keys.forEach(function (k) {
       var v = pool.map(function (r) { return r[k]; }).filter(function (x) { return x != null && isFinite(x); });
       var mean = v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : 0;
       var sd = v.length > 1 ? Math.sqrt(v.reduce(function (a, b) { return a + (b - mean) * (b - mean); }, 0) / (v.length - 1)) : 1;
       st[k] = { mean: mean, sd: sd > 1e-9 ? sd : 1 };
     });
     return st;
+  }
+  function groupOf(pos) {
+    var G = CONFIG.positional.groups;
+    for (var g in G) if (G[g].indexOf(pos) !== -1) return g;
+    return null;
+  }
+  // All-Defensive: a position-shaped statistic scores partly against the league and partly against the player's position group
+  function zPos(st, z, r) {
+    var P = CONFIG.positional, g = groupOf(r.pos), gs = g && st.group && st.group[g];
+    return function (k, v) {
+      var zl = z(k, v);
+      if (!gs || !gs[k] || v == null || !isFinite(v)) return zl;
+      return (1 - P.share) * zl + P.share * (v - gs[k].mean) / gs[k].sd;
+    };
   }
   function zf(st) { return function (k, v) { return v == null || !isFinite(v) ? 0 : (v - st[k].mean) / st[k].sd; }; }
   function sdOf(st, k) { return st[k].sd; }
@@ -302,7 +336,7 @@
 
   /* --- player award scores ------------------------------------------------------------------ */
 
-  function playerScore(award, r, z, ctx) {
+  function playerScore(award, r, z, ctx, positional) {
     var W = CONFIG.weights[award], vol = clamp((r.fga || 0) / CONFIG.volumeFga, 0, 1), shrink = r.g / (r.g + CONFIG.shrink);
     var avail = r.teamGp ? clamp(r.g / r.teamGp, 0, 1) : 1, s = 0;
     if (award === 'MVP') {
@@ -311,7 +345,8 @@
       return s * shrink * (0.7 + 0.3 * avail) + W.team * z('teamWinPct', r.teamWinPct);
     }
     if (award === 'DPOY') {
-      s = W.stl * z('stl', r.stl) + W.blk * z('blk', r.blk) + W.drb * z('drb', r.drb) + W.dws * z('dws', r.dws) + W.dbpm * z('dbpm', r.dbpm) +
+      var zd = positional ? zPos(ctx.st, z, r) : z;
+      s = W.stl * z('stl', r.stl) + W.blk * zd('blk', r.blk) + W.drb * zd('drb', r.drb) + W.dws * zd('dws', r.dws) + W.dbpm * zd('dbpm', r.dbpm) +
         W.onDef * -z('onDef', r.onDef) + W.mpg * z('mpg', r.mpg);
       return s * shrink * (0.7 + 0.3 * avail) + W.teamDef * -z('teamDef', r.teamDef);
     }
@@ -337,7 +372,7 @@
   }
 
   // Ranked candidates (full list, best first) for a player award
-  function rankPlayers(save, Y, award, final, ctx) {
+  function rankPlayers(save, Y, award, final, ctx, positional) {
     ctx = ctx || playerContext(save, Y);
     if (!ctx) return [];
     var st = ctx.st || (ctx.st = poolStats(ctx)), z = zf(st), q = rules(save, Y, award);
@@ -353,7 +388,7 @@
       }
       return true;
     });
-    list.forEach(function (r) { r._s = playerScore(award, r, z, ctx); });
+    list.forEach(function (r) { r._s = playerScore(award, r, z, ctx, !!positional); });
     list.sort(function (a, b) { return b._s - a._s || (b.ws || 0) - (a.ws || 0) || b.g - a.g || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
     return list;
   }
@@ -656,7 +691,7 @@
 
   var SELECTIONS = {
     ALL: { from: 'MVP', teams: 3, codes: ['ALL1', 'ALL2', 'ALL3'], label: 'All-League' },
-    DEF: { from: 'DPOY', teams: 2, codes: ['DEF1', 'DEF2'], label: 'All-Defensive' }
+    DEF: { from: 'DPOY', teams: 2, codes: ['DEF1', 'DEF2'], label: 'All-Defensive', positional: true }
   };
   // Positionless teams of five from a ranking (best first)
   function pickTeams(ranked, n) {
@@ -674,7 +709,7 @@
     if (!ctx) return null;
     var CS = deps().CS, News = deps().News, out = {};
     Object.keys(SELECTIONS).forEach(function (key) {
-      var def = SELECTIONS[key], ranked = rankPlayers(save, Y, def.from, true, ctx);
+      var def = SELECTIONS[key], ranked = rankPlayers(save, Y, def.from, true, ctx, def.positional);
       var rankOf = {}; ranked.forEach(function (r, i) { rankOf[r.id] = i + 1; });
       out[key] = pickTeams(ranked, def.teams).map(function (team, i) {
         var players = team.map(function (r) { return playerRow(save, Y, def.from, r, rankOf[r.id], ctx); });
