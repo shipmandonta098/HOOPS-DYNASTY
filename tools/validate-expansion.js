@@ -297,7 +297,8 @@ console.log('H) lottery, rookie draft placement, the new season');
     ok(mode === 'last' ? first === 31 : first === y.lottery.teams.length + 1, mode + ': first new-team pick ' + first);
   });
   G.advanceTo(s, DR.draftDate(DY)); G.advanceDay(s);
-  ok(y.status === 'complete' && y.selections.filter(function (x) { return dr.teams.indexOf(x.teamId) !== -1; }).length === 4, 'rookie draft: the new teams picked 4');
+  // the new teams' own four picks were all made (a new team may also have traded for another team's pick)
+  ok(y.status === 'complete' && y.selections.filter(function (x) { return dr.teams.indexOf(x.originalTeamId) !== -1; }).length === 4, 'rookie draft: the new teams\' four picks were made');
   var res = G.startNextSeason(s);
   var sch = s.schedule.seasons[DY];
   ok(res.started && s.calendar.seasonYear === DY && dr.teams.every(function (id) {
