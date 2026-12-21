@@ -15,6 +15,8 @@
      HDGameSim.advanceDay(save)             -> finish today, move to tomorrow
      HDGameSim.simulateUntil(save, gameId)  -> advance until that game's date
    start() records the matchup as it stood at tip-off (scripts/matchup-snapshots.js), read-only.
+   finish() keeps the rivalry at tip-off with the game record (rec.rivalry) and publishes rivalry
+   stories (HDRivalries.stories); advanceDay adds the day's rivalry previews.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -93,6 +95,8 @@
       boxScoreRef: g.id, eventRef: g.id
     });
     if (!res.recorded) return res;
+    // the rivalry as it stood at tip-off, kept with the record so its play-by-play reads the same later
+    if (d.rivalries && save.rivalries && d.rivalries.gameContext) { var rvc = d.rivalries.gameContext(save, g); if (rvc) rec.rivalry = rvc; }
     d.log.store(save, rec);
     d.dynasty.recordGame(save, {
       id: g.id, seasonYear: g.seasonYear, competition: COMPETITION[g.phase] || 'regular', date: g.date,
@@ -114,7 +118,7 @@
     if (d.awards && g.phase === 'regular') d.awards.update(save, g.date);
     publishNews(save, g, rec);
     // Rivalries: close games, overtimes, comebacks, buzzer-beaters, confrontations, series (scripts/rivalries.js)
-    if (d.rivalries && save.rivalries) d.rivalries.afterGame(save, g, rec, st);
+    if (d.rivalries && save.rivalries) publishRivalries(save, d.rivalries.stories(save, d.rivalries.afterGame(save, g, rec, st)));
     // News Feed: clutch plays, performances, milestones, comebacks, series (scripts/news-events.js)
     if (d.newsEvents) d.newsEvents.afterGame(save, g, rec, st, pre);
     // Injuries from the game (engine v14 'injury' events; scripts/injuries.js)
@@ -203,7 +207,10 @@
     if (d.standings) d.standings.syncLegacy(save);
     if (d.energy) d.energy.recover(save, today(save), travelFor(save, next));   // tonight's rest
     d.dynasty.advanceDate(save, next);
-    if (d.rivalries && save.rivalries) d.rivalries.daily(save);       // trades between franchises (scripts/rivalries.js)
+    if (d.rivalries && save.rivalries) {                                // trades between franchises; today's rivalry previews (scripts/rivalries.js)
+      publishRivalries(save, d.rivalries.stories(save, d.rivalries.daily(save)));
+      publishRivalries(save, d.rivalries.previews(save, next));
+    }
     // waivers that cleared overnight (own seeded streams: game results are untouched)
     // offer sheets whose matching window ended, and CPU teams' signings, swaps, buyouts
     // and offer sheets during the regular season (same)
@@ -432,7 +439,9 @@
     if (d.gmOffice && save.gmOffice) d.gmOffice.onNewSeason(save);    // the new season's mandates
     if (d.teamOps && save.teamOps) d.teamOps.onNewSeason(save);       // staff contracts and budgets
     if (d.reputation && save.reputation) d.reputation.onNewSeason(save);   // relationships drift back toward neutral
-    if (d.rivalries && save.rivalries) { d.rivalries.daily(save); d.rivalries.onNewSeason(save, oldYear); }   // award races, decay, dormancy
+    if (d.rivalries && save.rivalries) {                                // award races, decay, dormancy
+      publishRivalries(save, d.rivalries.stories(save, d.rivalries.daily(save).concat(d.rivalries.onNewSeason(save, oldYear))));
+    }
     var farewells = d.retirement ? d.retirement.announce(save, Y, nc.currentDate) : [];   // prominent veterans' final seasons
     // the Hall of Fame induction ceremony of this offseason: after the draft and free agency (or the one
     // that should have run after the Finals); once per class year
@@ -450,6 +459,13 @@
     var winnerId = awayWon ? g.awayId : g.homeId, loserId = awayWon ? g.homeId : g.awayId;
     var mine = g.awayId === save.userTeamId || g.homeId === save.userTeamId;
     if (mine) News.record(save, { type: 'game-result', key: g.id, importance: 1, data: { winnerId: winnerId, loserId: loserId, winnerScore: Math.max.apply(null, rec.score), loserScore: Math.min.apply(null, rec.score), streak: 0 } });
+  }
+
+  // Rivalry stories (HDRivalries.stories / previews: real events and scheduled games only; once each)
+  function publishRivalries(save, list) {
+    var News = deps().news;
+    if (!News || !list) return;
+    list.forEach(function (st) { News.record(save, { type: 'story', key: 'rivalry:' + st.key, date: st.date, data: st }); });
   }
 
   return { COMPETITION: COMPETITION, milestones: milestones, addMonth: addMonth, seasonComplete: seasonComplete, advanceTo: advanceTo, startNextSeason: startNextSeason,

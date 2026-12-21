@@ -37,12 +37,15 @@
      (±6 from 4 in a row) + contention (top 2 / top 4 in the conference
      after 20 games) + star power (best player 76+ / 82+ / 88+, a second
      80+) + legacy + rebuilding (a losing team with a young, high-potential
-     core). Season end: playoffs +3 (legacy +2), each series won legacy +1.5,
+     core) + rivals (this season vs Established rivals, ±1 a game over .500,
+     within ±4: HDRivalries.hypeEdge). Season end: playoffs +3 (legacy +2), each series won legacy +1.5,
      a title +8 (legacy +6), missing the playoffs legacy -1; then legacy
      decays x0.8 and hype drifts 15% back toward the market base. A small
      market can reach 90+ with sustained success; a big one can sink.
    - Attendance share of capacity = 0.80 + hype + market + record + opponent
-     hype and stars + division rival + day of the week + home star (+0.35 in
+     hype and stars + the larger of division opponent (+0.03) and an active
+     rivalry (+0.015 to +0.06 by class: HDRivalries.attendanceBoost; never both)
+     + day of the week + home star (+0.35 in
      the playoffs), x (fair price / ticket price)^1.5, x seeded noise (±3.5%),
      (interest never below 25% before the price), capped at capacity.
      Fair price = $95 x hype x market.
@@ -66,9 +69,9 @@
   var api = factory(function () {
     if (node) return {
       R: require('./random.js'), Season: require('./season.js'), Finance: require('./finance.js'), Contracts: require('./contracts.js'),
-      Schedule: require('./schedule.js'), Standings: require('./standings.js')
+      Schedule: require('./schedule.js'), Standings: require('./standings.js'), Rivalries: require('./rivalries.js')
     };
-    return { R: root.HDRandom, Season: root.HDSeason, Finance: root.HDFinance, Contracts: root.HDContracts, Schedule: root.HDSchedule, Standings: root.HDStandings };
+    return { R: root.HDRandom, Season: root.HDSeason, Finance: root.HDFinance, Contracts: root.HDContracts, Schedule: root.HDSchedule, Standings: root.HDStandings, Rivalries: root.HDRivalries };
   });
   if (node) module.exports = api;
   else root.HDFranchiseFinance = api;
@@ -201,6 +204,9 @@
     parts.legacy = rec ? rec.legacy || 0 : 0;
     var young = roster(save, id).filter(function (p) { return p.age <= 24; }).map(function (p) { return p.potential || p.overall; }).sort(function (a, b) { return b - a; }).slice(0, 3);
     parts.rebuild = g >= 10 && wp < 0.4 && young.length === 3 && young.reduce(function (a, b) { return a + b; }, 0) / 3 >= 75 ? H.rebuild : 0;
+    // this season's results against Established rivals (scripts/rivalries.js; League Rules › Rivalry Attendance)
+    var RV = deps().Rivalries;
+    parts.rivals = RV && save.rivalries ? RV.hypeEdge(save, id) : 0;
     return parts;
   }
   function hypeTarget(save, id) { var p = hypeParts(save, id); return Object.keys(p).reduce(function (s, k) { return s + p[k]; }, 0); }
@@ -244,8 +250,10 @@
     if (opts.opponentId) {
       var o = teamRec(save, opts.opponentId);
       f += ((o ? o.hype : 50) - 50) * A.oppHype + (bestPlayer(save, opts.opponentId) >= 85 ? A.oppStar : 0);
-      var a = teamById(save, homeId), b = teamById(save, opts.opponentId);
-      if (a && b && a.division && a.division === b.division) f += A.rival;
+      // a division opponent, or an active rivalry when its demand is larger (never both: scripts/rivalries.js)
+      var a = teamById(save, homeId), b = teamById(save, opts.opponentId), RV = deps().Rivalries;
+      var div = a && b && a.division && a.division === b.division ? A.rival : 0;
+      f += Math.max(div, RV && save.rivalries ? RV.attendanceBoost(save, homeId, opts.opponentId) : 0);
     }
     if (opts.date) f += A.weekday[deps().Season.weekday(opts.date)] || 0;
     if (bestPlayer(save, homeId) >= 85) f += A.homeStar;

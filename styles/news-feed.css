@@ -16,6 +16,7 @@
 .nf-root [data-feed="transactions"] { --nf-cat: var(--opt-to); }
 .nf-root [data-feed="performances"] { --nf-cat: var(--rating-elite); }
 .nf-root [data-feed="milestones"]   { --nf-cat: var(--opt-pg); }
+.nf-root [data-feed="rivalries"]    { --nf-cat: var(--rv-heated); }
 .nf-root [data-feed="other"],
 .nf-root [data-feed="all"]          { --nf-cat: var(--text-muted); }
 

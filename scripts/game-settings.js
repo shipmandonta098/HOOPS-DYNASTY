@@ -195,13 +195,16 @@
       ]),
       el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-rivalries' }, [
         el('h2', { class: 'hd-eyebrow', id: id + '-h-rivalries', text: 'Rivalries' }),
-        el('p', { class: 'hd-hint', text: 'Rivalries grow only from what happens in the league and appear in League › Rivalries. They don’t change how games are played.' }),
+        el('p', { class: 'hd-hint', text: 'Rivalries grow only from what happens in the league and appear in League › Rivalries. They don’t change how games are played; they can draw bigger crowds and make the news.' }),
         segField('rivalries', 'Rivalries', Object.keys(O.rivalries).map(function (k) { return { value: k, label: O.rivalries[k].label }; })),
         segField('rivalryTeams', 'Franchise Rivalries', Object.keys(O.rivalryTeams).map(function (k) { return { value: k, label: O.rivalryTeams[k].label }; })),
         segField('rivalryPlayers', 'Player Rivalries', Object.keys(O.rivalryPlayers).map(function (k) { return { value: k, label: O.rivalryPlayers[k].label }; })),
         segField('rivalryGeo', 'Geographic Rivalries', Object.keys(O.rivalryGeo).map(function (k) { return { value: k, label: O.rivalryGeo[k].label }; })),
         segField('rivalryGrowth', 'Rivalry Growth', Object.keys(O.rivalryGrowth).map(function (k) { return { value: k, label: O.rivalryGrowth[k].label }; })),
         segField('rivalryDecay', 'Rivalry Decay', Object.keys(O.rivalryDecay).map(function (k) { return { value: k, label: O.rivalryDecay[k].label }; })),
+        segField('rivalryAttendance', 'Attendance & Fan Hype', Object.keys(O.rivalryAttendance).map(function (k) { return { value: k, label: O.rivalryAttendance[k].label }; })),
+        segField('rivalryNews', 'Rivalry News', Object.keys(O.rivalryNews).map(function (k) { return { value: k, label: O.rivalryNews[k].label }; })),
+        segField('rivalryTicker', 'Rivalry Ticker', Object.keys(O.rivalryTicker).map(function (k) { return { value: k, label: O.rivalryTicker[k].label }; })),
         seedField()
       ])
     ]));
@@ -245,7 +248,7 @@
       var gl = Dy.gameLength(v);
       form.querySelector('[data-detail="quarterMinutes"]').textContent = 'Regulation: ' + gl.regulation + '-minute games (4 × ' + gl.quarter + '). Rotations share ' + gl.pool + ' minutes.';
       form.querySelector('[data-detail="overtimeMinutes"]').textContent = 'Each overtime period, if the game is tied after regulation.';
-      ['hofEnabled', 'hofStandard', 'hofTiming', 'rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay'].forEach(function (k) { form.querySelector('[data-detail="' + k + '"]').textContent = (O[k][v[k]] || {}).detail || ''; });
+      ['hofEnabled', 'hofStandard', 'hofTiming', 'rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay', 'rivalryAttendance', 'rivalryNews', 'rivalryTicker'].forEach(function (k) { form.querySelector('[data-detail="' + k + '"]').textContent = (O[k][v[k]] || {}).detail || ''; });
       form.querySelector('[data-detail="hofWait"]').textContent = 'Years between a player’s retirement and the first ceremony they can be inducted at.';
       var dirty = JSON.stringify(v) !== initial;
       saveBtn.disabled = !dirty;
@@ -325,7 +328,7 @@
         form.querySelector('[data-rule="overtimeMinutes"]').value = String(d.overtimeMinutes);
         ['hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears', 'hofWait', 'hofStandard', 'hofTiming'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"]').value = String(d[k]); });
         form.querySelector('[data-rule="hofEnabled"][value="' + d.hofEnabled + '"]').checked = true;
-        ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"][value="' + d[k] + '"]').checked = true; });
+        ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay', 'rivalryAttendance', 'rivalryNews', 'rivalryTicker'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"][value="' + d[k] + '"]').checked = true; });
         showErrors({});
         refresh();
         status.textContent = 'Defaults filled in. Save to apply them.';

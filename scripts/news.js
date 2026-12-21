@@ -34,6 +34,10 @@
    category; a template is only used when its system emits the event —
    nothing here invents events.
 
+   Rivalry stories (scripts/rivalries.js stories / previews, category 'rivalry', feed
+   Rivalries) arrive through 'story' from HDGameSim; ticker: false keeps one out of the
+   ticker (League Rules › Rivalry Ticker off).
+
    Events emitted today:
      league-founded, gm-hired, ownership-statement, franchise-expansion,
      franchise-relocation (at dynasty creation / save upgrade) and
@@ -77,19 +81,21 @@
     'franchise':       'Expansion & Relocation',
     'league':          'League Office',
     'clutch':          'Clutch Plays',
-    'team-milestone':  'Team Milestones'
+    'team-milestone':  'Team Milestones',
+    'rivalry':         'Rivalries'
   });
 
   // News Feed categories (the tab's filters) and which item categories feed them
   var FEEDS = Object.freeze({
     awards: 'Awards', draft: 'Draft', injuries: 'Injuries', clutch: 'Clutch Plays', playoffs: 'Playoffs',
-    transactions: 'Transactions', performances: 'Player Performances', milestones: 'Team Milestones'
+    transactions: 'Transactions', performances: 'Player Performances', milestones: 'Team Milestones', rivalries: 'Rivalries'
   });
   var FEED_OF = {
     'award': 'awards', 'draft-prospect': 'draft', 'draft-pick': 'draft', 'injury': 'injuries', 'clutch': 'clutch',
     'playoffs': 'playoffs', 'championship': 'playoffs', 'trade': 'transactions', 'signing': 'transactions',
     'extension': 'transactions', 'retirement': 'transactions', 'coaching': 'transactions', 'gm-change': 'transactions',
-    'performance': 'performances', 'milestone': 'performances', 'record': 'performances', 'team-milestone': 'milestones'
+    'performance': 'performances', 'milestone': 'performances', 'record': 'performances', 'team-milestone': 'milestones',
+    'rivalry': 'rivalries'
   };
   var IMPORTANCE = Object.freeze({ 1: 'Minor Update', 2: 'Standard News', 3: 'Major Story', 4: 'Breaking News' });
 
@@ -315,7 +321,7 @@
     // A story written by scripts/news-events.js from a gameplay record (text already composed)
     'story': function (save, d) {
       return { category: d.category, importance: d.importance || 2, teamIds: d.teamIds || [], playerIds: d.playerIds || [],
-        headline: d.headline, body: d.body || '', details: d.details, gameId: d.gameId, txId: d.txId, awardId: d.awardId };
+        headline: d.headline, body: d.body || '', details: d.details, gameId: d.gameId, txId: d.txId, awardId: d.awardId, ticker: d.ticker };
     }
   };
 

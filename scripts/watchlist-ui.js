@@ -859,7 +859,7 @@
         el('label', { class: 'wt-check' }, [el('input', { type: 'checkbox', 'data-wt-aset': 'held', checked: f.held }), el('span', { text: 'Include held alerts' })]),
         el('button', { class: 'hd-btn', type: 'button', 'data-wt-allread': '1', disabled: unread ? null : true, text: 'Mark all read' })
       ])];
-      if (!total) { out.push(emptyPanel('No alerts yet', 'Alerts appear as things happen to the players and teams you watch: trades, signings, releases, injuries and returns, trade requests, hot and cold streaks, role changes, milestones, award-race moves, contract milestones and retirements. Each is dated in game time.')); return out; }
+      if (!total) { out.push(emptyPanel('No alerts yet', 'Alerts appear as things happen to the players and teams you watch: trades, signings, releases, injuries and returns, trade requests, hot and cold streaks, role changes, milestones, award-race moves, contract milestones, rivalry developments and retirements. Each is dated in game time.')); return out; }
       out.push(el('p', { class: 'st-count', text: list.length + (list.length === 1 ? ' alert' : ' alerts') + ' · ' + unread + ' unread' +
         (held.count && !f.held ? ' · ' + held.count + ' held by your notification setting' + (held.next ? ' (next delivery ' + date(held.next) + ')' : '') : '') }));
       if (!list.length) { out.push(el('p', { class: 'st-muted', text: 'No alerts match these filters.' })); return out; }

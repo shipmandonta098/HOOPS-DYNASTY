@@ -52,6 +52,10 @@
        projected lottery (standings to date, labelled projected), the official order after the
        lottery (labelled official), and its use on draft night (the selection).
      · watched games: the final result once played.
+     · rivalries (HDRivalries): a watched team's or player's rivalry reaching a new class
+       (Established and up), reigniting, or a head-to-head streak milestone; today's game
+       against an Established (or hotter) rival or a playoff rematch; a watched player's team
+       facing his Established player rival. Developing rivalries never alert.
    Notification frequency (prefs.frequency) decides which alerts are delivered (counted in
    the badge and shown by default); the rest are held, never deleted:
      'all' every alert at once · 'significant' importance 2+ · 'daily' the morning after ·
@@ -81,11 +85,12 @@
       Injuries: require('./injuries.js'), Trades: require('./trades.js'), CareerStats: require('./career-stats.js'),
       Standings: require('./standings.js'), Power: require('./power-rankings.js'), Roster: require('./roster.js'),
       Morale: require('./morale.js'), Draft: require('./draft.js'), LS: require('./league-stats.js'), Intel: require('./watchlist-intel.js'),
-      Radar: require('./watchlist-radar.js')
+      Radar: require('./watchlist-radar.js'), Rivalries: require('./rivalries.js')
     } : {
       Season: root.HDSeason, Tx: root.HDTransactions, Contracts: root.HDContracts, Injuries: root.HDInjuries,
       Trades: root.HDTrades, CareerStats: root.HDCareerStats, Standings: root.HDStandings, Power: root.HDPowerRankings,
-      Roster: root.HDRoster, Morale: root.HDMorale, Draft: root.HDDraft, LS: root.HDLeagueStats, Intel: root.HDWatchIntel, Radar: root.HDWatchRadar
+      Roster: root.HDRoster, Morale: root.HDMorale, Draft: root.HDDraft, LS: root.HDLeagueStats, Intel: root.HDWatchIntel, Radar: root.HDWatchRadar,
+      Rivalries: root.HDRivalries
     };
   });
   if (node) module.exports = api;
@@ -144,6 +149,7 @@
     { id: 'outlook', label: 'Team Strategy' },
     { id: 'pick', label: 'Draft Picks' },
     { id: 'matchup', label: 'Watched Games' },
+    { id: 'rivalry', label: 'Rivalries' },
     { id: 'draft', label: 'Draft' },
     { id: 'retirement', label: 'Retirement' }
   ];
@@ -695,10 +701,79 @@
     var a = fromTransactions(save);
     a = a.concat(fromState(save, date));
     a = a.concat(fromIntel(save, date));
-    a = a.concat(fromPicks(save, date), fromGames(save, date));
+    a = a.concat(fromPicks(save, date), fromGames(save, date), fromRivalries(save, date));
     snapshots(save, date);
     return a;
   }
+
+  /* --- rivalries --------------------------------------------------------------- */
+
+  // Rivalry developments for watched teams and players (scripts/rivalries.js records): a new
+  // class (Established and up), a reignition and a head-to-head streak milestone since the entry
+  // was added; today's games against an Established (or hotter) rival, a playoff rematch, and a
+  // watched player's team facing his Established player rival. Developing rivalries stay quiet.
+  function fromRivalries(save, date) {
+    var w = ensure(save), RV = deps().Rivalries, S = deps().Season, out = [];
+    if (!RV || !save.rivalries || !RV.settings(save).on) return out;
+    var since = S.addDays(date, -3), RANK = { none: 0, developing: 1, established: 2, heated: 3, historic: 4 };
+    function emit(a) { var x = push(save, a); if (x) out.push(x); }
+    function events(kind, id, e, rows) {
+      rows.forEach(function (row) {
+        var r = row.rec, other = kind === 'team' ? teamName(save, row.opp) : (findPlayer(save, row.opp) ? fullName(findPlayer(save, row.opp).player) : 'a former player');
+        r.events.forEach(function (ev) {
+          if (ev.d < since || ev.d < e.added || ev.d > date) return;
+          var lvl = ev.k === 'level' && RANK[ev.x.to] >= RANK.established, txt = RV.describe(save, r, ev), head = null, imp = 2;
+          if (lvl) head = 'Rivalry with ' + other + ' is now ' + RV.classify(ev.x.v).label;
+          else if (ev.k === 'reignited') { head = 'Rivalry with ' + other + ' reignited'; imp = 3; }
+          else if (ev.k === 'streak') head = 'Head-to-head: ' + ev.x.n + ' straight ' + (ev.w === id ? 'wins over ' : 'losses to ') + other;
+          if (!head) return;
+          emit({ key: 'rv:' + kind + ':' + id + ':' + r.id + ':' + ev.k + ':' + (ev.k === 'level' ? ev.x.to + ':' : '') + (ev.g || ev.s || ev.d), date: ev.d, kind: kind, entityId: id,
+            category: 'rivalry', importance: imp, headline: head, detail: txt });
+        });
+      });
+    }
+    var games = gamesOn(save, date);
+    Object.keys(w.teams).forEach(function (id) {
+      var e = live(w, 'team', id);
+      if (!e || e.archived) return;
+      events('team', id, e, RV.forTeam(save, id));
+      games.forEach(function (g) {
+        if (g.homeId !== id && g.awayId !== id) return;
+        var fr = RV.forGame(save, g);
+        if (!fr || fr.status !== 'active') return;
+        var opp = g.homeId === id ? g.awayId : g.homeId, prior = RV.seriesHistory(save, fr.rec).length, post = g.phase !== 'regular' && g.phase !== 'preseason';
+        if (post && prior) { if (RV.seriesOpener(save, g)) emit({ key: 'rv-game:' + id + ':' + g.id, date: date, kind: 'team', entityId: id, category: 'rivalry', importance: 2,
+          headline: 'Playoff rematch with ' + teamName(save, opp) + ' today', detail: 'Their ' + ordinal(prior + 1) + ' postseason series; ' + (/^[AEIOU]/.test(fr.cls.label) ? 'an ' : 'a ') + fr.cls.label.toLowerCase() + ' rivalry (intensity ' + Math.round(fr.intensity) + ').' }); }
+        else if (RANK[fr.cls.id] >= RANK.established && g.phase !== 'preseason') emit({ key: 'rv-game:' + id + ':' + g.id, date: date, kind: 'team', entityId: id, category: 'rivalry', importance: 1,
+          headline: fr.cls.label + ' rivalry game today: ' + (g.homeId === id ? 'vs ' : 'at ') + teamName(save, opp), detail: 'Intensity ' + Math.round(fr.intensity) + ' (peak ' + Math.round(fr.rec.peak || 0) + ').' });
+      });
+    });
+    Object.keys(w.players).forEach(function (id) {
+      var e = live(w, 'player', id), f = findPlayer(save, id);
+      if (!e || e.archived || !f) return;
+      var rows = RV.forPlayer(save, id);
+      events('player', id, e, rows);
+      var tid = f.player.teamId;
+      if (!tid) return;
+      games.forEach(function (g) {
+        if (g.phase === 'preseason' || (g.homeId !== tid && g.awayId !== tid)) return;
+        var opp = g.homeId === tid ? g.awayId : g.homeId;
+        rows.forEach(function (row) {
+          var rp = findPlayer(save, row.opp);
+          if (row.status !== 'active' || RANK[row.cls.id] < RANK.established || !rp || rp.player.teamId !== opp) return;
+          emit({ key: 'rv-face:' + id + ':' + row.opp + ':' + g.id, date: date, kind: 'player', entityId: id, category: 'rivalry', importance: 1,
+            headline: fullName(f.player) + ' faces ' + row.cls.label.toLowerCase() + ' rival ' + fullName(rp.player) + ' today',
+            detail: (g.homeId === tid ? 'Home against ' : 'At ') + teamName(save, opp) + '. Rivalry intensity ' + Math.round(row.intensity) + '.' });
+        });
+      });
+    });
+    return out;
+  }
+  function gamesOn(save, date) {
+    var s = save.schedule && save.schedule.seasons && save.schedule.seasons[save.calendar.seasonYear];
+    return s ? (s.games || []).filter(function (g) { return g.date === date && g.status === 'scheduled'; }) : [];
+  }
+  function ordinal(n) { var x = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (x[(v - 20) % 10] || x[v] || x[0]); }
 
   /* --- picks, watched games, history ------------------------------------------- */
 

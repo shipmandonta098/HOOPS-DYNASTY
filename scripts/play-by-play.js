@@ -7,6 +7,9 @@
        ctx.name(key) -> player short name, ctx.full(key) -> full name (optional; technicals), ctx.team(t) -> { abbr, name }
      HDPlayByPlay.categories(e)   -> filter categories
      HDPlayByPlay.clock(tenths)   -> "7:42" / "24.6"
+     HDPlayByPlay.rivalryNote(events, i, ctx) -> '' or a rivalry line appended to event i
+       (ctx.rivalry: the tip-off rivalry; only real events: a double technical between
+       player rivals, the home crowd on a late go-ahead basket in a Heated rivalry)
    Commentary events (engine version 4: inbound, adv, pass, drive, screen, use,
    post, iso, reset) read from the PHRASES table; the wording is picked from the
    event's sequence number, so a line always reads the same. Version 6
@@ -268,5 +271,38 @@
     return e.tm;
   }
 
-  return { FILTERS: FILTERS, describe: describe, side: side, categories: categories, isScoring: isScoring, clock: clock, periodName: periodName, periodShort: periodShort, ordinal: ordinal };
+  /**
+   * Rivalry context for event i (engine events of one game), or ''. Only real events:
+   *   · the second half of a double technical between two player rivals:
+   *     "{A} and {B} exchange words — the latest chapter in their rivalry."
+   *   · the home team's go-ahead basket in the final minute of the fourth quarter or an
+   *     overtime of a Heated or Historic franchise rivalry game (at most once a period):
+   *     "The crowd erupts."
+   * ctx.rivalry = { c: class id, pairs: [[key, key]] } — the rivalry as it stood at tip-off
+   * (HDRivalries.gameContext, kept with the game record), so a line always reads the same.
+   */
+  // a made home basket in the final minute of the fourth quarter or overtime that puts the home team ahead
+  function goAhead(events, i, ctx) {
+    var e = events[i], prev = events[i - 1];
+    return !!(e && prev && e.t === 'shot' && e.r && e.tm === 1 && e.p >= (ctx.regPeriods || 4) && e.c <= 600 && e.h > e.a && prev.h <= prev.a);
+  }
+  function rivalryNote(events, i, ctx) {
+    var rv = ctx && ctx.rivalry, e = events[i];
+    if (!rv || !e) return '';
+    if (e.t === 'tech' && e.k === 'double' && i > 0) {
+      var p = events[i - 1].t === 'eject' && i > 1 ? events[i - 2] : events[i - 1];     // the first player's second tech ejects him first
+      if (p.t === 'tech' && p.k === 'double' && p.tm !== e.tm && (rv.pairs || []).some(function (x) { return (x[0] === p.p1 && x[1] === e.p1) || (x[1] === p.p1 && x[0] === e.p1); })) {
+        var f = ctx.full || ctx.name;
+        return f(p.p1) + ' and ' + f(e.p1) + ' exchange words — the latest chapter in their rivalry.';
+      }
+      return '';
+    }
+    if ((rv.c === 'heated' || rv.c === 'historic') && goAhead(events, i, ctx)) {
+      for (var j = i - 1; j >= 0 && events[j].p === e.p; j--) if (goAhead(events, j, ctx)) return '';   // once a period
+      return 'The crowd erupts.';
+    }
+    return '';
+  }
+
+  return { FILTERS: FILTERS, describe: describe, rivalryNote: rivalryNote, side: side, categories: categories, isScoring: isScoring, clock: clock, periodName: periodName, periodShort: periodShort, ordinal: ordinal };
 });

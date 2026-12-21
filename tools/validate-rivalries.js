@@ -21,6 +21,11 @@
      M the schema-50 upgrade: backfill of an older save equals live tracking of the same results
      N determinism; JSON round trip; validateDynasty; text for every event; matchup / forGame /
        playerMatchups (pregame designations); a simulated game is identical with or without rivalries
+     O news (stories only for significant developments, never an ordinary game; once; Rivalries feed;
+       ticker and news rules), streak milestones, dormancy, previews, attendance (by class, replaces
+       the division bonus, rule off), fan hype from this season's rival results (capped, not
+       carried over), the tip-off context kept with the game record, play-by-play lines from real
+       events only, Watch List alerts (class, game day, once, muted, since added)
    Usage: node tools/validate-rivalries.js [seed] [seasons]
 */
 'use strict';
@@ -357,6 +362,115 @@ e1.calendar.currentDate = eg.date; e2.calendar.currentDate = eg.date;
 var o1 = G.simulate(e1, eg.id), o2 = G.simulate(e2, eg.id);
 ok(o1.recorded && o2.recorded && o1.record.score.join() === o2.record.score.join() && JSON.stringify(o1.record.box) === JSON.stringify(o2.record.box), 'a simulated game is identical with or without rivalries (' + o1.record.score.join('–') + ')');
 ok(between(e1, eg.awayId, eg.homeId).h2h && between(e1, eg.awayId, eg.homeId).h2h.last.g === eg.id, 'the real game path records it (HDGameSim.finish)');
+
+/* --- O around the league: news, ticker, previews, attendance, hype, play-by-play, Watch List ------------ */
+console.log('O news, ticker, attendance, fan hype, play-by-play, Watch List');
+var N = require('../scripts/news.js'), FF = require('../scripts/franchise-finance.js'), PBP = require('../scripts/play-by-play.js'), W = require('../scripts/watchlist.js'), Season = require('../scripts/season.js');
+var o1 = fresh('o1'), og = regGames(o1), op = [og[0].awayId, og[0].homeId];
+var pairGames = og.filter(function (g) { return (g.awayId === op[0] && g.homeId === op[1]) || (g.awayId === op[1] && g.homeId === op[0]); });
+var orc = between(o1, op[0], op[1]);
+// an ordinary close game in a young rivalry: no story
+o1.calendar.currentDate = pairGames[0].date;
+play(o1, pairGames[0], 101, 100);
+var it0 = RV.afterGame(o1, S.get(o1, pairGames[0].id), null, null);
+ok(Array.isArray(it0) && RV.stories(o1, it0).length === 0, 'an ordinary close game makes no story (' + it0.map(function (i) { return i.e.k; }).join(',') + ')');
+// push it to the edge of Heated: an overtime game crosses it -> a class story, not also a game story
+orc.value = Math.round((59.5 - (orc.base || 0)) * 10) / 10; orc.level = 'established'; orc.established = orc.established || pairGames[0].date;
+play(o1, pairGames[1], 120, 118, 1);
+var it1 = RV.afterGame(o1, S.get(o1, pairGames[1].id), null, null), st1 = RV.stories(o1, it1);
+ok(it1.some(function (i) { return i.e.k === 'level' && i.e.x.to === 'heated'; }), 'afterGame() returns the events it recorded (level -> heated)');
+ok(st1.length === 1 && /heats up/.test(st1[0].headline) && st1[0].category === 'rivalry' && st1[0].importance === 2 && st1[0].gameId === undefined && /Latest: /.test(st1[0].body), 'a new class makes one story, with the game behind it (' + (st1[0] && st1[0].headline) + ')');
+ok(st1[0] && st1[0].teamIds.length === 2 && st1[0].details.length >= 2 && !/undefined|NaN|null/.test(st1[0].headline + st1[0].body + st1[0].details.join()), 'story facts: both teams, intensity and all-time record');
+// published once; in the Rivalries feed; in the ticker (ticker rule on)
+var pub = N.record(o1, { type: 'story', key: 'rivalry:' + st1[0].key, date: st1[0].date, data: st1[0] });
+ok(pub && pub.category === 'rivalry' && N.feedOf(pub) === 'rivalries' && !N.record(o1, { type: 'story', key: 'rivalry:' + st1[0].key, date: st1[0].date, data: st1[0] }), 'published in the Rivalries feed, once');
+ok(N.tickerItems(o1, 15).some(function (t) { return t.id === pub.id; }), 'the story runs in the ticker');
+ok(N.isValid(o1), 'the news store stays valid');
+var oT = clone(o1); oT.league.rules.rivalryTicker = 'off';
+ok(RV.stories(oT, it1)[0].ticker === false, 'Rivalry Ticker off: the story stays out of the ticker');
+var oN = clone(o1); oN.league.rules.rivalryNews = 'off';
+ok(RV.stories(oN, it1).length === 0, 'Rivalry News off: no stories');
+// a dramatic game between Heated rivals (no class change): one story
+play(o1, pairGames[2], 130, 128, 2);
+var it2 = RV.afterGame(o1, S.get(o1, pairGames[2].id), null, null), st2 = RV.stories(o1, it2);
+ok(st2.length === 1 && /double overtime thriller/.test(st2[0].headline) && st2[0].gameId === pairGames[2].id, 'a Heated rivalry\'s double-overtime game makes a story (' + (st2[0] && st2[0].headline) + ')');
+// a head-to-head streak milestone
+var oS = fresh('os'), sg = regGames(oS), sp = [sg[0].awayId, sg[0].homeId], srec = between(oS, sp[0], sp[1]);
+srec.value = 45; srec.level = 'established'; srec.established = sg[0].date; srec.peak = 45 + (srec.base || 0);
+srec.h2h = { reg: [4, 0], post: [0, 0], series: [0, 0], finals: [0, 0], cur: null, streak: [0, 4], best: [4, 0], big: [null, null], last: null };
+var sGame = sg.filter(function (g) { return (g.awayId === sp[0] && g.homeId === sp[1]) || (g.awayId === sp[1] && g.homeId === sp[0]); })[0];
+var winA = srec.ids[0] === sGame.awayId;
+play(oS, sGame, winA ? 99 : 80, winA ? 80 : 99);
+var sit = RV.afterGame(oS, S.get(oS, sGame.id), null, null), sst = RV.stories(oS, sit);
+ok(sit.some(function (i) { return i.e.k === 'streak' && i.e.x.n === 5; }) && sst.some(function (x) { return /5th straight against/.test(x.headline); }), 'a 5-game head-to-head streak is recorded and reported (' + sst.map(function (x) { return x.headline; }).join(' | ') + ')');
+ok(/won 5 straight/.test(RV.describe(oS, srec, srec.events.filter(function (e) { return e.k === 'streak'; })[0])), 'the streak has timeline text');
+// dormancy is reported (minor)
+var oD = fresh('od'), dr = oD.rivalries.teams[Object.keys(oD.rivalries.teams)[0]]; dr.value = 5; dr.peak = 55; dr.level = 'established'; dr.established = '2025-01-01';
+var dit = RV.onNewSeason(oD, oD.calendar.seasonYear), dst = RV.stories(oD, dit);
+ok(dit.some(function (i) { return i.e.k === 'dormant'; }) && dst.some(function (x) { return /goes dormant/.test(x.headline) && x.importance === 1; }), 'a rivalry going dormant is a minor story');
+// previews: a Heated rivalry's game day; nothing for a Developing one
+var pv = RV.previews(o1, pairGames[3].date);
+ok(pv.length === 1 && /renew their heated rivalry/.test(pv[0].headline) && pv[0].gameId === pairGames[3].id && pv[0].key === 'pre:' + pairGames[3].id, 'a Heated rivalry game day gets a preview (' + (pv[0] && pv[0].headline) + ')');
+var oDev = clone(o1); between(oDev, op[0], op[1]).value = 25 - (between(oDev, op[0], op[1]).base || 0);
+ok(RV.previews(oDev, pairGames[3].date).length === 0, 'no preview for a Developing rivalry');
+// attendance and fan hype
+ok(RV.attendanceBoost(o1, op[1], op[0]) === RV.CONFIG.attendance.heated, 'a Heated rivalry adds ' + RV.CONFIG.attendance.heated + ' of capacity to demand');
+var oA = clone(o1); oA.league.rules.rivalryAttendance = 'off';
+ok(RV.attendanceBoost(oA, op[1], op[0]) === 0 && RV.hypeEdge(oA, op[0]) === 0, 'Rivalry Attendance off: no boost, no hype');
+ok(RV.attendanceBoost(oDev, op[1], op[0]) === RV.CONFIG.attendance.developing, 'a Developing rivalry adds less');
+var unrelated = o1.teams.filter(function (t) { return op.indexOf(t.id) === -1; }).map(function (t) { return t.id; });
+ok(RV.attendanceBoost(o1, unrelated[0], unrelated[1]) === 0 || RV.status(o1, between(o1, unrelated[0], unrelated[1])) === 'active', 'no rivalry: no boost');
+if (o1.finances) {
+  var noRv = clone(o1); delete noRv.rivalries;
+  var dWith = FF.demandShare(o1, op[1], { opponentId: op[0], date: pairGames[3].date }), dNo = FF.demandShare(noRv, op[1], { opponentId: op[0], date: pairGames[3].date });
+  var dOff = FF.demandShare(oA, op[1], { opponentId: op[0], date: pairGames[3].date });
+  ok(dWith > dNo, 'ticket demand is higher for the Heated rivalry game (' + dNo.toFixed(3) + ' -> ' + dWith.toFixed(3) + ')');
+  ok(dOff === dNo, 'with the rule off demand is exactly what it was (the division bonus alone, never both)');
+}
+var hr = between(o1, op[0], op[1]), hi = hr.ids.indexOf(op[0]);
+hr.h2h.cur = { Y: o1.calendar.seasonYear, reg: [0, 0], post: [0, 0] }; hr.h2h.cur.reg[hi] = 3;
+ok(RV.hypeEdge(o1, op[0]) === 3 && RV.hypeEdge(o1, op[1]) === -3, 'fan hype: 3-0 against a Heated rival is +3 (the loser -3)');
+hr.h2h.cur.reg[hi] = 0; hr.h2h.cur.reg[1 - hi] = 9;
+ok(RV.hypeEdge(o1, op[0]) === -4, 'fan hype from rivals is capped at 4');
+hr.h2h.cur.reg = [1, 0];
+ok(RV.hypeEdge(o1, op[0]) === 0, 'one game is not enough');
+hr.h2h.cur.Y = o1.calendar.seasonYear - 1; hr.h2h.cur.reg = [5, 0];
+ok(RV.hypeEdge(o1, op[0]) === 0, 'last season\'s results don\'t count (no permanent inflation)');
+if (o1.finances) ok(FF.hypeParts(o1, op[0]).rivals === 0 && FF.hypeParts(o1, op[0]).hasOwnProperty('rivals'), 'the finances read it as a hype part');
+// the game context kept with the record; play-by-play lines from real events only
+var gc = RV.gameContext(o1, pairGames[3]);
+ok(gc && gc.c === 'heated', 'gameContext(): the rivalry class at tip-off');
+var ctxA = { name: function (k) { return 'P' + k; }, regPeriods: 4, rivalry: { c: 'heated', pairs: [['0:1', '1:2']] } };
+var evs = [{ t: 'foul', tm: 0, p: 2, c: 3000, a: 50, h: 50 }, { t: 'tech', k: 'double', tm: 0, p1: '0:1', p: 2, c: 3000, a: 50, h: 50 }, { t: 'tech', k: 'double', tm: 1, p1: '1:2', p: 2, c: 3000, a: 50, h: 50 },
+  { t: 'shot', r: 1, tm: 1, p: 4, c: 400, a: 100, h: 101 }, { t: 'shot', r: 1, tm: 0, p: 4, c: 300, a: 102, h: 101 }, { t: 'shot', r: 1, tm: 1, p: 4, c: 200, a: 102, h: 103 },
+  { t: 'shot', r: 1, tm: 0, p: 5, c: 500, a: 112, h: 110 }, { t: 'shot', r: 1, tm: 1, p: 5, c: 100, a: 112, h: 113 }];
+ok(/P0:1 and P1:2 exchange words/.test(PBP.rivalryNote(evs, 2, ctxA)) && PBP.rivalryNote(evs, 1, ctxA) === '', 'a double technical between player rivals gets one line, on the second technical');
+ok(PBP.rivalryNote(evs, 2, { name: ctxA.name, regPeriods: 4, rivalry: { c: 'heated', pairs: [] } }) === '', 'not between players who aren\'t rivals');
+ok(PBP.rivalryNote(evs, 3, ctxA) === 'The crowd erupts.', 'the home team\'s go-ahead basket in the final minute of a Heated rivalry: the crowd');
+ok(PBP.rivalryNote(evs, 4, ctxA) === '' && PBP.rivalryNote(evs, 5, ctxA) === '', 'not for the visitors, and once a period');
+ok(PBP.rivalryNote(evs, 7, ctxA) === 'The crowd erupts.', 'again in overtime (a new period)');
+ok(PBP.rivalryNote(evs, 3, { name: ctxA.name, regPeriods: 4, rivalry: { c: 'developing', pairs: [] } }) === '' && PBP.rivalryNote(evs, 3, { name: ctxA.name, regPeriods: 4 }) === '', 'nothing for a Developing rivalry, or without one');
+// the real game path keeps the context with the record
+var oR = clone(o1), rg = pairGames[3];
+oR.calendar.currentDate = rg.date;
+var rres = G.simulate(oR, rg.id);
+ok(rres.recorded && oR.gameLog.games[rg.id].rivalry && oR.gameLog.games[rg.id].rivalry.c === 'heated', 'HDGameSim.finish keeps the tip-off rivalry with the game record');
+ok(!valid(oR), 'validateDynasty after a real rivalry game');
+// Watch List: a watched team's new class, its rivalry game day; once; muted entries stay quiet
+var oW = clone(o1); between(oW, op[0], op[1]).h2h.cur = null;
+W.add(oW, 'team', op[0]);
+var wr = between(oW, op[0], op[1]), lastLv = wr.events.filter(function (e) { return e.k === 'level'; }).slice(-1)[0];
+oW.watchlist.teams[op[0]].added = Season.addDays(lastLv.d, -1);
+var al = W.process(oW, Season.addDays(lastLv.d, 1)).filter(function (a) { return a.category === 'rivalry'; });
+ok(al.some(function (a) { return /is now Heated/.test(a.headline) && a.importance === 2 && a.entityId === op[0]; }), 'Watch List: a watched team\'s rivalry turning Heated alerts (' + al.map(function (a) { return a.headline; }).join(' | ') + ')');
+ok(W.process(oW, Season.addDays(lastLv.d, 1)).filter(function (a) { return a.category === 'rivalry'; }).length === 0, 'Watch List: no duplicate alerts');
+var gd = W.process(oW, pairGames[3].date).filter(function (a) { return a.category === 'rivalry'; });
+ok(gd.some(function (a) { return /Heated rivalry game today/.test(a.headline) && a.importance === 1; }), 'Watch List: a game against a Heated rival is flagged on the day');
+var oM = clone(o1); W.add(oM, 'team', op[0]); oM.watchlist.teams[op[0]].added = '2000-01-01'; oM.watchlist.teams[op[0]].muted = true;
+ok(W.process(oM, pairGames[3].date).filter(function (a) { return a.category === 'rivalry'; }).length === 0, 'Watch List: a muted team gets no rivalry alerts');
+var oW2 = clone(o1); W.add(oW2, 'team', op[0]); oW2.watchlist.teams[op[0]].added = Season.addDays(lastLv.d, 1);   // added after it: earlier events don't alert
+ok(W.process(oW2, Season.addDays(lastLv.d, 1)).filter(function (a) { return /is now/.test(a.headline); }).length === 0, 'Watch List: nothing from before the team was added');
+ok(W.ALERT_CATEGORIES.some(function (c) { return c.id === 'rivalry'; }), 'Watch List: a Rivalries alert filter');
 
 console.log(fails ? '\n' + fails + ' FAILED' : '\nALL PASSED');
 process.exit(fails ? 1 : 0);

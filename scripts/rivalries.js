@@ -39,7 +39,7 @@
      team / player id), sc ('112-108', winner first), p [playerIds], x {details} }
    Kinds: game (close / ot / buzzer / comeback / positioning / confrontation details
      in x), series, movement, duel, clutch, confront, award, seed, level, dormant,
-     reignited. Text is generated from the structure (describe), never stored.
+     reignited, streak (x.n: a head-to-head winning streak milestone). Text is generated from the structure (describe), never stored.
 
    Intensity = min(100, value + base). Classes: 0–19 No Rivalry, 20–39 Developing,
    40–59 Established, 60–79 Heated, 80–100 Historic. A rivalry whose peak reached
@@ -81,6 +81,7 @@
      HDGameSim.advanceDay (trades); onNewSeason(save, oldYear) from
      HDGameSim.startNextSeason (award races, decay, dormancy, foundations).
      Each event is processed once (seen keys), deterministically, with no rng.
+     Each returns the events it recorded ([{ rec, e }]) for the News Feed.
    OLDER SAVES: ensure(save, { backfill: true }) at the schema-50 upgrade replays
      every stored final result in order (scores, overtimes, series, kept box
      scores and comebacks, final award races; seasons decay between them). Events
@@ -93,8 +94,26 @@
      nextMeeting(save, rec), seriesHistory(save, rec), matchup(save, gameId), forGame(save, g)
      (the same for a game record), playerMatchups(save, teamA, teamB) (active player rivalries
      between two current rosters).
+   AROUND THE LEAGUE (presentation and fan interest; never the engine):
+     stories(save, events) -> News Feed stories (category 'rivalry', published by
+       HDGameSim through HDNews 'story'): a new class (Established and up), a
+       reignition, dormancy (minor), a head-to-head streak of 5 / 7 / 10 / every 5
+       (event 'streak', Established rivalries), a dramatic game (overtime, buzzer-
+       beater, comeback, game-winner, double technical) between Heated or Historic
+       rivals, a postseason rematch. Never an ordinary game; a class or reignition
+       story absorbs the game, series or streak behind it.
+     previews(save, date) -> the day's Heated / Historic meetings and playoff series
+       openers between active rivals who met before (or Established ones).
+     attendanceBoost(save, homeId, awayId) -> extra ticket demand by class (CONFIG.
+       attendance; HDFranchiseFinance takes the larger of it and the division bonus).
+     hypeEdge(save, teamId) -> fan hype from this season's results against
+       Established rivals (±1 a game over .500, within ±4, after 2 games).
+     gameContext(save, g) -> { c, p } the rivalry at tip-off, kept with the game
+       record (rec.rivalry) for the play-by-play lines (HDPlayByPlay.rivalryNote).
+     seriesOpener(save, g) -> the first game of its playoff series.
    Settings: League Rules (HDDynasty rules rivalries, rivalryTeams, rivalryPlayers,
-     rivalryGeo, rivalryGrowth, rivalryDecay; 'anytime').
+     rivalryGeo, rivalryGrowth, rivalryDecay, rivalryAttendance (attendance and fan
+     hype), rivalryNews (stories), rivalryTicker (stories in the ticker); 'anytime').
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -126,6 +145,8 @@
     decay: { team: 0.22, player: 0.22, postX: 0.3, metX: 0.75, rebuild: 0.06, rebuildPct: 0.35 },
     growth: { slow: 0.7, standard: 1, fast: 1.35 }, decayRate: { slow: 0.6, standard: 1, fast: 1.5 },
     base: { metro: 50, metroPts: 10, near: 150, nearPts: 5, region: 400, regionPts: 2, division: 4, conference: 1, max: 14 },
+    streakMarks: [5, 7, 10],
+    attendance: { developing: 0.015, established: 0.03, heated: 0.045, historic: 0.06 }, hype: { perGame: 1, max: 4 },
     significantRank: 60, eventLimit: 40, quietLimit: 8, playerStart: 3, dropBelow: 3,
     classes: [[80, 'historic', 'Historic'], [60, 'heated', 'Heated'], [40, 'established', 'Established'], [20, 'developing', 'Developing'], [0, 'none', 'No Rivalry']],
     dormantPeak: 40
@@ -149,13 +170,16 @@
 
   /* --- settings (League Rules) ------------------------------------------------ */
 
-  var RULE_DEFAULTS = { rivalries: 'on', rivalryTeams: 'on', rivalryPlayers: 'on', rivalryGeo: 'on', rivalryGrowth: 'standard', rivalryDecay: 'standard' };
+  var RULE_DEFAULTS = { rivalries: 'on', rivalryTeams: 'on', rivalryPlayers: 'on', rivalryGeo: 'on', rivalryGrowth: 'standard', rivalryDecay: 'standard',
+    rivalryAttendance: 'on', rivalryNews: 'on', rivalryTicker: 'on' };
   function settings(save) {
     var r = (save && save.league && save.league.rules) || {}, out = {};
     Object.keys(RULE_DEFAULTS).forEach(function (k) { out[k] = r[k] != null ? r[k] : RULE_DEFAULTS[k]; });
     return {
       on: out.rivalries !== 'off', teams: out.rivalries !== 'off' && out.rivalryTeams !== 'off', players: out.rivalries !== 'off' && out.rivalryPlayers !== 'off',
-      geo: out.rivalryGeo !== 'off', growth: CONFIG.growth[out.rivalryGrowth] || 1, decay: CONFIG.decayRate[out.rivalryDecay] || 1
+      geo: out.rivalryGeo !== 'off', growth: CONFIG.growth[out.rivalryGrowth] || 1, decay: CONFIG.decayRate[out.rivalryDecay] || 1,
+      attendance: out.rivalries !== 'off' && out.rivalryTeams !== 'off' && out.rivalryAttendance !== 'off',
+      news: out.rivalries !== 'off' && out.rivalryNews !== 'off', ticker: out.rivalryTicker !== 'off'
     };
   }
 
@@ -260,7 +284,15 @@
     var gone = new Set(order.map(function (o) { return o.e; }));
     r.events = r.events.filter(function (e) { return !gone.has(e); });
   }
-  function push(r, ev) { r.events.push(ev); trimEvents(r); }
+  // events recorded during afterGame / daily / onNewSeason, for the News Feed and the Watch List
+  var OUT = null;
+  function push(r, ev) { r.events.push(ev); if (OUT) OUT.push({ rec: r, e: ev }); trimEvents(r); }
+  function collect(fn) {
+    var outer = OUT, got = [];
+    OUT = got;
+    try { fn(); } finally { OUT = outer; if (outer) Array.prototype.push.apply(outer, got); }
+    return got;
+  }
 
   // Applies a raw gain (already combined / diminished): growth setting and headroom, peaks,
   // establishment, class changes, reignition. -> the applied change
@@ -367,7 +399,7 @@
    * A final game (HDGameSim.finish). rec / st are optional: without them only the
    * schedule's result counts (score, overtime, series).
    */
-  function afterGame(save, g, rec, st) {
+  function afterGameRun(save, g, rec, st) {
     var S = save && save.rivalries, set = settings(save);
     if (!isValid(S) || !set.on || !g || g.status !== 'final' || g.phase === 'preseason') return;
     if (!teamOf(save, g.awayId) || !teamOf(save, g.homeId)) return;
@@ -400,11 +432,18 @@
         if (!post) raw = diminished(r, Y, raw, CONFIG.seasonCap);
         if (raw > 0) gain(save, r, raw, { d: g.date, Y: Y, k: 'game', g: g.id, w: wId, sc: scoreText(g, wId), x: x });
       }
+      // a head-to-head winning streak reaching a milestone in an established (40+) active rivalry
+      var sn = r.h2h.streak[1];
+      if ((CONFIG.streakMarks.indexOf(sn) !== -1 || (sn > 10 && sn % 5 === 0)) && !r.dormant && intensity(save, r) >= 40) {
+        push(r, { d: g.date, Y: Y, k: 'streak', dv: 0, g: g.id, w: wId, sc: scoreText(g, wId), x: { n: sn } });
+      }
     }
     if (set.players && lines) playerGame(save, S, g, lines, facts, wId);
     if (g.seriesId) seriesEnd(save, S, g);
   }
   var rec_ = function (S, type, a, b) { return rec(S, type, a, b, true); };
+  /** A completed game (HDGameSim.finish; idempotent) -> the rivalry events it recorded [{ rec, e }] */
+  function afterGame(save, g, rec, st) { return collect(function () { afterGameRun(save, g, rec, st); }); }
 
   function teamH2H(r, g, wId, margin) {
     var h = r.h2h || (r.h2h = { reg: [0, 0], post: [0, 0], series: [0, 0], finals: [0, 0], cur: null, streak: null, best: [0, 0], big: [null, null], last: null });
@@ -580,7 +619,7 @@
     return rank;
   }
   /** Trades since the last call: significant players moved directly between two franchises. */
-  function daily(save) {
+  function dailyRun(save) {
     var S = save && save.rivalries, set = settings(save);
     if (!isValid(S)) return;
     var items = (save.transactions && save.transactions.items) || [], from = S.txSeq || 0, ranks = null;
@@ -635,7 +674,7 @@
   }
 
   /** Once per rollover, with the season that just ended (before the new season's games). */
-  function onNewSeason(save, oldYear) {
+  function onNewSeasonRun(save, oldYear) {
     var S = save && save.rivalries;
     if (!isValid(S)) return;
     var set = settings(save);
@@ -687,6 +726,11 @@
     Object.keys(S.seen).forEach(function (y) { if (Number(y) < oldYear) delete S.seen[y]; });
     S.wl = null;
   }
+
+  /** Daily: trades since the last call -> the rivalry events recorded [{ rec, e }] */
+  function daily(save) { return collect(function () { dailyRun(save); }); }
+  /** Season rollover: award races, decay, dormancy -> the rivalry events recorded [{ rec, e }] */
+  function onNewSeason(save, oldYear) { return collect(function () { onNewSeasonRun(save, oldYear); }); }
 
   /* --- backfill (schema-50 upgrade) ---------------------------------------------------- */
 
@@ -857,6 +901,198 @@
     return out.sort(function (a, b) { return b.intensity - a.intensity || (a.rec.id < b.rec.id ? -1 : 1); });
   }
 
+  /* --- around the league: news, ticker, attendance, fan hype, play-by-play context ----------- */
+
+  var CLASS_WORD = { developing: 'a developing', established: 'an established', heated: 'a heated', historic: 'a historic' };
+  function clsOf(save, r) { return classify(intensity(save, r)); }
+  function teamsOf(save, r) {
+    if (r.type === 'team') return r.ids.slice();
+    var out = [];
+    r.ids.forEach(function (id) { var p = findPlayer(save, id); if (p && p.teamId && out.indexOf(p.teamId) === -1) out.push(p.teamId); });
+    return out;
+  }
+  // the head-to-head facts, from the record (team rivalries)
+  function factLine(save, r) {
+    var h = r.h2h;
+    if (r.type !== 'team' || !h) return '';
+    var a = teamName(save, r.ids[0]), b = teamName(save, r.ids[1]);
+    var reg = h.reg[0] + h.post[0] + '–' + (h.reg[1] + h.post[1]);
+    var s = 'All-time: ' + a + ' ' + reg + ' against ' + b + '.';
+    if (h.series[0] + h.series[1]) s += ' Playoff series: ' + a + ' ' + h.series[0] + '–' + h.series[1] + '.';
+    return s;
+  }
+
+  /**
+   * News Feed stories for rivalry events just recorded (afterGame / daily / onNewSeason
+   * results). Only significant developments: a new class (Established and up), a
+   * reignition, a rivalry going dormant, a head-to-head streak milestone, a dramatic game
+   * between Heated or Historic rivals, a postseason rematch. Never every rivalry game.
+   * -> [{ key, category 'rivalry', importance, headline, body, details, teamIds, playerIds, gameId?, ticker? }]
+   */
+  function stories(save, items) {
+    var set = settings(save), out = [];
+    if (!set.news || !items || !items.length) return out;
+    var big = {};                                   // recs with a class / reignition story this batch
+    items.forEach(function (it) { if (it.e.k === 'reignited' || (it.e.k === 'level' && CLASS_RANK[it.e.x.to] >= CLASS_RANK.established)) big[it.rec.id] = true; });
+    function trigger(it) {                          // the game or series behind a level / reignition
+      var same = items.filter(function (x) { return x.rec === it.rec && (x.e.k === 'game' || x.e.k === 'series' || x.e.k === 'clutch' || x.e.k === 'duel' || x.e.k === 'confront' || x.e.k === 'award' || x.e.k === 'movement'); });
+      return same.length ? same[same.length - 1] : null;
+    }
+    items.forEach(function (it) {
+      var r = it.rec, e = it.e, x = e.x || {}, team = r.type === 'team';
+      if (team ? !set.teams : !set.players) return;
+      var A = nm(save, r, r.ids[0]), B = nm(save, r, r.ids[1]), c = clsOf(save, r), story = null;
+      var pair = A + ' and ' + B;
+      var trg = trigger(it), why = trg ? describe(save, r, trg.e) : '';
+      switch (e.k) {
+        case 'level': {
+          if (CLASS_RANK[x.to] < CLASS_RANK.established) return;
+          var lbl = classify(x.v).label;
+          var head = x.to === 'historic' ? pair + ' now share a historic rivalry.'
+            : x.to === 'heated' ? 'The ' + A + '–' + B + ' rivalry heats up.'
+            : (team ? 'The ' + A + '–' + B + ' rivalry' : 'The ' + A + '–' + B + ' player rivalry') + ' continues to intensify.';
+          story = { importance: x.to === 'historic' ? 3 : 2, headline: head,
+            body: (team ? 'The rivalry' : 'Their rivalry') + ' is now ' + lbl + ' (intensity ' + Math.round(x.v) + ').' + (why ? ' Latest: ' + why : '') };
+          break;
+        }
+        case 'reignited':
+          story = { importance: team ? 3 : 2, headline: (r.peak >= 80 ? 'Historic rivalry' : 'The ' + A + '–' + B + ' rivalry') + ' reignited' + (r.peak >= 80 ? ': ' + pair + '.' : '.'),
+            body: 'Dormant before, the rivalry is back to ' + Math.round(x.to) + ' (peak ' + Math.round(x.peak) + ').' + (why ? ' ' + why : '') };
+          break;
+        case 'dormant':
+          if (!team) return;
+          story = { importance: 1, headline: 'The ' + A + '–' + B + ' rivalry goes dormant.',
+            body: 'Without meaningful meetings it has cooled to ' + Math.round(x.v) + ' (peak ' + Math.round(x.peak) + '). Its history is kept.' };
+          break;
+        case 'streak': {
+          if (!team || big[r.id] || items.some(function (y) { return y.rec === r && y.e.k === 'series' && y.e.x && y.e.x.prior; })) return;   // the bigger story covers it
+          var W = nm(save, r, e.w), L = nm(save, r, r.ids[0] === e.w ? r.ids[1] : r.ids[0]);
+          story = { importance: 2, headline: W + (x.n === CONFIG.streakMarks[0] ? ' wins its ' + ordinal(x.n) + ' straight against ' : ' extends its winning streak against ') + L + (x.n === CONFIG.streakMarks[0] ? '.' : ' to ' + x.n + ' games.'),
+            body: W + ' beat ' + L + ' ' + score(e.sc) + ', a ' + c.label.toLowerCase() + ' rivalry.' };
+          break;
+        }
+        case 'game': {
+          if (!team || big[r.id] || CLASS_RANK[c.id] < CLASS_RANK.heated || !(x.ot || x.buzzer || x.comeback || x.doubles || x.gw)) return;
+          var Wg = nm(save, r, e.w), Lg = nm(save, r, r.ids[0] === e.w ? r.ids[1] : r.ids[0]);
+          var how = x.ot ? 'in a ' + c.label.toLowerCase() + ' ' + otWord(x.ot) + ' thriller' : x.buzzer ? 'on a buzzer-beater' : x.comeback ? 'after trailing by ' + x.comeback : x.gw ? 'on a late go-ahead basket' : 'in a chippy ' + c.label.toLowerCase() + ' rivalry game';
+          story = { importance: 2, headline: Wg + ' defeats ' + Lg + ' ' + how + '.', body: describe(save, r, e) };
+          break;
+        }
+        case 'series':
+          if (!team || big[r.id] || !x.prior || x.round === 'play-in') return;
+          var first = r.events.filter(function (y) { return y.k === 'series' && y.x && y.x.round !== 'play-in' && y.Y < e.Y && e.Y - y.Y <= CONFIG.weights.repeatSeasons; })
+            .reduce(function (m, y) { return Math.min(m, y.Y); }, e.Y);
+          story = { importance: 2, headline: nm(save, r, e.w) + ' beats ' + nm(save, r, r.ids[0] === e.w ? r.ids[1] : r.ids[0]) + ' in a playoff rematch: their ' + ordinal(x.prior + 1) + ' postseason series in ' + (e.Y - first + 1) + ' seasons.',
+            body: describe(save, r, e) };
+          break;
+        default: return;
+      }
+      var details = ['Rivalry: ' + (status(save, r) === 'dormant' ? 'Dormant' : c.label) + ' · intensity ' + Math.round(intensity(save, r)) + ' · peak ' + Math.round(r.peak || 0)];
+      var f = factLine(save, r);
+      if (f) details.push(f);
+      story.key = r.id + ':' + e.k + ':' + (e.k === 'level' ? x.to + ':' : '') + (e.g || e.s || e.d);
+      story.category = 'rivalry';
+      story.teamIds = teamsOf(save, r);
+      story.playerIds = team ? [] : r.ids.slice();
+      if (e.g) story.gameId = e.g;
+      story.details = details;
+      story.date = e.d;
+      if (!set.ticker) story.ticker = false;
+      out.push(story);
+    });
+    return out;
+  }
+
+  /** Is this the first game of its playoff series? */
+  function seriesOpener(save, g) { var s = g && seasonRec(save, g.seasonYear); return !!s && firstOfSeries(s, g); }
+  function firstOfSeries(s, g) {
+    if (!g.seriesId) return false;
+    return !(s.games || []).some(function (x) { return x.seriesId === g.seriesId && x.id !== g.id && (cmpDate(x.date, g.date) < 0 || (x.date === g.date && x.status === 'final')); });
+  }
+  /**
+   * Previews of the day's significant rivalry games (scheduled matchups only): a Heated or
+   * Historic rivalry meeting, or a playoff series opening between active rivals who met in an
+   * earlier postseason (or Established ones). -> stories as above (key 'pre:<gameId>')
+   */
+  function previews(save, date) {
+    var set = settings(save), S = save && save.rivalries, out = [];
+    if (!set.news || !set.teams || !isValid(S)) return out;
+    var s = seasonRec(save, save.calendar.seasonYear);
+    if (!s) return out;
+    (s.games || []).forEach(function (g) {
+      if (g.date !== date || g.status !== 'scheduled' || g.phase === 'preseason' || g.phase === 'play-in') return;
+      var r = between(save, g.awayId, g.homeId);
+      if (!r || status(save, r) !== 'active') return;
+      var c = clsOf(save, r), away = teamName(save, g.awayId), home = teamName(save, g.homeId), when = D().Season.formatDate(date, 'medium'), head = null, imp = 2;
+      if (g.phase !== 'regular') {
+        if (!firstOfSeries(s, g)) return;
+        var past = seriesHistory(save, r), Y = save.calendar.seasonYear, run = 0;
+        while (past.some(function (e) { return e.Y === Y - 1 - run; })) run++;
+        var nth = { 2: 'second', 3: 'third', 4: 'fourth', 5: 'fifth' }[run + 1] || ordinal(run + 1);
+        if (run >= 1) head = away + ' and ' + home + ' meet in the playoffs for the ' + nth + ' consecutive season.';
+        else if (past.length) head = away + ' and ' + home + ' meet in the playoffs again: their ' + ordinal(past.length + 1) + ' postseason series.';
+        else if (CLASS_RANK[c.id] >= CLASS_RANK.established) head = c.label + ' rivals ' + away + ' and ' + home + ' meet in the playoffs.';
+        if (!head) return;
+        if (g.phase === 'finals') imp = 3;
+      } else {
+        if (CLASS_RANK[c.id] < CLASS_RANK.heated) return;
+        head = away + ' and ' + home + ' renew their ' + c.label.toLowerCase() + ' rivalry (' + when + ').';
+      }
+      var last = r.h2h && r.h2h.last, details = ['Rivalry: ' + c.label + ' · intensity ' + Math.round(intensity(save, r)) + ' · peak ' + Math.round(r.peak || 0)];
+      var f = factLine(save, r);
+      if (f) details.push(f);
+      if (last) details.push('Last meeting: ' + nm(save, r, last.w) + ' won ' + score(last.sc) + ' (' + D().Season.formatDate(last.d, 'medium') + ').');
+      var st = { key: 'pre:' + g.id, category: 'rivalry', importance: imp, headline: head, body: away + ' visit ' + home + ' on ' + when + ', ' + CLASS_WORD[c.id] + ' rivalry.',
+        teamIds: [g.homeId, g.awayId], playerIds: [], gameId: g.id, details: details, date: date };
+      if (!set.ticker) st.ticker = false;
+      out.push(st);
+    });
+    return out;
+  }
+
+  /**
+   * Ticket demand added by an active franchise rivalry at a home game (share of capacity,
+   * before the price; League Rules › Rivalry Attendance). It replaces the finances' flat
+   * division-opponent bonus when larger, so the two never add up. Capacity, price and the
+   * seeded noise still apply: no rivalry game is a guaranteed sellout.
+   */
+  function attendanceBoost(save, homeId, awayId) {
+    if (!settings(save).attendance) return 0;
+    var r = between(save, homeId, awayId);
+    if (!r || status(save, r) !== 'active') return 0;
+    return CONFIG.attendance[clsOf(save, r).id] || 0;
+  }
+  /**
+   * Fan hype from this season's results against Established (40+) active rivals: +/- 1 per game
+   * over .500, within +/-4, after 2 games. Part of the hype target, so it fades with the season.
+   */
+  function hypeEdge(save, teamId) {
+    var S = save && save.rivalries;
+    if (!isValid(S) || !settings(save).attendance) return 0;
+    var Y = save.calendar.seasonYear, diff = 0, n = 0;
+    Object.keys(S.teams).forEach(function (k) {
+      var r = S.teams[k], i = side(r, teamId), h = r.h2h;
+      if (i === -1 || !h || !h.cur || h.cur.Y !== Y || r.dormant || intensity(save, r) < 40) return;
+      var w = h.cur.reg[i] + h.cur.post[i], l = h.cur.reg[1 - i] + h.cur.post[1 - i];
+      diff += w - l; n += w + l;
+    });
+    return n >= 2 ? clamp(diff * CONFIG.hype.perGame, -CONFIG.hype.max, CONFIG.hype.max) : 0;
+  }
+  /**
+   * The rivalry as it stood at tip-off, kept with the game record (HDGameSim.finish) so its
+   * play-by-play reads the same later: { c: class id, p: [[playerId, playerId]] } | null
+   */
+  function gameContext(save, g) {
+    if (!g || !settings(save).on) return null;
+    var fr = forGame(save, g), c = fr && fr.status === 'active' ? fr.cls.id : null;
+    var p = playerMatchups(save, g.awayId, g.homeId).map(function (m) { return m.rec.ids.slice(); });
+    if ((!c || c === 'none') && !p.length) return null;
+    var out = {};
+    if (c && c !== 'none') out.c = c;
+    if (p.length) out.p = p;
+    return out;
+  }
+
   /* --- text (generated from the records; nothing invented) ---------------------------- */
 
   var ROUND = { 1: 'First Round', 2: 'Conference Semifinals', 3: 'Conference Finals', finals: 'Finals', 'play-in': 'Play-In' };
@@ -911,6 +1147,7 @@
       case 'level': return 'The rivalry became ' + classify(x.v).label.toLowerCase() + ' (' + Math.round(x.v) + ').';
       case 'dormant': return 'The rivalry went dormant (peak ' + Math.round(x.peak) + ').';
       case 'reignited': return 'The rivalry reignited (back to ' + Math.round(x.to) + ', peak ' + Math.round(x.peak) + ').';
+      case 'streak': return nm(save, r, e.w) + ' won ' + x.n + ' straight against ' + nm(save, r, other(e.w)) + ' (' + score(e.sc) + ').';
       default: return '';
     }
   }
@@ -922,6 +1159,7 @@
     afterGame: afterGame, daily: daily, onNewSeason: onNewSeason, seed: seed,
     get: get, between: between, list: list, forTeam: forTeam, forPlayer: forPlayer,
     intensity: intensity, classify: classify, status: status, describe: describe,
-    meetings: meetings, nextMeeting: nextMeeting, seriesHistory: seriesHistory, matchup: matchup, forGame: forGame, playerMatchups: playerMatchups, pairKey: pairKey
+    meetings: meetings, nextMeeting: nextMeeting, seriesHistory: seriesHistory, matchup: matchup, forGame: forGame, playerMatchups: playerMatchups, pairKey: pairKey,
+    stories: stories, previews: previews, attendanceBoost: attendanceBoost, hypeEdge: hypeEdge, gameContext: gameContext, seriesOpener: seriesOpener
   };
 });

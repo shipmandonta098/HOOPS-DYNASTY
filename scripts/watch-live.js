@@ -19,7 +19,9 @@
    box score as the other tabs, so it never shows a play before it happens.
    A league game between active rivals carries the rivalry class under the scoreboard date, and its
    Pregame tab the rivalry designation (scripts/rivalries-ui.js pregame: class, intensity, records,
-   the latest event, player rivalries between the rosters).
+   the latest event, player rivalries between the rosters). Its play-by-play adds a rivalry line to
+   real events only (HDPlayByPlay.rivalryNote), from the rivalry at tip-off (the game record's
+   rec.rivalry, or HDRivalries.gameContext for a game being played).
    The Pregame tab of a league game adds the pregame snapshot recorded at tip-off (or "unavailable"),
    rendered by HDTeamMatchupUI.snapshot from scripts/matchup-snapshots.js.
    Styles: styles/watch-live.css
@@ -125,6 +127,18 @@
     }
     var ctx = { name: shortName, full: fullByKey, team: teamsMeta, regPeriods: 4 };
     ctx.regPeriods = regPeriods();
+    // the rivalry as it stood at tip-off: kept with a finished game, read now for a live one (league games only)
+    ctx.rivalry = (function () {
+      var RV = window.HDRivalries, rc = rec ? rec.rivalry : (!opts.source && RV && RV.gameContext ? RV.gameContext(work, game) : null);
+      if (!rc) return null;
+      var keyOf = {};
+      [0, 1].forEach(function (t) {
+        var list = st ? st.teams[t].players.map(function (p) { return p.id; }) : rec.teams[t].players.map(function (r) { return r && r[0]; });
+        list.forEach(function (id, i) { if (id) keyOf[id] = t + ':' + i; });
+      });
+      var pairs = (rc.p || []).map(function (x) { return [keyOf[x[0]], keyOf[x[1]]]; }).filter(function (x) { return x[0] && x[1]; });
+      return { c: rc.c || null, pairs: pairs };
+    })();
 
     /* --- dialog skeleton --- */
     var d = el('dialog', { class: 'wl', 'aria-label': ident[0].fullName + ' at ' + ident[1].fullName });
@@ -344,12 +358,12 @@
           frag.appendChild(el('li', { class: 'wl-period' }, [el('h3', { text: T().periodName(e.p, regPeriods()) })]));
         }
         if (!matches(e)) continue;
-        var dsc = T().describe(e, ctx);
+        var dsc = T().describe(e, ctx), note = T().rivalryNote ? T().rivalryNote(events, shownTo, ctx) : '';
         var row = el('li', { class: 'wl-ev' + (dsc.scoring ? ' is-scoring' : '') + (e.tm < 0 ? ' is-admin' : '') }, [
           el('span', { class: 'wl-seq', text: String(e.s) }),
           el('span', { class: 'wl-time', text: T().clock(e.c) }),
           dsc.team >= 0 ? el('span', { class: 'wl-ev-team' }, [el('img', { src: badge(dsc.team), alt: '', width: 20, height: 20 }), el('span', { text: ident[dsc.team].abbreviation })]) : el('span', { class: 'wl-ev-team' }),
-          el('span', { class: 'wl-text', text: dsc.text }),
+          el('span', { class: 'wl-text', text: note ? dsc.text + ' ' + note : dsc.text }),
           el('span', { class: 'wl-run' }, [el('span', { class: dsc.scoring && e.tm === 0 ? 'is-up' : null, text: String(e.a) }), document.createTextNode('–'), el('span', { class: dsc.scoring && e.tm === 1 ? 'is-up' : null, text: String(e.h) })])
         ]);
         frag.appendChild(row); added++;

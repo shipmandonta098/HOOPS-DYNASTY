@@ -59,7 +59,7 @@
 
     /* --- 2. Fan Support & Attendance --- */
     var a = m.attendance, change = m.hypeStart == null ? null : m.hype - m.hypeStart;
-    var PART = { market: 'Market', record: 'Record', recent: 'Last 10', streak: 'Streak', contention: 'Contention', stars: 'Star power', legacy: 'Franchise legacy', rebuild: 'Rebuilding progress' };
+    var PART = { market: 'Market', record: 'Record', recent: 'Last 10', streak: 'Streak', contention: 'Contention', stars: 'Star power', legacy: 'Franchise legacy', rebuild: 'Rebuilding progress', rivals: 'Rivalry results' };
     var parts = m.hypeParts ? Object.keys(PART).filter(function (k) { return k === 'market' || Math.abs(m.hypeParts[k]) >= 0.5; }) : [];
     root.appendChild(panel('Fan Support & Attendance', 'tf-fans', [
       el('div', { class: 'tf-hype' }, [

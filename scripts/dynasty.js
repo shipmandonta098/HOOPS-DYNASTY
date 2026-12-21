@@ -188,6 +188,9 @@
     rivalryGeo: { 'on': { label: 'On', detail: 'Nearby cities and division opponents start with a small foundation (never a rivalry on its own).' }, 'off': { label: 'Off', detail: 'Every rivalry starts from nothing.' } },
     rivalryGrowth: { 'slow': { label: 'Slow', detail: 'Rivalries take longer to build.' }, 'standard': { label: 'Standard', detail: 'The standard pace.' }, 'fast': { label: 'Fast', detail: 'Rivalries build faster from the same events.' } },
     rivalryDecay: { 'slow': { label: 'Slow', detail: 'Rivalries cool slowly between meetings.' }, 'standard': { label: 'Standard', detail: 'Rivalries cool by about a fifth each season without meaningful meetings.' }, 'fast': { label: 'Fast', detail: 'Rivalries fade quickly without new meetings.' } },
+    rivalryAttendance: { 'on': { label: 'On', detail: 'Rivalry games draw more fans (more as the rivalry grows; never past capacity or the ticket price), and results against established rivals move fan hype during the season.' }, 'off': { label: 'Off', detail: 'Rivalries don’t affect attendance or fan hype.' } },
+    rivalryNews: { 'on': { label: 'On', detail: 'The News Feed reports significant rivalry developments: new intensity levels, reignitions, streaks, dramatic games, playoff rematches and big upcoming meetings.' }, 'off': { label: 'Off', detail: 'No rivalry stories in the News Feed.' } },
+    rivalryTicker: { 'on': { label: 'On', detail: 'Significant rivalry stories also run in the League News ticker.' }, 'off': { label: 'Off', detail: 'Rivalry stories stay out of the ticker (they still appear in the News Feed).' } },
     expansionRookie: {
       'after-lottery': { label: 'After the lottery picks', detail: 'A new franchise picks right after the drawn lottery selections, outside the weighted lottery.' },
       'first-non-lottery': { label: 'After all lottery teams', detail: 'A new franchise picks after every lottery team and before the playoff teams.' },
@@ -262,6 +265,9 @@
     rivalryGeo: 'on',
     rivalryGrowth: 'standard',
     rivalryDecay: 'standard',
+    rivalryAttendance: 'on',
+    rivalryNews: 'on',
+    rivalryTicker: 'on',
     playerGender: 'male',
     salaryCap: 141000000,
     luxuryTax: 171300000,
@@ -280,7 +286,7 @@
     densityRules: 'modern'
   });
 
-  var RIVALRY_RULES = ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay'];
+  var RIVALRY_RULES = ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay', 'rivalryAttendance', 'rivalryNews', 'rivalryTicker'];
 
   // Accepts form values (strings OK; money may be given in $M via
   // salaryCapM / luxuryTaxM). -> { valid, errors{}, values }
@@ -416,7 +422,8 @@
     // the Hall of Fame reads its rules at each ceremony
     hofEnabled: 'anytime', hofWait: 'anytime', hofStandard: 'anytime', hofTiming: 'anytime',
     // rivalries read their rules at every event
-    rivalries: 'anytime', rivalryTeams: 'anytime', rivalryPlayers: 'anytime', rivalryGeo: 'anytime', rivalryGrowth: 'anytime', rivalryDecay: 'anytime'
+    rivalries: 'anytime', rivalryTeams: 'anytime', rivalryPlayers: 'anytime', rivalryGeo: 'anytime', rivalryGrowth: 'anytime', rivalryDecay: 'anytime',
+    rivalryAttendance: 'anytime', rivalryNews: 'anytime', rivalryTicker: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffFormat: 'Playoff format', seriesLength: 'Playoff series',
@@ -429,7 +436,7 @@
     expansionOrder: 'Expansion: draft order', expansionRookie: 'Expansion: first rookie-draft pick',
     hofEnabled: 'Hall of Fame', hofWait: 'Hall of Fame waiting period', hofStandard: 'Hall of Fame standard', hofTiming: 'Hall of Fame ceremony',
     rivalries: 'Rivalries', rivalryTeams: 'Franchise rivalries', rivalryPlayers: 'Player rivalries', rivalryGeo: 'Geographic rivalries',
-    rivalryGrowth: 'Rivalry growth', rivalryDecay: 'Rivalry decay'
+    rivalryGrowth: 'Rivalry growth', rivalryDecay: 'Rivalry decay', rivalryAttendance: 'Rivalry attendance and fan hype', rivalryNews: 'Rivalry news', rivalryTicker: 'Rivalry ticker'
   });
 
   // True while the regular season or playoffs are under way
@@ -474,7 +481,8 @@
       case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
       case 'expansionPerYear': return value + (value === 1 ? ' franchise' : ' franchises');
       case 'expansionOrder': case 'expansionRookie': case 'hofEnabled': case 'hofStandard': case 'hofTiming':
-      case 'rivalries': case 'rivalryTeams': case 'rivalryPlayers': case 'rivalryGeo': case 'rivalryGrowth': case 'rivalryDecay': return (o[key][value] || {}).label || String(value);
+      case 'rivalries': case 'rivalryTeams': case 'rivalryPlayers': case 'rivalryGeo': case 'rivalryGrowth': case 'rivalryDecay':
+      case 'rivalryAttendance': case 'rivalryNews': case 'rivalryTicker': return (o[key][value] || {}).label || String(value);
       case 'hofWait': return value + (value === 1 ? ' year' : ' years');
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
