@@ -178,7 +178,18 @@
   //    thin roster doesn't take half the shots. Role players lose a little. League totals and
   //    shooting are unchanged (the same plays, given to different players). Checked by
   //    tools/validate-usage.js. Versions 1–19 replay unchanged.
-  var VERSION = 20;
+  // 21: shooting calibration (P.v21). The league shot too well: FG 49.4%, 3P 38.4% on about 31
+  //    threes, TS about 59 (NBA 2023-25: about 47%, 36% on 35–38 threes, TS about 57.7), which lifted
+  //    every star with it; and a high-usage interior scorer kept the clean looks a low-usage rim
+  //    runner gets (95+ dunkers at 27–28 PPG on 69–70% twos, above anyone in NBA history). Now
+  //    every make chance gives back a little (most from threes), the play call and the shot choice
+  //    lean more to the three, shooting fouls come a little more often (about 21 free throws a
+  //    team), the block chance rises 7% (fewer shots come inside, so blocks a game hold), and inside (rim / close) a scorer whose usage share is over 1.2 × the floor's
+  //    average loses 0.07 per unit over it (help defense collapses on him); a low-usage rim runner
+  //    keeps his efficiency. Also fixed: a player ejected before his free throws (a double technical
+  //    with the fouler) no longer shoots them; his substitute does. Checked by tools/validate-shooting.js
+  //    and tools/validate-technicals.js. Versions 1–20 replay unchanged.
+  var VERSION = 21;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -270,7 +281,13 @@
     },
     // version 20: star usage (see the version note above)
     v20: { usageExp: 5.5,   // usage() rating-curve exponent (versions 1–19: 3)
-      cap: 1.6, capSoft: 0.3 }   // weight over cap × the floor's average counts only capSoft
+      cap: 1.6, capSoft: 0.3 },  // weight over cap × the floor's average counts only capSoft
+    // version 21: shooting calibration (see the version note above)
+    v21: { make: { rim: -0.012, close: -0.015, mid: -0.018, long: -0.018, corner3: -0.028, three: -0.028, deep3: -0.028, heave: 0 },   // added to the make chance
+      three: 1.4,                  // the three's weight in the play call and the shot choice
+      foul: 1.15,                  // shooting-foul rate
+      block: 1.07,                 // block chance (fewer shots inside: keeps the league's blocks a game)
+      attention: { from: 1.2, per: 0.07, zones: { rim: 1, close: 1 } } }   // help defense: inside make − per × (usage share over from)
   };
 
   /* --- Possession pipeline weights (version 2) ------------------------------------
@@ -684,6 +701,7 @@
       st.played[t][best.i] = true;
       st.stint[t][best.i] = st.stats[t][best.i].sec;
       emit(st, { t: 'sub', tm: t, p1: key(t, best.i), p2: key(t, cur), k: st.v >= 17 && sit.garbage && !st.out[t][cur] ? 'garbage time' : reason || '' });
+      if (st.v >= 21 && st.out[t][cur]) (st.subFor = st.subFor || [{}, {}])[t][cur] = best.i;
       changed = true;
     }
     return changed;
@@ -712,6 +730,7 @@
     var w = { rim: prof.shots.rim * (opts.transition ? 2.6 : 1) * (opts.putback ? 20 : 1), close: prof.shots.floater + prof.shots.post * 0.9,
       mid: prof.shots.mid * 0.55, long: prof.shots.mid * 0.45, three: prof.shots.three * 1.35 };
     if (opts.lateClock) { w.long *= 1.4; w.three *= 1.3; w.rim *= 0.7; }
+    if (st.v >= 21) w.three *= P.v21.three;
     var z = pickWeighted(st, Object.keys(w), function (k) { return w[k]; });
     if (z === 'three') {
       var corner = ten(sh, 'catchShoot') / 100 * 0.45;
@@ -771,7 +790,7 @@
     else if (z === 'mid' || z === 'long') skill = attr(sh, 'midRange');
     else if (z === 'heave') skill = 50;
     else skill = attr(sh, 'threePoint');
-    var p = base + (skill - 62) * (z === 'rim' ? 0.0022 : z === 'heave' ? 0 : 0.0026);
+    var p = base + (st.v >= 21 ? P.v21.make[z] || 0 : 0) + (skill - 62) * (z === 'rim' ? 0.0022 : z === 'heave' ? 0 : 0.0026);
     // defense: the matching defender and the whole unit
     var d = 1 - t, defIdx = guard(st, t, shIdx);
     var dp = plr(st, d, defIdx);
@@ -785,6 +804,10 @@
     if (/catch-and-shoot|off-screen/.test(type)) p += 0.02;
     if (/dunk/.test(type)) p += 0.14;
     if (ctx.penalty) p -= ctx.penalty;                 // forced against the system / attacking for contact
+    if (st.v >= 21 && P.v21.attention.zones[z]) {      // version 21: the defense helps on a high-usage scorer inside
+      var A = P.v21.attention, share = usage(st, t, shIdx);
+      if (share > A.from) p -= (share - A.from) * A.per;
+    }
     if (/alley/.test(type)) p -= 0.04;
     if (st.v >= 18) p += handleEdge(sh, z, type, ctx);
     if (st.teams[t].home) p += P.homeEdge;
@@ -818,6 +841,13 @@
   /* --- free throws, rebounds, fouls ------------------------------------------------------- */
 
   function freeThrows(st, t, shIdx, n, label) {
+    // version 21: a player ejected before his free throws (a double technical with the fouler)
+    // doesn't shoot them: the substitute who replaced him does (else the best shooter on the floor)
+    if (st.v >= 21 && st.out[t][shIdx]) {
+      var sub = st.subFor && st.subFor[t][shIdx];
+      shIdx = sub != null && st.on[t].indexOf(sub) !== -1 ? sub : st.on[t].filter(function (i) { return i !== shIdx; })
+        .sort(function (a, b) { return attr(plr(st, t, b), 'freeThrow') - attr(plr(st, t, a), 'freeThrow') || a - b; })[0];
+    }
     var sh = plr(st, t, shIdx), s = st.stats[t][shIdx];
     var lastMissed = false;
     for (var k = 1; k <= n; k++) {
@@ -1677,6 +1707,7 @@
       if (ctx.lateClock) w[k] *= PLAYBOOK.situation.lateClock[k];
       if (ctx.afterKick) w[k] *= PLAYBOOK.situation.afterKick[k];
     });
+    if (st.v >= 21) w.three *= P.v21.three;     // version 21: more threes (NBA share)
     var play = pickWeighted(st, PLAYS, function (k) { return w[k]; });
     var slots = [0, 1, 2, 3, 4].filter(function (sl) { return st.on[t][sl] !== exclude; });
     var target = st.on[t][pickWeighted(st, slots, function (sl) {
@@ -1870,12 +1901,12 @@
     }
     // block?
     var bk = st.v >= 12 ? blockers(st, t, d, shIdx, zone) : null;
-    var blockP = bk ? Math.min(P.v12.cap, P.v12.base[zone] * bk.strength * (/dunk/.test(type) ? P.v12.dunk : 1))
+    var blockP = bk ? Math.min(P.v12.cap, P.v12.base[zone] * bk.strength * (/dunk/.test(type) ? P.v12.dunk : 1) * (st.v >= 21 ? P.v21.block : 1))
       : P.block[zone] * avgBlock(st, d) * (/dunk/.test(type) ? 0.45 : 1);
     var blocked = chance(st, blockP);
     var make = !blocked && chance(st, makeChance(st, t, sh, shIdx, loc, type, ctx) * (bk && P.v12.make[zone] ? P.v12.make[zone] : 1));
     // shooting foul (draw: strength, attacking style; fouler: discipline)
-    var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1);
+    var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1) * (st.v >= 21 ? P.v21.foul : 1);
     var fouled = !blocked && chance(st, foulP);
     var defIdx = guard(st, t, shIdx);
     // version 8: one defensive reaction that follows from what actually happened (before the shot line)
