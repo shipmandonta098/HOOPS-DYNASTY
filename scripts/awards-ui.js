@@ -198,8 +198,9 @@
     });
     return el('section', { class: 'hd-panel aw-race is-final', id: 'aw-' + key, 'aria-labelledby': 'aw-h-' + key, tabindex: '-1' }, [
       el('div', { class: 'aw-race-head' }, [el('h2', { class: 'aw-h2', id: 'aw-h-' + key, text: title }), el('span', { class: 'aw-code', text: key === 'ALL' ? 'ALL-LG' : 'ALL-DEF' })]),
-      el('p', { class: 'aw-req', text: (key === 'ALL' ? 'The top 15 of the final Most Valuable Player rankings' : 'The top 10 of the final Defensive Player of the Year rankings') +
-        ', five per team, regardless of position. The same eligibility rules apply.' })
+      el('p', { class: 'aw-req', text: (key === 'ALL' ? 'The top 15 of the final Most Valuable Player rankings, five per team, regardless of position.'
+        : 'The top 10 of the final Defensive Player of the Year scoring, five per team, with blocks, defensive rebounds and defensive value measured partly against each player’s position group.') +
+        ' The same eligibility rules apply.' })
     ].concat(body));
   }
   function findPlayer(save, id) { return [].concat(save.players || [], save.freeAgents || [], save.retiredPlayers || []).filter(function (p) { return p.id === id; })[0] || null; }
