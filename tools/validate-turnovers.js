@@ -24,7 +24,7 @@ var NEW = ['step out of bounds', '3-second violation', 'carrying', 'offensive go
 var TEAM = { 'shot clock violation': 1, '8-second violation': 1 };
 var BIG = { '3-second violation': 1, 'offensive goaltending': 1, 'lane violation': 1 };
 
-var save = D.createDynasty({ leagueName: 'Turnover Check', gmName: 'Turnover Check', inauguralYear: '2026', franchiseId: 'fr-001' }, F);
+var save = D.createDynasty({ leagueName: 'Turnover Check', gmName: 'Turnover Check', inauguralYear: '2026', franchiseId: 'fr-001', seed: 'turnover-check' }, F);   // a fixed seed: the default is the save id, which has the clock in it
 var games = save.schedule.seasons[save.calendar.seasonYear].games.filter(function (g) { return g.phase === 'regular'; }).slice(0, N);
 var fails = 0, checks = 0, shown = 0;
 function ok(c, msg) { checks++; if (!c) { fails++; if (shown++ < 15) console.log('  FAIL: ' + msg); } }
