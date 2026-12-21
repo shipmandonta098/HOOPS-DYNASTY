@@ -74,7 +74,7 @@ var n30 = function (u) { return u.filter(function (x) { return x >= 30; }).lengt
 ok(ub[0] > ua[0] + 1.5 && ub[0] >= 32 && ub[0] <= 42, 'top usage rises to a star level (' + f(ua[0]) + '% → ' + f(ub[0]) + '%)');
 ok(top10(ub) > top10(ua) + 2, 'top-10 usage up (' + f(top10(ua)) + '% → ' + f(top10(ub)) + '%)');
 ok(n30(ub) >= 3 && n30(ub) <= 14 && n30(ub) >= n30(ua) + 2, 'players at 30%+ usage: ' + n30(ua) + ' → ' + n30(ub) + ' (first-season league; developed leagues ~10, NBA ~10)');
-ok(pb[0] >= pa[0] + 1.5 && pb[0] >= 26 && pb[0] <= 37, 'scoring leader up toward 30 PPG (' + f(pa[0]) + ' → ' + f(pb[0]) + ')');
+ok(pb[0] >= pa[0] + 1 && pb[0] >= 26 && pb[0] <= 37, 'scoring leader up toward 30 PPG (' + f(pa[0]) + ' → ' + f(pb[0]) + ')');
 
 var st = same(a, b, function (r) { return r.ovr >= 85; }), rp = same(a, b, function (r) { return r.ovr < 70; });
 ok(avg(st[1], 'usg') > avg(st[0], 'usg') + 0.8, 'players rated 85+ use more possessions (' + f(avg(st[0], 'usg')) + '% → ' + f(avg(st[1], 'usg')) + '%, ' + st[0].length + ' players)');

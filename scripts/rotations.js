@@ -22,6 +22,10 @@
    recommend()  the coaching staff's minutes for the next game (ability, fit,
                 role, age, stamina, durability, energy, recent load and form,
                 back-to-backs, phase). Advice only: never saved on its own.
+                Starters are ranked by the coach's eye, not by position slot: the
+                team's best player gets the biggest starter share (base 38 of 48,
+                about 34–35 MPG once blowouts and rest are counted), the fifth
+                starter the smallest (29).
    coverage()   can these minutes cover all five positions every minute?
                 (max-flow over each player's eligible positions)
    feedback()   short, actionable notes on a draft rotation.
@@ -90,11 +94,14 @@
     var lu = (save.lineups || {})[teamId] || {};
     var starterIds = POSITIONS.map(function (k) { return lu[k]; }).filter(Boolean);
     var coach = Coaches() && save.coaches ? Coaches().forTeam(save, teamId) : null;
-    var bench = players.filter(function (p) { return starterIds.indexOf(p.id) === -1; })
-      .sort(function (a, b) { return (coach ? Coaches().minutesScore(coach, b) - Coaches().minutesScore(coach, a) : b.overall - a.overall) || a.id.localeCompare(b.id); });
-    var order = starterIds.concat(bench.map(function (p) { return p.id; }));
+    var rank = function (a, b) { return (coach ? Coaches().minutesScore(coach, b) - Coaches().minutesScore(coach, a) : b.overall - a.overall) || a.id.localeCompare(b.id); };
+    var bench = players.filter(function (p) { return starterIds.indexOf(p.id) === -1; }).sort(rank);
+    // starters ranked like the bench: the best player gets the biggest share, whatever his slot (as recommend())
+    var byId = {}; players.forEach(function (p) { byId[p.id] = p; });
+    var startRanked = starterIds.filter(function (id) { return byId[id]; }).map(function (id) { return byId[id]; }).sort(rank).map(function (p) { return p.id; });
+    var order = startRanked.concat(bench.map(function (p) { return p.id; }));
     var size = coach ? Coaches().rotationSize(coach) : 9;
-    var raw = [36, 34, 33, 32, 31, 26, 22, 18, 13, 9, 6].map(function (m, i) { return i < size ? m : i < size + 1 ? 4 : 0; });
+    var raw = REC.template.slice(0, 11).map(function (m, i) { return i < size ? m : i < size + 1 ? 4 : 0; });
     var sum = raw.slice(0, order.length).reduce(function (a, b) { return a + b; }, 0) || 1;
     var T = totals(save), TOTAL = T.total, MAX = T.max;
     var minutes = {}, total = 0;
@@ -413,14 +420,14 @@
   /* --- coach recommendations ----------------------------------------------------- */
 
   var REC = {
-    // base minutes (48-minute game) by depth: starters, then the bench as ranked
-    template: [34, 33, 32, 31, 30, 24, 20, 17, 13, 10, 7, 5, 3],
+    // base minutes (48-minute game) by depth: starters ranked best-first, then the bench as ranked
+    template: [38, 36, 34, 31, 29, 23, 19, 15, 11, 8, 6, 4, 2],
     size: { preseason: [11, 12], regular: [9, 11], playoffs: [8, 10] },
     cap: { preseason: 0.6, regular: 0.8, playoffs: 0.875 },             // share of the game one player may play
     starterBoost: { preseason: 0.75, regular: 1, playoffs: 1.08 },
     energy: [[90, 1], [80, 0.97], [70, 0.92], [55, 0.84], [35, 0.72], [0, 0.6]],
     b2b: 0.94, b2bAge: 30, ageFrom: 32, agePerYear: 0.015,
-    heavyLoad: 36, heavyLoadMult: 0.95, form: 0.06, durability: 45
+    heavyLoad: 38, heavyLoadMult: 0.95, form: 0.06, durability: 45
   };
   function interp(tbl, x) { for (var i = 1; i < tbl.length; i++) if (x >= tbl[i][0]) { var a = tbl[i - 1], b = tbl[i]; return b[1] + (a[1] - b[1]) * (Math.min(x, a[0]) - b[0]) / (a[0] - b[0]); } return tbl[tbl.length - 1][1]; }
 
@@ -474,7 +481,10 @@
     // ranking: starters first, then the bench by the coach's eye (+ form)
     var value = function (p) { return (coach ? Coaches().minutesScore(coach, p) : p.overall) + formScore(save, p) * 3; };
     var bench = avail.filter(function (p) { return starters.indexOf(p.id) === -1; }).sort(function (a, b) { return value(b) - value(a) || a.id.localeCompare(b.id); });
-    var order = starters.map(function (id) { return avail.filter(function (p) { return p.id === id; })[0]; }).filter(Boolean).concat(bench);
+    // starters are ranked too: the team's best player takes the biggest starter share, not the PG slot
+    var starting = starters.map(function (id) { return avail.filter(function (p) { return p.id === id; })[0]; }).filter(Boolean)
+      .sort(function (a, b) { return value(b) - value(a) || a.id.localeCompare(b.id); });
+    var order = starting.concat(bench);
     var lim = REC.size[ph], size = Math.max(lim[0], Math.min(lim[1], (coach ? Coaches().rotationSize(coach) : 9) + (ph === 'playoffs' ? -1 : ph === 'preseason' ? 2 : 0)));
     size = Math.min(size, order.length);
     var cap = Math.floor(G * REC.cap[ph]), raw = {};
