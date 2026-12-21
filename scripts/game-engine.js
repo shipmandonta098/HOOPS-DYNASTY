@@ -189,7 +189,14 @@
   //    keeps his efficiency. Also fixed: a player ejected before his free throws (a double technical
   //    with the fouler) no longer shoots them; his substitute does. Checked by tools/validate-shooting.js
   //    and tools/validate-technicals.js. Versions 1–20 replay unchanged.
-  var VERSION = 21;
+  // 22: pace (P.v22). After version 21 the league shot like the NBA (TS about 57.6) but scored about
+  //    111 a game against the NBA's ~114: it took about 2% fewer shots (FGA 87.6, FTA 20.9 against
+  //    ~89 and ~21.7) on about 99 possessions (FGA + 0.44 FTA − ORB + TOV; NBA ~101.5), with
+  //    turnovers a little low (12.6, NBA ~13.5–14). A half-court possession now runs 3% shorter
+  //    (transition unchanged), so about 101.5 possessions: FGA about 89.5, FTA about 21.3, turnovers
+  //    about 13.2, points about 114; shooting percentages unchanged. Checked by tools/validate-pace.js.
+  //    Versions 1–21 replay unchanged.
+  var VERSION = 22;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -287,7 +294,9 @@
       three: 1.4,                  // the three's weight in the play call and the shot choice
       foul: 1.15,                  // shooting-foul rate
       block: 1.07,                 // block chance (fewer shots inside: keeps the league's blocks a game)
-      attention: { from: 1.2, per: 0.07, zones: { rim: 1, close: 1 } } }   // help defense: inside make − per × (usage share over from)
+      attention: { from: 1.2, per: 0.07, zones: { rim: 1, close: 1 } } },  // help defense: inside make − per × (usage share over from)
+    // version 22: pace (see the version note above)
+    v22: { halfCourt: 0.97 }       // half-court possession length × this
   };
 
   /* --- Possession pipeline weights (version 2) ------------------------------------
@@ -1494,7 +1503,7 @@
       return afterFreeThrows(st, t, miss);
     }
     // possession length (transition is quicker), never past the shot clock or period
-    var dur = st.ctx.transition ? between(st, 3, 8) : between(st, 7, 23) * (98 / pace) * (st.v >= 2 ? PLAYBOOK.durationScale : 1);
+    var dur = st.ctx.transition ? between(st, 3, 8) : between(st, 7, 23) * (98 / pace) * (st.v >= 2 ? PLAYBOOK.durationScale : 1) * (st.v >= 22 ? P.v22.halfCourt : 1);
     if (resume != null) dur = Math.max(1, resume + 0.5);
     if (front) dur = Math.max(2, dur - 4);   // the set picks up where it stopped (the clock stops on the dead ball), not from scratch
     var lateClock = false, heave = false;
