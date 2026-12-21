@@ -626,6 +626,7 @@
       txq: { season: save.calendar.seasonYear, teamId: '', type: 'all', from: '', to: '' }, txLimit: 100,
       trendStat: 'pts', trendMode: 'perGame', trendType: 'regular', trendSort: { key: 'season', dir: 'desc' },
       recBook: 'regular', recKind: 'game', recStat: {} };
+    if (pendingTab) { state.tab = pendingTab; pendingTab = null; }
     if (window.HDPowerRankings && !save.powerRankings) window.HDPowerRankings.ensure(save);
     var root = el('div', { class: 'lg-root' });
     container.appendChild(root);
@@ -712,5 +713,9 @@
     draw();
   }
 
-  window.HDLeagueUI = { render: render };
+  // Open on a sub-tab next time the section renders (Rivalries links from other screens)
+  var pendingTab = null;
+  function showTab(save, tab) { pendingTab = tab; if (state && state.saveId === save.id) state.tab = tab; }
+
+  window.HDLeagueUI = { render: render, showTab: showTab };
 })();

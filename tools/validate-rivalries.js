@@ -19,7 +19,8 @@
      L long dynasties (fake results, real rollovers): nobody heated after two seasons of ordinary
        games, bounded store, processed keys pruned, rivalries form, expansion teams get records
      M the schema-50 upgrade: backfill of an older save equals live tracking of the same results
-     N determinism; JSON round trip; validateDynasty; text for every event; a simulated game is identical with or without rivalries
+     N determinism; JSON round trip; validateDynasty; text for every event; matchup / forGame /
+       playerMatchups (pregame designations); a simulated game is identical with or without rivalries
    Usage: node tools/validate-rivalries.js [seed] [seasons]
 */
 'use strict';
@@ -228,6 +229,9 @@ ok(RV.status(s7, pr1) === 'teammates', 'traded to the same team: on hold as team
 var vT = pr1.value;
 stars[1].teamId = bTeam;
 ok(RV.status(s7, pr1) === 'active' && pr1.value === vT, 'opponents again: active, history intact');
+var pm = RV.playerMatchups(s7, stars[0].teamId, stars[1].teamId);
+ok(pm.some(function (x) { return x.rec === pr1; }) && pm.every(function (x) { return x.status === 'active' && x.cls.id !== 'none'; }), 'playerMatchups: the active rivalry between the two rosters (' + pm.length + ')');
+ok(!RV.playerMatchups(s7, stars[0].teamId, stars[2].teamId === stars[1].teamId ? stars[0].teamId : stars[2].teamId).some(function (x) { return x.rec === pr1; }), 'playerMatchups: not for other franchises');
 var p2 = s7.players.splice(s7.players.indexOf(stars[1]), 1)[0]; p2.teamId = null; (s7.retiredPlayers = s7.retiredPlayers || []).push(p2);
 var vR = pr1.value; RV.onNewSeason(s7, Y7 + 12);
 ok(RV.status(s7, pr1) === 'retired' && pr1.value === vR && RV.forPlayer(s7, stars[0].id).some(function (x) { return x.rec === pr1; }), 'one retires: kept for good, frozen (' + vR + '), still on the profile list');
@@ -343,6 +347,9 @@ var texts = [], kinds = {};
 ok(texts.length > 0 && texts.every(function (t) { return t && t.length > 10 && !/undefined|null|NaN/.test(t); }), 'every event has text (' + Object.keys(kinds).sort().join(', ') + ')');
 var mg = regGames(t1).filter(function (g) { var r = RV.between(t1, g.awayId, g.homeId); return r && RV.status(t1, r) === 'active'; })[0];
 ok(!mg || (RV.matchup(t1, mg.id) && RV.matchup(t1, mg.id).cls.id !== 'none'), 'matchup() finds the rivalry of a game between rivals');
+ok(regGames(t1).slice(0, 200).every(function (g) { var a = RV.matchup(t1, g.id), f = RV.forGame(t1, g); return (!a && !f) || (a && f && a.rec === f.rec && a.intensity === f.intensity); }), 'forGame() equals matchup() for a game in hand');
+var tOffG = clone(t1); tOffG.league.rules.rivalryTeams = 'off';
+ok(!mg || !RV.forGame(tOffG, mg), 'forGame(): nothing with Franchise Rivalries off');
 // one real engine game with and without the store: identical (rivalries never touch the engine)
 var e1 = fresh('eng'), e2 = clone(e1); delete e2.rivalries;
 var eg = S.season(e1, e1.calendar.seasonYear).games.filter(function (g) { return g.phase !== 'preseason'; })[0];

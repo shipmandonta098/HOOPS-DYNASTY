@@ -90,7 +90,9 @@
    QUERIES: list(save, filter), get(save, id), between(save, a, b), forTeam(save,
      teamId), forPlayer(save, playerId), classify(v), intensity(save, rec),
      status(save, rec), describe(save, rec, ev), meetings(save, rec, opts),
-     nextMeeting(save, rec), seriesHistory(save, rec), matchup(save, gameId).
+     nextMeeting(save, rec), seriesHistory(save, rec), matchup(save, gameId), forGame(save, g)
+     (the same for a game record), playerMatchups(save, teamA, teamB) (active player rivalries
+     between two current rosters).
    Settings: League Rules (HDDynasty rules rivalries, rivalryTeams, rivalryPlayers,
      rivalryGeo, rivalryGrowth, rivalryDecay; 'anytime').
    ========================================================================== */
@@ -827,11 +829,32 @@
     if (!isValid(S) || !settings(save).teams) return null;
     var g = null, ss = (save.schedule && save.schedule.seasons) || {};
     Object.keys(ss).some(function (y) { g = (ss[y].games || []).filter(function (x) { return x.id === gameId; })[0] || null; return !!g; });
-    if (!g) return null;
+    return g ? forGame(save, g) : null;
+  }
+  /** The same for a game record already in hand (schedule lists): null when the pair has no rivalry on record */
+  function forGame(save, g) {
+    var S = save && save.rivalries;
+    if (!g || !isValid(S) || !settings(save).teams) return null;
     var r = between(save, g.awayId, g.homeId);
     if (!r || status(save, r) === 'none') return null;
     var v = intensity(save, r);
     return { rec: r, game: g, intensity: v, cls: classify(v), status: status(save, r) };
+  }
+  /** Active player rivalries between two franchises' current rosters (strongest first) */
+  function playerMatchups(save, teamA, teamB) {
+    var S = save && save.rivalries;
+    if (!isValid(S) || !settings(save).players) return [];
+    var team = {};
+    (save.players || []).forEach(function (p) { if (p.teamId === teamA || p.teamId === teamB) team[p.id] = p.teamId; });
+    var out = [];
+    Object.keys(S.players).forEach(function (k) {
+      var r = S.players[k], ta = team[r.ids[0]], tb = team[r.ids[1]];
+      if (!ta || !tb || ta === tb || status(save, r) !== 'active') return;
+      var v = intensity(save, r), c = classify(v);
+      if (c.id === 'none') return;
+      out.push({ rec: r, intensity: v, cls: c, status: 'active' });
+    });
+    return out.sort(function (a, b) { return b.intensity - a.intensity || (a.rec.id < b.rec.id ? -1 : 1); });
   }
 
   /* --- text (generated from the records; nothing invented) ---------------------------- */
@@ -899,6 +922,6 @@
     afterGame: afterGame, daily: daily, onNewSeason: onNewSeason, seed: seed,
     get: get, between: between, list: list, forTeam: forTeam, forPlayer: forPlayer,
     intensity: intensity, classify: classify, status: status, describe: describe,
-    meetings: meetings, nextMeeting: nextMeeting, seriesHistory: seriesHistory, matchup: matchup, pairKey: pairKey
+    meetings: meetings, nextMeeting: nextMeeting, seriesHistory: seriesHistory, matchup: matchup, forGame: forGame, playerMatchups: playerMatchups, pairKey: pairKey
   };
 });

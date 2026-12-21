@@ -2,12 +2,14 @@
    HOOPS DYNASTY — pregame matchup panels for Team Comparisons (scripts/team-matchup-ui.js,
    HDTeamMatchupUI). Model: scripts/team-matchup.js (HDTeamMatchup). Styles: styles/team-compare.css.
    Used by scripts/team-compare-ui.js:
-     pregame(save, g, ctx)                 the pregame header of a scheduled game
+     pregame(save, g, ctx)                 the pregame header of a scheduled game (with the rivalry
+                                           designation when the teams are rivals)
      matchupTab(save, a, b, g, names, f)   written analysis, availability, leaders (f.leader: the
                                            leader category, [data-tm-filter=leader])
      statsTab(save, a, b, filters, names)  stats comparison (filters, league ranks, edges) and
                                            ratings vs results
-     historyTab(save, a, b, names)         recent form of both teams and the head-to-head
+     historyTab(save, a, b, names)         the rivalry (scripts/rivalries-ui.js), recent form of both
+                                           teams and the head-to-head
      snapshot(save, gameId)                the pregame snapshot recorded at tip-off (scripts/matchup-
                                            snapshots.js), or a note that none exists; used by the
                                            game screen's Pregame tab (scripts/watch-live.js)
@@ -106,6 +108,7 @@
       el('div', { class: 'tm-pg-top' }, [el('span', { class: 'tc-side', text: 'Pregame · ' + (g.status === 'in-progress' ? 'in progress' : 'scheduled') }), el('span', { class: 'tm-pg-when', text: when })]),
       el('div', { class: 'tm-pg-teams' }, [team(h.away, 'away'), el('span', { class: 'tm-pg-at', 'aria-hidden': 'true', text: '@' }), team(h.home, 'home')]),
       el('dl', { class: 'tm-pg-facts' }, facts.map(function (f) { return el('div', null, [el('dt', { text: f[0] }), el('dd', { text: f[1] })]); })),
+      window.HDRivalriesUI && save.rivalries ? window.HDRivalriesUI.pregame(save, g, { link: true }) : null,
       el('button', { class: 'hd-btn is-quiet tm-pg-open', type: 'button', 'data-tm-game': g.id, text: 'Game details' })
     ]);
   }
@@ -311,7 +314,9 @@
     ]) : null;
     var since = h.allTime.since ? 'since ' + h.allTime.since + '–' + String(h.allTime.since + 1).slice(2) : '';
     function tally(t) { return t.g ? names.aShort + ' ' + t.w + '–' + t.l + ' (avg margin ' + fmt(t.margin, 's1') + ')' : 'No meetings'; }
+    var rivalry = window.HDRivalriesUI && save.rivalries ? window.HDRivalriesUI.matchupHistory(save, a, b) : null;
     return [
+      rivalry ? block('Rivalry', 'From the rivalry record: intensity, records from ' + names.a + '’s side and the latest events.', [rivalry]) : null,
       block('Recent form', 'This season, regular season and postseason, newest first. Open a game for its box score.', [
         el('div', { class: 'tm-pair' }, [formCard(save, a, 'a', names), formCard(save, b, 'b', names)])
       ]),

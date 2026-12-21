@@ -10,6 +10,16 @@
      head-to-head (players: per-game averages, Compare Players) and the timeline
      of recorded events (games open their box score when it's kept).
    HDRivalriesUI.detail(save, id, opts) -> node    the same detail anywhere
+   Other screens (PR2):
+     configure({ save(), open() })   the shell: the live save and how to show League
+     open(save, id)                  the rivalry's detail in League › Rivalries
+     tag(save, g, { short })         "Heated rivalry" on schedule cards / calendar (active rivals)
+     pregame(save, g, { link })      rivalry designation for a game: schedule game dialog,
+                                     View Matchup header, Watch Live pregame
+     matchupHistory(save, a, b)      View Matchup › History block
+     teamSection(save, teamId)       Team History › Rivalries
+     playerSection(ctx)              player profile › Rivals (Compare, history)
+     [data-rv-view] / [data-rv-pcompare] links are handled by one document listener.
    Everything shown comes from the stored rivalry records and the schedule;
    missing values show "—".
    ========================================================================== */
@@ -328,5 +338,169 @@
     return sec;
   }
 
-  window.HDRivalriesUI = { leagueView: leagueView, detail: detail, chip: chip, bar: bar, handleCommon: handleCommon, KIND_LABEL: KIND_LABEL };
+  /* --- other screens ------------------------------------------------------------ */
+
+  // The shell supplies the live save and how to reach League › Rivalries (scripts/game-shell.js)
+  var cfg = { save: null, open: null };
+  function configure(o) { Object.keys(o || {}).forEach(function (k) { cfg[k] = o[k]; }); }
+  function canOpen() { return !!cfg.open; }
+  /** Open a rivalry's detail in League › Rivalries */
+  function open(save, id) {
+    var r = M().get(save, id);
+    if (!r || !cfg.open) return;
+    if (!state || state.saveId !== save.id) state = { saveId: save.id, type: r.type, status: 'all', sort: { key: 'int', dir: 'desc' }, open: id };
+    else { state.type = r.type; state.open = id; }
+    if (window.HDLeagueUI && window.HDLeagueUI.showTab) window.HDLeagueUI.showTab(save, 'rivalries');
+    Array.prototype.forEach.call(document.querySelectorAll('dialog.sc-game-dialog[open]'), function (d) { d.close(); });
+    cfg.open();
+  }
+  function viewBtn(id, text) {
+    return canOpen() ? el('button', { class: 'hd-btn is-quiet rv-view', type: 'button', 'data-rv-view': id, text: text || 'Rivalry history' }) : null;
+  }
+  function active(m) { return m && m.status === 'active' && m.cls.id !== 'none'; }
+
+  /** A small "Heated rivalry" tag for a game between active rivals (schedule cards, calendar), else null */
+  function tag(save, g, opts) {
+    var m = M().forGame(save, g);
+    if (!active(m)) return null;
+    var label = m.cls.label + ' rivalry';
+    return el('span', { class: 'rv-tag is-' + m.cls.id, title: label + ' · intensity ' + Math.round(m.intensity), text: opts && opts.short ? 'Rival' : label });
+  }
+
+  // "All-time ATL 12–17 · Series 2–1 · Last met May 13, 2029" from one side's view
+  function teamFacts(save, r, sideId) {
+    var h = r.h2h, out = [];
+    if (!h) return '';
+    var i = r.ids.indexOf(sideId), j = 1 - i, me = (teamOf(save, sideId) || {}).abbreviation || '';
+    out.push('All-time ' + me + ' ' + (h.reg[i] + h.post[i]) + '–' + (h.reg[j] + h.post[j]));
+    if (h.series[0] + h.series[1]) out.push('Playoff series ' + h.series[i] + '–' + h.series[j]);
+    if (h.cur && h.cur.Y === save.calendar.seasonYear && (h.cur.reg[0] + h.cur.reg[1] + h.cur.post[0] + h.cur.post[1])) out.push('This season ' + (h.cur.reg[i] + h.cur.post[i]) + '–' + (h.cur.reg[j] + h.cur.post[j]));
+    if (h.last) out.push('Last met ' + date(h.last.d));
+    return out.join(' · ');
+  }
+  // the latest meaningful event of this season or last (older ones live in the rivalry's history)
+  function latestEvent(save, r) {
+    var Y = save.calendar.seasonYear;
+    return r.events.filter(function (e) { return (e.k === 'game' || e.k === 'series' || e.k === 'movement' || e.k === 'reignited') && e.Y >= Y - 1; }).slice(-1)[0] || null;
+  }
+
+  /**
+   * Pregame designation for a game (schedule game dialog, View Matchup header, Watch Live
+   * pregame): the franchise rivalry (active or dormant) and active player rivalries between
+   * the two rosters; null when there is neither. opts: { link } adds Rivalry history.
+   */
+  function pregame(save, g, opts) {
+    opts = opts || {};
+    var m = M().forGame(save, g), shown = m && (m.status === 'active' || m.status === 'dormant');
+    var players = M().playerMatchups ? M().playerMatchups(save, g.awayId, g.homeId).slice(0, 3) : [];
+    if (!shown && !players.length) return null;
+    var kids = [];
+    if (shown) {
+      var r = m.rec, ev = latestEvent(save, r);
+      kids.push(el('div', { class: 'rv-pre-top' }, [
+        el('span', { class: 'rv-pre-label', text: m.status === 'dormant' ? 'Dormant rivalry' : 'Rivalry game' }),
+        chip(m.cls, m.status), bar(m.intensity, m.cls),
+        m.status === 'dormant' ? el('span', { class: 'rv-muted', text: 'Peak ' + Math.round(r.peak) + ' (' + M().classify(r.peak).label + ')' }) : null
+      ]));
+      var f = teamFacts(save, r, g.awayId);
+      if (f) kids.push(el('p', { class: 'rv-pre-facts', text: f }));
+      if (ev) kids.push(el('p', { class: 'rv-pre-last' }, [el('span', { class: 'rv-muted', text: 'Latest: ' }), document.createTextNode(M().describe(save, r, ev) + ' (' + date(ev.d) + ')')]));
+    }
+    if (players.length) kids.push(el('div', { class: 'rv-pre-players' }, [el('span', { class: 'rv-muted', text: 'Player rivalries: ' })].concat(players.map(function (x) {
+      return el('span', { class: 'rv-pre-pair' }, [el('span', { text: pname(playerOf(save, x.rec.ids[0])) + ' vs ' + pname(playerOf(save, x.rec.ids[1])) + ' ' }), chip(x.cls, x.status)]);
+    }))));
+    if (opts.link && shown) { var vb = viewBtn(m.rec.id); if (vb) kids.push(el('div', { class: 'rv-pre-actions' }, [vb])); }
+    return el('section', { class: 'rv-pre is-' + (shown ? (m.status === 'active' ? m.cls.id : m.status) : 'players'), 'aria-label': 'Rivalry' }, kids);
+  }
+
+  /** View Matchup › History: the rivalry between two franchises (facts, recent events), or null */
+  function matchupHistory(save, a, b) {
+    var r = M().between(save, a, b), st = M().status(save, r);
+    if (!r || st === 'none') return null;
+    var v = M().intensity(save, r), cls = M().classify(v);
+    var evs = r.events.filter(function (e) { return e.k !== 'level'; }).slice(-5).reverse();
+    return el('div', { class: 'rv-mh' }, [
+      el('div', { class: 'rv-pre-top' }, [chip(cls, st), bar(v, cls), el('span', { class: 'rv-muted', text: 'Peak ' + Math.round(r.peak) + (r.established ? ' · established ' + seasonLabel(r.establishedSeason) : '') })]),
+      el('p', { class: 'rv-pre-facts', text: teamFacts(save, r, a) }),
+      evs.length ? el('ol', { class: 'rv-list' }, evs.map(function (e) {
+        return el('li', null, [el('span', { class: 'rv-date', text: date(e.d) }), el('span', { text: M().describe(save, r, e) }),
+          e.g && hasBox(save, e.g) ? el('button', { class: 'rv-link rv-box', type: 'button', 'data-tm-game': e.g, text: 'Box score' }) : null]);
+      })) : null,
+      viewBtn(r.id, 'Full rivalry history')
+    ]);
+  }
+
+  function miniTable(caption, cols, rows) {
+    return el('div', { class: 'cs-scroll rv-mini-scroll' }, [el('table', { class: 'cs-table rv-mini' }, [
+      el('caption', { class: 'hd-visually-hidden', text: caption }),
+      el('thead', null, [el('tr', null, cols.map(function (c, i) { return el('th', { scope: 'col', class: 'cs-th' + (c[2] ? ' is-text' : '') + (i === 0 ? ' cs-sticky' : ''), text: c[0] }); }))]),
+      el('tbody', null, rows.map(function (x) {
+        return el('tr', { class: 'cs-row' }, cols.map(function (c, i) {
+          var v = c[1](x);
+          return el(i === 0 ? 'th' : 'td', { scope: i === 0 ? 'row' : null, class: (c[2] ? 'is-text' : '') + (i === 0 ? ' cs-sticky' : '') }, [typeof v === 'string' ? document.createTextNode(v) : v]);
+        }));
+      }))
+    ])]);
+  }
+
+  /** Team History: a franchise's rivalries (active, dormant), strongest first -> [nodes] */
+  function teamSection(save, teamId) {
+    var set = M().settings(save);
+    if (!set.on || !set.teams) return [el('p', { class: 'th-empty', text: 'Franchise rivalries are off in League Rules.' })];
+    var rows = M().forTeam(save, teamId);
+    if (!rows.length) return [el('p', { class: 'th-empty', text: 'No rivalries on record yet. They build from close games, overtimes, comebacks, playoff series and confrontations.' })];
+    var cols = [
+      ['Rival', function (x) { return teamTag(save, x.opp); }, true],
+      ['Intensity', function (x) { return bar(x.intensity, x.cls); }, true],
+      ['Class', function (x) { return chip(x.cls, x.status); }, true],
+      ['Peak', function (x) { return String(Math.round(x.rec.peak)); }],
+      ['Since', function (x) { return x.rec.established ? seasonLabel(x.rec.establishedSeason) : '—'; }],
+      ['All-time', function (x) { var h = x.rec.h2h, i = x.rec.ids.indexOf(teamId); return h ? (h.reg[i] + h.post[i]) + '–' + (h.reg[1 - i] + h.post[1 - i]) : '—'; }],
+      ['Series', function (x) { var h = x.rec.h2h, i = x.rec.ids.indexOf(teamId); return h && h.series[0] + h.series[1] ? h.series[i] + '–' + h.series[1 - i] : '—'; }],
+      ['Last meeting', function (x) { return lastMeeting(save, x.rec); }, true],
+      ['', function (x) { return viewBtn(x.rec.id, 'History') || ''; }, true]
+    ];
+    return [miniTable('Rivalries of this franchise', cols, rows),
+      el('p', { class: 'th-legend', text: 'Records are from this franchise’s side. Intensity 0–100: Developing from 20, Established 40, Heated 60, Historic 80; a dormant rivalry keeps its history.' })];
+  }
+
+  /** Player profile: Rivals (player rivalries, active and kept), or null when there are none */
+  function playerSection(ctx) {
+    var save = ctx.save, p = ctx.player;
+    if (!save.rivalries || !M()) return null;
+    var rows = M().forPlayer(save, p.id);
+    if (!rows.length) return null;
+    var cmp = window.HDPlayerCompareUI && window.HDPlayerCompareUI.canOpen && window.HDPlayerCompareUI.canOpen();
+    var cols = [
+      ['Rival', function (x) { return playerTag(save, x.opp, { team: true }); }, true],
+      ['Intensity', function (x) { return bar(x.intensity, x.cls); }, true],
+      ['Class', function (x) { return chip(x.cls, x.status); }, true],
+      ['Peak', function (x) { return String(Math.round(x.rec.peak)); }],
+      ['Games', function (x) { return x.rec.h2h ? String(x.rec.h2h.g) : '—'; }],
+      ['Team W–L', function (x) { var h = x.rec.h2h, i = x.rec.ids.indexOf(p.id); return h ? h.w[i] + '–' + h.w[1 - i] : '—'; }],
+      ['Last encounter', function (x) { return date(x.rec.last); }, true],
+      ['', function (x) {
+        return el('span', { class: 'rv-acts' }, [cmp ? el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-rv-pcompare': p.id + '|' + x.opp, text: 'Compare' }) : null, viewBtn(x.rec.id, 'History')]);
+      }, true]
+    ];
+    return el('section', { class: 'pp-section pp-rivals', 'aria-labelledby': 'pp-rv-title' }, [
+      el('div', { class: 'cs-head' }, [el('h3', { class: 'hd-eyebrow pp-section-title', id: 'pp-rv-title', text: 'Rivals' })]),
+      miniTable('Player rivalries', cols, rows),
+      el('p', { class: 'rv-muted rv-pp-note', text: 'Built from head-to-head duels, game-winners, confrontations, playoff series and award races. Team W–L counts games against each other with box scores on record.' })
+    ]);
+  }
+
+  // one listener for the links these pieces put on other screens
+  document.addEventListener('click', function (e) {
+    var x, save = cfg.save && cfg.save();
+    if (!save || !e.target.closest) return;
+    if ((x = e.target.closest('[data-rv-view]'))) { open(save, x.getAttribute('data-rv-view')); return; }
+    if ((x = e.target.closest('[data-rv-pcompare]'))) {
+      var ids = x.getAttribute('data-rv-pcompare').split('|');
+      if (window.HDPlayerCompareUI) window.HDPlayerCompareUI.compareWith(save, ids[0], ids[1]);
+    }
+  });
+
+  window.HDRivalriesUI = { leagueView: leagueView, detail: detail, chip: chip, bar: bar, handleCommon: handleCommon, KIND_LABEL: KIND_LABEL,
+    configure: configure, canOpen: canOpen, open: open, tag: tag, pregame: pregame, matchupHistory: matchupHistory, teamSection: teamSection, playerSection: playerSection };
 })();

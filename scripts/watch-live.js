@@ -17,6 +17,9 @@
    The Summary tab (period scores, leaders, stat comparison, game information,
    notable events: discipline, injuries, clutch plays) is built by HDGameSummary from the same revealed events and
    box score as the other tabs, so it never shows a play before it happens.
+   A league game between active rivals carries the rivalry class under the scoreboard date, and its
+   Pregame tab the rivalry designation (scripts/rivalries-ui.js pregame: class, intensity, records,
+   the latest event, player rivalries between the rosters).
    The Pregame tab of a league game adds the pregame snapshot recorded at tip-off (or "unavailable"),
    rendered by HDTeamMatchupUI.snapshot from scripts/matchup-snapshots.js.
    Styles: styles/watch-live.css
@@ -206,7 +209,8 @@
         el('span', { class: 'wl-status' + (live ? ' is-live' : ''), text: v.status }),
         live ? el('span', { class: 'wl-clock', text: T().periodShort(v.p, regPeriods()) + ' ' + T().clock(v.c) }) : null,
         live && v.sc != null ? el('span', { class: 'wl-shot', text: 'Shot clock ' + Math.min(v.sc, st ? st.rules.shotClock : 24) }) : null,
-        el('span', { class: 'wl-date', text: dom.gameDate(game.date) })
+        el('span', { class: 'wl-date', text: dom.gameDate(game.date) }),
+        !opts.source && window.HDRivalriesUI && work.rivalries ? window.HDRivalriesUI.tag(work, game) : null
       ]));
       board.appendChild(side(1));
     }
@@ -254,6 +258,9 @@
     function pregame() {
       var wrap = el('div', { class: 'wl-pre' });
       wrap.appendChild(el('dl', { class: 'wl-facts' }, src.facts(time12).map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: String(r[1]) })]); })));
+      // the rivalry designation (scripts/rivalries-ui.js; league games only, no links: the game stays on screen)
+      var rv = !opts.source && window.HDRivalriesUI && work.rivalries ? window.HDRivalriesUI.pregame(work, game) : null;
+      if (rv) wrap.appendChild(rv);
       var teams = st ? st.teams.map(function (t) { return t.players.map(function (p) { return { short: p.short, name: p.name, pos: p.pos, ovr: p.ovr, starter: p.starter }; }); })
         : rec.teams.map(function (t) { return t.players.map(function (p) { return { short: p[1], pos: p[2], starter: !!p[3], name: fullName({ playerId: p[0], short: p[1] }) }; }); });
       wrap.appendChild(el('div', { class: 'wl-pre-grid' }, teams.map(function (list, t) {

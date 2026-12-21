@@ -323,6 +323,9 @@
     { id: 'development', label: 'Development', render: function (ctx) {   // full width: last offseason + rating history
       return window.HDDevelopmentUI ? window.HDDevelopmentUI.profileSection(ctx) : null;
     } },
+    { id: 'rivals', label: 'Rivals', render: function (ctx) {   // full width: player rivalries (scripts/rivalries-ui.js)
+      return window.HDRivalriesUI ? window.HDRivalriesUI.playerSection(ctx) : null;
+    } },
     { id: 'stats', label: 'Career Statistics', render: function (ctx) {     // full width, below everything else
       return window.HDCareerStatsUI && ctx.save.careerStats ? window.HDCareerStatsUI.section(ctx) : null;
     } },

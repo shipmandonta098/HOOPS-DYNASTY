@@ -19,7 +19,9 @@
      season, team; game records open the box score), Awards (official
      winners recorded with this franchise), Head Coaches and General Managers
      (tenure, record for the games they were in charge, playoffs, titles,
-     Coach / Executive of the Year).
+     Coach / Executive of the Year), Rivalries (scripts/rivalries-ui.js teamSection: every
+     rivalry on record with intensity, class, peak, all-time and series records from this
+     franchise's side; History opens it in League › Rivalries).
 
    Season Overview (model: scripts/team-season.js), with Back and previous /
    next season:
@@ -640,6 +642,7 @@
         window.HDHallOfFameUI.franchiseSection(save, state.teamId),
         el('p', { class: 'th-legend', text: 'Hall of Fame members who played for this franchise, with only what they did here: seasons, totals and championships with this franchise, and awards from seasons spent mostly here.' })
       ]));
+      if (window.HDRivalriesUI && save.rivalries) root.appendChild(fold('rivalries', 'Rivalries', window.HDRivalriesUI.teamSection(save, state.teamId)));
       root.appendChild(staffPanel(save, state.teamId));
     }
 
