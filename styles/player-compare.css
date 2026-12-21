@@ -162,6 +162,41 @@
 .pc-ctable td { white-space: nowrap; }
 .pc-ctable tr.is-past td { color: var(--text-muted); }
 
+/* PR3: date range, saved comparisons, progression chart */
+.pc-date { display: inline-flex; align-items: center; gap: 0.35rem; flex: 1 1 9rem; min-width: 0; font-size: 0.75rem; font-weight: 700; color: var(--text-muted); }
+.pc-date .hd-input { flex: 1 1 auto; min-width: 0; }
+.pc-saved { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.5rem 1rem; min-width: 0; }
+.pc-saved > .hd-btn { min-height: var(--tap); }
+.pc-saved-list { flex: 1 1 18rem; min-width: 0; }
+.pc-saved-list > summary { display: inline-flex; align-items: center; min-height: var(--tap); font-size: 0.875rem; font-weight: 700; color: var(--text); cursor: pointer; }
+.pc-saved-list > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pc-saved-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; padding: 0.2rem 0; border-top: 1px solid var(--border); }
+.pc-saved-row .pc-game { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.pc-saved-del { margin-left: auto; min-height: 2rem; }
+.pc-chart { position: relative; width: 100%; max-width: 56rem; justify-self: center; }
+.pc-chart-svg { display: block; width: 100%; height: auto; overflow: visible; font-family: inherit; }
+.pc-grid { stroke: var(--border); stroke-width: 1; }
+.pc-axis { fill: var(--text-muted); font-size: 0.6875rem; font-variant-numeric: tabular-nums; }
+.pc-line { fill: none; stroke: var(--pc-a); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.pc-line.is-b { stroke: var(--pc-b); stroke-dasharray: 6 4; }
+.pc-mark { fill: var(--pc-a); stroke: var(--surface); stroke-width: 2; }
+.pc-mark.is-b { fill: var(--pc-b); }
+.pc-end { fill: var(--text); font-size: 0.75rem; font-weight: 700; }
+.pc-cross { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
+.pc-hit { fill: transparent; cursor: crosshair; }
+.pc-hit:focus { outline: none; }
+.pc-hit:focus-visible { outline: 2px solid var(--focus); }
+.pc-tip { position: absolute; top: 0.5rem; display: grid; gap: 0.15rem; min-width: 9rem; max-width: 16rem; padding: 0.45rem 0.6rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-raised); color: var(--text); font-size: 0.8125rem; box-shadow: 0 0.25rem 0.75rem color-mix(in srgb, #000 25%, transparent); pointer-events: none; z-index: 2; }
+.pc-tip[hidden] { display: none; }
+.pc-tip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem; font-variant-numeric: tabular-nums; }
+.pc-legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1.25rem; font-size: 0.8125rem; color: var(--text); }
+.pc-key { display: inline-flex; align-items: center; gap: 0.45rem; min-width: 0; overflow-wrap: anywhere; }
+.pc-swatch { flex: none; display: inline-block; width: 1.75rem; height: 0; border-top: 2px solid var(--pc-a); position: relative; }
+.pc-swatch.is-b { border-top: 2px dashed var(--pc-b); }
+.pc-swatch::after { content: ''; position: absolute; left: 50%; top: -0.35rem; width: 0.6rem; height: 0.6rem; margin-left: -0.3rem; border-radius: 999px; background: var(--pc-a); box-shadow: 0 0 0 2px var(--surface); }
+.pc-swatch.is-b::after { border-radius: 0.1rem; background: var(--pc-b); }
+@media (forced-colors: active) { .pc-line, .pc-mark { stroke: CanvasText; } .pc-mark { fill: CanvasText; } }
+
 /* phones: header cards stack, swap sits between them */
 @media (max-width: 40rem) {
   .pc-heads { grid-template-columns: minmax(0, 1fr); }

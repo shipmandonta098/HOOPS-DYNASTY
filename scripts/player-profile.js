@@ -407,8 +407,8 @@
             el('div', { class: 'wt-name-row' }, [
               el('h2', { class: 'pp-name', id: 'pp-name', tabindex: '-1', text: window.HDPlayerIdentity.fullName(player) }),
               window.HDWatchListUI ? window.HDWatchListUI.star('player', player.id, window.HDPlayerIdentity.fullName(player), { className: 'is-large' }) : null,
-              // Player Comparisons (not for draft prospects: their ratings are behind your scouting)
-              !player.prospect && window.HDPlayerCompareUI && window.HDPlayerCompareUI.canOpen() ? el('button', { class: 'hd-btn is-quiet pp-compare', type: 'button', 'data-pp-compare': player.id, text: 'Compare' }) : null
+              // Player Comparisons (a draft prospect's OVR / POT there are your scouts' read, as here)
+              window.HDPlayerCompareUI && window.HDPlayerCompareUI.canOpen() ? el('button', { class: 'hd-btn is-quiet pp-compare', type: 'button', 'data-pp-compare': player.id, text: 'Compare' }) : null
             ]),
             el('p', { class: 'pp-sub', text: player.retired ? window.HDRoster.POSITION_NAMES[player.position] + ' · Retired ' + dateLabel(player.retiredDate)
               : player.prospect ? 'Draft prospect · ' + player.prospect.year + ' Draft · ' + window.HDRoster.POSITION_NAMES[player.position] + (window.HDDraft ? ' · ' + window.HDDraft.background(player) : '')

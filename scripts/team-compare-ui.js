@@ -260,7 +260,10 @@
         ]),
         el('div', { class: 'tc-slot-body' }, [
           el('div', { class: 'tc-pcs' }, [playerCard(m.a, 'a'), playerCard(m.b, 'b')]),
-          m.notes.length ? el('ul', { class: 'tc-notes' }, m.notes.map(function (n) { return el('li', { text: n.text }); })) : null
+          m.notes.length ? el('ul', { class: 'tc-notes' }, m.notes.map(function (n) { return el('li', { text: n.text }); })) : null,
+          // Player Comparisons with these two (scripts/player-compare-ui.js)
+          m.a && m.b && window.HDPlayerCompareUI && window.HDPlayerCompareUI.canOpen()
+            ? el('button', { class: 'hd-btn is-quiet tc-compare', type: 'button', 'data-tc-compare': m.a.id + '|' + m.b.id, text: 'Compare ' + m.slot + 's in Player Comparisons' }) : null
         ])
       ]);
     });
@@ -387,6 +390,7 @@
         return;
       }
       if ((t = e.target.closest('[data-tm-game]'))) { if (window.HDScheduleUI) window.HDScheduleUI.openGame(save, t.getAttribute('data-tm-game'), null); return; }
+      if ((t = e.target.closest('[data-tc-compare]'))) { var ids = t.getAttribute('data-tc-compare').split('|'); window.HDPlayerCompareUI.compareWith(save, ids[0], ids[1]); return; }
       if ((t = e.target.closest('[data-tc-go]'))) { if (ctx && ctx.go) ctx.go(t.getAttribute('data-tc-go')); return; }
       var team = e.target.closest('[data-open-team]');
       if (team && ctx && ctx.openTeam) ctx.openTeam(team.getAttribute('data-open-team'));

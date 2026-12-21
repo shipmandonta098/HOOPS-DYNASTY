@@ -56,7 +56,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 48;
+  var SCHEMA_VERSION = 49;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -114,7 +114,8 @@
       honors: dep('HDHonors', './honors.js'),
       development: dep('HDDevelopment', './development.js'),
       retirement: dep('HDRetirement', './retirement.js'),
-      hallOfFame: dep('HDHallOfFame', './hall-of-fame.js')
+      hallOfFame: dep('HDHallOfFame', './hall-of-fame.js'),
+      compareSaved: dep('HDPlayerCompareSaved', './player-compare-saved.js')
     };
   }
   var EXPORT_FORMAT = 'hoops-dynasty-save';
@@ -995,6 +996,8 @@
     deps().expansion.ensure(save);
     // Watch List (scripts/watchlist.js): nothing watched yet
     deps().watchlist.ensure(save);
+    // Saved player comparisons (scripts/player-compare-saved.js): none yet
+    if (deps().compareSaved) deps().compareSaved.ensure(save);
     // Pregame matchup snapshots (scripts/matchup-snapshots.js): one per game from tip-off on
     deps().snapshots.ensure(save);
     // Weekly and monthly honors (scripts/honors.js): every period from opening night on
@@ -1708,6 +1711,12 @@
       deps().honors.ensure(s, { since: s.calendar && s.calendar.currentDate });
       s.schemaVersion = 48;
       return s;
+    },
+    // 48 -> 49: saved player comparisons (an empty list)
+    48: function (s) {
+      if (deps().compareSaved) deps().compareSaved.ensure(s);
+      s.schemaVersion = 49;
+      return s;
     }
   };
 
@@ -1979,6 +1988,7 @@
     req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
     req(d.pregameSnapshots === undefined || deps().snapshots.isValid(d.pregameSnapshots), 'Invalid pregame snapshots.');
     req(d.honors === undefined || deps().honors.isValid(d.honors), 'Invalid weekly and monthly honors.');
+    req(!deps().compareSaved || deps().compareSaved.isValid(d.playerCompare), 'Invalid saved player comparisons.');
   }
 
   /* --- Summaries ------------------------------------------------------------ */

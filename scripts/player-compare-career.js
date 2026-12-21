@@ -28,10 +28,19 @@
                     played, on opposite teams. Box scores say they shared the floor, never
                     that they guarded each other.
      rating history HDDevelopment.history: real season-end snapshots only, then today
+     progression    per regular season: HDCareerStats.line over that season's stints
+                    (age on Feb 1, as career stats count it) with the season-end rating
+                    snapshot (today's for a season still in progress); no snapshot, no rating
+     era context    per regular season: the league's pace, TS% and offensive rating
+                    (HDLeagueTrends, every recorded game), the player's TS% and TS+
+                    (100 × TS% ÷ league TS%), points per 100 possessions from the Stats
+                    section's on-court tracking (null where a season wasn't tracked).
+                    Nothing is pace- or era-"adjusted" by estimate.
 
    API (all read-only):
      achievements(save, id) / career(save, id) / contract(save, id)
      highs(save, id, { period, season, comp }) / headToHead(save, a, b) / ratingHistory(save, id)
+     progression(save, id) / era(save, id)
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -49,7 +58,8 @@
     return cache || (cache = {
       PC: dep('HDPlayerCompare', './player-compare.js'), Season: dep('HDSeason', './season.js'), CS: dep('HDCareerStats', './career-stats.js'),
       Ret: dep('HDRetiredPlayers', './retired-players.js'), Hon: dep('HDHonors', './honors.js'), HOF: dep('HDHallOfFame', './hall-of-fame.js'),
-      Dev: dep('HDDevelopment', './development.js'), K: dep('HDContracts', './contracts.js'), GH: dep('HDGameHighs', './game-highs.js')
+      Dev: dep('HDDevelopment', './development.js'), K: dep('HDContracts', './contracts.js'), GH: dep('HDGameHighs', './game-highs.js'),
+      LT: dep('HDLeagueTrends', './league-trends.js')
     });
   }
   function label(Y) { return deps().Season.label(Y); }
@@ -303,6 +313,41 @@
     return out;
   }
 
-  return { AWARD_ROWS: AWARD_ROWS, MILESTONES: MILESTONES, TYPE_LABELS: TYPE_LABELS, HIGH_BETTER: HIGH_BETTER,
+  /* --- progression and era context ---------------------------------------------------- */
+
+  var PROGRESS_STATS = [
+    { id: 'ovr', label: 'Overall', fmt: 'rating' }, { id: 'ppg', label: 'Points per game', fmt: 'd1' }, { id: 'rpg', label: 'Rebounds per game', fmt: 'd1' },
+    { id: 'apg', label: 'Assists per game', fmt: 'd1' }, { id: 'ts', label: 'TS%', fmt: 'pct' }, { id: 'per', label: 'PER', fmt: 'd1' }, { id: 'ws', label: 'Win Shares', fmt: 'd1' },
+    { id: 'mpg', label: 'Minutes per game', fmt: 'd1' }
+  ];
+  /** -> [{ seasonYear, label, age, teams, g, mpg, ppg, rpg, apg, ts, per, ws, ovr, pot }] oldest first (regular seasons with games) */
+  function progression(save, id) {
+    var x = deps().PC.find(save, id);
+    if (!x) return [];
+    var reg = stintsOf(save, id).filter(function (s) { return s.competition === 'regular' && s.g > 0; });
+    var hist = deps().Dev ? deps().Dev.history(save, id) : [], snap = {};
+    hist.forEach(function (h) { if (h.point === 'season' || !snap[h.seasonYear]) snap[h.seasonYear] = h; });
+    var ys = []; reg.forEach(function (s) { if (ys.indexOf(s.seasonYear) === -1) ys.push(s.seasonYear); });
+    return ys.sort(function (a, b) { return a - b; }).map(function (Y) {
+      var st = reg.filter(function (s) { return s.seasonYear === Y; }), l = lineOf(save, st), h = snap[Y];
+      // a 'now' point only stands for the season in progress
+      if (h && h.point === 'now' && Y !== save.calendar.seasonYear) h = null;
+      return { seasonYear: Y, label: label(Y), age: st[0].age != null ? st[0].age : null, teams: st.map(function (s) { return s.teamAbbr || teamAbbr(save, s.teamId); }).filter(Boolean).join(' / '),
+        g: l.g, mpg: l.mpg, ppg: l.ppg, rpg: l.rpg, apg: l.apg, ts: l.ts, per: l.per, ws: l.ws, ovr: h ? h.ovr : null, pot: h ? h.pot : null, ratingPoint: h ? h.point : null };
+    });
+  }
+  /** -> [{ seasonYear, label, age, g, leaguePace, leagueTs, leagueOrtg, ts, tsPlus, pts100 }] oldest first */
+  function era(save, id) {
+    var LT = deps().LT, PC = deps().PC, lg = {};
+    if (LT) LT.seasons(save, 'regular').forEach(function (r) { lg[r.seasonYear] = r.values.perGame; });
+    return progression(save, id).map(function (r) {
+      var L = lg[r.seasonYear] || {}, row = PC.seasonRow ? PC.seasonRow(save, id, r.seasonYear, 'regular', 'traditional', 'per100') : null;
+      return { seasonYear: r.seasonYear, label: r.label, age: r.age, teams: r.teams, g: r.g, leaguePace: L.pace != null ? L.pace : null, leagueTs: L.ts != null ? L.ts : null,
+        leagueOrtg: L.ortg != null ? L.ortg : null, ts: r.ts, tsPlus: r.ts != null && L.ts ? 100 * r.ts / L.ts : null,
+        pts100: row && row.v && row.v.pts != null ? row.v.pts : null };
+    });
+  }
+
+  return { PROGRESS_STATS: PROGRESS_STATS, progression: progression, era: era, AWARD_ROWS: AWARD_ROWS, MILESTONES: MILESTONES, TYPE_LABELS: TYPE_LABELS, HIGH_BETTER: HIGH_BETTER,
     achievements: achievements, career: career, contract: contract, highs: highs, headToHead: headToHead, ratingHistory: ratingHistory };
 });

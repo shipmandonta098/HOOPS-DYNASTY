@@ -8,8 +8,10 @@
      free agent  save.freeAgents
      retired     save.retiredPlayers (as they were the day they retired);
                  Hall of Fame inductees are retired players HDHallOfFame lists
-     Draft prospects aren't offered yet: their true ratings sit behind the
-     user's scouting (HDTeamOps), which a comparison must not reveal.
+     prospect    save.draft.prospects (the current class, undrafted). Their overall
+                 and potential are always the user's scouts' read (HDDraft.view,
+                 HDTeamOps), in search results too, never the true values; attributes
+                 show as the player profile shows them. Prospects have no games.
 
    SOURCES (reused, never recomputed differently)
      header / biography   the player record (identity, bio, career, draft, debut),
@@ -22,7 +24,10 @@
                           minutes, never an average of season averages); last 5 /
                           10 / 20 games: the box scores HDGameLog keeps (current
                           and previous season league-wide, older seasons for the
-                          user's games and the postseason)
+                          user's games and the postseason); same age: the career
+                          stints of the season(s) the player was that age (age on
+                          Feb 1, as career stats count it), summed like a career;
+                          a date range: the kept box scores between two dates
      ratings / tendencies the stored attributes, mental attributes and tendencies
      accomplishments      HDRetiredPlayers.honors (official award records only)
 
@@ -44,7 +49,7 @@
 
    HDPlayerCompare.find(save, id) / search(save, filters) / header(save, id)
      overview(save, a, b) / biography(save, id) / seasons(save, id)
-     stats(save, id, { period, season, comp }) / ratings(save, id) / tendencies(save, id)
+     stats(save, id, { period, season, age, from, to, comp }) / ages(save, id) / ratings(save, id) / tendencies(save, id)
      profile(save, id) / observations(save, a, b) / edge(col, va, vb)
    ========================================================================== */
 (function (root, factory) {
@@ -65,13 +70,14 @@
       Attr: dep('HDPlayerAttributes', './player-attributes.js'), Mental: dep('HDPlayerMental', './player-mental.js'), Tend: dep('HDTendencies', './player-tendencies.js'),
       Ident: dep('HDPlayerIdentity', './player-identity.js'), Career: dep('HDPlayerCareer', './player-career.js'), Nat: dep('HDPlayerBio', './player-bio.js'),
       Roster: dep('HDRoster', './roster.js'), Ratings: dep('HDPlayerRatings', './player-ratings.js'), Retired: dep('HDRetiredPlayers', './retired-players.js'),
-      HOF: dep('HDHallOfFame', './hall-of-fame.js'), Inj: dep('HDInjuries', './injuries.js'), K: dep('HDContracts', './contracts.js'), Log: dep('HDGameLog', './game-log.js')
+      HOF: dep('HDHallOfFame', './hall-of-fame.js'), Inj: dep('HDInjuries', './injuries.js'), K: dep('HDContracts', './contracts.js'), Log: dep('HDGameLog', './game-log.js'),
+      Draft: dep('HDDraft', './draft.js')
     });
   }
 
-  var STATUS_LABELS = { active: 'Active', 'free-agent': 'Free Agent', retired: 'Retired', hof: 'Hall of Fame' };
-  var PERIODS = [{ id: 'season', label: 'Season' }, { id: 'career', label: 'Career' }, { id: 'last5', label: 'Last 5 Games', n: 5 },
-    { id: 'last10', label: 'Last 10 Games', n: 10 }, { id: 'last20', label: 'Last 20 Games', n: 20 }];
+  var STATUS_LABELS = { active: 'Active', 'free-agent': 'Free Agent', retired: 'Retired', hof: 'Hall of Fame', prospect: 'Draft Prospect' };
+  var PERIODS = [{ id: 'season', label: 'Season' }, { id: 'career', label: 'Career' }, { id: 'age', label: 'Same Age' }, { id: 'last5', label: 'Last 5 Games', n: 5 },
+    { id: 'last10', label: 'Last 10 Games', n: 10 }, { id: 'last20', label: 'Last 20 Games', n: 20 }, { id: 'range', label: 'Date Range' }];
   var COMPS = [{ id: 'regular', label: 'Regular Season' }, { id: 'playoffs', label: 'Playoffs' }, { id: 'play-in', label: 'Play-In' }, { id: 'preseason', label: 'Preseason' }];
   var MODES = [{ id: 'perGame', label: 'Per Game' }, { id: 'totals', label: 'Totals' }, { id: 'per36', label: 'Per 36 Minutes' },
     { id: 'per100', label: 'Per 100 Possessions' }, { id: 'advanced', label: 'Advanced' }];
@@ -141,7 +147,14 @@
       return { player: p, status: 'retired', hof: !!(deps().HOF && deps().HOF.isMember(save, id)), teamId: null,
         lastTeamId: (row && row.lastTeamId) || lastStintTeam(save, id), row: row };
     }
+    p = ((save.draft && save.draft.prospects) || []).filter(function (x) { return x.id === id; })[0];
+    if (p) return { player: p, status: 'prospect', hof: false, teamId: null, lastTeamId: null, scouted: scoutedOf(save, p) };
     return null;
+  }
+  // A prospect's overall / potential as the user's scouts see them (never the true values)
+  function scoutedOf(save, p) {
+    var D = deps().Draft, v = D && D.view ? D.view(save, save.userTeamId, p) : p;
+    return { overall: typeof v.overall === 'number' ? v.overall : null, potential: typeof v.potential === 'number' ? v.potential : null, fogged: !!save.teamOps };
   }
   function ageToday(save, p) {
     var S = deps().Season;
@@ -149,7 +162,8 @@
   }
 
   /**
-   * Players to pick from. filters { q, teamId, position, status: all|active|free-agent|retired|hof, minAge, maxAge, exclude, limit }
+   * Players to pick from. filters { q, teamId, position, status: all|active|free-agent|retired|hof|prospect, minAge, maxAge, exclude, limit }
+   * (a prospect's overall is the user's scouts' read)
    * -> { rows: [{ id, name, status, hof, teamId, team, position, age, overall }], total }
    * teamId matches the current team, else the most recent one (free agents, retired players).
    */
@@ -164,17 +178,19 @@
       var age = ageToday(save, p);
       if (f.minAge != null && !(age >= f.minAge)) return;
       if (f.maxAge != null && !(age <= f.maxAge)) return;
-      var tid = status === 'active' ? p.teamId : lastStintTeam(save, p.id);
+      var tid = status === 'active' ? p.teamId : status === 'prospect' ? null : lastStintTeam(save, p.id);
       if (f.teamId && tid !== f.teamId) return;
       var name = nameOf(p);
       if (needle && fold(name).indexOf(needle) === -1) return;
       var t = teamById(save, tid);
-      out.push({ id: p.id, name: name, status: status, hof: hof, teamId: tid, team: t ? t.abbreviation : null, position: p.position, age: age, overall: p.overall,
+      var ovr = status === 'prospect' ? scoutedOf(save, p).overall : p.overall;
+      out.push({ id: p.id, name: name, status: status, hof: hof, teamId: tid, team: t ? t.abbreviation : null, position: p.position, age: age, overall: ovr,
         starts: needle && fold(name).indexOf(needle) === 0 });
     }
     (save.players || []).forEach(function (p) { add(p, 'active'); });
     (save.freeAgents || []).forEach(function (p) { add(p, 'free-agent'); });
     (save.retiredPlayers || []).forEach(function (p) { add(p, 'retired'); });
+    ((save.draft && save.draft.prospects) || []).forEach(function (p) { add(p, 'prospect'); });
     out.sort(function (a, b) { return (b.starts ? 1 : 0) - (a.starts ? 1 : 0) || (b.overall || 0) - (a.overall || 0) || a.name.localeCompare(b.name); });
     var total = out.length;
     return { rows: out.slice(0, f.limit || 50), total: total };
@@ -198,10 +214,12 @@
       jersey: p.jerseyNumber != null ? p.jerseyNumber : null, position: p.position || null,
       positionName: p.position && R && R.POSITION_NAMES ? R.POSITION_NAMES[p.position] : null, secondary: null,
       age: ageToday(save, p), retiredAge: retAge,
-      overall: typeof p.overall === 'number' ? p.overall : null,
-      // a retired player's potential no longer means anything: his ratings are frozen at retirement
-      potential: x.status === 'retired' ? null : (typeof p.potential === 'number' ? p.potential : null),
-      ratingsNote: x.status === 'retired' ? 'Ratings at retirement' + (x.row && x.row.retiredSeason != null ? ' (' + deps().Season.label(x.row.retiredSeason) + ')' : '') : null,
+      overall: x.scouted ? x.scouted.overall : typeof p.overall === 'number' ? p.overall : null,
+      // a retired player's potential no longer means anything: the ratings are frozen at retirement
+      potential: x.status === 'retired' ? null : x.scouted ? x.scouted.potential : (typeof p.potential === 'number' ? p.potential : null),
+      prospect: x.status === 'prospect', draftYear: x.status === 'prospect' && p.prospect ? p.prospect.year : null,
+      ratingsNote: x.status === 'retired' ? 'Ratings at retirement' + (x.row && x.row.retiredSeason != null ? ' (' + deps().Season.label(x.row.retiredSeason) + ')' : '')
+        : x.scouted && x.scouted.fogged ? 'Overall and potential are your scouts’ read' : null,
       injury: inj
     };
   }
@@ -372,6 +390,39 @@
       out.note = 'Career covers games played in this league. Career per 100 possessions, +/- and on-court ratings aren’t kept (they’re tracked season by season).' + (comp === 'playoffs' ? ' Playoff totals include Play-In games.' : '');
       return out;
     }
+    if (f.period === 'age') {
+      var age = Number(f.age);
+      out.label = 'Age ' + (isFinite(age) ? age : '—') + ' · ' + compLabel;
+      if (comp === 'play-in') { out.note = 'Play-In games are kept per season; pick a single season to see them.'; return empty(); }
+      var at = ((save.careerStats && save.careerStats.players && save.careerStats.players[id]) || []).filter(function (s) { return s.competition === comp && s.g > 0 && s.age === age; });
+      if (!at.length) { out.note = 'No games at age ' + age + ' in this competition.'; return empty(); }
+      var La = CS.line(save.careerStats, at), aa = La.advanced, ta = La.totals;
+      var ys = []; at.forEach(function (s) { if (ys.indexOf(s.seasonYear) === -1) ys.push(s.seasonYear); });
+      out.label = 'Age ' + age + ' (' + ys.sort().map(S.label).join(', ') + ') · ' + compLabel;
+      ['perGame', 'totals', 'per36'].forEach(function (m) { out.modes[m] = fromTotals(ta, m); });
+      out.modes.per100 = {};
+      out.modes.advanced = fromTotals(ta, 'perGame', { per: aa.per, orebPct: aa.orbPct, drebPct: aa.drbPct, rebPct: aa.trbPct, astPct: aa.astPct, stlPct: aa.stlPct, blkPct: aa.blkPct, usg: aa.usgPct,
+        ows: aa.ows, dws: aa.dws, ws: aa.ws, ws48: aa.ws48, obpm: aa.obpm, dbpm: aa.dbpm, bpm: aa.bpm, vorp: aa.vorp, offRtg: null, defRtg: null });
+      out.games = ta.g; out.minutes = ta.mp;
+      out.note = 'The season(s) the player was ' + age + ' on February 1, as career statistics count age. Per 100 possessions, +/- and on-court ratings are per season only (pick the season to see them).';
+      return out;
+    }
+    if (f.period === 'range') {
+      var from = f.from || null, to = f.to || null;
+      out.label = (from ? S.formatDate(from) : 'Start') + ' to ' + (to ? S.formatDate(to) : 'today') + ' · ' + compLabel;
+      if (from && to && from > to) { out.note = 'The start date is after the end date.'; return empty(); }
+      var inR = (boxIndex(save)[id] || []).filter(function (g) { return g.type === comp && (!from || g.date >= from) && (!to || g.date <= to); });
+      if (!inR.length) { out.note = 'No kept box scores in this range (box scores are kept for the current and previous season league-wide, and for good for your team’s games and the postseason).'; return empty(); }
+      var TR = { g: inR.length, gs: 0, mp: 0, pts: 0 };
+      BOX_KEYS.forEach(function (k) { TR[k] = 0; });
+      inR.forEach(function (g) { TR.mp += g.mp; TR.pts += g.pts; if (g.started) TR.gs++; BOX_KEYS.forEach(function (k) { TR[k] += g[k]; }); });
+      ['perGame', 'totals', 'per36'].forEach(function (m) { out.modes[m] = fromTotals(TR, m); });
+      out.modes.per100 = {};
+      out.modes.advanced = fromTotals(TR, 'perGame');
+      out.games = TR.g; out.minutes = TR.mp; out.from = inR[0].date; out.to = inR[inR.length - 1].date;
+      out.note = 'Kept box scores in the range only (current and previous season league-wide; your team’s games and the postseason for good). Team-context rates and per 100 possessions need a full season’s context.';
+      return out;
+    }
     var per = PERIODS.filter(function (p) { return p.id === f.period; })[0];
     if (per && per.n) {
       var list = (boxIndex(save)[id] || []).filter(function (g) { return g.type === comp; });
@@ -391,6 +442,13 @@
       return out;
     }
     return empty();
+  }
+
+  /** Ages with career games (age on Feb 1 of the season, as career stats count it), youngest first */
+  function ages(save, id) {
+    var out = [];
+    ((save.careerStats && save.careerStats.players && save.careerStats.players[id]) || []).forEach(function (s) { if (s.g > 0 && typeof s.age === 'number' && out.indexOf(s.age) === -1) out.push(s.age); });
+    return out.sort(function (a, b) { return a - b; });
   }
 
   /* --- ratings and tendencies ---------------------------------------------------- */
@@ -662,9 +720,9 @@
   }
 
   return {
-    STATUS_LABELS: STATUS_LABELS, PERIODS: PERIODS, COMPS: COMPS, MODES: MODES, TRAD: TRAD, ADV: ADV, AREAS: AREAS, ROLE: ROLE,
+    ages: ages, STATUS_LABELS: STATUS_LABELS, PERIODS: PERIODS, COMPS: COMPS, MODES: MODES, TRAD: TRAD, ADV: ADV, AREAS: AREAS, ROLE: ROLE,
     find: find, search: search, header: header, biography: biography, seasons: seasons, stats: stats,
     ratings: ratings, tendencies: tendencies, profile: profile, observations: observations, overview: overview, edge: edge,
-    accomplishments: accomplishments, boxIndex: boxIndex, nameOf: nameOf, teamInfo: teamInfo
+    accomplishments: accomplishments, boxIndex: boxIndex, seasonRow: seasonRow, nameOf: nameOf, teamInfo: teamInfo
   };
 });
