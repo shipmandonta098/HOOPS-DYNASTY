@@ -13,6 +13,10 @@
      (record, per-game points), teammates' games are counted apart and never as meetings;
    - contracts are HDContracts' figures; rating history is real snapshots plus today, nothing estimated;
    - a retired player resolves (contract status retired, no fabricated numbers);
+   - progression: one row per regular season, stint totals ÷ games, the age career stats record, and a
+     rating only where a real snapshot (or today, for the season in progress) exists;
+   - era context: league pace / TS% are HDLeagueTrends', TS+ = 100 × TS% ÷ league TS%, points per 100
+     possessions the Stats section's per-100 row (null when it isn't tracked);
    - nothing writes to the save: it is unchanged after every call.
    node tools/validate-player-compare-career.js */
 'use strict';
@@ -195,6 +199,37 @@ var rc = C.contract(save, leaver.id), rh = C.ratingHistory(save, leaver.id), rk 
 ok(rc.status === 'retired' && !rc.current, 'a retired player’s contract status is retired');
 ok(rk && rh.every(function (x) { return x.point === 'season'; }), 'a retired player has no “today” rating point');
 ok(C.career(save, 'nobody') === null && C.headToHead(save, 'nobody', star.id).count === 0, 'unknown ids give nothing, never invented rows');
+
+/* --- progression and era context ---------------------------------------------------- */
+var LT = require(R + '/scripts/league-trends.js'), LS = require(R + '/scripts/league-stats.js');
+var prOk = true, rated = 0, unrated = 0;
+played.slice(0, 80).forEach(function (p) {
+  var rows = C.progression(save, p.id), reg = stintsOf(p.id).filter(function (s) { return s.competition === 'regular' && s.g > 0; });
+  var ys = []; reg.forEach(function (s) { if (ys.indexOf(s.seasonYear) === -1) ys.push(s.seasonYear); });
+  if (rows.length !== ys.length) prOk = false;
+  var hist = Dev.history(save, p.id);
+  rows.forEach(function (r) {
+    var st = reg.filter(function (s) { return s.seasonYear === r.seasonYear; }), g = 0, pts = 0;
+    st.forEach(function (s) { g += s.g; pts += s.pts; });
+    if (r.g !== g || !near(r.ppg, pts / g) || r.age !== st[0].age) prOk = false;
+    var real = hist.filter(function (h) { return h.seasonYear === r.seasonYear && (h.point === 'season' || r.seasonYear === save.calendar.seasonYear); })[0];
+    if (r.ovr != null) { rated++; if (!real || real.ovr !== r.ovr) prOk = false; } else { unrated++; if (real) prOk = false; }
+  });
+});
+ok(prOk && rated > 0, 'progression rows are stint totals per season with real ratings only (' + rated + ' rated, ' + unrated + ' without a snapshot)');
+var lg = {}; LT.seasons(save, 'regular').forEach(function (r) { lg[r.seasonYear] = r.values.perGame; });
+var erOk = true, p100 = 0;
+played.slice(0, 40).forEach(function (p) {
+  C.era(save, p.id).forEach(function (r) {
+    var L = lg[r.seasonYear];
+    if (!near(r.leaguePace, L.pace) || !near(r.leagueTs, L.ts) || !near(r.tsPlus, r.ts == null ? null : 100 * r.ts / L.ts)) erOk = false;
+    var row = LS.table(save, { view: 'players', category: 'traditional', mode: 'per100', year: r.seasonYear, type: 'regular' }).rows.filter(function (x) { return x.id === p.id; })[0];
+    var want = row && row.v.pts != null ? row.v.pts : null;
+    if (!near(r.pts100, want)) erOk = false;
+    if (want != null) p100++;
+  });
+});
+ok(erOk && p100 > 0, 'era context: league pace and TS% from the league trends, TS+ from them, points per 100 from the Stats section');
 
 ok(JSON.stringify(save) === before, 'the save is unchanged after every call');
 

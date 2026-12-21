@@ -11,6 +11,12 @@
    - strengths and weaknesses respect the role (no center is marked down for playmaking, no guard for
      interior defense or rebounding); written observations never declare a better player overall;
    - retired players carry no potential and say their ratings are at retirement;
+   - draft prospects: overall / potential (header, search, ratings) are always the user's scouts' read
+     (HDDraft.view), never the true values; no games;
+   - same age: the career stints of that age summed like a career; a date range: the kept box scores
+     between the dates, recounted here; a reversed range is empty;
+   - saved comparisons (the only stored part, schema 49): add / same pair again / delete, a cap,
+     validation; new leagues and migrated saves get an empty list;
    - nothing reads or writes the save beyond looking: the save is unchanged after every call.
    node tools/validate-player-compare.js [days=30] */
 'use strict';
@@ -48,7 +54,7 @@ var fa = save.freeAgents[0];
 ok(PC.find(save, star.id).status === 'active' && PC.find(save, fa.id).status === 'free-agent' && PC.find(save, leaver.id).status === 'retired', 'active players, free agents and retired players all resolve by id');
 ok(PC.find(save, 'nobody') === null && PC.header(save, 'nobody') === null, 'an unknown id resolves to nothing');
 var all = PC.search(save, { limit: 9999 });
-ok(all.total === save.players.length + save.freeAgents.length + save.retiredPlayers.length, 'search covers every pool (' + all.total + ' players)');
+ok(all.total === save.players.length + save.freeAgents.length + save.retiredPlayers.length + ((save.draft && save.draft.prospects) || []).length, 'search covers every pool, draft prospects included (' + all.total + ' players)');
 ok(!PC.search(save, { exclude: star.id, limit: 9999 }).rows.some(function (r) { return r.id === star.id; }), 'the other side’s player is never offered');
 ok(PC.search(save, { status: 'retired', limit: 9999 }).rows.every(function (r) { return r.status === 'retired'; }) && PC.search(save, { status: 'retired' }).total === save.retiredPlayers.length, 'the status filter keeps one pool');
 var pos = PC.search(save, { position: 'PG', limit: 9999 }).rows, team = PC.search(save, { teamId: star.teamId, status: 'active', limit: 9999 }).rows;
@@ -122,6 +128,55 @@ ok(PC.tendencies(save, star.id).groups.every(function (gr) { return gr.rows.ever
 var rt = PC.ratings(save, star.id);
 ok(rt.groups.length === 7 && rt.groups[6].id === 'mental' && rt.groups.reduce(function (a, gr) { return a + gr.rows.length; }, 0) === 24, 'ratings: the six attribute groups and Mental (24 ratings)');
 
+/* --- draft prospects ------------------------------------------------------------------ */
+var Draft = require(R + '/scripts/draft.js');
+var prospects = (save.draft && save.draft.prospects) || [];
+ok(prospects.length > 0, prospects.length + ' draft prospects in the class');
+var fogOk = true, differs = 0;
+prospects.forEach(function (p) {
+  var v = Draft.view(save, save.userTeamId, p), h = PC.header(save, p.id), r = PC.search(save, { q: PC.nameOf(p), status: 'prospect', limit: 9999 }).rows.filter(function (x) { return x.id === p.id; })[0];
+  if (h.status !== 'prospect' || h.overall !== v.overall || h.potential !== v.potential || !r || r.overall !== v.overall || PC.ratings(save, p.id).overall !== v.overall) fogOk = false;
+  if (v.overall !== p.overall || v.potential !== p.potential) differs++;
+});
+ok(fogOk, 'a prospect’s OVR / POT are the scouts’ read in the header, search and ratings');
+ok(differs > 0, differs + ' prospects read differently from their true ratings, and the comparison never shows the true ones');
+ok(PC.stats(save, prospects[0].id, { period: 'career', comp: 'regular' }).games === 0, 'a prospect has no games');
+
+/* --- same age and date range ------------------------------------------------------------ */
+var ag = PC.ages(save, star.id);
+ok(ag.length > 0, 'ages with games: ' + ag.join(', '));
+var atAge = save.careerStats.players[star.id].filter(function (x) { return x.competition === 'regular' && x.g > 0 && x.age === ag[0]; });
+var sAge = PC.stats(save, star.id, { period: 'age', age: ag[0], comp: 'regular' }), gAge = 0, pAge = 0;
+atAge.forEach(function (x) { gAge += x.g; pAge += x.pts; });
+ok(sAge.games === gAge && near(sAge.modes.totals.pts, pAge) && near(sAge.modes.perGame.pts, pAge / gAge), 'same age: that age’s stints summed (' + gAge + ' games at ' + ag[0] + ')');
+ok(PC.stats(save, star.id, { period: 'age', age: 99, comp: 'regular' }).games === 0, 'an age without games is an empty sample');
+var mid = Season.addDays(first, Math.floor(DAYS / 2)), today = save.calendar.currentDate;
+var rg = PC.stats(save, star.id, { period: 'range', from: mid, to: today, comp: 'regular' }), gR = 0, pR = 0;
+Object.keys(save.gameLog.games).forEach(function (id) {
+  var r = save.gameLog.games[id];
+  if (r.phase !== 'regular' || r.date < mid || r.date > today || !r.box) return;
+  [0, 1].forEach(function (t) { Log.statLines(r, t).forEach(function (l) { if (l.playerId === star.id && l.mp > 0) { gR++; pR += 2 * l.fg + l.tp + l.ft; } }); });
+});
+ok(rg.games === gR && gR > 0 && near(rg.modes.totals.pts, pR), 'a date range recounts the kept box scores (' + gR + ' games from ' + mid + ')');
+ok(PC.stats(save, star.id, { period: 'range', from: today, to: mid, comp: 'regular' }).games === 0, 'a reversed range is empty');
+
 ok(JSON.stringify(save) === before, 'the save is unchanged after every call');
+
+/* --- saved comparisons (on a copy: the only part that writes) ---------------------------- */
+var SV = require(R + '/scripts/player-compare-saved.js');
+var cp = JSON.parse(before);
+ok(D.SCHEMA_VERSION === 49 && cp.playerCompare && Array.isArray(cp.playerCompare.saved) && cp.playerCompare.saved.length === 0, 'a new league starts with an empty saved list (schema 49)');
+var r1 = SV.add(cp, star.id, other.id, ''), r2 = SV.add(cp, other.id, star.id, 'Bigs');
+ok(r1 === r2 && cp.playerCompare.saved.length === 1 && r2.name === 'Bigs' && r2.a === other.id, 'saving the same pair again renames it instead of duplicating');
+ok(SV.add(cp, star.id, star.id, '') === null, 'a player can’t be saved against themselves');
+for (var i = 0; i < 30; i++) SV.add(cp, active[i].id, active[i + 1].id, '');
+ok(cp.playerCompare.saved.length === SV.MAX && SV.isValid(cp.playerCompare), 'the list keeps the newest ' + SV.MAX);
+ok(SV.list(cp).every(function (x) { return x.aName && x.bName && !x.missing; }), 'saved comparisons resolve both names');
+ok(SV.remove(cp, cp.playerCompare.saved[0].id) && cp.playerCompare.saved.length === SV.MAX - 1, 'delete');
+ok(!SV.isValid({ version: 1, nextId: 1, saved: [{ id: 'x', a: 'p', b: 'p', name: 'n', created: '2026-01-01' }] }), 'validation rejects a pair of the same player');
+var old = JSON.parse(before); delete old.playerCompare; old.schemaVersion = 48;
+var mig = D.migrate(old);
+ok(mig.schemaVersion === 49 && mig.playerCompare && mig.playerCompare.saved.length === 0, 'a schema 48 save migrates with an empty saved list');
+
 console.log('\n' + (checks - fails) + '/' + checks + ' checks passed');
 process.exit(fails ? 1 : 0);

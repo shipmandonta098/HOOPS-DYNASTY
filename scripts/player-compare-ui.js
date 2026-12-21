@@ -1,10 +1,10 @@
 /* ==========================================================================
    HOOPS DYNASTY — Player Comparisons section (scripts/player-compare-ui.js, HDPlayerCompareUI)
    Models: scripts/player-compare.js (HDPlayerCompare), scripts/player-compare-career.js
-   (HDPlayerCompareCareer). Styles: styles/player-compare.css.
+   (HDPlayerCompareCareer), scripts/player-compare-saved.js (HDPlayerCompareSaved). Styles: styles/player-compare.css.
 
-   Any two players side by side: active players, free agents, retired players and
-   Hall of Famers, by permanent id. Player A defaults to your team's best player,
+   Any two players side by side: active players, free agents, retired players,
+   Hall of Famers and draft prospects (OVR / POT as your scouts read them), by permanent id. Player A defaults to your team's best player,
    Player B to the best player at the same position elsewhere. Each side has a
    Change button that opens a search (name, status, team, position, age); a player
    can't be compared with themselves, and a swap button flips the sides.
@@ -13,7 +13,8 @@
      Overview      summary rows with advantages, accomplishments, strengths and
                    weaknesses read for each player's role, a written comparison
      Biography     the stored bio, "—" where the game keeps nothing
-     Statistics    each side's own sample (season / career / last 5 · 10 · 20 games,
+     Statistics    each side's own sample (season / career / same age / last 5 · 10 · 20
+                   games / a date range of kept box scores,
                    any season played, any competition), one shared mode (Per Game,
                    Totals, Per 36, Per 100, Advanced, Game Highs); every sample says its
                    games and minutes; values a sample can't support show "—"; a Game
@@ -22,6 +23,11 @@
                    championships, peak OVR, earnings), regular-season and postseason
                    lines, best seasons, milestones, head-to-head (kept box scores,
                    opposite teams only; never implies who guarded whom)
+     Progression   one measure (OVR, PPG, RPG, APG, TS%, PER, WS, MPG) for both players by
+                   age or by season: one axis, A solid with circles, B dashed with squares,
+                   names at the line ends, hover / arrow-key tooltip; the season-by-season
+                   table is the chart's table view; league context per season (pace,
+                   league TS%, TS+, points per 100 possessions)
      Achievements  award / title / honor counts, each expandable to its seasons; gold
                    accent on championships, Finals MVP and MVP; franchises
      Ratings       OVR / POT and every attribute group, with the HDRatings tiers;
@@ -32,9 +38,11 @@
    visually hidden "advantage" (never colour alone); lower-is-better stats (TOV,
    TOV%, DefRtg) read correctly; volume, role, age, size, salary and tendencies are
    never highlighted. "Show differences" adds the gap beside the leading value.
-   The profile's Compare button: compareWith(save, id) puts that player on side A
-   (side B kept unless it's the same player) and the shell shows this section.
-   Nothing here writes the save.
+   Saved comparisons: Save comparison stores the pair (save.playerCompare, the only
+   thing this section writes, through HDSaves.update); the list opens or deletes them.
+   compareWith(save, id, otherId): the profile's Compare button (side B kept unless it's
+   the same player) and Team Comparisons' positional matchups (both sides); the shell
+   then shows this section.
    ========================================================================== */
 (function () {
   'use strict';
@@ -44,16 +52,16 @@
   function Rt() { return window.HDRatings; }
 
   var state = null, hooks = {}, pending = null;
-  var TABS = [['overview', 'Overview'], ['bio', 'Biography'], ['stats', 'Statistics'], ['career', 'Career'], ['achievements', 'Achievements'],
+  var TABS = [['overview', 'Overview'], ['bio', 'Biography'], ['stats', 'Statistics'], ['career', 'Career'], ['progression', 'Progression'], ['achievements', 'Achievements'],
     ['ratings', 'Ratings'], ['tendencies', 'Tendencies'], ['contracts', 'Contracts']];
   var POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C'];
 
   function configure(h) { hooks = Object.assign(hooks, h || {}); }
   function canOpen() { return !!hooks.open; }
-  /** From a player profile: this player on side A, then show the section */
-  function compareWith(save, id) {
+  /** From a player profile (or another screen): this player on side A (and otherId on side B), then show the section */
+  function compareWith(save, id, otherId) {
     if (!hooks.open || !M().find(save, id)) return false;
-    pending = { saveId: save.id, id: id };
+    pending = { saveId: save.id, id: id, b: otherId && otherId !== id && M().find(save, otherId) ? otherId : null };
     hooks.open();
     return true;
   }
@@ -128,7 +136,7 @@
   function ensureState(save) {
     if (!state || state.saveId !== save.id) {
       var d = defaults(save);
-      state = { saveId: save.id, a: d.a, b: d.b, tab: 'overview', mode: 'perGame', diff: false, pick: null, q: {}, f: { a: newFilter(save), b: newFilter(save) } };
+      state = { saveId: save.id, a: d.a, b: d.b, tab: 'overview', mode: 'perGame', diff: false, pick: null, q: {}, prog: { stat: 'ovr', x: 'age' }, f: { a: newFilter(save), b: newFilter(save) } };
     }
     // a player who has left every pool (shouldn't happen: retirement keeps him) falls back to the defaults
     if (state.a && !M().find(save, state.a)) state.a = null;
@@ -138,6 +146,11 @@
       state.a = pending.id; state.tab = state.tab || 'overview';
       state.f.a = newFilter(save);
       var sa = M().seasons(save, state.a); if (sa.length && sa.indexOf(state.f.a.season) === -1) state.f.a.season = sa[0];
+      if (pending.b) {
+        state.b = pending.b; state.f.b = newFilter(save);
+        var sb = M().seasons(save, state.b); if (sb.length && sb.indexOf(state.f.b.season) === -1) state.f.b.season = sb[0];
+      }
+      state.pick = null;
     }
     pending = null;
     ['a', 'b'].forEach(function (s) {
@@ -167,7 +180,7 @@
           el('button', { class: 'pc-name pp-trigger', type: 'button', 'data-player-id': h.id, 'aria-haspopup': 'dialog', text: h.name }),
           el('span', { class: 'pc-team' }, [
             h.team && h.team.logo ? el('img', { src: h.team.logo, alt: '', width: '18', height: '18' }) : null,
-            el('span', { text: h.team ? (h.teamIsCurrent ? h.team.name : 'Last team: ' + h.team.name) : 'No team' })
+            el('span', { text: h.team ? (h.teamIsCurrent ? h.team.name : 'Last team: ' + h.team.name) : h.prospect ? (h.draftYear ? h.draftYear + ' Draft class' : 'Draft class') : 'No team' })
           ]),
           el('span', { class: 'pc-status is-' + h.status, text: h.statusLabel })
         ])
@@ -177,7 +190,7 @@
         fact('Jersey', el('span', { text: h.jersey == null ? '—' : '#' + h.jersey })),
         fact('Age', el('span', { text: age })),
         fact('Overall', Rt().el(h.overall == null ? NaN : h.overall, { tag: 'strong', label: 'Overall' })),
-        fact('Potential', h.potential == null ? el('span', { text: '—', title: 'Retired: no potential' }) : Rt().el(h.potential, { tag: 'strong', label: 'Potential' }))
+        fact('Potential', h.potential == null ? el('span', { text: '—', title: 'Retired: no potential' }) : Rt().el(h.potential, { tag: 'strong', label: h.prospect ? 'Potential (your scouts’ read)' : 'Potential' }))
       ]),
       h.ratingsNote ? el('p', { class: 'pc-note', text: h.ratingsNote + '.' }) : null,
       h.injury ? el('p', { class: 'pc-injury' + (h.injury.seasonEnding ? ' is-severe' : '') }, [dom.icon('alert'), el('span', { text: h.injury.label })]) : null,
@@ -194,7 +207,7 @@
       [el('option', { value: '', text: 'Any team' })].concat(save.teams.slice().sort(function (x, y) { return x.fullName.localeCompare(y.fullName); })
         .map(function (t) { return el('option', { value: t.id, text: t.fullName }); })));
     teamSel.value = q.teamId;
-    var statusSel = el('select', { class: 'hd-select', 'data-pc-q': 'status', 'aria-label': 'Status' }, [['all', 'Everyone'], ['active', 'Active'], ['free-agent', 'Free agents'], ['retired', 'Retired'], ['hof', 'Hall of Fame']]
+    var statusSel = el('select', { class: 'hd-select', 'data-pc-q': 'status', 'aria-label': 'Status' }, [['all', 'Everyone'], ['active', 'Active'], ['free-agent', 'Free agents'], ['retired', 'Retired'], ['hof', 'Hall of Fame'], ['prospect', 'Draft prospects']]
       .map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
     statusSel.value = q.status;
     var posSel = el('select', { class: 'hd-select', 'data-pc-q': 'position', 'aria-label': 'Position' }, [el('option', { value: '', text: 'Any position' })]
@@ -333,6 +346,17 @@
         (ys.length ? ys : [save.calendar.seasonYear]).map(function (y) { return el('option', { value: String(y), text: window.HDSeason.label(y) }); }));
       yr.value = String(f.season);
       kids.push(el('div', { class: 'hd-select-wrap' }, [yr]));
+    }
+    if (f.period === 'age') {
+      var ag = M().ages(save, state[side]);
+      var asel = el('select', { class: 'hd-select', 'data-pc-f': 'age', 'data-side': side, 'aria-label': name + ': age' },
+        ag.length ? ag.map(function (a) { return el('option', { value: String(a), text: 'Age ' + a }); }) : [el('option', { value: '', text: 'No games yet' })]);
+      asel.value = f.age != null ? String(f.age) : '';
+      kids.push(el('div', { class: 'hd-select-wrap' }, [asel]));
+    }
+    if (f.period === 'range') {
+      kids.push(el('label', { class: 'pc-date' }, [el('span', { text: 'From' }), el('input', { class: 'hd-input', type: 'date', 'data-pc-f': 'from', 'data-side': side, value: f.from || '', 'aria-label': name + ': from' })]));
+      kids.push(el('label', { class: 'pc-date' }, [el('span', { text: 'To' }), el('input', { class: 'hd-input', type: 'date', 'data-pc-f': 'to', 'data-side': side, value: f.to || '', 'aria-label': name + ': to' })]));
     }
     kids.push(el('div', { class: 'hd-select-wrap' }, [comp]));
     return el('div', { class: 'pc-filter is-' + side }, [el('span', { class: 'pc-filter-name' }, [sideTag(side, name)]), el('div', { class: 'pc-filter-row' }, kids)]);
@@ -657,6 +681,184 @@
       el('p', { class: 'pc-note', text: 'Ratings recorded at the end of each season this league has played, newest first, then today. Seasons before the snapshots began aren’t estimated.' })]);
   }
 
+  /* --- progression ----------------------------------------------------------------------- */
+
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  function svg(tag, attrs) { var n = document.createElementNS(SVGNS, tag); Object.keys(attrs || {}).forEach(function (k) { if (attrs[k] != null) n.setAttribute(k, attrs[k]); }); return n; }
+  function niceStep(span) { var raw = span / 4, p = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), m = raw / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; }
+
+  // Two players over age or season, one measure, one axis. Identity: line style + marker shape + names, never colour alone.
+  function progressChart(series, stat, xMode, names) {
+    var all = series.a.concat(series.b);
+    var wrap = el('div', { class: 'pc-chart' });
+    if (!all.length) { wrap.appendChild(el('p', { class: 'pc-note', text: 'Neither player has a value to plot for ' + stat.label.toLowerCase() + '.' })); return wrap; }
+    // the viewBox matches the panel's real width so labels stay at their CSS size on phones
+    var host = document.querySelector('.pc-root'), avail = host && host.clientWidth ? host.clientWidth - 40 : 720;
+    var W = Math.round(Math.max(280, Math.min(900, avail))), narrow = W < 520, H = narrow ? 240 : 280;
+    var rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    var m = { l: Math.round(3 * rem), r: Math.round((narrow ? 4.5 : 6.5) * rem), t: 14, b: Math.round(2.2 * rem) };
+    var xs = []; all.forEach(function (p) { if (xs.indexOf(p.x) === -1) xs.push(p.x); }); xs.sort(function (a, b) { return a - b; });
+    var x0 = xs[0], x1 = xs[xs.length - 1], vs = all.map(function (p) { return p.v; });
+    var lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs);
+    if (stat.fmt === 'rating') { lo = Math.max(0, lo - 5); hi = Math.min(100, hi + 5); }
+    if (hi === lo) { hi += stat.fmt === 'pct' ? 0.02 : 1; lo -= stat.fmt === 'pct' ? 0.02 : 1; }
+    var st = niceStep(hi - lo); lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
+    if (stat.id !== 'per' && stat.id !== 'ws' && lo < 0) lo = 0;
+    var X = function (v) { return x0 === x1 ? m.l + (W - m.l - m.r) / 2 : m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r); };
+    var Y = function (v) { return m.t + (hi - v) / (hi - lo) * (H - m.t - m.b); };
+    var xLabel = function (v) { return xMode === 'age' ? String(v) : window.HDSeason.label(v); };
+    var vText = function (v) { return v == null ? '—' : fmt(v, stat.fmt, 'perGame'); };
+    var g = svg('svg', { class: 'pc-chart-svg', viewBox: '0 0 ' + W + ' ' + H, role: 'img', preserveAspectRatio: 'xMidYMid meet',
+      'aria-label': stat.label + ' by ' + (xMode === 'age' ? 'age' : 'season') + ' for ' + names.a + ' and ' + names.b + '. The table below lists every value.' });
+    for (var v = lo; v <= hi + 1e-9; v += st) {
+      g.appendChild(svg('line', { class: 'pc-grid', x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v) }));
+      var tl = svg('text', { class: 'pc-axis', x: m.l - 8, y: Y(v) + 4, 'text-anchor': 'end' }); tl.textContent = vText(v); g.appendChild(tl);
+    }
+    var every = Math.max(1, Math.ceil(xs.length / Math.max(2, Math.floor((W - m.l - m.r) / ((xMode === 'age' ? 2.2 : 4.5) * rem)))));
+    xs.forEach(function (xv, i) {
+      if ((xs.length - 1 - i) % every) return;   // counted from the latest, so the last label is always shown and never crowded
+      var t = svg('text', { class: 'pc-axis', x: X(xv), y: H - 10, 'text-anchor': 'middle' }); t.textContent = xLabel(xv); g.appendChild(t);
+    });
+    var ends = [];
+    ['a', 'b'].forEach(function (side) {
+      var pts = series[side];
+      if (!pts.length) return;
+      if (pts.length > 1) g.appendChild(svg('polyline', { class: 'pc-line is-' + side, points: pts.map(function (p) { return X(p.x) + ',' + Y(p.v); }).join(' ') }));
+      pts.forEach(function (p) {
+        g.appendChild(side === 'a' ? svg('circle', { class: 'pc-mark is-a', cx: X(p.x), cy: Y(p.v), r: 4.5 })
+          : svg('rect', { class: 'pc-mark is-b', x: X(p.x) - 4.5, y: Y(p.v) - 4.5, width: 9, height: 9, rx: 1.5 }));
+      });
+      var last = pts[pts.length - 1];
+      ends.push({ side: side, x: X(last.x), y: Y(last.v), text: side === 'a' ? names.aShort : names.bShort });
+    });
+    // end labels, nudged apart when they'd collide
+    if (ends.length === 2 && Math.abs(ends[0].y - ends[1].y) < 16) { var up = ends[0].y <= ends[1].y ? 0 : 1, mid = (ends[0].y + ends[1].y) / 2; ends[up].y = mid - 8; ends[1 - up].y = mid + 8; }
+    ends.forEach(function (e) { var t = svg('text', { class: 'pc-end', x: e.x + 10, y: e.y + 4 }); t.textContent = e.text; g.appendChild(t); });
+    // hover / keyboard layer: crosshair on the nearest x and a tooltip with both values
+    var cross = svg('line', { class: 'pc-cross', y1: m.t, y2: H - m.b, x1: 0, x2: 0, visibility: 'hidden' }); g.appendChild(cross);
+    var hit = svg('rect', { class: 'pc-hit', x: m.l - 12, y: 0, width: W - m.l - m.r + 24, height: H, tabindex: '0', 'aria-label': 'Move through the ' + (xMode === 'age' ? 'ages' : 'seasons') + ' with the arrow keys' });
+    g.appendChild(hit);
+    var tip = el('div', { class: 'pc-tip', role: 'status', 'aria-live': 'polite', hidden: true });
+    var at = -1;
+    function valueAt(side, xv) { var p = series[side].filter(function (q) { return q.x === xv; })[0]; return p ? p : null; }
+    function show(i) {
+      at = Math.max(0, Math.min(xs.length - 1, i));
+      var xv = xs[at], px = X(xv);
+      cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
+      var pa = valueAt('a', xv), pb = valueAt('b', xv);
+      tip.textContent = '';
+      tip.appendChild(el('strong', { text: xMode === 'age' ? 'Age ' + xv : window.HDSeason.label(xv) }));
+      [['a', pa], ['b', pb]].forEach(function (r) {
+        tip.appendChild(el('span', { class: 'pc-tip-row' }, [sideTag(r[0], r[0] === 'a' ? names.aShort : names.bShort),
+          el('span', { text: ' ' + vText(r[1] && r[1].v) + (r[1] && xMode === 'age' && r[1].season ? ' (' + r[1].season + ')' : r[1] && xMode !== 'age' && r[1].age != null ? ' (age ' + r[1].age + ')' : '') })]));
+      });
+      tip.hidden = false;
+      var frac = px / W;
+      tip.style.left = (frac * 100) + '%';
+      tip.style.transform = frac > 0.6 ? 'translateX(calc(-100% - 0.75rem))' : 'translateX(0.75rem)';
+    }
+    function hide() { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); }
+    function nearest(evt) {
+      var r = g.getBoundingClientRect(), px = (evt.clientX - r.left) / r.width * W, best = 0;
+      xs.forEach(function (xv, i) { if (Math.abs(X(xv) - px) < Math.abs(X(xs[best]) - px)) best = i; });
+      return best;
+    }
+    hit.addEventListener('mousemove', function (e) { show(nearest(e)); });
+    hit.addEventListener('mouseleave', hide);
+    hit.addEventListener('focus', function () { show(at < 0 ? xs.length - 1 : at); });
+    hit.addEventListener('blur', hide);
+    hit.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); show(at + (e.key === 'ArrowRight' ? 1 : -1)); }
+      else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); show(e.key === 'Home' ? 0 : xs.length - 1); }
+    });
+    wrap.appendChild(g); wrap.appendChild(tip);
+    return wrap;
+  }
+  function legend(names) {
+    return el('div', { class: 'pc-legend', 'aria-hidden': 'true' }, [
+      el('span', { class: 'pc-key is-a' }, [el('span', { class: 'pc-swatch is-a' }), el('span', { text: names.a + ' (solid, circles)' })]),
+      el('span', { class: 'pc-key is-b' }, [el('span', { class: 'pc-swatch is-b' }), el('span', { text: names.b + ' (dashed, squares)' })])
+    ]);
+  }
+  function progressionTab(save, names) {
+    var P = window.HDPlayerCompareCareer, ps = state.prog, stat = P.PROGRESS_STATS.filter(function (x) { return x.id === ps.stat; })[0] || P.PROGRESS_STATS[0];
+    var rows = { a: P.progression(save, state.a), b: P.progression(save, state.b) };
+    function pointsOf(list) {
+      var out = [];
+      list.forEach(function (r) {
+        var v = r[stat.id], xv = ps.x === 'age' ? r.age : r.seasonYear;
+        if (v == null || xv == null) return;
+        // a player traded mid-season has one row per season already (stints summed)
+        out.push({ x: xv, v: v, season: r.label, age: r.age });
+      });
+      // today's rating for a player with no stats yet (prospects, rookies before opening night)
+      return out.sort(function (a, b) { return a.x - b.x; });
+    }
+    var series = { a: pointsOf(rows.a), b: pointsOf(rows.b) };
+    var statSel = el('select', { class: 'hd-select', 'data-pc-prog': 'stat', 'aria-label': 'Measure' }, P.PROGRESS_STATS.map(function (x) { return el('option', { value: x.id, text: x.label }); }));
+    statSel.value = stat.id;
+    var xSeg = el('div', { class: 'hd-segmented pc-seg', role: 'radiogroup', 'aria-label': 'Line up by' }, [['age', 'By age'], ['season', 'By season']].map(function (o) {
+      return el('label', null, [el('input', { type: 'radio', name: 'pc-prog-x', value: o[0], checked: ps.x === o[0], 'data-pc-prog': 'x' }), el('span', { text: o[1] })]);
+    }));
+    function table(side) {
+      var list = rows[side];
+      if (!list.length) return sideCol(side, names, [el('p', { class: 'pc-note', text: 'No regular-season games on record.' })]);
+      return sideCol(side, names, [el('div', { class: 'pc-h2h-wrap' }, [el('table', { class: 'pc-h2h pc-ctable' }, [
+        el('caption', { class: 'hd-visually-hidden', text: (side === 'a' ? names.a : names.b) + ': season by season' }),
+        el('thead', null, [el('tr', null, ['Season', 'Age', 'Team', 'G', 'OVR', 'PPG', 'RPG', 'APG', 'TS%', 'PER', 'WS'].map(function (t) { return el('th', { scope: 'col', text: t }); }))]),
+        el('tbody', null, list.map(function (r) {
+          return el('tr', null, [el('td', { text: r.label }), el('td', { text: dash(r.age) }), el('td', { text: dash(r.teams) }), el('td', { text: String(r.g) }),
+            el('td', null, [r.ovr == null ? el('span', { text: '—', title: 'No rating snapshot for this season' }) : Rt().el(r.ovr)]),
+            el('td', { text: fmt(r.ppg, 'd1') }), el('td', { text: fmt(r.rpg, 'd1') }), el('td', { text: fmt(r.apg, 'd1') }), el('td', { text: fmt(r.ts, 'pct') }),
+            el('td', { text: fmt(r.per, 'd1') }), el('td', { text: fmt(r.ws, 'd1') })]);
+        }))
+      ])])]);
+    }
+    function eraTable(side) {
+      var list = P.era(save, state[side]);
+      if (!list.length) return sideCol(side, names, [el('p', { class: 'pc-note', text: 'No regular-season games on record.' })]);
+      return sideCol(side, names, [el('div', { class: 'pc-h2h-wrap' }, [el('table', { class: 'pc-h2h pc-ctable' }, [
+        el('caption', { class: 'hd-visually-hidden', text: (side === 'a' ? names.a : names.b) + ': league context by season' }),
+        el('thead', null, [el('tr', null, [['Season'], ['League pace', 'Possessions per 48 minutes, league-wide'], ['League TS%'], ['TS%'], ['TS+', '100 × the player’s TS% ÷ the league’s'], ['PTS/100', 'Points per 100 possessions on the court']]
+          .map(function (t) { return el('th', { scope: 'col', title: t[1] || null, text: t[0] }); }))]),
+        el('tbody', null, list.map(function (r) {
+          return el('tr', null, [el('td', { text: r.label }), el('td', { text: fmt(r.leaguePace, 'd1') }), el('td', { text: fmt(r.leagueTs, 'pct') }), el('td', { text: fmt(r.ts, 'pct') }),
+            el('td', { text: r.tsPlus == null ? '—' : String(Math.round(r.tsPlus)) }), el('td', { text: fmt(r.pts100, 'd1') })]);
+        }))
+      ])])]);
+    }
+    var noRating = stat.id === 'ovr' && !series.a.length && !series.b.length;
+    return [
+      el('div', { class: 'pc-opts' }, [el('div', { class: 'hd-select-wrap' }, [statSel]), xSeg]),
+      block(stat.label + (ps.x === 'age' ? ' by age' : ' by season'), [legend(names), progressChart(series, stat, ps.x, names),
+        el('p', { class: 'pc-note', text: (stat.id === 'ovr' ? 'Overall is the rating recorded at the end of each season (today’s for the season in progress); seasons before the snapshots began have no point' + (noRating ? ', and neither player has one yet' : '') + '. ' : 'Regular seasons only, career totals ÷ games per season. ') +
+          (ps.x === 'age' ? 'Lined up by age on February 1 of each season, as career statistics count it.' : 'Lined up by season.') })]),
+      block('Season by season', [el('div', { class: 'pc-sw-grid' }, [table('a'), table('b')])]),
+      block('League context', [el('div', { class: 'pc-sw-grid' }, [eraTable('a'), eraTable('b')]),
+        el('p', { class: 'pc-note', text: 'How the league played each season, from every recorded game: pace and true shooting. TS+ puts a player’s efficiency against that season’s league (100 = league average). Points per 100 possessions come from the on-court tracking and show “—” where a season wasn’t tracked. Nothing is adjusted by estimate.' })])
+    ];
+  }
+
+  /* --- saved comparisons ------------------------------------------------------------------ */
+
+  function SV() { return window.HDPlayerCompareSaved; }
+  function savedBar(save) {
+    if (!SV()) return null;
+    var list = SV().list(save);
+    var mine = list.filter(function (x) { return (x.a === state.a && x.b === state.b) || (x.a === state.b && x.b === state.a); })[0];
+    return el('div', { class: 'pc-saved' }, [
+      el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-pc-save': '', disabled: !(state.a && state.b), text: mine ? 'Saved ✓' : 'Save comparison', title: mine ? 'Saved as “' + mine.name + '”' : null }),
+      list.length ? el('details', { class: 'pc-saved-list' }, [el('summary', { text: 'Saved comparisons (' + list.length + ')' }),
+        el('ul', { class: 'pc-list is-plain' }, list.map(function (x) {
+          return el('li', { class: 'pc-saved-row' }, [
+            el('button', { class: 'pc-game', type: 'button', 'data-pc-open-saved': x.id, disabled: x.missing, text: x.name }),
+            el('span', { class: 'pc-note', text: ' ' + (x.missing ? 'a player is no longer on record' : 'saved ' + window.HDSeason.formatDate(x.created)) }),
+            el('button', { class: 'hd-btn is-quiet pc-saved-del', type: 'button', 'data-pc-del-saved': x.id, 'aria-label': 'Delete saved comparison ' + x.name, text: 'Delete' })
+          ]);
+        }))]) : null
+    ]);
+  }
+
   /* --- render -------------------------------------------------------------------------- */
 
   function render(container, save, ctx) {
@@ -674,6 +876,7 @@
         el('button', { class: 'hd-btn is-quiet pc-swap', type: 'button', 'data-pc-swap': '', disabled: !(hA && hB), 'aria-label': 'Swap players', title: 'Swap players' }, [dom.icon('trade'), el('span', { text: 'Swap' })]),
         headerCard(save, hB, 'b', col.b)
       ]));
+      var bar = savedBar(save); if (bar) root.appendChild(bar);
       if (state.pick) root.appendChild(picker(save, state.pick));
       if (!hA || !hB) {
         root.appendChild(el('p', { class: 'pc-empty', text: 'Pick two players to compare.' }));
@@ -685,12 +888,36 @@
         var panel = el('div', { class: 'pc-panel', id: 'pc-panel', role: 'tabpanel', 'aria-labelledby': 'pc-tab-' + state.tab });
         var parts = state.tab === 'bio' ? bioTab(save, names) : state.tab === 'stats' ? statsTab(save, names)
           : state.tab === 'ratings' ? ratingsTab(save, names) : state.tab === 'tendencies' ? tendenciesTab(save, names)
-          : state.tab === 'career' ? careerTab(save, names) : state.tab === 'achievements' ? achievementsTab(save, names)
+          : state.tab === 'career' ? careerTab(save, names) : state.tab === 'progression' ? progressionTab(save, names) : state.tab === 'achievements' ? achievementsTab(save, names)
           : state.tab === 'contracts' ? contractsTab(save, names) : overviewTab(save, names);
         parts.forEach(function (p) { if (p) panel.appendChild(p); });
         root.appendChild(panel);
       }
       if (focusSel) { var back = root.querySelector(focusSel); if (back) back.focus(); }
+    }
+    // Saves the live save after fn() changed the saved comparisons; puts them back if the write fails
+    function persist(fn) {
+      var before = JSON.stringify(save.playerCompare || null);
+      fn();
+      if (!window.HDSaves) return Promise.resolve(true);
+      return window.HDSaves.update(save).then(function () { return true; }).catch(function () {
+        save.playerCompare = JSON.parse(before); window.alert('The saved comparisons couldn’t be saved.'); return false;
+      });
+    }
+    // Sensible starting values for the Same Age and Date Range samples
+    function periodDefaults(side) {
+      var f = state.f[side], other = state.f[side === 'a' ? 'b' : 'a'];
+      if (f.period === 'age') {
+        var mine = M().ages(save, state[side]), theirs = M().ages(save, state[side === 'a' ? 'b' : 'a']);
+        if (f.age == null || mine.indexOf(f.age) === -1) {
+          var shared = mine.filter(function (a) { return theirs.indexOf(a) !== -1; });
+          f.age = other.period === 'age' && mine.indexOf(other.age) !== -1 ? other.age : shared.length ? shared[shared.length - 1] : mine.length ? mine[mine.length - 1] : null;
+        }
+      }
+      if (f.period === 'range') {
+        if (!f.to) f.to = other.period === 'range' && other.to ? other.to : save.calendar.currentDate;
+        if (!f.from) f.from = other.period === 'range' && other.from ? other.from : window.HDSeason.addDays(f.to, -30);
+      }
     }
     function choose(side, id) {
       var other = side === 'a' ? 'b' : 'a';
@@ -718,6 +945,22 @@
       if ((t = e.target.closest('[data-pc-change]'))) { var s = t.getAttribute('data-pc-change'); state.pick = state.pick === s ? null : s; draw(state.pick ? '[data-pc-q="q"]' : '[data-pc-change="' + s + '"]'); return; }
       if ((t = e.target.closest('[data-pc-cancel]'))) { var was = state.pick; state.pick = null; draw('[data-pc-change="' + was + '"]'); return; }
       if ((t = e.target.closest('[data-pc-pick]'))) { choose(t.getAttribute('data-side'), t.getAttribute('data-pc-pick')); return; }
+      if ((t = e.target.closest('[data-pc-save]'))) {
+        persist(function () { SV().add(save, state.a, state.b, ''); }).then(function () { draw('[data-pc-save]'); }); return;
+      }
+      if ((t = e.target.closest('[data-pc-del-saved]'))) {
+        var did = t.getAttribute('data-pc-del-saved');
+        persist(function () { SV().remove(save, did); }).then(function () { draw('[data-pc-save]'); var d = root.querySelector('.pc-saved-list'); if (d) d.open = true; }); return;
+      }
+      if ((t = e.target.closest('[data-pc-open-saved]'))) {
+        var rec = SV().list(save).filter(function (x) { return x.id === t.getAttribute('data-pc-open-saved'); })[0];
+        if (rec && !rec.missing) {
+          state.a = rec.a; state.b = rec.b; state.pick = null; state.f = { a: newFilter(save), b: newFilter(save) };
+          ['a', 'b'].forEach(function (sd) { var ys = M().seasons(save, state[sd]); if (ys.length && ys.indexOf(state.f[sd].season) === -1) state.f[sd].season = ys[0]; });
+          draw('[data-pc-save]');
+        }
+        return;
+      }
       if ((t = e.target.closest('[data-pc-game]'))) {
         var gid = t.getAttribute('data-pc-game');
         if (stored(save, gid) && window.HDWatchLive) window.HDWatchLive.open(save, gid, { mode: 'history', tab: 'summary' });
@@ -744,9 +987,11 @@
       }
       if ((t = e.target.closest('[data-pc-f]'))) {
         var side = t.getAttribute('data-side'), k = t.getAttribute('data-pc-f');
-        state.f[side][k] = k === 'season' ? Number(t.value) : t.value;
+        state.f[side][k] = k === 'season' || k === 'age' ? (t.value === '' ? null : Number(t.value)) : t.value;
+        if (k === 'period') periodDefaults(side);
         draw('[data-pc-f="' + k + '"][data-side="' + side + '"]'); return;
       }
+      if ((t = e.target.closest('[data-pc-prog]'))) { state.prog[t.getAttribute('data-pc-prog')] = t.value; draw(t.getAttribute('data-pc-prog') === 'x' ? '[data-pc-prog="x"][value="' + t.value + '"]' : '[data-pc-prog="stat"]'); return; }
       if ((t = e.target.closest('[data-pc-mode]'))) { state.mode = t.value; draw('[data-pc-mode][value="' + t.value + '"]'); return; }
       if ((t = e.target.closest('[data-pc-diff]'))) { state.diff = t.checked; draw('[data-pc-diff]'); }
     });
