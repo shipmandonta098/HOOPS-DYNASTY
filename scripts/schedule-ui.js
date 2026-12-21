@@ -8,6 +8,9 @@
    The game dialog (openGame) offers View Matchup for an unplayed game of the current season,
    which opens the Team Comparisons section for it (HDTeamCompareUI.openMatchup); a completed game
    offers Pregame Matchup (the Game Center's Pregame tab with the snapshot taken at tip-off).
+   Rivalries (scripts/rivalries-ui.js): this season's games between active rivals carry a
+   class tag on the cards and the calendar; the game dialog shows the rivalry designation
+   (franchise rivalry, player rivalries between the rosters) with Rivalry history.
    ========================================================================== */
 (function () {
   'use strict';
@@ -181,6 +184,7 @@
       ]),
       periods,
       el('dl', { class: 'sc-gd-info' }, rows.map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: r[1] })]); })),
+      window.HDRivalriesUI && save.rivalries ? window.HDRivalriesUI.pregame(save, g, { link: true }) : null,
       !final && g.seasonYear === save.calendar.seasonYear ? el('div', { class: 'sc-gd-block' }, [
         el('h3', { class: 'sc-gd-sub', text: 'Top players' }),
         el('p', null, [el('strong', { text: away.abbreviation + ': ' }), document.createTextNode(leaders(g.awayId) || '—')]),
@@ -235,6 +239,11 @@
       .sort(function (a, b) { return Sn().compareDates(a.date, b.date) || a.time.localeCompare(b.time); })[0] || null;
   }
 
+  // "Heated rivalry" on games between active rivals, this season only (scripts/rivalries-ui.js)
+  function rivalTag(save, g, opts) {
+    return window.HDRivalriesUI && save.rivalries && g.seasonYear === save.calendar.seasonYear && g.status !== 'canceled' ? window.HDRivalriesUI.tag(save, g, opts) : null;
+  }
+
   function teamCard(save, g, teamId, next) {
     var home = g.homeId === teamId;
     var oppId = home ? g.awayId : g.homeId;
@@ -243,10 +252,10 @@
     var oppRec = S().record(save, g.seasonYear, oppId, g.phase === 'preseason' ? 'preseason' : 'regular');
     var spread = S().spreadFor(save, g, teamId);
     var today = g.date === save.calendar.currentDate;
-    var series = g.seriesId ? S().seriesSummary(save, g.seriesId, g.seasonYear) : null;
+    var series = g.seriesId ? S().seriesSummary(save, g.seriesId, g.seasonYear) : null, rt = rivalTag(save, g);
     var cls = 'sc-card' + (res ? (res.win ? ' is-win' : ' is-loss') : '') + (next ? ' is-next' : '') + (today ? ' is-today' : '') +
       (g.status === 'canceled' ? ' is-canceled' : '') + (g.status === 'if-necessary' ? ' is-if' : '');
-    return el('button', { class: cls, type: 'button', 'data-game-id': g.id, 'aria-label': (home ? 'Versus ' : 'At ') + opp.fullName + ', ' + dayLong(g.date) + (res ? ', ' + res.text : '') }, [
+    return el('button', { class: cls, type: 'button', 'data-game-id': g.id, 'aria-label': (home ? 'Versus ' : 'At ') + opp.fullName + ', ' + dayLong(g.date) + (res ? ', ' + res.text : '') + (rt ? ', ' + rt.title : '') }, [
       el('span', { class: 'sc-card-ha', text: home ? 'VS' : '@' }),
       logo(badge(opp), 36),
       el('span', { class: 'sc-card-main' }, [
@@ -257,7 +266,7 @@
       el('span', { class: 'sc-card-right' }, [
         res ? el('span', { class: 'sc-result ' + (res.win ? 'is-win' : 'is-loss'), text: res.text })
           : el('span', { class: 'sc-status', text: next ? 'Next game' : today ? 'Today' : S().statusLabel(g) }),
-        el('span', { class: 'sc-card-tags' }, [b2bChip(save, g, teamId),
+        el('span', { class: 'sc-card-tags' }, [rt, b2bChip(save, g, teamId),
           g.status !== 'canceled' ? el('span', { class: 'sc-spread', text: me.abbreviation + ' ' + S().formatSpread(spread) }) : null])
       ])
     ]);
@@ -438,15 +447,16 @@
       var cell = el('div', { class: 'sc-cal-cell' + (iso === today ? ' is-today' : ''), role: 'gridcell', 'aria-current': iso === today ? 'date' : null }, [el('span', { class: 'sc-cal-day', text: String(day) })]);
       (evByDate[iso] || []).forEach(function (e) { cell.appendChild(el('span', { class: 'sc-cal-event', title: e.label, text: e.short })); });
       gs.forEach(function (g) {
-        var home = g.homeId === st.teamId, opp = id(save, g, home ? g.awayId : g.homeId), res = resultFor(g, st.teamId);
+        var home = g.homeId === st.teamId, opp = id(save, g, home ? g.awayId : g.homeId), res = resultFor(g, st.teamId), rt = rivalTag(save, g, { short: true });
         cell.appendChild(el('button', { class: 'sc-cal-game' + (res ? (res.win ? ' is-win' : ' is-loss') : ''), type: 'button', 'data-game-id': g.id,
-          'aria-label': (home ? 'Versus ' : 'At ') + opp.fullName + (res ? ', ' + res.text : '') }, [
+          'aria-label': (home ? 'Versus ' : 'At ') + opp.fullName + (res ? ', ' + res.text : '') + (rt ? ', ' + rt.title : '') }, [
           el('span', { class: 'sc-cal-opp', text: (home ? '' : '@') + opp.abbreviation }),
           res ? el('span', { class: 'sc-cal-res', text: (res.win ? 'W' : 'L') + (g.ot ? '/OT' : '') }) : null,
           res ? el('span', { class: 'sc-cal-line', text: res.score })
             : el('span', { class: 'sc-cal-line' }, [el('span', { class: 'sc-cal-abbr', text: me.abbreviation + ' ' }), document.createTextNode(S().formatSpread(S().spreadFor(save, g, st.teamId)))]),
           !res ? el('span', { class: 'sc-cal-time', text: tipoff(g) }) : null,
-          b2bChip(save, g, st.teamId)
+          b2bChip(save, g, st.teamId),
+          rt
         ]));
       });
       grid.appendChild(cell);
@@ -486,9 +496,9 @@
         el('span', { class: 'sc-lg-score', text: final ? String(score) : '' })
       ]);
     }
-    var series = g.seriesId ? S().seriesSummary(save, g.seriesId, g.seasonYear) : null;
+    var series = g.seriesId ? S().seriesSummary(save, g.seriesId, g.seasonYear) : null, rt = rivalTag(save, g);
     return el('button', { class: 'sc-lg-card' + (mine ? ' is-mine' : '') + (g.status === 'canceled' ? ' is-canceled' : ''), type: 'button', 'data-game-id': g.id,
-      'aria-label': away.fullName + ' at ' + home.fullName + (final ? ', final ' + g.awayScore + ' to ' + g.homeScore : ', ' + time12(g.time)) }, [
+      'aria-label': away.fullName + ' at ' + home.fullName + (final ? ', final ' + g.awayScore + ' to ' + g.homeScore : ', ' + time12(g.time)) + (rt ? ', ' + rt.title : '') }, [
       el('div', { class: 'sc-lg-top' }, [
         el('span', { class: 'sc-lg-time', text: final ? S().statusLabel(g) : g.status === 'scheduled' ? tipoff(g) : S().statusLabel(g) }),
         el('span', { class: 'sc-lg-phase', text: S().roundName(g, S().season(save, g.seasonYear)) })
@@ -497,7 +507,8 @@
       row(home, g.homeId, g.homeScore, final && g.homeScore > g.awayScore),
       el('div', { class: 'sc-lg-foot' }, [
         el('span', { class: 'sc-spread', text: (final ? 'Pregame: ' : '') + fav.text }),
-        series ? el('span', { class: 'sc-lg-series', text: series }) : null
+        series ? el('span', { class: 'sc-lg-series', text: series }) : null,
+        rt
       ])
     ]);
   }

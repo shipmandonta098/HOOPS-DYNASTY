@@ -76,3 +76,37 @@
   .rv-ev .rv-dv { grid-column: 1 / -1; text-align: left; }
   .rv-head-pair { flex-direction: column; align-items: flex-start; }
 }
+
+/* --- other screens (PR2) --- */
+/* class tag on schedule cards, the calendar and the Watch Live scoreboard */
+.rv-tag { display: inline-block; padding: 0.05rem 0.4rem; border: 1px solid var(--border); border-radius: 999px; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; color: var(--text-muted); line-height: 1.4; }
+.rv-tag.is-developing { color: var(--text); }
+.rv-tag.is-established { color: var(--rv-established); border-color: var(--rv-established); }
+.rv-tag.is-heated { color: var(--rv-heated); border-color: var(--rv-heated); }
+.rv-tag.is-historic { color: var(--rv-historic); border-color: var(--rv-historic); background: color-mix(in srgb, var(--rv-historic) 8%, transparent); }
+.sc-cal-game .rv-tag { margin-top: 2px; font-size: 0.5625rem; padding: 0 0.3rem; }
+.sc-lg-foot .rv-tag { margin-left: auto; }
+.wl-mid .rv-tag { justify-self: center; align-self: center; }
+
+/* pregame designation: schedule game dialog, View Matchup header, Watch Live pregame */
+.rv-pre { display: grid; gap: 0.4rem; min-width: 0; margin: 0.6rem 0; padding: 0.6rem 0.8rem; border: 1px solid var(--line); border-left: 0.2rem solid var(--border-strong); border-radius: 0.4rem; background: var(--surface-raised); font-size: 0.8125rem; }
+.rv-pre.is-established { border-left-color: var(--rv-established); }
+.rv-pre.is-heated { border-left-color: var(--rv-heated); }
+.rv-pre.is-historic { border-left-color: var(--rv-historic); }
+.rv-pre-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.7rem; min-width: 0; }
+.rv-pre-top .rv-bar { flex: 1 1 8rem; max-width: 14rem; min-width: 6rem; }
+.rv-pre-label { font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
+.rv-pre-facts, .rv-pre-last { margin: 0; overflow-wrap: anywhere; }
+.rv-pre-players { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; }
+.rv-pre-pair { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+.rv-pre-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.rv-mh { display: grid; gap: 0.5rem; min-width: 0; font-size: 0.8125rem; }
+
+/* compact tables: Team History › Rivalries, profile › Rivals */
+.rv-mini-scroll { min-width: 0; }
+.rv-mini .rv-bar { min-width: 6.5rem; }
+.rv-mini td, .rv-mini th { vertical-align: middle; }
+.rv-acts { display: inline-flex; flex-wrap: wrap; gap: 0.35rem; }
+.rv-view { white-space: nowrap; }
+.rv-pp-note { margin: 0.5rem 0 0; }
+.pp-rivals { grid-column: 1 / -1; min-width: 0; }
