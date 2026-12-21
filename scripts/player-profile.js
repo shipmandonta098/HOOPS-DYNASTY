@@ -406,7 +406,9 @@
             ]),
             el('div', { class: 'wt-name-row' }, [
               el('h2', { class: 'pp-name', id: 'pp-name', tabindex: '-1', text: window.HDPlayerIdentity.fullName(player) }),
-              window.HDWatchListUI ? window.HDWatchListUI.star('player', player.id, window.HDPlayerIdentity.fullName(player), { className: 'is-large' }) : null
+              window.HDWatchListUI ? window.HDWatchListUI.star('player', player.id, window.HDPlayerIdentity.fullName(player), { className: 'is-large' }) : null,
+              // Player Comparisons (not for draft prospects: their ratings are behind your scouting)
+              !player.prospect && window.HDPlayerCompareUI && window.HDPlayerCompareUI.canOpen() ? el('button', { class: 'hd-btn is-quiet pp-compare', type: 'button', 'data-pp-compare': player.id, text: 'Compare' }) : null
             ]),
             el('p', { class: 'pp-sub', text: player.retired ? window.HDRoster.POSITION_NAMES[player.position] + ' · Retired ' + dateLabel(player.retiredDate)
               : player.prospect ? 'Draft prospect · ' + player.prospect.year + ' Draft · ' + window.HDRoster.POSITION_NAMES[player.position] + (window.HDDraft ? ' · ' + window.HDDraft.background(player) : '')
@@ -455,6 +457,8 @@
     // Click on the backdrop (the dialog element itself, outside the sheet)
     dialog.addEventListener('click', function (e) {
       if (e.target === dialog) close();
+      var cmp = e.target.closest('[data-pp-compare]');
+      if (cmp && state) { window.HDPlayerCompareUI.compareWith(state.save, cmp.getAttribute('data-pp-compare')); return; }
       var coachLink = e.target.closest('[data-coach-id]');
       if (coachLink && state) { open(state.save, coachLink.getAttribute('data-coach-id'), { coach: true }); return; }
       var link = e.target.closest('[data-player-id]');

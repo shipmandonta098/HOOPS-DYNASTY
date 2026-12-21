@@ -1,0 +1,141 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Player Comparisons (scripts/player-compare-ui.js)
+   Theme tokens and rem only. Side colours arrive as --pc-a / --pc-b on .pc-root
+   (team colours, or neutral tones without a team) and are used for dots, stripes
+   and bars only, never for text; ratings keep the HDRatings tier colours.
+   ========================================================================== */
+
+.pc-root { display: grid; gap: 1rem; min-width: 0; --pc-a: var(--accent); --pc-b: var(--text-muted); }
+.pc-note { margin: 0; font-size: 0.8125rem; color: var(--text-soft); line-height: 1.45; }
+.pc-empty { margin: 0; font-size: 0.875rem; color: var(--text-muted); }
+.pc-lead { margin: 0; font-size: 0.9375rem; line-height: 1.5; color: var(--text); }
+.pc-label { display: block; margin-bottom: 0.3rem; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+
+/* side tag: dot in the side colour plus the name (never colour alone) */
+.pc-tag { display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; font-weight: 800; color: var(--text); overflow-wrap: anywhere; }
+.pc-dot { flex: none; display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 999px; background: var(--pc-a); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 25%, transparent); }
+.is-b .pc-dot, .pc-tag.is-b .pc-dot { background: var(--pc-b); }
+.pc-dot-space { flex: none; display: inline-block; width: 0.6rem; }
+
+/* header cards */
+.pc-heads { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 0.75rem; min-width: 0; }
+.pc-swap { align-self: center; display: inline-flex; align-items: center; gap: 0.35rem; min-height: var(--tap); }
+.pc-card { display: grid; align-content: start; gap: 0.7rem; min-width: 0; padding: 0.85rem 0.9rem; border: 1px solid var(--border); border-top: 0.3rem solid var(--pc-color); border-radius: var(--radius); background: var(--surface-raised); }
+.pc-card.is-empty { justify-items: start; }
+.pc-card-top { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.pc-portrait { flex: none; width: 4.5rem; height: 4.5rem; }
+.pc-ident { display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; min-width: 0; }
+.pc-side { font-size: 0.6875rem; letter-spacing: 0.06em; text-transform: uppercase; }
+.pc-side .pc-tag { color: var(--text-muted); }
+.pc-name { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-family: var(--font-display); font-size: 1.2rem; font-weight: 800; line-height: 1.2; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.pc-name:hover { text-decoration: underline; }
+.pc-name:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pc-team { display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; font-size: 0.8125rem; color: var(--text-soft); overflow-wrap: anywhere; }
+.pc-team img { flex: none; width: 1.125rem; height: 1.125rem; object-fit: contain; }
+.pc-status { padding: 0.05rem 0.45rem; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-soft); }
+.pc-status.is-hof { border-color: var(--hof-gold); color: var(--text); }
+.pc-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr)); gap: 0.5rem 0.75rem; margin: 0; }
+.pc-fact { min-width: 0; }
+.pc-fact dt { font-size: 0.6875rem; font-weight: 700; color: var(--text-muted); }
+.pc-fact dd { margin: 0.1rem 0 0; font-size: 0.9375rem; font-weight: 600; color: var(--text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.pc-injury { display: flex; align-items: center; gap: 0.35rem; margin: 0; font-size: 0.8125rem; font-weight: 600; color: var(--text); }
+.pc-injury .hd-icon { color: var(--text-muted); }
+.pc-injury.is-severe { font-weight: 800; }
+.pc-change { justify-self: start; min-height: var(--tap); }
+
+/* picker */
+.pc-picker { display: grid; gap: 0.75rem; min-width: 0; padding: 0.9rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); }
+.pc-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.pc-picker-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0.6rem 0.75rem; min-width: 0; }
+.pc-field { min-width: 0; }
+.pc-field-q { grid-column: 1 / -1; }
+.pc-field .hd-select-wrap, .pc-field .hd-select, .pc-field .hd-input { width: 100%; }
+.pc-age-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0.4rem; font-size: 0.8125rem; color: var(--text-muted); }
+.pc-results { display: grid; gap: 0.5rem; min-width: 0; }
+.pc-result-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: 0.4rem; margin: 0; padding: 0; list-style: none; max-height: 24rem; overflow-y: auto; }
+.pc-result { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name ovr' 'meta ovr'; align-items: center; gap: 0.1rem 0.6rem; width: 100%; min-height: var(--tap); padding: 0.45rem 0.6rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.pc-result:hover { background: color-mix(in srgb, var(--text) 6%, var(--surface-raised)); }
+.pc-result:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pc-result-name { grid-area: name; font-weight: 700; overflow-wrap: anywhere; }
+.pc-result-meta { grid-area: meta; font-size: 0.75rem; color: var(--text-soft); overflow-wrap: anywhere; }
+.pc-result-ovr { grid-area: ovr; font-weight: 800; }
+
+/* tabs and blocks */
+.pc-tabs { min-width: 0; }
+.pc-panel { display: grid; gap: 1rem; min-width: 0; }
+.pc-block { display: grid; align-content: start; gap: 0.6rem; min-width: 0; padding: 0.9rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.pc-block-title { margin: 0; font-family: var(--font-display); font-size: 1.05rem; font-weight: 800; color: var(--text); }
+.pc-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1rem; min-width: 0; }
+.pc-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; min-width: 0; }
+.pc-seg { flex-wrap: wrap; }
+.pc-seg span { padding-left: 0.7rem; padding-right: 0.7rem; white-space: nowrap; }
+.pc-toggle { display: inline-flex; align-items: center; gap: 0.45rem; min-height: var(--tap); font-size: 0.875rem; font-weight: 600; color: var(--text); cursor: pointer; }
+.pc-toggle input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+
+/* comparison rows: A value | label | B value */
+.pc-table { display: grid; width: 100%; max-width: 56rem; justify-self: center; min-width: 0; }
+.pc-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(6rem, 1.1fr) minmax(0, 1fr); align-items: center; gap: 0.6rem; min-width: 0; padding: 0.35rem 0.25rem; border-top: 1px solid var(--border); }
+.pc-row:nth-child(even):not(.pc-row-head) { background: color-mix(in srgb, var(--text) 3%, transparent); }
+.pc-row-head { border-top: 0; font-size: 0.75rem; }
+.pc-cell { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.35rem; min-width: 0; font-size: 0.9375rem; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
+.pc-cell .pc-val, .pc-cell strong, .pc-cell .hd-rating { white-space: nowrap; }
+.pc-row-head .pc-tag { overflow-wrap: normal; max-width: 100%; }
+.pc-row-head .pc-tag > span:last-child { min-width: 0; overflow-wrap: break-word; }
+/* side A mirrors side B: dot nearest the label, then value, then the gap (row-reverse, so flex-start sits at the right) */
+.pc-cell.is-a { justify-content: flex-start; text-align: right; flex-direction: row-reverse; }
+.pc-row-head .pc-cell.is-a { flex-direction: row; justify-content: flex-end; }
+.pc-cell.is-win .pc-dot { align-self: center; }
+.pc-cell.is-win .pc-val, .pc-cell.is-win strong { font-weight: 800; }
+.pc-row.is-bio .pc-cell { font-size: 0.875rem; }
+.pc-label-cell { display: flex; align-items: center; justify-content: center; gap: 0.25rem; min-width: 0; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); text-align: center; overflow-wrap: anywhere; }
+.pc-low { font-size: 0.75rem; color: var(--text-muted); }
+.pc-diff { font-size: 0.75rem; font-weight: 700; color: var(--text-soft); white-space: nowrap; }
+.pc-cell.is-a .pc-diff { order: 0; }
+
+/* statistics */
+.pc-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 0.75rem; min-width: 0; }
+.pc-filter { display: grid; gap: 0.4rem; min-width: 0; padding: 0.6rem 0.7rem; border: 1px solid var(--border); border-left: 0.25rem solid var(--pc-a); border-radius: var(--radius); background: var(--surface); }
+.pc-filter.is-b { border-left-color: var(--pc-b); }
+.pc-filter-name { font-size: 0.8125rem; }
+.pc-filter-row { display: flex; flex-wrap: wrap; gap: 0.4rem; min-width: 0; }
+.pc-filter-row .hd-select-wrap { flex: 1 1 8rem; min-width: 0; }
+.pc-filter-row .hd-select { width: 100%; }
+.pc-samples { display: grid; gap: 0.25rem; }
+.pc-sample { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; margin: 0; font-size: 0.8125rem; color: var(--text-soft); }
+
+/* ratings and tendencies */
+.pc-rtable { display: grid; min-width: 0; }
+.pc-rrow { display: grid; grid-template-columns: minmax(6rem, 1fr) minmax(0, 1.3fr) minmax(0, 1.3fr); align-items: center; gap: 0.6rem; min-width: 0; padding: 0.3rem 0.15rem; border-top: 1px solid var(--border); }
+.pc-rrow.pc-row-head { border-top: 0; font-size: 0.75rem; }
+.pc-rlabel { min-width: 0; font-size: 0.875rem; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.pc-rcell { display: grid; grid-template-columns: 0.6rem 2.1rem minmax(2rem, 1fr) 2.2rem; align-items: center; gap: 0.35rem; min-width: 0; font-variant-numeric: tabular-nums; }
+.pc-rcell.is-tend { grid-template-columns: 2rem minmax(2rem, 1fr); grid-template-areas: 'v bar' 't t'; row-gap: 0.1rem; }
+.pc-rcell.is-tend .pc-tval { grid-area: v; text-align: right; font-weight: 700; color: var(--text); }
+.pc-rcell.is-tend .pc-bar { grid-area: bar; }
+.pc-ttext { grid-area: t; font-size: 0.75rem; color: var(--text-soft); overflow-wrap: anywhere; }
+.pc-rval { text-align: right; }
+.pc-rcell.is-win .pc-rval { font-weight: 800; }
+.pc-bar { position: relative; display: block; height: 0.5rem; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent); }
+.pc-bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--pc-a); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent); }
+.pc-bar.is-b .pc-bar-fill { background: var(--pc-b); }
+.pc-rcell.is-tend .pc-bar-fill { background: color-mix(in srgb, var(--text) 45%, transparent); }
+
+/* overview lists */
+.pc-sw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 1rem; }
+.pc-sw { display: grid; align-content: start; gap: 0.35rem; min-width: 0; padding-left: 0.6rem; border-left: 0.25rem solid var(--pc-a); }
+.pc-sw.is-b { border-left-color: var(--pc-b); }
+.pc-sw-title { margin: 0; font-size: 0.9375rem; }
+.pc-sub { margin: 0.25rem 0 0; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
+.pc-list { display: grid; gap: 0.25rem; margin: 0; padding-left: 1.1rem; font-size: 0.875rem; line-height: 1.4; color: var(--text); }
+
+/* phones: header cards stack, swap sits between them */
+@media (max-width: 40rem) {
+  .pc-heads { grid-template-columns: minmax(0, 1fr); }
+  .pc-swap { justify-self: center; }
+  .pc-row { grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 0.9fr) minmax(0, 1fr); gap: 0.4rem; }
+  .pc-rrow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .pc-rrow > .pc-rlabel { grid-column: 1 / -1; }
+  .pc-rrow.pc-row-head > :first-child { display: none; }
+  .pc-rcell { grid-template-columns: 0.6rem 2rem minmax(1.5rem, 1fr) 2rem; }
+}
+.pp-compare { flex: none; margin-left: 0.4rem; min-height: var(--tap); }
