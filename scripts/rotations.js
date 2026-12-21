@@ -15,6 +15,9 @@
    built-in rotation). A saved rotation is used only while it's valid for
    the current roster (exactly 5 × G minutes, full units of rostered players);
    after a trade or signing it falls back to the default until fixed.
+   coverInjuries()  a game some of the saved rotation's players miss (injured): each
+                hole is covered from the user's own rotation (backup starts, takes his
+                minutes) instead of dropping it; the saved rotation itself is unchanged.
 
    recommend()  the coaching staff's minutes for the next game (ability, fit,
                 role, age, stamina, durability, energy, recent load and form,
@@ -210,6 +213,98 @@
       closing: POSITIONS.map(function (k) { return rot.units.closing[k]; }),
       foulAggression: rot.foulAggression, garbage: rot.garbage
     };
+  }
+
+  /**
+   * A saved rotation (forEngine shape) for a game some of its players miss (injured):
+   * each hole is covered from the user's own rotation instead of dropping it.
+   *   starter out  -> his bench-unit counterpart starts, else the healthy player the
+   *                   rotation plays most at that spot (primary/secondary position)
+   *   his minutes  -> to his replacement (up to the game length); any excess is shared
+   *                   by the healthy players in the rotation at his spot, in proportion
+   *                   to their minutes, then by the whole healthy rotation
+   *   unit holes   -> the next healthy player at that spot not already in the unit
+   * A player saved at 0 minutes stays out unless nobody else can fill the spot; a
+   * capped player keeps his cap unless he's the backup at the injured spot.
+   * Pure and deterministic (no randomness). -> a new forEngine object, or null when
+   * the healthy roster can't cover the game (the caller then uses its fallback).
+   */
+  function coverInjuries(save, teamId, R, outIds) {
+    if (!R) return null;
+    var out = {}; (outIds || []).forEach(function (id) { out[id] = 1; });
+    var hurt = Object.keys(R.minutes).filter(function (id) { return out[id]; }).concat(['starters', 'bench', 'closing'].reduce(function (a, u) {
+      return a.concat(R[u].filter(function (id) { return out[id] && !(id in R.minutes); }));
+    }, []));
+    var inUnits = function (id) { return ['starters', 'bench', 'closing'].some(function (u) { return R[u].indexOf(id) !== -1; }); };
+    hurt = hurt.filter(function (id, i) { return hurt.indexOf(id) === i && ((R.minutes[id] || 0) > 0 || inUnits(id)); });
+    if (!hurt.length) return R;
+    var MAX = totals(save).max, TOT = totals(save).total;
+    var byId = {}; roster(save, teamId).forEach(function (p) { byId[p.id] = p; });
+    var m = Object.assign({}, R.minutes), units = { starters: R.starters.slice(), bench: R.bench.slice(), closing: R.closing.slice() };
+    var healthy = Object.keys(byId).filter(function (id) { return !out[id]; });
+    if (healthy.length < 5) return null;
+    var pos = function (id) { return R.positions[id] || { primary: byId[id] && byId[id].position, secondary: null }; };
+    var covers = function (id, k) { var ps = pos(id); return ps.primary === k || ps.secondary === k; };
+    // most-played healthy players first: at the spot, then anyone; overall and id break ties
+    function ranked(k) {
+      return healthy.slice().sort(function (a, b) {
+        return (covers(b, k) ? 1 : 0) - (covers(a, k) ? 1 : 0) || (m[b] || 0) - (m[a] || 0) || (byId[b].overall || 0) - (byId[a].overall || 0) || (a < b ? -1 : 1);
+      });
+    }
+    // whole minutes to `ids` in proportion to their minutes (largest remainder), each capped at MAX
+    function spread(ids, amount) {
+      for (var pass = 0; amount > 0 && pass < 6; pass++) {
+        var room = ids.filter(function (id) { return (m[id] || 0) < MAX; });
+        if (!room.length) break;
+        var w = room.map(function (id) { return Math.max(1, m[id] || 0); }), tw = w.reduce(function (a, b) { return a + b; }, 0);
+        var give = room.map(function (id, i) { return Math.min(MAX - (m[id] || 0), Math.floor(amount * w[i] / tw)); });
+        var rem = room.map(function (id, i) { return amount * w[i] / tw - Math.floor(amount * w[i] / tw); });
+        var given = give.reduce(function (a, b) { return a + b; }, 0);
+        var order = room.map(function (id, i) { return i; }).sort(function (a, b) { return rem[b] - rem[a] || (room[a] < room[b] ? -1 : 1); });
+        for (var j = 0; given < amount && j < order.length; j++) { var i2 = order[j]; if ((m[room[i2]] || 0) + give[i2] < MAX) { give[i2]++; given++; } }
+        room.forEach(function (id, i) { m[id] = (m[id] || 0) + give[i]; });
+        amount -= given;
+      }
+      return amount;
+    }
+    // the most-played first, so a starter's hole is settled before a reserve's
+    hurt.sort(function (a, b) { return (R.minutes[b] || 0) - (R.minutes[a] || 0) || (a < b ? -1 : 1); });
+    for (var h = 0; h < hurt.length; h++) {
+      var x = hurt[h], left = m[x] || 0; m[x] = 0;
+      var si = units.starters.indexOf(x), bi = units.bench.indexOf(x), ci = units.closing.indexOf(x);
+      var k = si !== -1 ? POSITIONS[si] : bi !== -1 ? POSITIONS[bi] : ci !== -1 ? POSITIONS[ci] : pos(x).primary;
+      var cand = ranked(k);
+      var to = null;
+      if (si !== -1) {
+        var sub = units.bench[si] && !out[units.bench[si]] && units.starters.indexOf(units.bench[si]) === -1 ? units.bench[si] : null;
+        to = sub || cand.filter(function (id) { return units.starters.indexOf(id) === -1; })[0];
+        if (!to) return null;
+        units.starters[si] = to;
+      } else if (left > 0) {
+        // a reserve's minutes: the next player at his spot who isn't starting (else anyone at it)
+        to = cand.filter(function (id) { return (m[id] || 0) > 0 && units.starters.indexOf(id) === -1 && covers(id, k); })[0] || cand[0];
+      }
+      if (left > 0) {
+        var take = Math.min(left, MAX - (m[to] || 0)); m[to] = (m[to] || 0) + take; left -= take;
+        if (left > 0) left = spread(healthy.filter(function (id) { return (m[id] || 0) > 0 && covers(id, k); }), left);
+        if (left > 0) left = spread(healthy.filter(function (id) { return (m[id] || 0) > 0; }), left);
+        if (left > 0) left = spread(healthy, left);
+        if (left > 0) return null;
+      }
+      ['bench', 'closing'].forEach(function (u) {
+        var i = units[u].indexOf(x);
+        if (i === -1) return;
+        var pref = (u === 'closing' ? [units.starters[i]] : []).concat(cand);
+        units[u][i] = pref.filter(function (id) { return id && !out[id] && units[u].indexOf(id) === -1 && (m[id] || 0) > 0; })[0] || null;
+      });
+    }
+    // still a playable rotation: the full minute pool, five healthy players with minutes in every unit
+    var total = Object.keys(m).reduce(function (a, id) { return a + (m[id] || 0); }, 0);
+    var unitsOk = ['starters', 'bench', 'closing'].every(function (u) {
+      return units[u].length === 5 && units[u].every(function (id) { return id && !out[id] && (m[id] || 0) > 0; }) && new Set(units[u]).size === 5;
+    });
+    if (total !== TOT || !unitsOk || Object.keys(m).some(function (id) { return out[id] && m[id] > 0; })) return null;
+    return Object.assign({}, R, { minutes: m, starters: units.starters, bench: units.bench, closing: units.closing, covered: hurt.slice() });
   }
 
   /* --- positional coverage ---------------------------------------------------- */
@@ -486,5 +581,5 @@
 
   return { POSITIONS: POSITIONS, TOTAL: TOTAL, MAX: MAX, SPLIT: SPLIT, UNITS: UNITS, REC: REC, foulShift: foulShift, foulRule: foulRule,
     gameMinutes: gameMinutes, totals: totals, rescale: rescale, coverage: coverage, recommend: recommend, applyRecommendation: applyRecommendation, feedback: feedback, nextGameContext: nextGameContext,
-    defaults: defaults, get: get, validate: validate, spill: spill, store: store, reset: reset, forEngine: forEngine, isValid: isValid };
+    defaults: defaults, get: get, validate: validate, spill: spill, store: store, reset: reset, forEngine: forEngine, coverInjuries: coverInjuries, isValid: isValid };
 });

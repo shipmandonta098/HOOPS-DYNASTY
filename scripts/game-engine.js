@@ -344,11 +344,11 @@
     // A saved rotation (Rotations tab) replaces the coach's default: its minutes,
     // units, foul-trouble and garbage-time settings travel in the game snapshot
     var R = Rotations() ? Rotations().forEngine(save, teamId) : null, rot = null;
-    // a saved rotation that counts on an injured player: the staff's recommendation for this game instead
-    if (R && gr && gr.out.length) {
-      var hurt = {}; gr.out.forEach(function (p) { hurt[p.id] = 1; });
-      if (R.starters.concat(R.bench, R.closing).some(function (id) { return hurt[id]; }) || Object.keys(R.minutes).some(function (id) { return hurt[id] && R.minutes[id] > 0; })) R = null;
-    }
+    // a saved rotation that counts on an injured player: his spot and minutes are covered from the
+    // user's own rotation for this game (HDRotations.coverInjuries); only when the healthy roster
+    // can't cover it does the staff's recommendation take over. Pregame setup: nothing here draws
+    // on st.rng, and a finished game replays from its stored snapshot.
+    if (R && gr && gr.out.length) R = Rotations().coverInjuries ? Rotations().coverInjuries(save, teamId, R, gr.out.map(function (p) { return p.id; })) : null;
     // No saved rotation: the coaching staff's recommendation for this game
     // (energy, back-to-backs, phase, game length) instead of a fixed preset
     if (!R && Rotations() && Rotations().recommend && starterIds.length === 5) {
