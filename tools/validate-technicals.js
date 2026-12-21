@@ -114,7 +114,8 @@ ok(neu.dbl > 0 && neu.dbl % 2 === 0, 'double technicals missing or unpaired: ' +
 ok(v10.dbl === 0, 'version 10 games called double technicals: ' + v10.dbl);
 ok(v10.player > 0, 'version 10 games called no technicals');
 ok(old.player === 0 && old.coach === 0, 'version 9 games called technicals');
-ok(Math.abs(old.pf - neu.pf) / old.pf < 0.03, 'personal fouls moved: v9 ' + old.pf + ' vs v10 ' + neu.pf);
+// technicals (version 10) leave personal fouls alone; later versions change the foul rate on purpose (21: shooting fouls, 22: pace)
+ok(Math.abs(old.pf - v10.pf) / old.pf < 0.03, 'personal fouls moved: v9 ' + old.pf + ' vs v10 ' + v10.pf);
 
 console.log('\n' + checks + ' checks, ' + fails + ' failures');
 samples.forEach(function (s) { console.log('  FAIL: ' + s); });
