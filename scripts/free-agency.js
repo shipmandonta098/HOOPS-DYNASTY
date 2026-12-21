@@ -2163,10 +2163,13 @@
     // guarantees first) are released, and those waivers settle at once (summer moves, before the refill)
     var cut = trimRosters(save, Y, date);
     if (cut.length) out.trimmed = cut;
-    for (var wr = 0; wr < 5 && waiverList(save).length; wr++) {          // a claim can cut someone in turn
-      var w2 = processWaivers(save, null, true);
-      out.waivers.claimed = out.waivers.claimed.concat(w2.claimed); out.waivers.cleared = out.waivers.cleared.concat(w2.cleared);
+    function settleWaivers() {
+      for (var wr = 0; wr < 5 && waiverList(save).length; wr++) {        // a claim can cut someone in turn
+        var w2 = processWaivers(save, null, true);
+        out.waivers.claimed = out.waivers.claimed.concat(w2.claimed); out.waivers.cleared = out.waivers.cleared.concat(w2.cleared);
+      }
     }
+    settleWaivers();
     // Controlled top-up: only below the floor
     var floor = Math.round(save.teams.length * CONFIG.poolFloorPerTeam);
     if (pool(save).length < floor) { var add = generate(save, floor - pool(save).length, 'supplemental'); save.freeAgents = save.freeAgents.concat(add); out.generated += add.length; }
@@ -2198,6 +2201,8 @@
         if (sign(save, tid, best.p.id, ct.salary, ct.years, { option: ct.option, guarantee: ct.guarantee, date: date, startSeason: Y, batch: true, eventKey: 'fa-signing:' + Y + ':' + best.p.id + ':' + tid })) { out.signed++; changed[tid] = true; }
       });
     }
+    // a CPU team matching an offer sheet on a full roster cuts someone (settleSheet): those waivers settle now too
+    settleWaivers();
     // The user's roster never starts a season short-handed: below the floor (expiring deals
     // nobody extended), the best available players are signed to 1-year minimum deals
     var uid = save.userTeamId;
