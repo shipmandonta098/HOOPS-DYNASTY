@@ -1,23 +1,33 @@
 /* ==========================================================================
    HOOPS DYNASTY — Player Comparisons section (scripts/player-compare-ui.js, HDPlayerCompareUI)
-   Model: scripts/player-compare.js (HDPlayerCompare). Styles: styles/player-compare.css.
+   Models: scripts/player-compare.js (HDPlayerCompare), scripts/player-compare-career.js
+   (HDPlayerCompareCareer). Styles: styles/player-compare.css.
 
    Any two players side by side: active players, free agents, retired players and
    Hall of Famers, by permanent id. Player A defaults to your team's best player,
    Player B to the best player at the same position elsewhere. Each side has a
    Change button that opens a search (name, status, team, position, age); a player
-   can't be compared with himself, and a swap button flips the sides.
+   can't be compared with themselves, and a swap button flips the sides.
    Header cards (portrait, team colours and logo, jersey, position, age, OVR / POT,
    status, injury), then tabs:
      Overview      summary rows with advantages, accomplishments, strengths and
                    weaknesses read for each player's role, a written comparison
      Biography     the stored bio, "—" where the game keeps nothing
      Statistics    each side's own sample (season / career / last 5 · 10 · 20 games,
-                   any season he played, any competition), one shared mode (Per Game,
-                   Totals, Per 36, Per 100, Advanced); every sample says its games
-                   and minutes; values a sample can't support show "—"
-     Ratings       OVR / POT and every attribute group, with the HDRatings tiers
+                   any season played, any competition), one shared mode (Per Game,
+                   Totals, Per 36, Per 100, Advanced, Game Highs); every sample says its
+                   games and minutes; values a sample can't support show "—"; a Game
+                   High with one game opens it in Watch Live, "×n" if reached n times
+     Career        summary (seasons, franchises, playoff / Finals appearances,
+                   championships, peak OVR, earnings), regular-season and postseason
+                   lines, best seasons, milestones, head-to-head (kept box scores,
+                   opposite teams only; never implies who guarded whom)
+     Achievements  award / title / honor counts, each expandable to its seasons; gold
+                   accent on championships, Finals MVP and MVP; franchises
+     Ratings       OVR / POT and every attribute group, with the HDRatings tiers;
+                   rating history (real season-end snapshots, then today)
      Tendencies    style, not quality: never highlighted
+     Contracts     side by side, never highlighted: a salary isn't better or worse
    Advantages: the better value is bold with a dot in that side's colour and a
    visually hidden "advantage" (never colour alone); lower-is-better stats (TOV,
    TOV%, DefRtg) read correctly; volume, role, age, size, salary and tendencies are
@@ -34,7 +44,8 @@
   function Rt() { return window.HDRatings; }
 
   var state = null, hooks = {}, pending = null;
-  var TABS = [['overview', 'Overview'], ['bio', 'Biography'], ['stats', 'Statistics'], ['ratings', 'Ratings'], ['tendencies', 'Tendencies']];
+  var TABS = [['overview', 'Overview'], ['bio', 'Biography'], ['stats', 'Statistics'], ['career', 'Career'], ['achievements', 'Achievements'],
+    ['ratings', 'Ratings'], ['tendencies', 'Tendencies'], ['contracts', 'Contracts']];
   var POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C'];
 
   function configure(h) { hooks = Object.assign(hooks, h || {}); }
@@ -336,9 +347,22 @@
     var mode = state.mode, cols = mode === 'advanced' ? M().ADV : M().TRAD;
     var key = mode === 'advanced' ? 'advanced' : mode;
     var va = sA.modes[key] || {}, vb = sB.modes[key] || {};
-    var modeSeg = el('div', { class: 'hd-segmented pc-seg', role: 'radiogroup', 'aria-label': 'Stat mode' }, M().MODES.map(function (m) {
+    var modes = M().MODES.concat(C() ? [{ id: 'highs', label: 'Game Highs' }] : []);
+    var modeSeg = el('div', { class: 'hd-segmented pc-seg', role: 'radiogroup', 'aria-label': 'Stat mode' }, modes.map(function (m) {
       return el('label', null, [el('input', { type: 'radio', name: 'pc-mode', value: m.id, checked: mode === m.id, 'data-pc-mode': '' }), el('span', { text: m.label })]);
     }));
+    if (mode === 'highs' && C()) {
+      var hm = highsMode(save, names);
+      return [
+        el('div', { class: 'pc-filters' }, [filterBar(save, 'a', names.a), filterBar(save, 'b', names.b)]),
+        el('div', { class: 'pc-opts' }, [modeSeg]),
+        el('div', { class: 'pc-samples' }, [
+          el('p', { class: 'pc-sample is-a' }, [sideTag('a', names.aShort), el('span', { text: ' ' + hm.samples[0].label + ': ' + hm.samples[0].games + (hm.samples[0].games === 1 ? ' game' : ' games') })]),
+          el('p', { class: 'pc-sample is-b' }, [sideTag('b', names.bShort), el('span', { text: ' ' + hm.samples[1].label + ': ' + hm.samples[1].games + (hm.samples[1].games === 1 ? ' game' : ' games') })])
+        ]),
+        hm.block
+      ];
+    }
     var rows = [tableHead(names)].concat(cols.map(function (c) {
       var col = c;
       if (c.id === 'gp' || c.id === 'gs') col = Object.assign({}, c, { fmt: 'int' });
@@ -392,6 +416,7 @@
       })))]));
     });
     out.push(grid);
+    if (C()) out.push(ratingHistoryBlock(save, names));
     return out;
   }
 
@@ -413,6 +438,223 @@
       })))]));
     });
     return [el('p', { class: 'pc-note', text: 'Tendencies describe how often a player does something, not how well. Neither side is marked as better.' }), grid];
+  }
+
+  /* --- careers (HDPlayerCompareCareer) ------------------------------------------------- */
+
+  function C() { return window.HDPlayerCompareCareer; }
+  function dash(v) { return v == null || v === '' ? '—' : String(v); }
+  function stored(save, id) { return !!(save.gameLog && save.gameLog.games && save.gameLog.games[id]); }
+  function gameButton(save, id, text, cls) {
+    return stored(save, id) ? el('button', { class: 'pc-game ' + (cls || ''), type: 'button', 'data-pc-game': id, title: 'Open the box score', text: text })
+      : el('span', { class: 'pc-game is-off ' + (cls || ''), title: 'Box score no longer stored', text: text });
+  }
+  // A neutral A | label | B row: a description, never an advantage
+  function plainRow(label, va, vb, title) {
+    function cell(side, v) { return el('div', { class: 'pc-cell is-' + side, role: 'cell' }, [typeof v === 'object' && v ? v : el('span', { class: 'pc-val', text: dash(v) })]); }
+    return el('div', { class: 'pc-row is-bio', role: 'row' }, [cell('a', va), el('div', { class: 'pc-label-cell', role: 'rowheader', title: title || null, text: label }), cell('b', vb)]);
+  }
+  function sideCol(side, names, kids) {
+    return el('div', { class: 'pc-sw is-' + side }, [el('h3', { class: 'pc-sw-title' }, [sideTag(side, side === 'a' ? names.a : names.b)])].concat(kids));
+  }
+
+  // Game Highs: a Statistics mode, each player's filter picks the season (or career) and competition
+  var HIGH_FMT = { mp: 'd1', pm: 'signed' };
+  function highsMode(save, names) {
+    var hA = C().highs(save, state.a, state.f.a), hB = C().highs(save, state.b, state.f.b);
+    var rows = [tableHead(names)].concat(hA.stats.map(function (s) {
+      var ca = hA.cells[s.id], cb = hB.cells[s.id], col = { better: s.better, fmt: HIGH_FMT[s.id] || 'int', label: s.label, title: s.title };
+      var e = M().edge(col, ca ? ca.v : null, cb ? cb.v : null);
+      function cell(side, c) {
+        var win = e === side, kids = [win ? el('span', { class: 'pc-dot', 'aria-hidden': 'true' }) : null];
+        if (!c) kids.push(el('span', { class: 'pc-val', text: '—' }));
+        else {
+          var txt = fmt(c.v, col.fmt, 'totals');
+          kids.push(c.ids.length === 1 ? gameButton(save, c.ids[0], txt, win ? 'is-win' : '') : el(win ? 'strong' : 'span', { class: 'pc-val', text: txt }));
+          if (c.n > 1) kids.push(el('span', { class: 'pc-times', title: 'Reached in ' + c.n + ' games', text: '×' + c.n }));
+          if (win) kids.push(el('span', { class: 'hd-visually-hidden', text: ' (advantage)' }));
+        }
+        return el('div', { class: 'pc-cell is-' + side + (win ? ' is-win' : '') }, kids);
+      }
+      return el('div', { class: 'pc-row', role: 'row' }, [cell('a', ca), el('div', { class: 'pc-label-cell', role: 'rowheader', title: s.title }, [el('span', { text: s.label })]), cell('b', cb)]);
+    }));
+    var notes = [];
+    [['a', hA], ['b', hB]].forEach(function (x) {
+      if (x[1].incomplete.length) notes.push(el('p', { class: 'pc-note' }, [sideTag(x[0], x[0] === 'a' ? names.aShort : names.bShort), el('span', { text: ' Game-by-game highs weren’t tracked for ' + x[1].incomplete.join(', ') + '.' })]));
+    });
+    return { samples: [hA, hB], block: block('Game Highs', [rowsTable('Game Highs', rows)].concat(notes).concat([
+      el('p', { class: 'pc-note', text: 'Each player’s best single game in the sample. Select a value to open that game; “×3” means the high was reached in three games. The Last 5/10/20 samples show career highs. Minutes, attempts, turnovers and fouls are records, not advantages.' })
+    ])) };
+  }
+
+  function achievementsTab(save, names) {
+    var A = C().achievements(save, state.a), B = C().achievements(save, state.b);
+    var col = { better: 'high', fmt: 'int' };
+    function cell(side, r, e) {
+      var win = e === side;
+      var dot = win ? el('span', { class: 'pc-dot', 'aria-hidden': 'true' }) : null, adv = win ? el('span', { class: 'hd-visually-hidden', text: ' (advantage)' }) : null;
+      var kids = [];
+      if (!r.count) kids.push(el('span', { class: 'pc-val is-zero', text: '0' }));
+      else kids.push(el('details', { class: 'pc-years' }, [el('summary', null, [dot, el(win ? 'strong' : 'span', { class: 'pc-val', text: String(r.count) }), adv, el('span', { class: 'hd-visually-hidden', text: ' — show seasons' })]),
+        el('ul', { class: 'pc-year-list' }, r.years.map(function (y) { return el('li', { text: y }); }))]));
+      return el('div', { class: 'pc-cell is-' + side + (win ? ' is-win' : '') }, kids);
+    }
+    var rows = [tableHead(names)];
+    A.rows.forEach(function (r, i) {
+      var rb = B.rows[i];
+      if (!r.count && !rb.count) return;
+      var e = M().edge(col, r.count, rb.count);
+      rows.push(el('div', { class: 'pc-row' + (r.gold ? ' is-gold' : ''), role: 'row' }, [cell('a', r, e), el('div', { class: 'pc-label-cell', role: 'rowheader', text: r.label }), cell('b', rb, e)]));
+    });
+    if (A.hof || B.hof) rows.push(plainRow('Hall of Fame', A.hof ? 'Class of ' + A.hof.classYear : 'No', B.hof ? 'Class of ' + B.hof.classYear : 'No'));
+    var none = rows.length === 1;
+    function franchises(side, x) {
+      return sideCol(side, names, x.franchises.length ? [el('ul', { class: 'pc-list is-plain' }, x.franchises.map(function (f) {
+        return el('li', null, [el('details', { class: 'pc-years' }, [el('summary', null, [el('span', { class: 'pc-fr-name', text: f.name }),
+          el('span', { class: 'pc-fr-span', text: ' · ' + (f.from === f.to ? f.from : f.from + ' to ' + f.to) + ' · ' + f.seasons.length + (f.seasons.length === 1 ? ' season' : ' seasons') })]),
+          el('ul', { class: 'pc-year-list' }, f.seasons.map(function (y) { return el('li', { text: y }); }))])]);
+      }))] : [el('p', { class: 'pc-note', text: 'No games on record in this league.' })]);
+    }
+    var since = [A.since, B.since].filter(Boolean)[0];
+    return [
+      block('Achievements', none ? [el('p', { class: 'pc-note', text: 'Neither player has a league award, title or weekly honor yet.' })] : [rowsTable('Achievements', rows),
+        el('p', { class: 'pc-note', text: 'Select a count to see the seasons. Weekly and monthly honors list each season with how many that season. Only honors this league has awarded count' + (since ? ' (records begin ' + since + ')' : '') + '.' })]),
+      block('Franchises', [el('div', { class: 'pc-sw-grid' }, [franchises('a', A), franchises('b', B)]),
+        el('p', { class: 'pc-note', text: 'Teams each player has played regular-season or postseason games for, in order.' })])
+    ];
+  }
+
+  var LINE_ROWS = [
+    ['g', 'Games', 'int', null], ['mpg', 'Minutes per game', 'd1', null], ['ppg', 'Points per game', 'd1', 'high'], ['rpg', 'Rebounds per game', 'd1', 'high'],
+    ['apg', 'Assists per game', 'd1', 'high'], ['spg', 'Steals per game', 'd1', 'high'], ['bpg', 'Blocks per game', 'd1', 'high'],
+    ['fgPct', 'FG%', 'pct', 'high'], ['tpPct', '3P%', 'pct', 'high'], ['ftPct', 'FT%', 'pct', 'high'], ['ts', 'TS%', 'pct', 'high'],
+    ['per', 'PER', 'd1', 'high'], ['ws', 'Win Shares', 'd1', 'high'], ['ws48', 'WS/48', 'd3', 'high'], ['bpm', 'BPM', 'signed1', 'high'], ['vorp', 'VORP', 'd1', 'high'],
+    ['pts', 'Total points', 'int', 'high'], ['trb', 'Total rebounds', 'int', 'high'], ['ast', 'Total assists', 'int', 'high']
+  ];
+  function lineBlock(title, la, lb, names, note) {
+    if (!la && !lb) return block(title, [el('p', { class: 'pc-note', text: 'Neither player has ' + title.toLowerCase() + ' games on record.' })]);
+    var rows = [tableHead(names)].concat(LINE_ROWS.map(function (r) {
+      return compareRow({ id: r[0], label: r[1], fmt: r[2], better: r[3] }, la ? la[r[0]] : null, lb ? lb[r[0]] : null, 'perGame');
+    }));
+    return block(title, [rowsTable(title, rows), el('p', { class: 'pc-note', text: note })]);
+  }
+  function headToHeadBlock(save, names) {
+    var h = C().headToHead(save, state.a, state.b);
+    var kids = [];
+    if (!h.count) kids.push(el('p', { class: 'pc-note', text: 'No games on record with these two on opposite teams.' + (h.together ? ' They played ' + h.together + (h.together === 1 ? ' game' : ' games') + ' as teammates.' : '') }));
+    else {
+      kids.push(el('p', { class: 'pc-lead', text: h.count + (h.count === 1 ? ' game' : ' games') + ' on opposite teams: ' + names.aShort + '’s team ' + h.record.a + '–' + h.record.b + '.' +
+        (h.together ? ' Teammates in ' + h.together + (h.together === 1 ? ' game' : ' games') + '.' : '') }));
+      var cols = [['g', 'Games', 'int', null], ['mpg', 'Minutes per game', 'd1', null], ['ppg', 'Points per game', 'd1', 'high'], ['rpg', 'Rebounds per game', 'd1', 'high'], ['apg', 'Assists per game', 'd1', 'high'],
+        ['spg', 'Steals per game', 'd1', 'high'], ['bpg', 'Blocks per game', 'd1', 'high'], ['tpg', 'Turnovers per game', 'd1', 'low'], ['fgPct', 'FG%', 'pct', 'high'], ['tpPct', '3P%', 'pct', 'high'], ['ts', 'TS%', 'pct', 'high']];
+      kids.push(rowsTable('Head-to-head averages', [tableHead(names)].concat(cols.map(function (c) { return compareRow({ id: c[0], label: c[1], fmt: c[2], better: c[3] }, h.lines.a[c[0]], h.lines.b[c[0]], 'perGame'); }))));
+      kids.push(el('div', { class: 'pc-h2h-wrap' }, [el('table', { class: 'pc-h2h' }, [
+        el('caption', { class: 'hd-visually-hidden', text: 'Games on opposite teams, newest first' }),
+        el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: 'Game' }), el('th', { scope: 'col', text: 'Result' }),
+          el('th', { scope: 'col' }, [sideTag('a', names.aShort)]), el('th', { scope: 'col' }, [sideTag('b', names.bShort)])])]),
+        el('tbody', null, h.games.map(function (g) {
+          function line(x) { return x.pts + ' pts · ' + x.trb + ' reb · ' + x.ast + ' ast · ' + Math.round(x.mp) + ' min'; }
+          return el('tr', null, [
+            el('td', null, [gameButton(save, g.id, g.dateLabel), el('span', { class: 'pc-h2h-type', text: ' ' + g.typeLabel })]),
+            el('td', { text: g.teamA + ' ' + g.scoreA + ', ' + g.teamB + ' ' + g.scoreB + (g.ot ? ' (' + (g.ot > 1 ? g.ot : '') + 'OT)' : '') }),
+            el('td', { text: line(g.a) }), el('td', { text: line(g.b) })
+          ]);
+        }))
+      ])]));
+    }
+    kids.push(el('p', { class: 'pc-note', text: 'Games both played on opposite teams. A box score shows they were in the same game, not that they guarded each other. ' + h.coverage }));
+    return block('Head-to-head', kids);
+  }
+  function careerTab(save, names) {
+    var A = C().career(save, state.a), B = C().career(save, state.b);
+    function yearsNode(n, ys, win) { return [el(win ? 'strong' : 'span', { class: 'pc-val', text: String(n || 0) }), n ? el('span', { class: 'pc-yrs', text: ys.join(', ') }) : null]; }
+    var col = { better: 'high', fmt: 'int' };
+    function countRow(label, ka, ya, kb, yb) {
+      var e = M().edge(col, A[ka], B[kb || ka]);
+      function c(side, n, ys) { var win = e === side; return el('div', { class: 'pc-cell is-' + side + (win ? ' is-win' : '') }, [win ? el('span', { class: 'pc-dot', 'aria-hidden': 'true' }) : null].concat(yearsNode(n, ys, win)).concat([win ? el('span', { class: 'hd-visually-hidden', text: ' (advantage)' }) : null])); }
+      return el('div', { class: 'pc-row', role: 'row' }, [c('a', A[ka], A[ya]), el('div', { class: 'pc-label-cell', role: 'rowheader', text: label }), c('b', B[ka], B[ya])]);
+    }
+    var sum = [tableHead(names),
+      plainRow('Seasons in this league', A.seasons, B.seasons), plainRow('Franchises', A.franchises, B.franchises),
+      countRow('Playoff appearances', 'playoffs', 'playoffYears'), countRow('Finals appearances', 'finals', 'finalsYears'), countRow('Championships', 'championships', 'championshipYears'),
+      compareRow({ label: 'Peak overall', fmt: 'rating', better: 'high' }, A.peak.value, B.peak.value, 'perGame', { rating: true }),
+      plainRow('Peak reached', A.peak.when, B.peak.when),
+      plainRow('Career earnings', A.earnings == null ? null : fmt(A.earnings, 'money'), B.earnings == null ? null : fmt(B.earnings, 'money'), 'Pay processed in this league; earnings aren’t an advantage')];
+    function best(side, x) {
+      return sideCol(side, names, x.best.length ? [el('ol', { class: 'pc-list' }, x.best.map(function (b) {
+        return el('li', null, [el('strong', { text: b.label + ' ' + b.teams }), el('span', { text: ' · PER ' + b.per.toFixed(1) + ' · ' + fmt(b.ppg, 'd1') + ' pts, ' + fmt(b.rpg, 'd1') + ' reb, ' + fmt(b.apg, 'd1') + ' ast · ' + b.g + ' games' })]);
+      }))] : [el('p', { class: 'pc-note', text: 'No qualified season yet.' })]);
+    }
+    function miles(side, x) {
+      return sideCol(side, names, x.milestones.length ? [el('ul', { class: 'pc-list' }, x.milestones.map(function (m) { return el('li', { text: m.text + ' (' + m.total.toLocaleString() + ')' }); }))]
+        : [el('p', { class: 'pc-note', text: 'No career milestone reached yet.' })]);
+    }
+    return [
+      el('div', { class: 'pc-opts' }, [diffToggle()]),
+      block('Career summary', [rowsTable('Career summary', sum), el('p', { class: 'pc-note', text: 'Playoff appearances count seasons in a playoff series; the Play-In doesn’t count. Peak overall uses season-end snapshots and today’s rating.' })]),
+      el('div', { class: 'pc-two' }, [
+        lineBlock('Regular season', A.regular, B.regular, names, 'Career totals divided by games; percentages from career makes and attempts.'),
+        lineBlock('Postseason', A.postseason, B.postseason, names, 'Playoff and Play-In games, as player profiles count them.')
+      ]),
+      el('div', { class: 'pc-two' }, [
+        block('Best seasons', [el('div', { class: 'pc-sw-grid' }, [best('a', A), best('b', B)]), el('p', { class: 'pc-note', text: 'Top three regular seasons by PER, among seasons with at least 40% of the team’s games.' })]),
+        block('Milestones', [el('div', { class: 'pc-sw-grid' }, [miles('a', A), miles('b', B)]), el('p', { class: 'pc-note', text: 'The highest mark passed in career regular-season totals.' })])
+      ]),
+      headToHeadBlock(save, names)
+    ];
+  }
+
+  function contractsTab(save, names) {
+    var A = C().contract(save, state.a), B = C().contract(save, state.b);
+    function v(x, f) { var c = x.contract; return c ? f(c) : null; }
+    function money(n) { return n == null ? null : fmt(n, 'money'); }
+    var rows = [tableHead(names),
+      plainRow('Status', A.statusLabel, B.statusLabel),
+      plainRow(A.current && B.current ? 'Contract' : A.current || B.current ? 'Contract (or last)' : 'Last contract', v(A, function (c) { return c.type; }), v(B, function (c) { return c.type; })),
+      plainRow('Team', v(A, function (c) { return c.team; }), v(B, function (c) { return c.team; })),
+      plainRow('Signed', v(A, function (c) { return c.signed; }), v(B, function (c) { return c.signed; })),
+      plainRow('Term', v(A, function (c) { return c.start === c.end ? c.start : c.start + ' to ' + c.end; }), v(B, function (c) { return c.start === c.end ? c.start : c.start + ' to ' + c.end; })),
+      plainRow('Salary this season', v(A, function (c) { return money(c.salary); }), v(B, function (c) { return money(c.salary); })),
+      plainRow('Cap hit this season', v(A, function (c) { return money(c.capHit); }), v(B, function (c) { return money(c.capHit); })),
+      plainRow('Total value', v(A, function (c) { return money(c.total); }), v(B, function (c) { return money(c.total); })),
+      plainRow('Average per year', v(A, function (c) { return money(c.aav); }), v(B, function (c) { return money(c.aav); })),
+      plainRow('Seasons left', A.current ? A.contract.remaining : null, B.current ? B.contract.remaining : null, 'Including this season'),
+      plainRow('Guaranteed money left', A.current ? money(A.contract.remainingGuaranteed) : null, B.current ? money(B.contract.remainingGuaranteed) : null),
+      plainRow('Free agency', v(A, function (c) { return c.freeAgency ? c.freeAgency.year + ' (' + c.freeAgency.status + ')' : null; }), v(B, function (c) { return c.freeAgency ? c.freeAgency.year + ' (' + c.freeAgency.status + ')' : null; })),
+      plainRow('No-trade clause', v(A, function (c) { return c.noTrade ? 'Yes' : 'No'; }), v(B, function (c) { return c.noTrade ? 'Yes' : 'No'; })),
+      plainRow('Trade bonus', v(A, function (c) { return c.tradeBonusPct ? c.tradeBonusPct + '%' : 'None'; }), v(B, function (c) { return c.tradeBonusPct ? c.tradeBonusPct + '%' : 'None'; })),
+      plainRow('Career earnings', money(A.earnings), money(B.earnings), 'Pay processed in this league')];
+    function years(side, x) {
+      var c = x.contract;
+      if (!c) return sideCol(side, names, [el('p', { class: 'pc-note', text: 'No contract on record.' })]);
+      return sideCol(side, names, [el('div', { class: 'pc-h2h-wrap' }, [el('table', { class: 'pc-h2h pc-ctable' }, [
+        el('caption', { class: 'hd-visually-hidden', text: (side === 'a' ? names.a : names.b) + ': contract by season' }),
+        el('thead', null, [el('tr', null, ['Season', 'Salary', 'Guarantee', 'Option'].map(function (t) { return el('th', { scope: 'col', text: t }); }))]),
+        el('tbody', null, c.years.map(function (y) {
+          return el('tr', { class: y.past ? 'is-past' : null }, [el('td', { text: y.label }), el('td', { text: fmt(y.salary, 'money') }), el('td', { text: dash(y.guarantee) }), el('td', { text: dash(y.option) })]);
+        }))
+      ])])]);
+    }
+    return [
+      block('Contracts', [rowsTable('Contracts', rows), el('p', { class: 'pc-note', text: 'Contracts are shown side by side without marking a winner: a bigger salary isn’t better or worse on its own.' })]),
+      block('Year by year', [el('div', { class: 'pc-sw-grid' }, [years('a', A), years('b', B)]), el('p', { class: 'pc-note', text: 'Seasons already played are dimmed.' })])
+    ];
+  }
+
+  function ratingHistoryBlock(save, names) {
+    function side(s) {
+      var h = C().ratingHistory(save, state[s]);
+      if (!h.length) return sideCol(s, names, [el('p', { class: 'pc-note', text: 'No rating snapshots on record.' })]);
+      return sideCol(s, names, [el('div', { class: 'pc-h2h-wrap' }, [el('table', { class: 'pc-h2h pc-ctable' }, [
+        el('caption', { class: 'hd-visually-hidden', text: (s === 'a' ? names.a : names.b) + ': rating history' }),
+        el('thead', null, [el('tr', null, ['When', 'OVR', 'POT', 'Age', 'Team'].map(function (t) { return el('th', { scope: 'col', text: t }); }))]),
+        el('tbody', null, h.slice().reverse().map(function (r) {
+          return el('tr', null, [el('td', { text: r.label }), el('td', null, [Rt().el(r.ovr == null ? NaN : r.ovr)]), el('td', null, [Rt().el(r.pot == null ? NaN : r.pot)]), el('td', { text: dash(r.age) }), el('td', { text: dash(r.teamAbbr) })]);
+        }))
+      ])])]);
+    }
+    return block('Rating history', [el('div', { class: 'pc-sw-grid' }, [side('a'), side('b')]),
+      el('p', { class: 'pc-note', text: 'Ratings recorded at the end of each season this league has played, newest first, then today. Seasons before the snapshots began aren’t estimated.' })]);
   }
 
   /* --- render -------------------------------------------------------------------------- */
@@ -442,7 +684,9 @@
         })));
         var panel = el('div', { class: 'pc-panel', id: 'pc-panel', role: 'tabpanel', 'aria-labelledby': 'pc-tab-' + state.tab });
         var parts = state.tab === 'bio' ? bioTab(save, names) : state.tab === 'stats' ? statsTab(save, names)
-          : state.tab === 'ratings' ? ratingsTab(save, names) : state.tab === 'tendencies' ? tendenciesTab(save, names) : overviewTab(save, names);
+          : state.tab === 'ratings' ? ratingsTab(save, names) : state.tab === 'tendencies' ? tendenciesTab(save, names)
+          : state.tab === 'career' ? careerTab(save, names) : state.tab === 'achievements' ? achievementsTab(save, names)
+          : state.tab === 'contracts' ? contractsTab(save, names) : overviewTab(save, names);
         parts.forEach(function (p) { if (p) panel.appendChild(p); });
         root.appendChild(panel);
       }
@@ -474,6 +718,11 @@
       if ((t = e.target.closest('[data-pc-change]'))) { var s = t.getAttribute('data-pc-change'); state.pick = state.pick === s ? null : s; draw(state.pick ? '[data-pc-q="q"]' : '[data-pc-change="' + s + '"]'); return; }
       if ((t = e.target.closest('[data-pc-cancel]'))) { var was = state.pick; state.pick = null; draw('[data-pc-change="' + was + '"]'); return; }
       if ((t = e.target.closest('[data-pc-pick]'))) { choose(t.getAttribute('data-side'), t.getAttribute('data-pc-pick')); return; }
+      if ((t = e.target.closest('[data-pc-game]'))) {
+        var gid = t.getAttribute('data-pc-game');
+        if (stored(save, gid) && window.HDWatchLive) window.HDWatchLive.open(save, gid, { mode: 'history', tab: 'summary' });
+        return;
+      }
       if ((t = e.target.closest('[data-pc-tab]'))) { state.tab = t.getAttribute('data-pc-tab'); draw('[data-pc-tab="' + state.tab + '"]'); }
     });
     root.addEventListener('keydown', function (e) {
@@ -487,7 +736,12 @@
     });
     root.addEventListener('change', function (e) {
       var t;
-      if ((t = e.target.closest('[data-pc-q]')) && state.pick) { state.q[state.pick][t.getAttribute('data-pc-q')] = t.value; refreshResults(); return; }
+      if ((t = e.target.closest('[data-pc-q]')) && state.pick) {
+        // text boxes already refreshed on input; their change fires on blur, and rebuilding then would swallow the click on a result
+        var qk = t.getAttribute('data-pc-q');
+        if (state.q[state.pick][qk] !== t.value) { state.q[state.pick][qk] = t.value; refreshResults(); }
+        return;
+      }
       if ((t = e.target.closest('[data-pc-f]'))) {
         var side = t.getAttribute('data-side'), k = t.getAttribute('data-pc-f');
         state.f[side][k] = k === 'season' ? Number(t.value) : t.value;
