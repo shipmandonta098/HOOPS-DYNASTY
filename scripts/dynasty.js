@@ -56,7 +56,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 50;
+  var SCHEMA_VERSION = 51;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -136,7 +136,18 @@
   /* --- League rules (chosen in New Dynasty > League Rules) ---------------- */
 
   var RULE_OPTIONS = Object.freeze({
-    seasonGames: [82, 72, 58, 41, 29],
+    // Any whole number of regular-season games; these are just quick picks. HDSchedule.analyze checks
+    // that a length fits the league's teams and calendar (every game needs two teams; density rules).
+    seasonGames: [82, 72, 60, 58, 44, 41, 40, 29, 20],
+    seasonGamesRange: { min: 1, max: 200 },
+    // Opponent quotas per team (HDSchedule.quotasOf): a whole number or 'auto' (the generator decides).
+    // Interconference games are the rest of the season when both are explicit.
+    divisionGames: { min: 0, max: 200 },
+    conferenceGames: { min: 0, max: 200 },
+    // Regular-season window: opening night (month-day, July–December = the season's first year) and an
+    // optional finale (month-day; null = automatic from the season length and Season Calendar)
+    openingDate: { default: '10-21' },
+    endDate: { default: null },
     playoffFormat: {
       'play-in': { label: '20 teams with play-in', detail: 'Top 6 per conference advance; seeds 7–10 meet in a play-in tournament.', teamsPerConference: 10 },
       'sixteen': { label: '16 teams', detail: 'Top 8 per conference advance directly.', teamsPerConference: 8 },
@@ -207,7 +218,8 @@
     luxuryTax: { min: 50000000, max: 600000000 },
     // Schedule (scripts/schedule.js) — used when a season's schedule is generated
     enablePreseason: { 'off': { label: 'Off', detail: 'No exhibition games: the season opens on opening night.' }, 'on': { label: 'On', detail: 'Exhibition games before opening night; they never count toward records or regular-season stats.' } },
-    preseasonGames: [0, 2, 3, 4, 5, 6],
+    preseasonGames: [2, 3, 4, 5, 6, 8],     // quick picks; any whole number 1–20
+    preseasonGamesRange: { min: 1, max: 20 },
     // Game rules (scripts/game-engine.js). Game length: four quarters of quarterMinutes,
     // overtime periods of overtimeMinutes (see gameLength)
     quarterMinutes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
@@ -224,9 +236,9 @@
       'more':     { label: 'More', detail: 'About 18–20 back-to-backs per team: a grueling schedule.' }
     },
     seasonCalendar: {
-      'compressed': { label: 'Compressed', detail: 'About 150 days, opening night to the finale: more games in less time.' },
-      'standard':   { label: 'Standard', detail: 'About 174 days, late October to mid-April.' },
-      'extended':   { label: 'Extended', detail: 'About 190 days: more rest between games.' }
+      'compressed': { label: 'Compressed', detail: 'About 150 days for 82 games (scaled to the season length): more games in less time.' },
+      'standard':   { label: 'Standard', detail: 'About 176 days for 82 games (scaled to the season length): late October to mid-April.' },
+      'extended':   { label: 'Extended', detail: 'About 190 days for 82 games (scaled to the season length): more rest between games.' }
     },
     allStarBreak: { 'on': { label: 'On', detail: 'A week-long break in mid-February with no games.' }, 'off': { label: 'Off', detail: 'No mid-season break.' } },
     holidayGames: { 'on': { label: 'On', detail: 'Five marquee matchups on Christmas Day.' }, 'off': { label: 'Off', detail: 'Christmas is an ordinary game day.' } },
@@ -241,6 +253,10 @@
 
   var DEFAULT_RULES = Object.freeze({
     seasonGames: 82,
+    divisionGames: 16,
+    conferenceGames: 36,
+    openingDate: '10-21',
+    endDate: null,
     playoffFormat: 'sixteen',        // no play-in unless the league turns it on
     seriesLength: 7,
     difficulty: 'pro',
@@ -290,6 +306,7 @@
 
   // Accepts form values (strings OK; money may be given in $M via
   // salaryCapM / luxuryTaxM). -> { valid, errors{}, values }
+  function pad2(n) { return String(n).padStart(2, '0'); }
   function validateRules(input) {
     input = input || {};
     var errors = {};
@@ -308,8 +325,23 @@
       rosterSize: input.rosterSize != null ? num(input.rosterSize) : DEFAULT_RULES.rosterSize,
       salaryCap: money('salaryCap'),
       luxuryTax: money('luxuryTax'),
-      preseasonGames: input.preseasonGames != null ? num(input.preseasonGames) : DEFAULT_RULES.preseasonGames
+      preseasonGames: input.preseasonGames != null && input.preseasonGames !== '' ? num(input.preseasonGames) : DEFAULT_RULES.preseasonGames
     };
+    // opponent quotas: a whole number or 'auto' (blank = Automatic; 0 is a real zero)
+    ['divisionGames', 'conferenceGames'].forEach(function (k) {
+      // absent (an older caller): the standard 16 / 36 for 82 games, otherwise Automatic, as in the migration
+      var raw = input[k] !== undefined ? input[k] : Number(input.seasonGames != null ? input.seasonGames : DEFAULT_RULES.seasonGames) === 82 ? DEFAULT_RULES[k] : 'auto';
+      if (raw === 'auto' || raw === null || String(raw).trim() === '') { v[k] = 'auto'; return; }
+      v[k] = num(raw);
+      if (!Number.isInteger(v[k]) || v[k] < o[k].min || v[k] > o[k].max) errors[k] = (k === 'divisionGames' ? 'Division' : 'Conference') + ' games must be a whole number (0 or more) or Automatic.';
+    });
+    // regular-season dates (month-day)
+    function md(x) { var m = /^(\d{1,2})-(\d{1,2})$/.exec(String(x == null ? '' : x).trim()); if (!m) return null; var mo = Number(m[1]), d = Number(m[2]);
+      return mo >= 1 && mo <= 12 && d >= 1 && d <= [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1] ? pad2(mo) + '-' + pad2(d) : null; }
+    v.openingDate = input.openingDate == null || input.openingDate === '' ? DEFAULT_RULES.openingDate : md(input.openingDate);
+    if (!v.openingDate) { errors.openingDate = 'Choose a valid opening date (month and day).'; v.openingDate = input.openingDate; }
+    v.endDate = input.endDate == null || input.endDate === '' || input.endDate === 'auto' ? null : md(input.endDate);
+    if (input.endDate != null && input.endDate !== '' && input.endDate !== 'auto' && !v.endDate) { errors.endDate = 'Choose a valid ending date (month and day), or leave it automatic.'; v.endDate = input.endDate; }
     ['hardshipPlayers', 'hardshipGames', 'hardshipDays'].forEach(function (k) {
       v[k] = input[k] != null && input[k] !== '' ? num(input[k]) : DEFAULT_RULES[k];
       if (!Number.isInteger(v[k]) || v[k] < o[k].min || v[k] > o[k].max) errors[k] = 'Hardship rule ' + k + ' must be ' + o[k].min + '–' + o[k].max + '.';
@@ -338,8 +370,14 @@
       v[k] = input[k] || DEFAULT_RULES[k];
       if (!Object.prototype.hasOwnProperty.call(o[k], v[k])) errors[k] = 'Choose an option for ' + k + '.';
     });
-    if (o.preseasonGames.indexOf(v.preseasonGames) === -1) errors.preseasonGames = 'Choose a number of preseason games.';
-    if (o.seasonGames.indexOf(v.seasonGames) === -1) errors.seasonGames = 'Choose a season length.';
+    // 0 is accepted while the preseason is off (older callers and presets used it for "no preseason")
+    if (!Number.isInteger(v.preseasonGames) || (v.preseasonGames < o.preseasonGamesRange.min && !(v.preseasonGames === 0 && v.enablePreseason !== 'on')) || v.preseasonGames > o.preseasonGamesRange.max) errors.preseasonGames = 'Preseason games must be a whole number, ' + o.preseasonGamesRange.min + '–' + o.preseasonGamesRange.max + '.';
+    if (!Number.isInteger(v.seasonGames) || v.seasonGames < o.seasonGamesRange.min || v.seasonGames > o.seasonGamesRange.max) errors.seasonGames = 'Games per season must be a whole number, ' + o.seasonGamesRange.min + '–' + o.seasonGamesRange.max + '.';
+    if (!errors.seasonGames && !errors.divisionGames && !errors.conferenceGames) {
+      var dq = v.divisionGames === 'auto' ? 0 : v.divisionGames, cq = v.conferenceGames === 'auto' ? 0 : v.conferenceGames;
+      if (dq > v.seasonGames) errors.divisionGames = dq + ' division games is more than the ' + v.seasonGames + '-game season.';
+      else if (dq + cq > v.seasonGames) errors.conferenceGames = 'Division and conference games (' + (dq + cq) + ') add up to more than the ' + v.seasonGames + '-game season.';
+    }
     if (!Object.prototype.hasOwnProperty.call(o.playoffFormat, v.playoffFormat)) errors.playoffFormat = 'Choose a playoff format.';
     if (o.seriesLength.indexOf(v.seriesLength) === -1) errors.seriesLength = 'Choose a series length.';
     if (!Object.prototype.hasOwnProperty.call(o.difficulty, v.difficulty)) errors.difficulty = 'Choose a difficulty.';
@@ -378,6 +416,8 @@
     return {
       gameLength: gl.quarter + '-minute quarters (' + gl.regulation + '-minute games), ' + gl.overtime + '-minute overtime',
       season: r.seasonGames + ' games',
+      opponents: r.divisionGames === 'auto' && r.conferenceGames === 'auto' ? 'Automatic opponents'
+        : (r.divisionGames === 'auto' ? 'auto' : r.divisionGames) + ' division / ' + (r.conferenceGames === 'auto' ? 'auto' : r.conferenceGames) + ' conference',
       playoffs: (RULE_OPTIONS.playoffFormat[r.playoffFormat] || {}).label + ', best of ' + r.seriesLength,
       difficulty: (RULE_OPTIONS.difficulty[r.difficulty] || {}).label,
       roster: r.rosterSize + ' players',
@@ -394,11 +434,17 @@
    * league.pendingRules and take effect when the next season begins.
    *   league.pendingRules = { seasonYear: <start year it applies to>, values: { key: value } }
    */
-  var RULE_KEYS = ['seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
+  // Scheduling rules (Settings › Scheduling): they shape a season's schedule, so they apply
+  // immediately only while the current season's schedule can be rebuilt (preseason, nothing
+  // played yet: the schedule is regenerated) or in the offseason (the next schedule isn't made
+  // yet); otherwise they take effect next season. See changeRules.
+  var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar'];
+  var RULE_KEYS = ['divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES);
   var RULE_TIMING = Object.freeze({
-    seasonGames: 'next-season',     // the schedule is set when the regular season starts
+    seasonGames: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
+    enablePreseason: 'schedule', preseasonGames: 'schedule', openingDate: 'schedule', endDate: 'schedule', seasonCalendar: 'schedule',
     playoffFormat: 'next-season',   // seeding races depend on it
     seriesLength: 'next-season',
     difficulty: 'anytime',
@@ -426,7 +472,9 @@
     rivalryAttendance: 'anytime', rivalryNews: 'anytime', rivalryTicker: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
-    seasonGames: 'Season length', playoffFormat: 'Playoff format', seriesLength: 'Playoff series',
+    seasonGames: 'Season length', playoffFormat: 'Playoff format',
+    divisionGames: 'Division games', conferenceGames: 'Conference games', scheduleFormat: 'Automatic opponent format', enablePreseason: 'Preseason',
+    preseasonGames: 'Preseason games', openingDate: 'Opening date', endDate: 'Regular-season ending date', seasonCalendar: 'Automatic season window', seriesLength: 'Playoff series',
     difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax line',
     quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
     hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out',
@@ -446,13 +494,14 @@
   }
 
   function ruleLocked(save, key) {
+    if (RULE_TIMING[key] === 'schedule') return seasonInProgress(save) || (save.calendar.phase === 'preseason' && currentSeasonStarted(save));
     return seasonInProgress(save) && RULE_TIMING[key] !== 'anytime' && RULE_TIMING[key] !== 'next-game';
   }
 
   // Rules added after a league was created read as their defaults (no change is reported)
-  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES);
+  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES).concat(['divisionGames', 'conferenceGames', 'openingDate', 'endDate']);
   function withLaterRules(r) {
-    LATER_RULES.forEach(function (k) { if (r && r[k] === undefined) r[k] = DEFAULT_RULES[k]; });
+    LATER_RULES.forEach(function (k) { if (r && r[k] === undefined) r[k] = k === 'divisionGames' || k === 'conferenceGames' ? 'auto' : DEFAULT_RULES[k]; });
     return r;
   }
 
@@ -468,6 +517,10 @@
     var o = RULE_OPTIONS;
     switch (key) {
       case 'seasonGames': return value + ' games';
+      case 'divisionGames': case 'conferenceGames': return value === 'auto' ? 'Automatic' : value + ' games';
+      case 'preseasonGames': return value + (value === 1 ? ' game' : ' games');
+      case 'openingDate': case 'endDate': return value ? monthDayLabel(value) : 'Automatic';
+      case 'scheduleFormat': case 'enablePreseason': case 'seasonCalendar': return (o[key][value] || {}).label || String(value);
       case 'playoffFormat': return (o.playoffFormat[value] || {}).label || String(value);
       case 'seriesLength': return 'Best of ' + value;
       case 'difficulty': return (o.difficulty[value] || {}).label || String(value);
@@ -486,6 +539,12 @@
       case 'hofWait': return value + (value === 1 ? ' year' : ' years');
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
+  }
+
+  // '10-21' -> 'October 21'
+  function monthDayLabel(v) {
+    var m = /^(\d{2})-(\d{2})$/.exec(String(v || ''));
+    return m ? ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][Number(m[1]) - 1] + ' ' + Number(m[2]) : String(v);
   }
 
   function conferenceSizes(save) {
@@ -564,6 +623,19 @@
     var rules = save.league.rules;
     var pending = save.league.pendingRules && save.league.pendingRules.values ? clone(save.league.pendingRules.values) : {};
     withLaterRules(save.league.rules);
+    // scheduling changes must produce a valid schedule for the season they apply to (this one while it
+    // can still be rebuilt, else the next): the league's real structure, calendar and quotas
+    var Sch = deps().schedule;
+    var schedChanged = SCHEDULE_RULES.filter(function (k) { return want[k] !== rules[k] || Object.prototype.hasOwnProperty.call(pending, k); });
+    if (schedChanged.length && Sch && Sch.analyze && save.teams) {
+      var lockedNow = ruleLocked(save, 'seasonGames'), Yt = lockedNow || save.calendar.phase === 'offseason' ? save.calendar.seasonYear + 1 : save.calendar.seasonYear;
+      var an = Sch.analyze(save.teams, want, Yt);
+      if (an.errors.length) {
+        result.errors = {};
+        an.errors.forEach(function (e) { var k = RULE_KEYS.indexOf(e.key) !== -1 ? e.key : 'seasonGames'; if (!result.errors[k]) result.errors[k] = e.text; });
+        return result;
+      }
+    }
     RULE_KEYS.forEach(function (key) {
       var to = want[key];
       if (!ruleLocked(save, key)) {
@@ -584,6 +656,19 @@
         result.scheduled.push({ key: key, to: to });
       }
     });
+    // preseason with nothing played: the season's schedule is rebuilt with the new scheduling rules
+    var schedApplied = result.applied.filter(function (a) { return RULE_TIMING[a.key] === 'schedule'; });
+    var curSeason = save.schedule && save.schedule.seasons && save.schedule.seasons[save.calendar.seasonYear];
+    if (schedApplied.length && save.calendar.phase === 'preseason' && curSeason && Sch) {
+      var regen = Sch.regenerateSeason(save, save.calendar.seasonYear);
+      if (!regen.regenerated) {
+        result.applied.forEach(function (a) { rules[a.key] = a.from; });
+        result.errors = { seasonGames: 'The schedule couldn’t be rebuilt with these settings (' + regen.reason + '). Nothing was changed.' };
+        result.applied = []; result.scheduled = []; result.cancelled = [];
+        return result;
+      }
+      result.regenerated = true;
+    }
     if (Object.keys(pending).length) save.league.pendingRules = { seasonYear: save.calendar.seasonYear + 1, values: pending };
     else delete save.league.pendingRules;
     publishRuleNews(save, result);
@@ -793,17 +878,20 @@
   function applyPendingRules(save) {
     var p = save.league && save.league.pendingRules;
     if (!p) return [];
-    var due = save.calendar.seasonYear >= p.seasonYear || !seasonInProgress(save);
-    if (!due) return [];
-    var applied = [];
+    var arrived = save.calendar.seasonYear >= p.seasonYear;
+    if (!arrived && seasonInProgress(save)) return [];
+    // a key still locked keeps waiting (a scheduling change made once the preseason has started)
+    var applied = [], keep = {};
     Object.keys(p.values || {}).forEach(function (key) {
+      if (!arrived && ruleLocked(save, key)) { keep[key] = p.values[key]; return; }
       var from = save.league.rules[key];
       if (from === p.values[key]) return;
       save.league.rules[key] = p.values[key];
       applyRuleEffects(save, key, from, p.values[key]);
       applied.push({ key: key, from: from, to: p.values[key] });
     });
-    delete save.league.pendingRules;
+    if (Object.keys(keep).length) save.league.pendingRules = { seasonYear: p.seasonYear, values: keep };
+    else delete save.league.pendingRules;
     return applied;
   }
 
@@ -1756,6 +1844,40 @@
     49: function (s) {
       if (deps().rivalries) deps().rivalries.ensure(s, { backfill: true });
       s.schemaVersion = 50;
+      return s;
+    },
+    // 50 -> 51: scheduling settings. Existing leagues keep the schedules they had: the standard
+    // league (82 games, NBA format, 2 × 3 × 5) gets the explicit 16 / 36 quotas (the same exact
+    // matrix), everyone else Automatic quotas (the weighted distribution as before). Opening night
+    // October 21 (the Extended calendar opened a week earlier: October 15), the ending date
+    // automatic. Scheduled changes and completed seasons are untouched.
+    50: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) {
+        var std = Number(r.seasonGames) === 82 && (r.scheduleFormat || 'nba') === 'nba' && Array.isArray(s.teams) && (function () {
+          var c = {};
+          s.teams.forEach(function (t) { var x = c[t.conference] = c[t.conference] || {}; x[t.division] = (x[t.division] || 0) + 1; });
+          var ks = Object.keys(c);
+          return ks.length === 2 && ks.every(function (k) { var ds = Object.keys(c[k]); return ds.length === 3 && ds.every(function (d) { return d !== 'undefined' && d !== 'null' && c[k][d] === 5; }); });
+        })();
+        r.divisionGames = std ? 16 : 'auto';
+        r.conferenceGames = std ? 36 : 'auto';
+        r.openingDate = r.seasonCalendar === 'extended' ? '10-15' : '10-21';
+        r.endDate = null;
+        if (!(Number(r.preseasonGames) >= 1)) r.preseasonGames = DEFAULT_RULES.preseasonGames;
+        // a preseason that wouldn't fit before opening night: opening moves to the first day that works
+        var Sch = deps().schedule;
+        if (Sch && Sch.analyze && Array.isArray(s.teams) && s.calendar) {
+          for (var i = 0; i < 30; i++) {
+            var errs = Sch.analyze(s.teams, r, s.calendar.seasonYear + 1).errors;
+            if (!errs.some(function (e) { return e.key === 'openingDate'; })) break;
+            var p = r.openingDate.split('-'), d = Number(p[1]) + 1, m = Number(p[0]);
+            if (d > 31) { d = 1; m++; }
+            r.openingDate = String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+          }
+        }
+      }
+      s.schemaVersion = 51;
       return s;
     }
   };

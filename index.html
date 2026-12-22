@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="styles/new-dynasty.css">
   <link rel="stylesheet" href="styles/league-editor.css">
   <link rel="stylesheet" href="styles/game-settings.css">
+  <link rel="stylesheet" href="styles/schedule-settings.css">
   <link rel="stylesheet" href="styles/load-dynasty.css">
   <link rel="stylesheet" href="styles/owner-welcome.css">
   <link rel="stylesheet" href="styles/game.css">
@@ -775,10 +776,6 @@
             <section class="hd-panel nd-panel" aria-labelledby="nd-rules-season">
               <h2 class="hd-eyebrow" id="nd-rules-season">Season</h2>
               <div class="hd-field">
-                <label class="hd-label" for="nd-season-games">Season Length</label>
-                <div class="hd-select-wrap"><select class="hd-select" id="nd-season-games" data-rule="seasonGames"></select></div>
-              </div>
-              <div class="hd-field">
                 <label class="hd-label" for="nd-playoff-format">Playoff Format</label>
                 <div class="hd-select-wrap"><select class="hd-select" id="nd-playoff-format" data-rule="playoffFormat" aria-describedby="nd-playoff-detail"></select></div>
                 <p class="hd-hint" id="nd-playoff-detail" data-rule-detail="playoffFormat"></p>
@@ -845,6 +842,15 @@
               <h2 class="hd-eyebrow" id="nd-rules-schedule">Schedule &amp; Games</h2>
               <div data-schedule-rules></div>
             </section>
+          </div>
+          <!-- Scheduling: built by scripts/schedule-settings-ui.js (shared with Settings › Scheduling) -->
+          <div class="gss-category nd-scheduling" aria-labelledby="nd-scheduling-title">
+            <div class="gss-category-head">
+              <h2 class="gss-category-title" id="nd-scheduling-title">Scheduling</h2>
+              <button class="hd-btn is-quiet" type="button" data-sched-defaults>Restore scheduling defaults</button>
+            </div>
+            <p class="gss-category-sub">Season length, opponents, the season calendar and the preseason, checked against the league you set up.</p>
+            <div class="nd-rules-grid" data-scheduling-rules></div>
           </div>
           <div class="nd-rules-foot">
             <p class="hd-hint">These rules apply only to this dynasty.</p>
@@ -1238,6 +1244,7 @@
   <script src="scripts/coach-profile.js"></script>
   <script src="scripts/league-editor.js"></script>
   <script src="scripts/team-management.js"></script>
+  <script src="scripts/schedule-settings-ui.js"></script>
   <script src="scripts/game-settings.js"></script>
   <script src="scripts/presets.js"></script>
   <script src="scripts/preset-store.js"></script>

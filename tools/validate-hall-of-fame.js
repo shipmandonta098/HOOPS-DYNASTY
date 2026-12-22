@@ -32,7 +32,7 @@ function json(x) { return JSON.stringify(x); }
 function clone(x) { return JSON.parse(JSON.stringify(x)); }
 
 var t0 = Date.now();
-var rules = Object.assign({}, D.DEFAULT_RULES, { seasonGames: 29, playoffFormat: 'play-in', seriesLength: 3, preseasonGames: 0 });
+var rules = Object.assign({}, D.DEFAULT_RULES, { seasonGames: 29, divisionGames: 'auto', conferenceGames: 'auto', playoffFormat: 'play-in', seriesLength: 3, preseasonGames: 0 });
 var save = D.createDynasty({ leagueName: 'Hall League', gmName: 'Hall GM', inauguralYear: '2026', franchiseId: 'fr-001', rules: rules }, F);
 var Y = save.calendar.seasonYear, days = 0;
 while (!G.seasonComplete(save) && days < 400) { G.advanceDay(save); days++; }

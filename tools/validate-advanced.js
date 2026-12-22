@@ -45,7 +45,7 @@ ok(near(CS.vorpOf(5, 1, 41), CS.vorpOf(5, 1, 82) / 2, 1e-12), 'VORP scales with 
 
 // --- 2) a simulated season ---------------------------------------------------------------
 function season(extra) {
-  var rules = Object.assign({}, D.DEFAULT_RULES, { seasonGames: 29, playoffFormat: 'play-in', seriesLength: 3 }, extra || {});
+  var rules = Object.assign({}, D.DEFAULT_RULES, { seasonGames: 29, divisionGames: 'auto', conferenceGames: 'auto', playoffFormat: 'play-in', seriesLength: 3 }, extra || {});
   var save = D.createDynasty({ leagueName: 'Advanced League', gmName: 'Advanced GM', inauguralYear: '2026', franchiseId: 'fr-001', rules: rules }, F);
   var Y = save.calendar.seasonYear, days = 0, mover = null;
   function sched() { return save.schedule.seasons[Y].games; }

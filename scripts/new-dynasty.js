@@ -116,6 +116,7 @@
       var season = ok ? window.HDSeason.fromInauguralYear(year) : null;
       $('[data-season-label]').textContent = season ? season.label : '—';
       $('[data-season-start]').textContent = season ? '· preseason begins ' + window.HDSeason.openingMonthLabel(season.startYear) : '';
+      if (typeof sched !== 'undefined' && sched) sched.refresh();    // the summary's season and dates follow the year
     }
 
     function setupIsValid() {
@@ -169,15 +170,11 @@
     /* --- League Rules -------------------------------------------------- */
     var O = D.RULE_OPTIONS;
     var ruleEls = {
-      seasonGames: $('[data-rule="seasonGames"]'),
       playoffFormat: $('[data-rule="playoffFormat"]'),
       rosterSize: $('[data-rule="rosterSize"]'),
       salaryCapM: $('[data-rule="salaryCapM"]'),
       luxuryTaxM: $('[data-rule="luxuryTaxM"]')
     };
-    O.seasonGames.forEach(function (n) {
-      ruleEls.seasonGames.appendChild(el('option', { value: String(n), text: n + ' games' + (n === D.DEFAULT_RULES.seasonGames ? ' (standard)' : '') }));
-    });
     Object.keys(O.playoffFormat).forEach(function (k) {
       ruleEls.playoffFormat.appendChild(el('option', { value: k, text: O.playoffFormat[k].label }));
     });
@@ -196,8 +193,8 @@
     // Schedule rules (preseason games, opponent format, back-to-backs, calendar, events, travel, density)
     // Game Length rules go in their own panel (third item: 'game'); the rest in Schedule & Games
     var SCHED = [['quarterMinutes', 'Quarter Length', 'game'], ['overtimeMinutes', 'Overtime Length', 'game'],
-      ['enablePreseason', 'Enable Preseason'], ['preseasonGames', 'Preseason Games'], ['shotClock', 'Shot Clock'], ['foulLimit', 'Foul Limit'], ['scheduleFormat', 'Opponent Format'], ['backToBacks', 'Back-to-Backs'],
-      ['seasonCalendar', 'Season Calendar'], ['allStarBreak', 'All-Star Break'], ['holidayGames', 'Christmas Day Games'],
+      ['shotClock', 'Shot Clock'], ['foulLimit', 'Foul Limit'], ['backToBacks', 'Back-to-Backs'],
+      ['allStarBreak', 'All-Star Break'], ['holidayGames', 'Christmas Day Games'],
       ['travelOptimization', 'Travel Optimization'], ['densityRules', 'Schedule Density']];
     var schedBox = $('[data-schedule-rules]'), gameBox = $('[data-game-length-rules]');
     SCHED.forEach(function (x) {
@@ -212,6 +209,23 @@
       ]));
       ruleEls[k] = $('[data-rule="' + k + '"]');
     });
+    // Scheduling (scripts/schedule-settings-ui.js): checked against the league being set up (Step 2)
+    var sched = window.HDScheduleSettingsUI.build({
+      prefix: 'nd-sch', rules: D.DEFAULT_RULES,
+      teams: function () { return typeof league !== 'undefined' && league ? league : window.HDTeams.defaultLeague(); },
+      season: function () {
+        var y = D.parseYear(inputs.inauguralYear.value), ok = y != null && !D.validateYear(inputs.inauguralYear.value);
+        var start = ok ? y - 1 : new Date().getFullYear() - 1;
+        return { year: start, label: D.seasonLabel(start) + ' (inaugural season)' };
+      },
+      onChange: function () { if (typeof updateRuleDetails === 'function' && ruleEls.densityRules) updateRuleDetails(true); }
+    });
+    sched.sections.forEach(function (sec) { $('[data-scheduling-rules]').appendChild(sec); });
+    $('[data-sched-defaults]').addEventListener('click', function () {
+      var sd = {}; window.HDScheduleSettingsUI.KEYS.forEach(function (k) { sd[k] = D.DEFAULT_RULES[k]; });
+      sched.set(sd);
+      if (leaguePresets) leaguePresets.refresh();
+    });
     $('[data-roster-hint]').textContent = 'Players per team, ' + O.rosterSize.min + '–' + O.rosterSize.max + '. Rosters are generated at this size.';
 
     function checked(name) {
@@ -219,8 +233,7 @@
       return r ? r.value : null;
     }
     function rulesValues() {
-      return {
-        seasonGames: ruleEls.seasonGames.value,
+      return Object.assign({
         playoffFormat: ruleEls.playoffFormat.value,
         seriesLength: checked('nd-series'),
         difficulty: checked('nd-difficulty'),
@@ -228,15 +241,14 @@
         rosterSize: ruleEls.rosterSize.value,
         salaryCapM: ruleEls.salaryCapM.value,
         luxuryTaxM: ruleEls.luxuryTaxM.value,
-        enablePreseason: ruleEls.enablePreseason.value, preseasonGames: ruleEls.preseasonGames.value,
         quarterMinutes: ruleEls.quarterMinutes.value, overtimeMinutes: ruleEls.overtimeMinutes.value, shotClock: ruleEls.shotClock.value, foulLimit: ruleEls.foulLimit.value,
-        scheduleFormat: ruleEls.scheduleFormat.value, backToBacks: ruleEls.backToBacks.value, seasonCalendar: ruleEls.seasonCalendar.value,
+        backToBacks: ruleEls.backToBacks.value,
         allStarBreak: ruleEls.allStarBreak.value, holidayGames: ruleEls.holidayGames.value,
         travelOptimization: ruleEls.travelOptimization.value, densityRules: ruleEls.densityRules.value
-      };
+      }, sched.values());
     }
     function setRules(r) {
-      ruleEls.seasonGames.value = String(r.seasonGames);
+      sched.set(r);
       ruleEls.playoffFormat.value = r.playoffFormat;
       root.querySelector('input[name="nd-series"][value="' + r.seriesLength + '"]').checked = true;
       root.querySelector('input[name="nd-difficulty"][value="' + r.difficulty + '"]').checked = true;
@@ -244,7 +256,7 @@
       ruleEls.rosterSize.value = String(r.rosterSize);
       ruleEls.salaryCapM.value = (r.salaryCap / 1e6).toFixed(1);
       ruleEls.luxuryTaxM.value = (r.luxuryTax / 1e6).toFixed(1);
-      SCHED.forEach(function (x) { var v = r[x[0]] != null ? r[x[0]] : D.DEFAULT_RULES[x[0]]; if (x[0] === 'preseasonGames' && !(Number(v) > 0)) v = D.DEFAULT_RULES.preseasonGames; ruleEls[x[0]].value = String(v); });
+      SCHED.forEach(function (x) { var v = r[x[0]] != null ? r[x[0]] : D.DEFAULT_RULES[x[0]]; ruleEls[x[0]].value = String(v); });
       showRuleErrors({});
       updateRuleDetails();
     }
@@ -256,18 +268,18 @@
         ruleEls[RULE_ERROR_INPUT[k]].setAttribute('aria-invalid', msg ? 'true' : 'false');
       });
     }
-    function updateRuleDetails() {
+    function updateRuleDetails(fromSched) {
+      if (!fromSched) sched.refresh();
       var v = rulesValues();
       $('[data-rule-detail="playoffFormat"]').textContent = (O.playoffFormat[v.playoffFormat] || {}).detail || '';
       $('[data-rule-detail="difficulty"]').textContent = (O.difficulty[v.difficulty] || {}).detail || '';
       SCHED.forEach(function (x) {
-        var GAME_DETAIL = { preseasonGames: 'Exhibition games per team before opening night; they never count toward records or regular-season stats.',
+        var GAME_DETAIL = {
           quarterMinutes: (function () { var g = D.gameLength(v); return 'Regulation: ' + g.regulation + '-minute games (4 × ' + g.quarter + '). Rotations share ' + g.pool + ' minutes.'; })(),
           overtimeMinutes: 'Each overtime period, if the game is tied after regulation.', shotClock: 'Resets to 14 seconds after an offensive rebound.', foulLimit: 'Personal fouls before a player fouls out.' };
         if (Array.isArray(O[x[0]])) { $('[data-rule-detail="' + x[0] + '"]').textContent = GAME_DETAIL[x[0]] || ''; return; }
         $('[data-rule-detail="' + x[0] + '"]').textContent = (O[x[0]][v[x[0]]] || {}).detail || '';
       });
-      $('[data-rule-field="preseasonGames"]').hidden = v.enablePreseason !== 'on';
       $('[data-rule-detail="playerGender"]').textContent = ((O.playerGender[v.playerGender] || {}).detail || '') + ' Can’t be changed once the league is created.';
       // "Custom" badge on the tab when anything differs from the defaults
       var check = D.validateRules(v);
@@ -276,6 +288,7 @@
       $('[data-rules-badge]').hidden = !custom;
     }
     $('#nd-panel-rules').addEventListener('input', function (e) {
+      if (e.target.closest('.sch-panel')) return;
       if (e.target === ruleEls.rosterSize) {
         var digits = ruleEls.rosterSize.value.replace(/\D/g, '').slice(0, 2);
         if (digits !== ruleEls.rosterSize.value) ruleEls.rosterSize.value = digits;
@@ -283,7 +296,7 @@
       if (submitted) showRuleErrors(D.validateRules(rulesValues()).errors);
       updateRuleDetails();
     });
-    $('#nd-panel-rules').addEventListener('change', updateRuleDetails);
+    $('#nd-panel-rules').addEventListener('change', function (e) { if (!e.target.closest('.sch-panel')) updateRuleDetails(); });
     $$('[data-roster-step]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var n = parseInt(ruleEls.rosterSize.value, 10);
@@ -387,10 +400,12 @@
         inputs[firstBad].focus();
         return;
       }
-      if (!rules.valid) {
+      var schedCheck = sched.refresh();
+      if (!rules.valid || Object.keys(schedCheck.errors).length) {
         selectTab('rules');
         var badKey = Object.keys(RULE_ERROR_INPUT).filter(function (k) { return rules.errors[k]; })[0];
         if (badKey) ruleEls[RULE_ERROR_INPUT[badKey]].focus();
+        else sched.focusError();
         return;
       }
       options.navigate(2);
@@ -419,7 +434,7 @@
       var errs = T.validateLeague(league, { minPerConference: playoffNeed() }).errors;
       // The schedule must be possible with these teams and this season length
       var rv = D.validateRules(rulesValues());
-      if (!errs.length && rv.valid && window.HDSchedule) errs = errs.concat(window.HDSchedule.validateConfig(league, rv.values));
+      if (!errs.length && rv.valid && window.HDSchedule) errs = errs.concat(window.HDSchedule.validateConfig(league, rv.values, (D.parseYear(inputs.inauguralYear.value) || new Date().getFullYear()) - 1));
       return errs;
     }
 

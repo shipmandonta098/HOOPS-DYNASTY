@@ -27,7 +27,7 @@ var fails = 0, checks = 0;
 function ok(c, m) { checks++; if (!c) { fails++; if (fails <= 25) console.log('FAIL ' + m); } }
 function clone(x) { return JSON.parse(JSON.stringify(x)); }
 
-var rules = Object.assign({}, D.DEFAULT_RULES, { seasonGames: 29, playoffFormat: 'play-in', seriesLength: 3, enablePreseason: 'on', preseasonGames: 2 });
+var rules = Object.assign({}, D.DEFAULT_RULES, { seasonGames: 29, divisionGames: 'auto', conferenceGames: 'auto', playoffFormat: 'play-in', seriesLength: 3, enablePreseason: 'on', preseasonGames: 2 });
 var save = D.createDynasty({ leagueName: 'Highs League', gmName: 'Highs GM', inauguralYear: '2026', franchiseId: 'fr-001', rules: rules }, F);
 var Y = save.calendar.seasonYear, days = 0;
 function sched(y) { return save.schedule.seasons[y].games; }
