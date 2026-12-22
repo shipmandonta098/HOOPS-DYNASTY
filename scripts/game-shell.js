@@ -662,6 +662,7 @@
     if (window.HDPlayerCompareUI) window.HDPlayerCompareUI.configure({ open: function () { if (save) { profile.close(); show('player-compare', true); } } });
     // Rivalry history links on every screen (scripts/rivalries-ui.js) open League › Rivalries
     if (window.HDRivalriesUI) window.HDRivalriesUI.configure({ save: function () { return save; }, open: function () { if (save) { profile.close(); show('league', true); } } });
+    if (window.HDHeadToHeadUI) window.HDHeadToHeadUI.configure({ open: function () { if (save) { profile.close(); show('league', true); } } });
     // the Watch List star on every screen: it changes the live save in place and saves it
     if (window.HDWatchListUI) window.HDWatchListUI.configure({ save: function () { return save; }, changed: function () { if (save) renderChrome(); } });
 

@@ -10,6 +10,8 @@
    never change it.
 
      HDPlayoffs.bracket(save, seasonYear) -> Bracket
+     HDPlayoffs.seasonRoundNames(save, seasonYear) -> that season's round names from its
+       format (also before every round exists), then 'League Finals'
      Bracket = {
        seasonYear, current, mode: 'none' | 'empty' | 'projected' | 'official' | 'unplayed',
        status,                     one line: where the postseason stands
@@ -54,6 +56,15 @@
     for (var r = 1; r <= rounds; r++) out.push(tail[rounds - r] || 'Round ' + r);
     return out.concat(['League Finals']);
   }
+  // A season's playoff format: conference rounds and bracket teams per conference
+  function format(s) {
+    var key = (s.postseason && s.postseason.format) || (s.config && s.config.playoffFormat) || 'sixteen';
+    var F = (ST().FORMATS && ST().FORMATS[key]) || { perConf: 8, auto: 8, playIn: 0 };
+    var teams = F.playIn ? F.perConf - 2 : F.perConf;          // play-in: 10 qualify for 8 places
+    return { key: key, F: F, teams: teams, rounds: Math.round(Math.log(teams) / Math.LN2) };
+  }
+  /** Round names of season Y's playoff format (conference rounds, then 'League Finals'). */
+  function seasonRoundNames(save, Y) { var s = S().season(save, Y); return s ? roundNames(format(s).rounds) : null; }
   // Top seeds of the first-round series, top to bottom: 1–8, 4–5, 3–6, 2–7 (4 teams: 1–4, 2–3)
   function firstRoundOrder(n) {
     var o = [1];
@@ -110,11 +121,8 @@
       roundNames: [], conferences: {}, finals: null, champion: null };
     if (!s) { out.status = 'No schedule exists for this season.'; return out; }
 
-    var key = (s.postseason && s.postseason.format) || s.config.playoffFormat || 'sixteen';
-    var F = (ST().FORMATS && ST().FORMATS[key]) || { perConf: 8, auto: 8, playIn: 0 };
-    var bracketTeams = F.playIn ? F.perConf - 2 : F.perConf;          // play-in: 10 qualify for 8 places
-    var rounds = Math.round(Math.log(bracketTeams) / Math.LN2);
-    out.format = { key: key, perConf: F.perConf, auto: F.auto, playIn: F.playIn, seriesLength: s.config.seriesLength, rounds: rounds, teams: bracketTeams };
+    var fm = format(s), F = fm.F, rounds = fm.rounds, bracketTeams = fm.teams;
+    out.format = { key: fm.key, perConf: F.perConf, auto: F.auto, playIn: F.playIn, seriesLength: s.config.seriesLength, rounds: rounds, teams: bracketTeams };
     out.roundNames = roundNames(rounds);
     var regular = s.games.filter(function (g) { return g.phase === 'regular'; });
     out.total = regular.length;
@@ -274,5 +282,5 @@
     return { w: w, l: l };
   }
 
-  return { CONF_SIDES: CONF_SIDES, bracket: bracket, slots: slots, findSlot: findSlot, headToHead: headToHead, firstRoundOrder: firstRoundOrder, roundNames: roundNames };
+  return { CONF_SIDES: CONF_SIDES, bracket: bracket, slots: slots, findSlot: findSlot, headToHead: headToHead, firstRoundOrder: firstRoundOrder, roundNames: roundNames, seasonRoundNames: seasonRoundNames };
 });
