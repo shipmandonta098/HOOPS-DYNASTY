@@ -660,7 +660,8 @@
     var players = s && s.block ? s.block.players.map(function (id) { return (save.players || []).filter(function (p) { return p.id === id; })[0]; }).filter(Boolean) : [];
     var pending = 0;
     if (T && save.trades) pending = safe(function () { return T.proposals(save, { pending: true }).length; }) || 0;
-    return { players: players, picks: s && s.block ? s.block.picks.length : 0, pending: pending };
+    var W = T && save.trades ? safe(function () { return T.tradeWindow(save); }) : null;
+    return { players: players, picks: s && s.block ? s.block.picks.length : 0, pending: pending, window: W || null };
   }
 
   /* --- inbox ----------------------------------------------------------------------------- */
@@ -681,6 +682,16 @@
           title: (p.kind === 'counter' ? 'Counteroffer' : 'Trade offer') + ' from the ' + (t ? t.fullName : 'a team'),
           text: (p.message || '') + (p.expires ? ' Expires ' + d.Season.formatDate(p.expires, 'medium') + '.' : '') });
       });
+    }
+    // the trade deadline: deadline week, through deadline day (no deadline → nothing)
+    if (d.Trades && save.trades && save.calendar.phase === 'regular-season') {
+      var W = safe(function () { return d.Trades.tradeWindow(save); });
+      var left = W && W.open && W.deadline ? d.Season.daysBetween(date, W.deadline) : null;
+      if (left != null && left >= 0 && left <= 7) {
+        items.push({ key: 'deadline:' + save.calendar.seasonYear + ':' + (left === 0 ? 'day' : left === 1 ? 'eve' : 'week'), kind: 'trade', date: date, level: left <= 1 ? 'action' : 'warn', section: 'trades',
+          title: left === 0 ? 'Trade deadline day' : left === 1 ? 'The trade deadline is tomorrow' : 'The trade deadline is ' + left + ' days away',
+          text: 'Trades can be completed through ' + d.Season.formatDate(W.deadline, 'medium') + '. After that, no trades until the season is over.' });
+      }
     }
     // offer sheets to match, agents' demands on expiring deals
     if (d.FA && save.freeAgency) {

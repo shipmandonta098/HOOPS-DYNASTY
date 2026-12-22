@@ -41,6 +41,13 @@
      plain-language fix (it never changes a value), warnings, the projected
      calendar, quotas, per-category counts and league totals. Anything it
      accepts generates (tools/validate-scheduling.js sweeps that).
+     Trade deadline (tradeDeadline on/off, tradeDeadlineMode 'percent' | 'date',
+     tradeDeadlinePct 0–100, tradeDeadlineDate MM-DD): tradeDeadlineFor fixes one
+     league-wide date when the season is generated — the day the league reaches
+     that share of its regular-season games, or the month-day in the season (a
+     date outside opening night–finale is refused by analyze) — and stores it as
+     calendar.tradeDeadline (null = no deadline). keyDates reads it; seasons
+     generated before the setting derive it (10 days before the All-Star Game).
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -331,6 +338,29 @@
     return Season.isoDate(y, md.month, Math.min(md.day, Season.daysInMonth(y, md.month)));
   }
 
+  /**
+   * The league's one trade deadline for season Y (null when the league has none).
+   *   'date'    rules.tradeDeadlineDate in the season (a February deadline falls in the second year)
+   *   'percent' the day the league reaches that share of its regular-season games: the date of game
+   *             ⌈pct × total⌉ in schedule order (0% = the day before opening night). With the season's
+   *             regular-season dates (generation) the date is exact; without (a projection) the share
+   *             is taken over the window's playable days.
+   */
+  function tradeDeadlineFor(rules, cal, Y, regularDates) {
+    if (!rules || rules.tradeDeadline === 'off') return null;
+    if (rules.tradeDeadlineMode === 'date') { var md = monthDay(rules.tradeDeadlineDate); return md ? seasonDate(Y, md) : null; }
+    var pct = Number(rules.tradeDeadlinePct == null ? 65 : rules.tradeDeadlinePct);
+    if (!(pct >= 0 && pct <= 100)) pct = 65;
+    if (pct === 0) return Season.addDays(cal.opening, -1);
+    var dates = regularDates;
+    if (!dates || !dates.length) {
+      dates = [];
+      for (var d = cal.opening; Season.compareDates(d, cal.finale) <= 0; d = Season.addDays(d, 1)) if (!cal.off || !cal.off[d]) dates.push(d);
+    }
+    if (!dates.length) return null;
+    return dates[Math.min(dates.length, Math.ceil(pct / 100 * dates.length)) - 1];
+  }
+
   // Projected last possible day of the Finals (every series going the distance)
   var SERIES_DAYS = { 1: 1, 3: 5, 5: 10, 7: 14 };
   function postseasonEnd(cal, rules) {
@@ -407,6 +437,18 @@
         qp.suggestion = sg;
       }
     }
+    // the trade deadline: a fixed date must fall inside the regular season
+    var deadline = null;
+    if (cal && rules.tradeDeadline !== 'off') {
+      if (rules.tradeDeadlineMode === 'date' && !monthDay(rules.tradeDeadlineDate)) err('tradeDeadlineDate', 'Choose a valid trade deadline date (month and day).');
+      else {
+        deadline = tradeDeadlineFor(rules, cal, Y);
+        if (rules.tradeDeadlineMode === 'date' && deadline) {
+          if (Season.compareDates(deadline, cal.opening) < 0) err('tradeDeadlineDate', 'The trade deadline (' + Season.formatDate(deadline) + ') would fall before opening night (' + Season.formatDate(cal.opening) + '). Choose a date during the regular season, which runs ' + Season.formatDate(cal.opening) + ' – ' + Season.formatDate(cal.finale) + '.');
+          else if (Season.compareDates(deadline, cal.finale) > 0) err('tradeDeadlineDate', 'The trade deadline (' + Season.formatDate(deadline) + ') would fall after the regular season ends (' + Season.formatDate(cal.finale) + '), in the postseason. Choose a date during the regular season, which runs ' + Season.formatDate(cal.opening) + ' – ' + Season.formatDate(cal.finale) + '.');
+        }
+      }
+    }
     // per-team counts by category: exact for explicit quotas; otherwise a trial matrix
     var counts = null;
     if (!errors.length) {
@@ -428,7 +470,7 @@
       }
     }
     return { errors: errors, warnings: warnings, calendar: cal, quotas: Q, counts: counts, preseason: pre,
-      leagueGames: Number.isInteger(G) ? n * G / 2 : null };
+      leagueGames: Number.isInteger(G) ? n * G / 2 : null, tradeDeadline: deadline };
   }
 
   /* --- opponent counts ---------------------------------------------------------- */
@@ -647,16 +689,22 @@
    * A season's calendar events, for display: the stored ones (opening night,
    * Christmas, the finale) plus the trade deadline and the All-Star Weekend
    * events, derived from the calendar so older saves get them too.
-   *   trade deadline: the Thursday 10 days before the All-Star Game
-   *                   (2nd Thursday of February when there's no break)
+   *   trade deadline: the season's stored official deadline (calendar.tradeDeadline, null = none);
+   *                   seasons generated before the setting: the Thursday 10 days before the
+   *                   All-Star Game (2nd Thursday of February when there's no break)
    *   All-Star Weekend: Friday Rising Stars, Saturday skills / three-point /
    *                     dunk contests, Sunday All-Star Game
    * -> [{ date, type, label, short }] in date order
    */
   function keyDates(s) {
     var c = s.calendar, Y = s.seasonYear, asg = c.allStar ? c.allStar.game : null;
+    // seasons generated with the trade deadline settings store it (null = no deadline); older ones derive it
+    var derived = asg ? Season.addDays(asg, -10) : nthWeekday(Y + 1, 2, 4, 2);
+    var stored = Object.prototype.hasOwnProperty.call(c, 'tradeDeadline');
     return {
-      deadline: asg ? Season.addDays(asg, -10) : nthWeekday(Y + 1, 2, 4, 2),
+      deadline: stored ? c.tradeDeadline : derived,
+      // the trade market's reference point for other systems (free agency's buyout season) even without a deadline
+      marketDeadline: stored ? c.tradeDeadline || tradeDeadlineFor({ tradeDeadline: 'on', tradeDeadlineMode: 'percent', tradeDeadlinePct: 65 }, c, Y) : derived,
       allStarFriday: asg ? Season.addDays(asg, -2) : null,
       allStarSaturday: asg ? Season.addDays(asg, -1) : null,
       allStarGame: asg
@@ -669,7 +717,7 @@
     var SHORT = { 'opening-night': 'Opening', christmas: 'Christmas', finale: 'Finale' };
     var list = (s.events || []).filter(function (e) { return e.type !== 'all-star'; })
       .map(function (e) { return { date: e.date, type: e.type, label: e.label, short: SHORT[e.type] || e.label }; });
-    list.push({ date: k.deadline, type: 'trade-deadline', label: 'Trade Deadline', short: 'Deadline' });
+    if (k.deadline) list.push({ date: k.deadline, type: 'trade-deadline', label: 'Trade Deadline', short: 'Deadline' });
     if (k.allStarGame) {
       list.push({ date: k.allStarFriday, type: 'all-star-friday', label: 'All-Star Friday: Rising Stars Challenge', short: 'Rising Stars' });
       list.push({ date: k.allStarSaturday, type: 'all-star-saturday', label: 'All-Star Saturday: Skills Challenge · 3-Point Contest · Slam Dunk Contest', short: 'All-Star Sat' });
@@ -1382,13 +1430,33 @@
         travelOptimization: rules.travelOptimization || 'on', structure: struct ? 'standard' : 'custom',
         divisionGames: quotaValue(rules.divisionGames), conferenceGames: quotaValue(rules.conferenceGames),
         openingDate: rules.openingDate || null, endDate: rules.endDate || null,
+        tradeDeadline: rules.tradeDeadline === 'off' ? 'off' : 'on', tradeDeadlineMode: rules.tradeDeadlineMode === 'date' ? 'date' : 'percent',
+        tradeDeadlinePct: rules.tradeDeadlineMode === 'date' ? null : Number(rules.tradeDeadlinePct == null ? 65 : rules.tradeDeadlinePct),
+        tradeDeadlineDate: rules.tradeDeadlineMode === 'date' ? rules.tradeDeadlineDate || null : null,
         attempts: attempts - 1, generationMs: Date.now() - t0 },
+      // the official trade deadline, fixed now (null: no deadline this season)
       calendar: { preseasonStart: cal.preseasonStart, opening: cal.opening, finale: cal.finale, allStar: cal.allStar, christmas: cal.christmas,
-        playInStart: cal.playInStart, playoffStart: cal.playoffStart, off: cal.off },
+        playInStart: cal.playInStart, playoffStart: cal.playoffStart, off: cal.off,
+        tradeDeadline: tradeDeadlineFor(rules, cal, Y, games.filter(function (g) { return g.phase === 'regular'; }).map(function (g) { return g.date; })) },
       events: cal.events,
       teams: snap, games: games, series: [], postseason: null
     };
     return st.seasons[Y];
+  }
+
+  /**
+   * Re-fix a season's trade deadline from the league's current rules without touching its games
+   * (Settings: only the deadline changed while the schedule can still be rebuilt).
+   */
+  function refreshTradeDeadline(save, Y) {
+    var s = season(save, Y), rules = save.league.rules;
+    if (!s || !s.calendar) return null;
+    s.calendar.tradeDeadline = tradeDeadlineFor(rules, s.calendar, Y, s.games.filter(function (g) { return g.phase === 'regular'; }).map(function (g) { return g.date; }).sort());
+    s.config.tradeDeadline = rules.tradeDeadline === 'off' ? 'off' : 'on';
+    s.config.tradeDeadlineMode = rules.tradeDeadlineMode === 'date' ? 'date' : 'percent';
+    s.config.tradeDeadlinePct = rules.tradeDeadlineMode === 'date' ? null : Number(rules.tradeDeadlinePct == null ? 65 : rules.tradeDeadlinePct);
+    s.config.tradeDeadlineDate = rules.tradeDeadlineMode === 'date' ? rules.tradeDeadlineDate || null : null;
+    return s.calendar.tradeDeadline;
   }
 
   function ensure(save) { if (!season(save)) generateSeason(save); return save; }
@@ -1883,7 +1951,7 @@
 
   return {
     VERSION: VERSION, CONFIG: CONFIG, SPREAD: SPREAD, ROUND_NAMES: ROUND_NAMES,
-    validateConfig: validateConfig, analyze: analyze, quotaCounts: quotaCounts, fillCounts: fillCounts, quotasOf: quotasOf, structureOf: structureOf, monthDay: monthDay, postseasonEnd: postseasonEnd, generateSeason: generateSeason, ensure: ensure, regenerateSeason: regenerateSeason,
+    validateConfig: validateConfig, analyze: analyze, tradeDeadlineFor: tradeDeadlineFor, refreshTradeDeadline: refreshTradeDeadline, quotaCounts: quotaCounts, fillCounts: fillCounts, quotasOf: quotasOf, structureOf: structureOf, monthDay: monthDay, postseasonEnd: postseasonEnd, generateSeason: generateSeason, ensure: ensure, regenerateSeason: regenerateSeason,
     buildCalendar: buildCalendar, standardStructure: standardStructure, standardGames: standardGames, DENSITY: DENSITY, B2B_TARGET: B2B_TARGET, B2B_PLAN: B2B_PLAN, planBackToBacks: planBackToBacks, VARIETY: VARIETY, eventsFor: eventsFor, keyDates: keyDates,
     context: context, overview: overview, absoluteTime: absoluteTime,
     season: season, seasons: seasons, games: games, get: get, teamGames: teamGames, gamesOn: gamesOn, seasonOfDate: seasonOfDate,

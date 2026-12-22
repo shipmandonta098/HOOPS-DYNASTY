@@ -317,7 +317,7 @@
     if (ph === 'preseason') return 1;
     var s = d.Schedule.season(save, save.calendar.seasonYear);
     if (!s || !s.calendar) return 1;
-    var open = s.calendar.opening, dl = d.Schedule.keyDates(s).deadline;
+    var open = s.calendar.opening, dl = d.Schedule.keyDates(s).marketDeadline;
     if (!open || !dl || d.Season.compareDates(save.calendar.currentDate, open) < 0) return 1;
     var f = clamp(d.Season.daysBetween(open, save.calendar.currentDate) / Math.max(1, d.Season.daysBetween(open, dl)), 0, 1);
     return 1 - 0.2 * f;
@@ -1263,7 +1263,7 @@
     if (!Array.isArray(save.freeAgents) || save.calendar.phase !== 'regular-season') return out;
     date = date || save.calendar.currentDate;
     var sd = seed(save), Y = save.calendar.seasonYear, max = rosterMax(save);
-    var s = d.Schedule.season(save, Y), deadline = s && s.calendar ? d.Schedule.keyDates(s).deadline : null;
+    var s = d.Schedule.season(save, Y), deadline = s && s.calendar ? d.Schedule.keyDates(s).marketDeadline : null;
     save.teams.forEach(function (t) {
       var tid = t.id;
       if (tid === save.userTeamId) return;

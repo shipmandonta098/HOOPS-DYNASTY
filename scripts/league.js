@@ -212,7 +212,7 @@
       { key: 'tenDay', label: '10-day contracts can be signed', date: D.Rules.tenDayOpens(Y) },
       { key: 'guarantee', label: 'Contract guarantee date', date: D.Rules.guaranteeDate(Y) },
       k.allStarFriday ? { key: 'allStar', label: 'All-Star Weekend', date: k.allStarFriday, major: true } : null,
-      { key: 'deadline', label: 'Trade deadline', date: k.deadline, major: true },
+      k.deadline ? { key: 'deadline', label: 'Trade deadline', date: k.deadline, major: true } : null,
       { key: 'finale', label: 'Regular season ends', date: c.finale, major: true },
       { key: 'awards', label: 'Season awards decided (after the last regular-season game)', date: c.finale },
       pi ? { key: 'playIn', label: 'Play-In Tournament', date: c.playInStart, major: true } : null,

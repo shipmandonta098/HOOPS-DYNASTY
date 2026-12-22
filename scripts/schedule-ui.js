@@ -370,7 +370,8 @@
       sosBlock(save, st),
       el('dl', { class: 'sc-ov-grid' }, rows.map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: String(r[1]) })]); })),
       el('p', { class: 'sc-note', text: s.calendar ? 'Season: ' + Sn().formatDate(s.calendar.opening, 'medium') + ' – ' + Sn().formatDate(s.calendar.finale, 'medium') +
-        (s.calendar.allStar ? ' · All-Star break ' + Sn().formatDate(s.calendar.allStar.start, 'medium') + ' – ' + Sn().formatDate(s.calendar.allStar.end, 'medium') : '') : '' }),
+        (s.calendar.allStar ? ' · All-Star break ' + Sn().formatDate(s.calendar.allStar.start, 'medium') + ' – ' + Sn().formatDate(s.calendar.allStar.end, 'medium') : '') +
+        ' · ' + (S().keyDates(s).deadline ? 'Trade deadline ' + Sn().formatDate(S().keyDates(s).deadline, 'medium') : 'No trade deadline') : '' }),
       canRegen ? el('button', { class: 'hd-btn is-quiet sc-regen', type: 'button', 'data-sc-regen': '', text: 'Regenerate this season’s schedule' }) : null
     ]);
   }

@@ -230,6 +230,8 @@
     if (d.draft && save.draft) d.draft.process(save, next);
     // trades (own seeded stream): proposals expire, CPU offers to you, CPU-to-CPU trades
     if (d.trades && save.trades) d.trades.process(save, next);
+    // News Feed: the trade deadline countdown (a week out, the day before, passed; scripts/news-events.js)
+    if (d.newsEvents && save.news) d.newsEvents.deadlineNews(save, next);
     // the GM Office: owner approval after your games, Hot Seat warnings, the season review (no randomness)
     if (d.gmOffice && save.gmOffice) d.gmOffice.process(save, next);
     // Power Rankings: the official week (opening night, every 7 days, the final one; no randomness)
@@ -310,7 +312,7 @@
   /**
    * Dates of the season's milestones (NBA-inspired):
    *   regular      opening night
-   *   deadline     trade deadline: the Thursday 10 days before the All-Star Game (2nd Thursday of February without a break)
+   *   deadline     the season's trade deadline (HDSchedule.keyDates; absent when the league has none)
    *   allStar      All-Star Weekend (Friday)
    *   playoffs     first postseason day (play-in if enabled)
    *   lottery      draft lottery: 2nd Monday of May
@@ -325,7 +327,7 @@
     var k = d.schedule.keyDates(s);                       // same dates the Schedule shows
     var list = [
       { key: 'regular', label: 'Regular Season', date: c.opening },
-      { key: 'deadline', label: 'Trade Deadline', date: k.deadline },
+      k.deadline ? { key: 'deadline', label: 'Trade Deadline', date: k.deadline } : null,
       k.allStarFriday ? { key: 'allStar', label: 'All-Star Weekend', date: k.allStarFriday } : null,
       { key: 'playoffs', label: 'Playoffs', date: s.config.playoffFormat === 'play-in' ? c.playInStart : c.playoffStart },
       expansionMilestones(save, Y, 'protection'),

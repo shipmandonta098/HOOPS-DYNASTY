@@ -148,6 +148,19 @@
     // optional finale (month-day; null = automatic from the season length and Season Calendar)
     openingDate: { default: '10-21' },
     endDate: { default: null },
+    // Trade deadline (HDSchedule.tradeDeadlineFor): one league-wide date, fixed when the season's
+    // schedule is generated — when a share of the league's regular-season games has been played,
+    // or on a month-day inside the regular season. Off: trades all regular season (never in the playoffs).
+    tradeDeadline: {
+      'on':  { label: 'On', detail: 'Trading closes at the deadline and reopens after the Finals.' },
+      'off': { label: 'Off', detail: 'No deadline: trades are allowed throughout the regular season (still never during the playoffs).' }
+    },
+    tradeDeadlineMode: {
+      'percent': { label: 'Share of the season', detail: 'When that share of the league’s regular-season games has been played (one league-wide date).' },
+      'date':    { label: 'Calendar date', detail: 'A month and day inside the regular season.' }
+    },
+    tradeDeadlinePct: { min: 0, max: 100 },
+    tradeDeadlineDate: { default: '02-05' },
     playoffFormat: {
       'play-in': { label: '20 teams with play-in', detail: 'Top 6 per conference advance; seeds 7–10 meet in a play-in tournament.', teamsPerConference: 10 },
       'sixteen': { label: '16 teams', detail: 'Top 8 per conference advance directly.', teamsPerConference: 8 },
@@ -257,6 +270,10 @@
     conferenceGames: 36,
     openingDate: '10-21',
     endDate: null,
+    tradeDeadline: 'on',
+    tradeDeadlineMode: 'percent',
+    tradeDeadlinePct: 65,
+    tradeDeadlineDate: '02-05',
     playoffFormat: 'sixteen',        // no play-in unless the league turns it on
     seriesLength: 7,
     difficulty: 'pro',
@@ -342,6 +359,16 @@
     if (!v.openingDate) { errors.openingDate = 'Choose a valid opening date (month and day).'; v.openingDate = input.openingDate; }
     v.endDate = input.endDate == null || input.endDate === '' || input.endDate === 'auto' ? null : md(input.endDate);
     if (input.endDate != null && input.endDate !== '' && input.endDate !== 'auto' && !v.endDate) { errors.endDate = 'Choose a valid ending date (month and day), or leave it automatic.'; v.endDate = input.endDate; }
+    // trade deadline: on / off, a share of the season (whole percent) or a month-day
+    ['tradeDeadline', 'tradeDeadlineMode'].forEach(function (k) {
+      v[k] = input[k] || DEFAULT_RULES[k];
+      if (!Object.prototype.hasOwnProperty.call(o[k], v[k])) errors[k] = k === 'tradeDeadline' ? 'Choose whether the league has a trade deadline.' : 'Choose how the trade deadline is set.';
+    });
+    var rawPct = input.tradeDeadlinePct == null || String(input.tradeDeadlinePct).trim() === '' ? DEFAULT_RULES.tradeDeadlinePct : String(input.tradeDeadlinePct).trim().replace(/%$/, '');
+    v.tradeDeadlinePct = num(rawPct);
+    if (!Number.isInteger(v.tradeDeadlinePct) || v.tradeDeadlinePct < o.tradeDeadlinePct.min || v.tradeDeadlinePct > o.tradeDeadlinePct.max) { errors.tradeDeadlinePct = 'The trade deadline must be a whole percentage, 0–100%.'; v.tradeDeadlinePct = rawPct; }
+    v.tradeDeadlineDate = input.tradeDeadlineDate == null || input.tradeDeadlineDate === '' ? DEFAULT_RULES.tradeDeadlineDate : md(input.tradeDeadlineDate);
+    if (!v.tradeDeadlineDate) { errors.tradeDeadlineDate = 'Choose a valid trade deadline date (month and day).'; v.tradeDeadlineDate = input.tradeDeadlineDate; }
     ['hardshipPlayers', 'hardshipGames', 'hardshipDays'].forEach(function (k) {
       v[k] = input[k] != null && input[k] !== '' ? num(input[k]) : DEFAULT_RULES[k];
       if (!Number.isInteger(v[k]) || v[k] < o[k].min || v[k] > o[k].max) errors[k] = 'Hardship rule ' + k + ' must be ' + o[k].min + '–' + o[k].max + '.';
@@ -438,13 +465,14 @@
   // immediately only while the current season's schedule can be rebuilt (preseason, nothing
   // played yet: the schedule is regenerated) or in the offseason (the next schedule isn't made
   // yet); otherwise they take effect next season. See changeRules.
-  var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar'];
-  var RULE_KEYS = ['divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
+  var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate'];
+  var RULE_KEYS = ['divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES);
   var RULE_TIMING = Object.freeze({
     seasonGames: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
     enablePreseason: 'schedule', preseasonGames: 'schedule', openingDate: 'schedule', endDate: 'schedule', seasonCalendar: 'schedule',
+    tradeDeadline: 'schedule', tradeDeadlineMode: 'schedule', tradeDeadlinePct: 'schedule', tradeDeadlineDate: 'schedule',
     playoffFormat: 'next-season',   // seeding races depend on it
     seriesLength: 'next-season',
     difficulty: 'anytime',
@@ -474,7 +502,8 @@
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffFormat: 'Playoff format',
     divisionGames: 'Division games', conferenceGames: 'Conference games', scheduleFormat: 'Automatic opponent format', enablePreseason: 'Preseason',
-    preseasonGames: 'Preseason games', openingDate: 'Opening date', endDate: 'Regular-season ending date', seasonCalendar: 'Automatic season window', seriesLength: 'Playoff series',
+    preseasonGames: 'Preseason games', openingDate: 'Opening date', endDate: 'Regular-season ending date', seasonCalendar: 'Automatic season window',
+    tradeDeadline: 'Trade deadline', tradeDeadlineMode: 'Trade deadline method', tradeDeadlinePct: 'Trade deadline (share of the season)', tradeDeadlineDate: 'Trade deadline date', seriesLength: 'Playoff series',
     difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax line',
     quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
     hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out',
@@ -499,7 +528,7 @@
   }
 
   // Rules added after a league was created read as their defaults (no change is reported)
-  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES).concat(['divisionGames', 'conferenceGames', 'openingDate', 'endDate']);
+  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES).concat(['divisionGames', 'conferenceGames', 'openingDate', 'endDate', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate']);
   function withLaterRules(r) {
     LATER_RULES.forEach(function (k) { if (r && r[k] === undefined) r[k] = k === 'divisionGames' || k === 'conferenceGames' ? 'auto' : DEFAULT_RULES[k]; });
     return r;
@@ -520,7 +549,9 @@
       case 'divisionGames': case 'conferenceGames': return value === 'auto' ? 'Automatic' : value + ' games';
       case 'preseasonGames': return value + (value === 1 ? ' game' : ' games');
       case 'openingDate': case 'endDate': return value ? monthDayLabel(value) : 'Automatic';
-      case 'scheduleFormat': case 'enablePreseason': case 'seasonCalendar': return (o[key][value] || {}).label || String(value);
+      case 'tradeDeadlineDate': return value ? monthDayLabel(value) : '—';
+      case 'tradeDeadlinePct': return value + '% of the season';
+      case 'scheduleFormat': case 'enablePreseason': case 'seasonCalendar': case 'tradeDeadline': case 'tradeDeadlineMode': return (o[key][value] || {}).label || String(value);
       case 'playoffFormat': return (o.playoffFormat[value] || {}).label || String(value);
       case 'seriesLength': return 'Best of ' + value;
       case 'difficulty': return (o.difficulty[value] || {}).label || String(value);
@@ -659,7 +690,10 @@
     // preseason with nothing played: the season's schedule is rebuilt with the new scheduling rules
     var schedApplied = result.applied.filter(function (a) { return RULE_TIMING[a.key] === 'schedule'; });
     var curSeason = save.schedule && save.schedule.seasons && save.schedule.seasons[save.calendar.seasonYear];
-    if (schedApplied.length && save.calendar.phase === 'preseason' && curSeason && Sch) {
+    var deadlineOnly = schedApplied.length && schedApplied.every(function (a) { return /^tradeDeadline/.test(a.key); });
+    if (deadlineOnly && save.calendar.phase === 'preseason' && curSeason && Sch && Sch.refreshTradeDeadline) {
+      Sch.refreshTradeDeadline(save, save.calendar.seasonYear);       // the games stay; only the deadline moves
+    } else if (schedApplied.length && save.calendar.phase === 'preseason' && curSeason && Sch) {
       var regen = Sch.regenerateSeason(save, save.calendar.seasonYear);
       if (!regen.regenerated) {
         result.applied.forEach(function (a) { rules[a.key] = a.from; });

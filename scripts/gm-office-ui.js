@@ -304,6 +304,11 @@
       ]);
     }
 
+    // the trade deadline and whether trading is open (HDTrades.tradeWindow)
+    function deadlineLine(W) {
+      var when = W.deadline ? 'Trade deadline: ' + Sn().formatDate(W.deadline, 'medium') : W.reason === 'open' ? 'No trade deadline this season' : null;
+      return W.open ? (when || W.label) + '.' : W.reason === 'deadline' ? 'Trading closed. ' + W.detail : (when ? when + ' · ' : '') + W.label + '. ' + W.detail;
+    }
     function blockCard(ov) {
       var b = ov.block, slots = Math.max(3, Math.min(5, b.players.length || 3)), cards = [];
       for (var i = 0; i < slots; i++) {
@@ -319,6 +324,7 @@
           el('span', { class: 'gm-sub', text: b.players.length ? b.players.length + ' player' + (b.players.length === 1 ? '' : 's') + (b.picks ? ' and ' + b.picks + ' pick' + (b.picks === 1 ? '' : 's') : '') + ' available' : (b.picks ? b.picks + ' pick' + (b.picks === 1 ? '' : 's') + ' available' : 'Nobody on the block') }),
           el('button', { class: 'gm-badge' + (b.pending ? ' is-on' : ''), type: 'button', 'data-gm-go': 'trades', text: b.pending + ' offer' + (b.pending === 1 ? '' : 's') + ' waiting' })
         ]),
+        b.window ? el('p', { class: 'gm-sub gm-deadline', text: deadlineLine(b.window) }) : null,
         el('ul', { class: 'gm-carousel', tabindex: '0', 'aria-label': 'Players on your trading block (scrolls sideways)' }, cards),
         el('button', { class: 'gm-link', type: 'button', 'data-gm-go': 'trades', text: 'Manage the block in Trades' })
       ]);

@@ -16,6 +16,8 @@
                                           Advance Day): clinches, eliminations, play-in,
                                           first-round matchups, streaks, winning seasons,
                                           franchise win records
+     deadlineNews(save, date)             HDGameSim.advanceDay, daily: the trade deadline is a
+                                          week away / tomorrow / has passed (none without one)
      injury(save, p, inj) / recovered(save, p, inj, date)   scripts/injuries.js
      transaction(save, tx, describe)      scripts/transactions.js (completed moves only)
      awardRace(save, Y, award, before, after, date)          scripts/awards.js update
@@ -472,6 +474,26 @@
     if (played.some(function (g) { return g.phase === 'regular'; }) || save.calendar.phase !== 'regular-season') standingsNews(save, Y, date, played);
     matchups(save, s, date);
   }
+  /**
+   * The trade deadline countdown (HDGameSim.advanceDay, every day): a week out, the day before,
+   * and the day after it passes. The deadline is the season's stored one (HDSchedule.keyDates);
+   * no stories when the league has none. One story per event (stable keys).
+   */
+  function deadlineNews(save, date) {
+    var Sc = D().Schedule, Sn = D().Season, Y = save.calendar.seasonYear, s = seasonRec(save, Y);
+    if (!s || !s.calendar || !Sc || !Sc.keyDates) return;
+    var dl = Sc.keyDates(s).deadline;
+    if (!dl) return;
+    var days = Sn.daysBetween(date, dl), at = { date: date, seasonYear: Y }, when = Sn.formatDate(dl, 'medium');
+    var base = { category: 'trade', importance: 2, teamIds: [], playerIds: [] };
+    function story(extra) { var o = {}; Object.keys(base).forEach(function (k) { o[k] = base[k]; }); Object.keys(extra).forEach(function (k) { o[k] = extra[k]; }); return o; }
+    if (days === 7) publish(save, 'trade-deadline:' + Y + ':week', story({ headline: 'The trade deadline is one week away.',
+      body: 'Teams have until the end of ' + when + ' to complete trades. After that, trading closes until the season is over.' }), at);
+    else if (days === 1) publish(save, 'trade-deadline:' + Y + ':eve', story({ importance: 3, headline: 'The league’s trade deadline is tomorrow.',
+      body: 'Trades can be completed through ' + when + '. After the deadline, no trades are allowed until the season is over.' }), at);
+    else if (days === -1) publish(save, 'trade-deadline:' + Y + ':passed', story({ importance: 3, headline: 'The ' + dl.slice(0, 4) + ' trade deadline has officially passed.',
+      body: 'The deadline was ' + when + '. Rosters can still change through free agency and waivers, but no more trades until the season is over.' }), at);
+  }
   function standingsNews(save, Y, date, played) {
     var St = D().Standings, tbl = St.compute(save, Y);
     if (!tbl || tbl.provisional) return;
@@ -707,7 +729,7 @@
 
   return {
     CONFIG: CONFIG, SYSTEMS: SYSTEMS,
-    beforeGame: beforeGame, afterGame: afterGame, afterDay: afterDay,
+    beforeGame: beforeGame, afterGame: afterGame, afterDay: afterDay, deadlineNews: deadlineNews,
     injury: injury, recovered: recovered, transaction: transaction, awardRace: awardRace,
     rank: rank, fullHistory: fullHistory,
     // other systems' stories (scripts/draft.js: class, lottery, picks, mock updates)

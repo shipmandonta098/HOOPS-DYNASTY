@@ -18,6 +18,9 @@
    I  presets: older presets keep their distribution
    J  a new dynasty with custom scheduling
    K  sweep: every season length 2–100 on three structures — accepted ⇒ generates exactly
+   L  trade deadline: rules, percent / date / off, stored once at generation, validation,
+      older seasons, Settings timing, and a season played through it (news, inbox, every
+      trade path closed, CPU trades stop, proposals kept, reopening after the Finals)
    ========================================================================== */
 'use strict';
 var D = require('../scripts/dynasty.js');
@@ -272,6 +275,112 @@ var sweepFail = [], sweepAccepted = 0, sweepRejected = 0, unexplained = [];
 });
 ok(!sweepFail.length, sweepAccepted + ' accepted configurations all generate with exact counts' + (sweepFail.length ? ' — ' + sweepFail.slice(0, 5).join('; ') : ''));
 ok(!unexplained.length && sweepRejected > 0, sweepRejected + ' rejected configurations all carry a field and an explanation (odd totals in a 31-team league, too dense, …)');
+
+section('L  trade deadline');
+var NE = require('../scripts/news-events.js'), TR = require('../scripts/trades.js'), GMO = require('../scripts/gm-office.js'), LG = require('../scripts/league.js');
+// rules
+var vr = D.validateRules(rules());
+ok(vr.valid && vr.values.tradeDeadline === 'on' && vr.values.tradeDeadlineMode === 'percent' && vr.values.tradeDeadlinePct === 65, 'defaults: on, share of the season, 65%');
+[['65.5', false], ['-1', false], ['101', false], ['abc', false], ['0', true], ['100', true], ['40%', true]].forEach(function (x) {
+  var r = D.validateRules(rules({ tradeDeadlinePct: x[0] }));
+  ok(!!r.errors.tradeDeadlinePct === !x[1] && (x[1] || /whole percentage/.test(r.errors.tradeDeadlinePct)), 'percentage "' + x[0] + '" is ' + (x[1] ? 'accepted' : 'refused with a reason'));
+});
+['02-30', '13-01', 'x'].forEach(function (md) { ok(/valid trade deadline date/.test(D.validateRules(rules({ tradeDeadlineMode: 'date', tradeDeadlineDate: md })).errors.tradeDeadlineDate || ''), 'date "' + md + '" is refused'); });
+ok(/Choose/.test(D.validateRules(rules({ tradeDeadline: 'maybe' })).errors.tradeDeadline || ''), 'an unknown on/off value is refused');
+ok(D.RULE_TIMING.tradeDeadlinePct === 'schedule' && D.RULE_TIMING.tradeDeadlineDate === 'schedule' && D.RULE_KEYS.indexOf('tradeDeadline') !== -1, 'deadline rules are scheduling rules (fixed with the schedule)');
+// percent: the date the league reaches the share, exactly
+function regDates(s2) { return s2.games.filter(function (g) { return g.phase === 'regular'; }).map(function (g) { return g.date; }).sort(); }
+[[82, BASE], [41, BASE], [20, BASE], [58, x32]].forEach(function (lg) {
+  [0, 1, 25, 50, 65, 99, 100].forEach(function (pct) {
+    var r = rules({ seasonGames: lg[0], divisionGames: lg[0] === 82 && lg[1] === BASE ? 16 : 'auto', conferenceGames: lg[0] === 82 && lg[1] === BASE ? 36 : 'auto', tradeDeadlinePct: pct });
+    var save = { id: 'td-' + lg[0] + '-' + pct, teams: lg[1], league: { rules: r }, calendar: { seasonYear: 2026, currentDate: '2026-10-01', startYear: 2026 } };
+    var s2 = Sc.generateSeason(save, 2026), dl = s2.calendar.tradeDeadline, ds = regDates(s2), n = ds.length;
+    var by = ds.filter(function (d) { return d <= dl; }).length, before = ds.filter(function (d) { return d < dl; }).length;
+    var good = pct === 0 ? dl === Sn.addDays(s2.calendar.opening, -1) && by === 0
+      : by / n >= pct / 100 - 1e-9 && before / n < pct / 100 && Sn.compareDates(dl, s2.calendar.finale) <= 0;
+    ok(good && s2.config.tradeDeadlinePct === pct, lg[0] + ' games, ' + lg[1].length + ' teams, ' + pct + '%: deadline ' + dl + ' (' + by + '/' + n + ' league games by then)');
+  });
+});
+// one stored date: the same before and after games are played, and every consumer reads it
+var tdy = D.createDynasty({ leagueName: 'Deadline League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-004', seed: 'td-run',
+  rules: rules({ seasonGames: 20, divisionGames: 'auto', conferenceGames: 'auto', tradeDeadlinePct: 50 }) }, F);
+var ts = Sc.season(tdy), tDl = ts.calendar.tradeDeadline;
+ok(!!tDl && Sc.keyDates(ts).deadline === tDl && TR.deadlineOf(tdy) === tDl, 'the stored deadline is the one keyDates and Trades use');
+ok(Sc.eventsFor(tdy, ts.seasonYear).some(function (e) { return e.type === 'trade-deadline' && e.date === tDl; }) && GS.milestones(tdy).some(function (m) { return m.key === 'deadline' && m.date === tDl; }), 'Schedule events and Advance-to show it');
+ok(LG.calendar(tdy).events.some(function (e) { return e.key === 'deadline' && e.date === tDl; }), 'the League calendar shows it');
+// fixed date: year from the season, validated against the window
+var fd = rules({ tradeDeadlineMode: 'date', tradeDeadlineDate: '02-12' });
+var fdSave = { id: 'td-fd', teams: BASE, league: { rules: fd }, calendar: { seasonYear: 2026, currentDate: '2026-10-01', startYear: 2026 } };
+ok(Sc.generateSeason(fdSave, 2026).calendar.tradeDeadline === '2027-02-12', 'a February date falls in the season’s second year (2026–27 → Feb 12, 2027)');
+var fdN = rules({ tradeDeadlineMode: 'date', tradeDeadlineDate: '12-15' });
+ok(Sc.generateSeason({ id: 'td-fd2', teams: BASE, league: { rules: fdN }, calendar: { seasonYear: 2026, currentDate: '2026-10-01', startYear: 2026 } }, 2026).calendar.tradeDeadline === '2026-12-15', 'a December date falls in the first year');
+var cal26 = Sc.analyze(BASE, rules(), 2026).calendar;
+[['10-05', /before opening night/], ['05-20', /after the regular season ends/], ['07-15', /before opening night/]].forEach(function (x) {
+  var a = Sc.analyze(BASE, rules({ tradeDeadlineMode: 'date', tradeDeadlineDate: x[0] }), 2026);
+  ok(a.errors.some(function (e) { return e.key === 'tradeDeadlineDate' && x[1].test(e.text) && /regular season, which runs/.test(e.text); }), 'deadline ' + x[0] + ' is refused: ' + (a.errors[0] ? a.errors[0].text.slice(0, 60) + '…' : 'no error'));
+});
+[cal26.opening, cal26.finale].forEach(function (d) {
+  ok(!Sc.analyze(BASE, rules({ tradeDeadlineMode: 'date', tradeDeadlineDate: d.slice(5) }), 2026).errors.length, 'a deadline on ' + d + ' (inside the window) is accepted');
+});
+ok(Sc.analyze(BASE, rules({ tradeDeadline: 'off', tradeDeadlineMode: 'date', tradeDeadlineDate: '05-20' }), 2026).errors.length === 0, 'an off deadline ignores its (unused) date');
+var rejSave = D.createDynasty({ leagueName: 'Rej', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-004', seed: 'td-rej' }, F);
+var rej = D.changeRules(rejSave, Object.assign({}, rejSave.league.rules, { tradeDeadlineMode: 'date', tradeDeadlineDate: '06-10' }));
+ok(!rej.ok && /after the regular season ends/.test(rej.errors.tradeDeadlineDate || ''), 'Settings refuse a deadline in the postseason and say why');
+// off: no deadline anywhere, trades all regular season, never in the playoffs
+var off = rules({ tradeDeadline: 'off' });
+var offSave = D.createDynasty({ leagueName: 'Open Market', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-004', seed: 'td-off', rules: off }, F);
+var os = Sc.season(offSave);
+ok(os.calendar.tradeDeadline === null && Sc.keyDates(os).deadline === null && !!Sc.keyDates(os).marketDeadline, 'off: no deadline stored (free agency keeps a market reference date)');
+ok(!Sc.eventsFor(offSave, os.seasonYear).some(function (e) { return e.type === 'trade-deadline'; }) && !GS.milestones(offSave).some(function (m) { return m.key === 'deadline'; }) && !LG.calendar(offSave).events.some(function (e) { return e.key === 'deadline'; }), 'off: no deadline in the Schedule, Advance-to or the League calendar');
+offSave.calendar.phase = 'regular-season'; offSave.calendar.currentDate = Sn.addDays(os.calendar.finale, -1);
+ok(TR.tradeWindow(offSave).open && /No trade deadline/.test(TR.tradeWindow(offSave).detail), 'off: trading is open the day before the finale');
+offSave.calendar.phase = 'playoffs';
+ok(!TR.tradeWindow(offSave).open && TR.tradeWindow(offSave).reason === 'playoffs', 'off: still closed in the playoffs');
+// older seasons (generated before the setting) keep the derived date
+var old = clone(Sc.season(rejSave)); delete old.calendar.tradeDeadline;
+ok(Sc.keyDates(old).deadline === (old.calendar.allStar ? Sn.addDays(old.calendar.allStar.game, -10) : Sc.keyDates(old).deadline), 'a season without a stored deadline keeps the old rule (10 days before the All-Star Game)');
+// Settings timing: preseason deadline-only change keeps the games; in season it waits
+var pre = D.createDynasty({ leagueName: 'Pre', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-004', seed: 'td-pre' }, F);
+Sc.ensure(pre);
+var sig = function (sv) { return Sc.season(sv).games.map(function (g) { return g.id + g.date + g.homeId; }).join(); }, sig0 = sig(pre);
+if (pre.calendar.phase === 'preseason') {
+  var up = D.changeRules(pre, Object.assign({}, pre.league.rules, { tradeDeadlinePct: 40 }));
+  ok(up.ok && !up.regenerated && sig(pre) === sig0 && Sc.season(pre).calendar.tradeDeadline === Sc.tradeDeadlineFor(pre.league.rules, Sc.season(pre).calendar, pre.calendar.seasonYear, regDates(Sc.season(pre))), 'preseason: changing only the deadline moves it and keeps every game');
+} else ok(false, 'expected a new dynasty to start in the preseason (got ' + pre.calendar.phase + ')');
+// a season played through the deadline
+var g2 = 0; while (tdy.calendar.phase !== 'regular-season' && g2++ < 120) GS.advanceDay(tdy);
+var weekDay = Sn.addDays(tDl, -7);
+var sawInbox = false, inboxText = '';
+var g3 = 0; while (Sn.compareDates(tdy.calendar.currentDate, tDl) <= 0 && g3++ < 400) {
+  var ib = GMO.inbox(tdy).filter(function (x) { return /^deadline:/.test(x.key); });
+  if (ib.length) { sawInbox = true; inboxText = ib[0].title; }
+  GS.advanceDay(tdy);
+}
+var newsItems = (tdy.news && tdy.news.items || []).filter(function (n) { return /trade-deadline:/.test(n.eventKey || ''); });
+var heads = newsItems.map(function (n) { return n.headline; });
+ok(Sn.compareDates(weekDay, ts.calendar.opening) < 0 || heads.indexOf('The trade deadline is one week away.') !== -1, 'News: "The trade deadline is one week away."');
+ok(heads.indexOf('The league’s trade deadline is tomorrow.') !== -1, 'News: "The league’s trade deadline is tomorrow."');
+ok(heads.indexOf('The ' + tDl.slice(0, 4) + ' trade deadline has officially passed.') !== -1, 'News: "The ' + tDl.slice(0, 4) + ' trade deadline has officially passed." (' + heads.length + ' deadline stories)');
+ok(newsItems.every(function (n) { return n.feed === 'transactions' || n.category === 'trade'; }) && NE.deadlineNews && (function () { var c = tdy.news.items.length; NE.deadlineNews(tdy, Sn.addDays(tDl, 1)); return tdy.news.items.length === c; })(), 'deadline stories are Trades news and never duplicated');
+ok(sawInbox, 'the GM Office inbox flags deadline week (' + inboxText + ')');
+var Wd = TR.tradeWindow(tdy);
+ok(!Wd.open && Wd.reason === 'deadline' && /passed on/.test(Wd.detail), 'after the deadline the trade window is closed and explains why');
+var uid = tdy.userTeamId, other = tdy.teams.filter(function (t) { return t.id !== uid; })[0].id;
+var mine = tdy.players.filter(function (p) { return p.teamId === uid; }), theirs = tdy.players.filter(function (p) { return p.teamId === other; });
+var dealX = TR.makeDeal(uid, other, [{ kind: 'player', id: mine[5].id }], [{ kind: 'player', id: theirs[5].id }]);
+ok(TR.validate(tdy, dealX).errors.some(function (e) { return e.code === 'window-closed'; }), 'legality: any deal is refused (window-closed)');
+var subX = TR.submit(tdy, dealX);
+ok(!subX.ok && !subX.accepted, 'submitting a trade is refused');
+var fx = TR.find(tdy, { assets: [{ kind: 'player', id: mine[5].id }] });
+ok(!fx.offers.length && /passed/.test(fx.reason), 'Trade Finder returns nothing and explains why');
+var props0 = TR.proposals(tdy, {}).length;
+var g4 = 0; while (tdy.calendar.phase === 'regular-season' && g4++ < 200) GS.advanceDay(tdy);
+var late = TR.history(tdy, { limit: 999 }).filter(function (t) { return Sn.compareDates(t.date, tDl) > 0 && Sn.compareDates(t.date, ts.calendar.finale) <= 0; });
+ok(late.length === 0, 'no CPU trades between the deadline and the end of the regular season');
+var sawPlayoffsClosed = tdy.calendar.phase === 'playoffs' && !TR.tradeWindow(tdy).open;
+var g5 = 0; while (tdy.calendar.phase !== 'offseason' && g5++ < 200) GS.advanceDay(tdy);
+ok(sawPlayoffsClosed && tdy.calendar.phase === 'offseason' && TR.tradeWindow(tdy).open, 'closed through the playoffs; trading reopens in the offseason after the Finals');
+ok(TR.proposals(tdy, {}).length >= Math.min(props0, 1) || props0 === 0, 'historical proposals are kept (' + props0 + ' before, ' + TR.proposals(tdy, {}).length + ' after)');
 
 console.log('\n' + checks + ' checks, ' + (fails ? fails + ' FAILED' : 'all passed'));
 process.exit(fails ? 1 : 0);
