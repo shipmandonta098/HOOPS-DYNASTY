@@ -31,6 +31,7 @@
                      (pct null with no meetings, null for a franchise against itself). Both
                      cells of a pair read one tally, so a 3–1 row is always a 1–3 column.
    record(save, a, b, f)    one pair's { w, l, g, pct, pf, pa } from a's side
+   results(save, a, b, f)   a's results against b, oldest first
    detail(save, a, b, f)    everything about a vs b in the period and competition chosen:
                      record, points per game for / against, average margin, home / away /
                      neutral, current streak, longest win and loss streaks, largest win and
@@ -47,6 +48,9 @@
    opponents(save, teamId, f)     one row per franchise the team has met in the period:
                      record, PTS / OPP PTS per game, margin, home / away, last 10, current streak,
                      last meeting (for Team History)
+   teamOverview(save, teamId, f)  those rows plus opponents faced, the summed record, the best and
+                     worst matchups (MIN_MEETINGS = 4 meetings or more in the period; win %, then
+                     margin) and the longest current winning / losing streak against one opponent
    Formulas: GP = W + L; WIN% = W / GP; PTS = points for / GP; OPP PTS = points against / GP;
    DIFF = (points for − points against) / GP. Streaks and last 10 run over the meetings in
    date order within the filters.
@@ -71,7 +75,7 @@
     { id: 'playin', label: 'Play-In', groups: ['playin'] },
     { id: 'preseason', label: 'Preseason', groups: ['preseason'] }
   ];
-  var CLOSE = 5;
+  var CLOSE = 5, MIN_MEETINGS = 4;
   function comp(id) { return COMPS.filter(function (c) { return c.id === id; })[0] || COMPS[0]; }
   function pk(a, b) { return a < b ? a + '|' + b : b + '|' + a; }
   function pct(w, g) { return g ? w / g : null; }
@@ -206,6 +210,8 @@
     return { gameId: m.id, seasonYear: m.Y, date: m.d, phase: m.ph, comp: m.grp, home: !m.nt && home, away: !m.nt && !home, neutral: m.nt,
       opponentId: home ? m.a : m.h, us: us, them: them, win: us > them, margin: us - them, ot: m.ot, round: m.rd, gameNumber: m.gn, seriesId: m.sid };
   }
+  /** a's results against b in the period and competition, oldest first (the shape detail().meetings uses). */
+  function results(save, a, b, f) { return meetings(save, a, b, f).map(function (m) { return side(m, a); }); }
   function wl(list) { var w = 0; list.forEach(function (r) { if (r.win) w++; }); return { w: w, l: list.length - w, g: list.length, pct: pct(w, list.length) }; }
   function streaks(res) {
     var cur = null, bestW = 0, bestL = 0, run = 0, prev = null;
@@ -315,6 +321,19 @@
     });
   }
 
-  return { COMPS: COMPS, CLOSE: CLOSE, comp: comp, seasons: seasons, coverage: coverage, available: available, teams: teams, identity: identity,
-    order: order, matrix: matrix, record: record, meetings: meetings, detail: detail, playoffSeries: playoffSeries, opponents: opponents, roundLabel: roundLabel };
+  /** A franchise's head-to-head overview in the period: opponents faced, the summed record, best and worst
+   *  matchups (at least MIN_MEETINGS meetings; ties go to the bigger margin) and the longest current streaks. */
+  function teamOverview(save, teamId, f) {
+    var rows = opponents(save, teamId, f), w = 0, l = 0;
+    rows.forEach(function (r) { w += r.w; l += r.l; });
+    var q = rows.filter(function (r) { return r.g >= MIN_MEETINGS; });
+    function better(x, y) { return x.pct - y.pct || x.diff - y.diff || x.g - y.g; }
+    var best = q.slice().sort(function (x, y) { return better(y, x); })[0] || null, worst = q.slice().sort(better)[0] || null;
+    if (best && worst && best.opponentId === worst.opponentId) worst = null;
+    function hot(type) { return rows.filter(function (r) { return r.streak && r.streak.type === type; }).sort(function (x, y) { return y.streak.n - x.streak.n || y.g - x.g; })[0] || null; }
+    return { rows: rows, opponents: rows.length, w: w, l: l, g: w + l, pct: pct(w, w + l), best: best, worst: worst, hotW: hot('W'), hotL: hot('L'), min: MIN_MEETINGS };
+  }
+
+  return { COMPS: COMPS, CLOSE: CLOSE, MIN_MEETINGS: MIN_MEETINGS, teamOverview: teamOverview, comp: comp, seasons: seasons, coverage: coverage, available: available, teams: teams, identity: identity,
+    order: order, matrix: matrix, record: record, meetings: meetings, results: results, detail: detail, playoffSeries: playoffSeries, opponents: opponents, roundLabel: roundLabel };
 });

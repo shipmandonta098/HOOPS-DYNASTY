@@ -20,9 +20,11 @@
                     postseason | combined). Sample sizes are returned with every result.
    form(save, teamId, opts)       the last 10 results, last 5 / 10 records, streak, points for and
                     against and average margin over the last 10, last-10 net rating vs the season's
-   headToHead(save, aId, bId)     this season's meetings (played and to come), the season series,
-                    every meeting the schedule still holds by competition, the last meeting, the
-                    top individual lines in this season's meetings (box scores), and every
+   headToHead(save, aId, bId)     this season's meetings (played and to come), the season series and
+                    the top individual lines in its meetings (box scores); all-time from the
+                    head-to-head records (HDHeadToHead, the one calculation every screen shares):
+                    regular season, playoffs and play-in records with margins, playoff series won /
+                    lost, the current head-to-head streak, the last meeting, the last five and every
                     completed meeting on record (history, newest first)
    leaders(save, teamId, opts)    the current roster's leaders with this team this season, top three
                     per LEADER_STATS category (points … minutes, PER, TS%, WS/48, BPM), each flagged
@@ -62,7 +64,8 @@
     return {
       S: g('HDSchedule', 'schedule.js'), Sn: g('HDSeason', 'season.js'), Log: g('HDGameLog', 'game-log.js'), CS: g('HDCareerStats', 'career-stats.js'),
       LS: g('HDLeagueStats', 'league-stats.js'), St: g('HDStandings', 'standings.js'), Inj: g('HDInjuries', 'injuries.js'), Energy: g('HDEnergy', 'energy.js'),
-      TC: g('HDTeamCompare', 'team-compare.js'), Identity: g('HDPlayerIdentity', 'player-identity.js'), Rot: g('HDRotations', 'rotations.js')
+      TC: g('HDTeamCompare', 'team-compare.js'), Identity: g('HDPlayerIdentity', 'player-identity.js'), Rot: g('HDRotations', 'rotations.js'),
+      H: g('HDHeadToHead', 'head-to-head.js')
     };
   });
   if (node) module.exports = api;
@@ -318,25 +321,19 @@
       net10: r1(net(list.slice(-10))), netSeason: r1(net(list)) };
   }
 
-  /** Every meeting the schedule holds, this season's in detail. */
+  /** This season's meetings in detail (played and to come); everything all-time from HDHeadToHead. */
   function headToHead(save, aId, bId) {
-    var d = deps(), S = d.S, Y = save.calendar.seasonYear, all = [];
-    S.seasons(save).forEach(function (y) {
-      S.games(save, y).forEach(function (g) { if ((g.homeId === aId && g.awayId === bId) || (g.homeId === bId && g.awayId === aId)) all.push(g); });
-    });
-    all.sort(byDate);
-    var finals = all.filter(function (g) { return g.status === 'final'; });
-    function tally(list) { var w = 0, l = 0, m = 0; list.forEach(function (g) { var r = resultOf(g, aId); if (r.win) w++; else l++; m += r.margin; }); return { w: w, l: l, g: list.length, margin: list.length ? r1(m / list.length) : null }; }
-    var season = all.filter(function (g) { return g.seasonYear === Y && g.status !== 'canceled'; });
+    var d = deps(), S = d.S, H = d.H, Y = save.calendar.seasonYear;
+    var season = S.games(save, Y).filter(function (g) { return ((g.homeId === aId && g.awayId === bId) || (g.homeId === bId && g.awayId === aId)) && g.status !== 'canceled'; });
+    season.sort(byDate);
     var seasonFinal = season.filter(function (g) { return g.status === 'final'; });
+    function tally(list) { var w = 0, l = 0, m = 0; list.forEach(function (g) { var r = resultOf(g, aId); if (r.win) w++; else l++; m += r.margin; }); return { w: w, l: l, g: list.length, margin: list.length ? r1(m / list.length) : null }; }
     // top individual lines in this season's meetings (game score: PTS + 0.4 FG − 0.7 FGA − 0.4 (FTA − FT) + 0.7 ORB + 0.3 DRB + STL + 0.7 AST + 0.7 BLK − 0.4 PF − TOV)
     var top = [];
     seasonFinal.forEach(function (g) {
-      var rec = deps().Log.get(save, g.id); if (!rec) return;
-      var bx = deps().Log.box(rec);
-      bx.forEach(function (sd) {
-        var side = sd.lines;
-        side.forEach(function (l) {
+      var rec = d.Log.get(save, g.id); if (!rec) return;
+      d.Log.box(rec).forEach(function (sd) {
+        sd.lines.forEach(function (l) {
           if (!l.played) return;
           var gs = l.pts + 0.4 * l.fg - 0.7 * l.fga - 0.4 * (l.fta - l.ft) + 0.7 * l.orb + 0.3 * l.drb + l.stl + 0.7 * l.ast + 0.7 * l.blk - 0.4 * l.pf - l.tov;
           top.push({ gameId: g.id, date: g.date, teamId: sd.teamId, playerId: l.playerId, name: l.name, pts: l.pts, reb: l.reb, ast: l.ast, gameScore: r1(gs) });
@@ -344,14 +341,22 @@
       });
     });
     top.sort(function (x, y) { return y.gameScore - x.gameScore; });
-    var regular = finals.filter(function (g) { return g.phase === 'regular'; }), post = finals.filter(function (g) { return ['play-in', 'playoffs', 'finals'].indexOf(g.phase) !== -1; });
-    var firstYear = S.seasons(save).slice(-1)[0];
+    // all-time: the head-to-head records (scripts/head-to-head.js), one calculation for every screen
+    var D = H.detail(save, aId, bId, { season: 'all', comp: 'combined' });
+    function split(s) { return { w: s.w, l: s.l, g: s.g, margin: s.diff }; }
+    var history = D.meetings.concat(H.results(save, aId, bId, { season: 'all', comp: 'playin' })).map(function (r) {
+      return { gameId: r.gameId, date: r.date, phase: r.phase, home: r.home, opponentId: r.opponentId, us: r.us, them: r.them, win: r.win, margin: r.margin, ot: r.ot,
+        seasonYear: r.seasonYear, postseason: r.comp !== 'regular', round: r.round, gameNumber: r.gameNumber, roundLabel: r.roundLabel || (r.comp === 'playin' ? 'Play-In' : null) };
+    }).sort(function (x, y) { return x.date < y.date ? 1 : x.date > y.date ? -1 : (x.gameId < y.gameId ? 1 : -1); });
+    var P = D.playoffs;
     return {
       season: { meetings: season.map(function (g) { return g.status === 'final' ? resultOf(g, aId) : { gameId: g.id, date: g.date, phase: g.phase, home: g.homeId === aId, upcoming: true, status: g.status }; }), record: tally(seasonFinal) },
-      allTime: { regular: tally(regular), postseason: tally(post), since: firstYear || null },
-      last: finals.length ? Object.assign(resultOf(finals[finals.length - 1], aId), { seasonYear: finals[finals.length - 1].seasonYear }) : null,
-      // every completed meeting the schedule holds, newest first (regular season and postseason kept apart by phase)
-      history: finals.slice().reverse().map(function (g) { return Object.assign(resultOf(g, aId), { seasonYear: g.seasonYear, postseason: g.phase !== 'regular' && g.phase !== 'preseason' }); }),
+      allTime: { regular: split(D.splits.regular), postseason: split(D.splits.playoffs), playin: split(D.splits.playin), since: D.coverage.first,
+        series: { played: P.played, won: P.won, lost: P.lost, ongoing: P.ongoing.length }, streak: D.summary.streak },
+      last: history[0] || null,
+      last5: history.slice(0, 5),
+      // every completed meeting on record, newest first (regular season and postseason kept apart by phase)
+      history: history,
       top: top.slice(0, 5)
     };
   }

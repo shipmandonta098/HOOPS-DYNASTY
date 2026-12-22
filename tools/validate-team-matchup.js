@@ -198,7 +198,7 @@ console.log('E) form, head-to-head, leaders');
   ok(near(f2.pts10, Math.round(last10.reduce(function (a, g) { return a + (g.homeId === user ? g.homeScore : g.awayScore); }, 0) / 10 * 10) / 10, 1e-9) &&
     near(f2.opp10, Math.round(last10.reduce(function (a, g) { return a + (g.homeId === user ? g.awayScore : g.homeScore); }, 0) / 10 * 10) / 10, 1e-9), 'recent scoring: ' + f2.pts10 + ' for, ' + f2.opp10 + ' against over the last 10');
   var hh = M.headToHead(s, user, met);
-  ok(hh.history.length === hh.allTime.regular.g + hh.allTime.postseason.g && hh.history.every(function (m, i) { return i === 0 || Sn.compareDates(m.date, hh.history[i - 1].date) <= 0; }), 'every meeting on record, newest first (' + hh.history.length + ')');
+  ok(hh.history.length === hh.allTime.regular.g + hh.allTime.postseason.g + hh.allTime.playin.g && hh.history.every(function (m, i) { return i === 0 || Sn.compareDates(m.date, hh.history[i - 1].date) <= 0; }), 'every meeting on record, newest first (' + hh.history.length + ')');
 })();
 
 console.log('F) availability and ratings vs results');

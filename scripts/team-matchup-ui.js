@@ -9,7 +9,11 @@
      statsTab(save, a, b, filters, names)  stats comparison (filters, league ranks, edges) and
                                            ratings vs results
      historyTab(save, a, b, names)         the rivalry (scripts/rivalries-ui.js), recent form of both
-                                           teams and the head-to-head
+                                           teams and the head-to-head (HDTeamMatchup.headToHead, which
+                                           reads scripts/head-to-head.js): this season, all-time regular
+                                           season, playoffs (games and series), play-in, streak, last
+                                           meeting, this season's meetings, the last five and View full
+                                           head-to-head history (League › Head-to-Head, both teams set)
      snapshot(save, gameId)                the pregame snapshot recorded at tip-off (scripts/matchup-
                                            snapshots.js), or a note that none exists; used by the
                                            game screen's Pregame tab (scripts/watch-live.js)
@@ -306,28 +310,28 @@
           el('span', { class: 'tm-date', text: Sn().formatDate(m.date, 'medium') })])]);
       }));
     }
-    var reg = h.history.filter(function (m) { return !m.postseason; }), post = h.history.filter(function (m) { return m.postseason; });
-    var past = h.history.length ? el('details', { class: 'tm-past' }, [
-      el('summary', { text: 'Every meeting on record (' + h.history.length + ')' }),
-      reg.length ? el('h4', { class: 'tc-sw-sub', text: 'Regular season · ' + names.aShort + ' ' + h.allTime.regular.w + '–' + h.allTime.regular.l }) : null, reg.length ? pastList(reg) : null,
-      post.length ? el('h4', { class: 'tc-sw-sub', text: 'Postseason · ' + names.aShort + ' ' + h.allTime.postseason.w + '–' + h.allTime.postseason.l }) : null, post.length ? pastList(post) : null
-    ]) : null;
-    var since = h.allTime.since ? 'since ' + h.allTime.since + '–' + String(h.allTime.since + 1).slice(2) : '';
+    var last5 = h.last5.length ? pastList(h.last5) : null;
+    var since = h.allTime.since ? 'since ' + Sn().label(h.allTime.since) : '';
     function tally(t) { return t.g ? names.aShort + ' ' + t.w + '–' + t.l + ' (avg margin ' + fmt(t.margin, 's1') + ')' : 'No meetings'; }
+    var at = h.allTime, ser = at.series;
     var rivalry = window.HDRivalriesUI && save.rivalries ? window.HDRivalriesUI.matchupHistory(save, a, b) : null;
     return [
       rivalry ? block('Rivalry', 'From the rivalry record: intensity, records from ' + names.a + '’s side and the latest events.', [rivalry]) : null,
       block('Recent form', 'This season, regular season and postseason, newest first. Open a game for its box score.', [
         el('div', { class: 'tm-pair' }, [formCard(save, a, 'a', names), formCard(save, b, 'b', names)])
       ]),
-      block('Head-to-head', 'Every meeting the schedule holds' + (since ? ' (' + since + ')' : '') + '. Records are from ' + names.a + '’s side.', [
+      block('Head-to-head', 'From the head-to-head records: every completed game' + (since ? ' ' + since : '') + '. Playoff records count games; the play-in is kept apart. Records are from ' + names.a + '’s side.', [
         el('dl', { class: 'tm-form-facts tm-h2h-facts' }, [
           ['This season', sr.g ? names.aShort + ' ' + sr.w + '–' + sr.l : 'Not played yet'],
-          ['Regular season', tally(h.allTime.regular)],
-          ['Postseason', tally(h.allTime.postseason)],
+          ['All-time regular season', tally(at.regular)],
+          ['All-time playoffs', at.postseason.g ? tally(at.postseason) + ' · series ' + (ser.played ? names.aShort + ' ' + ser.won + '–' + ser.lost : 'none completed') + (ser.ongoing ? ' (one in progress)' : '') : 'Never met in the playoffs'],
+          at.playin.g ? ['Play-in', tally(at.playin)] : null,
+          ['Head-to-head streak', at.streak ? (at.streak.type === 'W' ? names.aShort : names.bShort) + ' ' + at.streak.n + ' straight' : '—'],
           ['Last meeting', h.last ? (h.last.win ? names.aShort : names.bShort) + ' won ' + Math.max(h.last.us, h.last.them) + '–' + Math.min(h.last.us, h.last.them) + ' · ' + Sn().formatDate(h.last.date, 'medium') : '—']
-        ].map(function (x) { return el('div', null, [el('dt', { text: x[0] }), el('dd', { text: x[1] })]); })),
-        el('h3', { class: 'tc-sw-sub', text: 'This season’s meetings' }), notMet, h.season.meetings.length ? meetings : null, past,
+        ].filter(Boolean).map(function (x) { return el('div', null, [el('dt', { text: x[0] }), el('dd', { text: x[1] })]); })),
+        el('h3', { class: 'tc-sw-sub', text: 'This season’s meetings' }), notMet, h.season.meetings.length ? meetings : null,
+        last5 ? el('h3', { class: 'tc-sw-sub', text: 'Last ' + h.last5.length + ' meetings' }) : null, last5,
+        window.HDHeadToHeadUI ? window.HDHeadToHeadUI.fullButton(a, b) : null,
         h.top.length ? el('h3', { class: 'tc-sw-sub', text: 'Best performances in this season’s meetings' }) : null,
         h.top.length ? el('ol', { class: 'tm-top' }, h.top.map(function (t) {
           var side = sideOf(t.teamId, a);

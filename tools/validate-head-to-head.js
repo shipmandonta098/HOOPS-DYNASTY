@@ -19,6 +19,8 @@
      G persistence and purity: no save writes, JSON round trip identical, the dynasty validates
      H opponents() (Team History rows) agree with the pair records; orders share one team set
      I long dynasty: build and cached times
+     J Team History overview (opponents, summed record, best / worst with the minimum meetings, current
+       head-to-head streaks) and View Matchup (HDTeamMatchup.headToHead reads the same records)
    Usage: node tools/validate-head-to-head.js [seed] [seasons]
 */
 'use strict';
@@ -248,6 +250,25 @@ Ys.forEach(function (Y) { var r = S.record(s, Y, A, 'regular'); tot.w += r.w; to
 ok(rw === tot.w && rl === tot.l, 'opponent rows add up to the all-time regular-season record (' + rw + '–' + rl + ')');
 var oa = H.matrix(s, { order: 'alpha' }).teams.map(function (t) { return t.id; }), oc = H.matrix(s, { order: 'conf' }).teams, od = H.matrix(s, { order: 'div' }).teams;
 ok(oa.slice().sort().join() === oc.map(function (t) { return t.id; }).sort().join() && oc.every(function (t, i) { return i === 0 || (oc[i - 1].conference || '') <= (t.conference || ''); }) && od.every(function (t, i) { return i === 0 || oc[0] && ((od[i - 1].conference || '') + (od[i - 1].division || '')) <= ((t.conference || '') + (t.division || '')); }), 'A–Z, conference and division orders: one team set, grouped');
+
+/* --- J Team History overview and View Matchup ---------------------------------------------------- */
+console.log('J Team History overview and View Matchup');
+var TM = require('../scripts/team-matchup.js');
+var ov = H.teamOverview(s, A, { season: 'all', comp: 'regular' });
+ok(ov.opponents === opp.length && ov.w === rw && ov.l === rl, 'overview: ' + ov.opponents + ' opponents, ' + ov.w + '–' + ov.l + ' (the rows summed)');
+var qual = opp.filter(function (r) { return r.g >= H.MIN_MEETINGS; });
+ok(ov.best && ov.worst && ov.best.g >= H.MIN_MEETINGS && ov.worst.g >= H.MIN_MEETINGS && qual.every(function (r) { return r.pct <= ov.best.pct && r.pct >= ov.worst.pct; }), 'best (' + Math.round(ov.best.pct * 1000) + ') and worst (' + Math.round(ov.worst.pct * 1000) + ') matchups among opponents with ' + H.MIN_MEETINGS + '+ meetings');
+var ovOne = H.teamOverview(s, A, { season: Ys[0], comp: 'playoffs' });
+ok(ovOne.rows.every(function (r) { return r.g < H.MIN_MEETINGS || ovOne.best; }) && (ovOne.best === null || ovOne.best.g >= H.MIN_MEETINGS), 'too few meetings: no best / worst is named');
+var hotOk = opp.every(function (r) { return !r.streak || r.streak.type !== 'W' || (ov.hotW && r.streak.n <= ov.hotW.streak.n); }) && opp.every(function (r) { return !r.streak || r.streak.type !== 'L' || (ov.hotL && r.streak.n <= ov.hotL.streak.n); });
+var bfA = finals(s, null, PH.regular).filter(function (g) { return (g.homeId === A || g.awayId === A) && (g.homeId === ov.hotW.opponentId || g.awayId === ov.hotW.opponentId); });
+var runA = 0; for (var z = bfA.length - 1; z >= 0; z--) { var g0 = bfA[z], win0 = g0.homeId === A ? g0.homeScore > g0.awayScore : g0.awayScore > g0.homeScore; if (!win0) break; runA++; }
+ok(hotOk && runA === ov.hotW.streak.n, 'longest current head-to-head streaks (W' + ov.hotW.streak.n + ' vs ' + ov.hotW.opponentId + ', from that opponent’s meetings only, not the overall streak)');
+var tm = TM.headToHead(s, A, B), comb = H.detail(s, A, B, { season: 'all', comp: 'combined' });
+ok(tm.allTime.regular.w === comb.splits.regular.w && tm.allTime.regular.l === comb.splits.regular.l && tm.allTime.postseason.g === comb.splits.playoffs.g && tm.allTime.postseason.w === comb.splits.playoffs.w, 'View Matchup reads the same records (regular ' + tm.allTime.regular.w + '–' + tm.allTime.regular.l + ', playoffs ' + tm.allTime.postseason.w + '–' + tm.allTime.postseason.l + ')');
+ok(tm.allTime.series.played === comb.playoffs.played && tm.allTime.series.won === comb.playoffs.won && tm.allTime.streak.n === comb.summary.streak.n && tm.last5.length === Math.min(5, tm.history.length) && tm.last5[0].gameId === tm.history[0].gameId, 'series ' + tm.allTime.series.won + '–' + tm.allTime.series.lost + ', streak, last five newest first');
+var tmr = TM.headToHead(s, B, A);
+ok(tmr.allTime.regular.w === tm.allTime.regular.l && tmr.allTime.series.won === tm.allTime.series.lost, 'View Matchup mirrors when the teams swap');
 
 /* --- I long dynasty ---------------------------------------------------------------------- */
 console.log('I long dynasty (' + SEASONS + ' more seasons)');

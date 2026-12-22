@@ -11,6 +11,9 @@
    Rivalries (scripts/rivalries-ui.js): this season's games between active rivals carry a
    class tag on the cards and the calendar; the game dialog shows the rivalry designation
    (franchise rivalry, player rivalries between the rosters) with Rivalry history.
+   Previous meetings in the game dialog come from the head-to-head records (scripts/head-to-head.js):
+   the five most recent before this game (never a later one for a past game), with View full
+   head-to-head history (League › Head-to-Head, both teams set).
    ========================================================================== */
 (function () {
   'use strict';
@@ -149,14 +152,16 @@
     var arenaTeam = teamNow(g.arenaId);
     if (arenaTeam && arenaTeam.arena) rows.push(['Arena', arenaTeam.arena.name + ' · ' + arenaTeam.arena.capacity.toLocaleString('en-US') + ' seats']);
     rows.push(['Status', S().statusLabel(g)]);
-    // previous meetings (any season), most recent first
-    var h2h = [];
-    S().seasons(save).forEach(function (y) {
-      S().games(save, y).forEach(function (x) {
-        if (x.id !== g.id && x.status === 'final' && ((x.homeId === g.homeId && x.awayId === g.awayId) || (x.homeId === g.awayId && x.awayId === g.homeId))) h2h.push(x);
+    // the meetings before this game (any season, every competition), most recent first, from the
+    // head-to-head records (scripts/head-to-head.js); later games are never shown for a past game
+    var H = window.HDHeadToHead, h2h = [];
+    if (H) ['combined', 'playin', 'preseason'].forEach(function (c) {
+      H.results(save, g.homeId, g.awayId, { season: 'all', comp: c }).forEach(function (r) {
+        if (r.gameId !== g.id && (r.date < g.date || (r.date === g.date && r.gameId < g.id))) h2h.push(S().get(save, r.gameId));
       });
     });
-    h2h.sort(function (a, b) { return Sn().compareDates(b.date, a.date); });
+    h2h = h2h.filter(Boolean);
+    h2h.sort(function (a, b) { return Sn().compareDates(b.date, a.date) || (a.id < b.id ? 1 : -1); });
     var leaders = function (tid) {
       return (save.players || []).filter(function (p) { return p.teamId === tid; }).sort(function (a, b) { return b.overall - a.overall; }).slice(0, 2)
         .map(function (p) { return window.HDPlayerIdentity.fullName(p) + ' (' + p.overall + ')'; }).join(', ');
@@ -199,7 +204,8 @@
         h2h.length ? el('ul', { class: 'sc-gd-h2h' }, h2h.slice(0, 5).map(function (x) {
           var a = id(save, x, x.awayId), h = id(save, x, x.homeId);
           return el('li', { text: Sn().formatDate(x.date, 'medium') + ': ' + a.abbreviation + ' ' + x.awayScore + ', ' + h.abbreviation + ' ' + x.homeScore + (x.ot ? ' (' + (x.ot > 1 ? x.ot : '') + 'OT)' : '') });
-        })) : el('p', { class: 'sc-gd-note', text: 'These teams haven’t met yet.' })
+        })) : el('p', { class: 'sc-gd-note', text: final ? 'These teams hadn’t met before this game.' : 'These teams haven’t met yet.' }),
+        window.HDHeadToHeadUI ? window.HDHeadToHeadUI.fullButton(g.homeId, g.awayId) : null
       ])
     ]);
     document.body.appendChild(d);
