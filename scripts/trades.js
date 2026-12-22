@@ -36,8 +36,12 @@
      Completed trades are transaction records (type 'trade', key 'trade:<id>').
 
    Trade window (window): open in the preseason, the regular season through the
-   trade deadline (HDSchedule.keyDates) and after the Finals; closed from the day
-   after the deadline until a champion is crowned.
+   trade deadline (HDSchedule.keyDates: the season's stored deadline, set by
+   League Rules › Trade Deadline) and after the Finals; closed from the day after
+   the deadline until a champion is crowned. With no deadline (rule off) trading
+   stays open all regular season and is still closed in the playoffs. Every path —
+   legality (window-closed), submit, Trade Finder, CPU offers and CPU-to-CPU
+   trades — goes through tradeWindow; stored proposals are kept.
 
    Legality (validate), from the league rules and the contracts:
      · roster: no team over the roster maximum (unless it isn't growing) or under
@@ -311,12 +315,12 @@
     var ph = save.calendar.phase, dl = deadlineOf(save), t = today(save);
     var passed = !!(dl && cmp(t, dl) > 0);
     if (ph === 'playoffs') return { open: false, reason: 'playoffs', deadline: dl, deadlinePassed: true, label: 'Closed', detail: 'Trading reopens after the Finals.' };
-    if (ph === 'regular-season' && passed) return { open: false, reason: 'deadline', deadline: dl, deadlinePassed: true, label: 'Closed', detail: 'The trade deadline has passed. Trading reopens after the Finals.' };
+    if (ph === 'regular-season' && passed) return { open: false, reason: 'deadline', deadline: dl, deadlinePassed: true, label: 'Closed', detail: 'The trade deadline passed on ' + deps().Season.formatDate(dl, 'medium') + '. Trading reopens after the Finals.' };
     var xf = typeof module === 'object' && module.exports ? require('./expansion.js') : (typeof self !== 'undefined' ? self.HDExpansion : null);
     var fz = xf && save.expansion ? xf.tradeFreeze(save) : null;      // expansion: lists are frozen until the expansion draft ends
     if (fz) return { open: false, reason: 'expansion', deadline: dl, deadlinePassed: passed, label: 'Frozen', detail: fz.detail };
     if (ph === 'offseason') return { open: true, reason: 'offseason', deadline: dl, deadlinePassed: passed, label: 'Open (offseason)', detail: 'Offseason trading is open until next season’s deadline.' };
-    return { open: true, reason: 'open', deadline: dl, deadlinePassed: false, label: 'Open', detail: dl ? 'Trades are allowed through the deadline.' : 'Trades are allowed.' };
+    return { open: true, reason: 'open', deadline: dl, deadlinePassed: false, label: 'Open', detail: dl ? 'Trades are allowed through the deadline, ' + deps().Season.formatDate(dl, 'medium') + '.' : 'No trade deadline this season: trades are allowed until the playoffs begin.' };
   }
 
   /* --- context and team profiles ------------------------------------------------------------------- */

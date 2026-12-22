@@ -8,8 +8,11 @@
    Sections: Regular Season (games per season, division and conference
    quotas, interconference = the rest, automatic opponent format), Season
    Calendar (opening date, optional ending date, automatic window),
-   Preseason (toggle, games) and Schedule Summary (recomputed on every
-   change; nothing is generated or saved by adjusting a field).
+   Preseason (toggle, games), Trade Deadline (on/off; a whole percentage of
+   the league's regular-season games, slider or number, or a month-day; the
+   official date is fixed when the schedule is generated) and Schedule
+   Summary (recomputed on every change; nothing is generated or saved by
+   adjusting a field).
 
    HDScheduleSettingsUI.build(opts) -> { sections: [Element], values(), set(rules), refresh(), showErrors(errors) }
      opts.prefix      unique id prefix
@@ -141,6 +144,16 @@
         seg('enablePreseason', { label: 'Enable Preseason', list: [{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }] }, r0.enablePreseason),
         field('preseasonGames', 'Preseason Games', numberInput('preseasonGames', r0.preseasonGames, 20), 'Exhibition games per team before opening night. They never count toward records, standings, awards or regular-season stats.')
       ]),
+      el('section', { class: 'hd-panel gs-panel sch-panel', 'aria-labelledby': fid('h-tdl') }, [
+        el('h2', { class: 'hd-eyebrow', id: fid('h-tdl'), text: 'Trade Deadline' }),
+        seg('tradeDeadline', { label: 'Enable Trade Deadline', list: [{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }] }, r0.tradeDeadline),
+        field('tradeDeadlineMode', 'Deadline Method', select('tradeDeadlineMode', choices('tradeDeadlineMode'), r0.tradeDeadlineMode), ''),
+        field('tradeDeadlinePct', 'Share of the Regular Season', el('div', { class: 'sch-pct-row' }, [
+          (nodes.tradeDeadlinePctRange = el('input', { class: 'sch-range', type: 'range', min: '0', max: '100', step: '1', value: String(r0.tradeDeadlinePct), 'data-sch-range': 'tradeDeadlinePct', 'aria-label': 'Share of the regular season (slider)', 'aria-valuetext': r0.tradeDeadlinePct + '%' })),
+          el('span', { class: 'sch-pct' }, [numberInput('tradeDeadlinePct', r0.tradeDeadlinePct, 100), el('span', { class: 'sch-pct-unit', 'aria-hidden': 'true', text: '%' })])
+        ]), ''),
+        monthDay('tradeDeadlineDate', 'Deadline Date', r0.tradeDeadlineDate, false, '')
+      ]),
       el('section', { class: 'hd-panel gs-panel sch-panel sch-summary-panel', 'aria-labelledby': fid('h-sum') }, [
         el('h2', { class: 'hd-eyebrow', id: fid('h-sum'), text: 'Schedule Summary' }),
         timing, problems, summaryBox
@@ -148,7 +161,7 @@
     ];
     inter.setAttribute('aria-labelledby', fid('inter-label'));
 
-    function radio(k) { var c = sections[2].querySelector('input[name="' + fid(k) + '"]:checked'); return c ? c.value : null; }
+    function radio(k) { for (var i = 0; i < sections.length; i++) { var c = sections[i].querySelector('input[name="' + fid(k) + '"]:checked'); if (c) return c.value; } return null; }
     function pad(n) { return String(n).padStart(2, '0'); }
     function mdValue(k) { return pad(nodes[k + 'Month'].value) + '-' + pad(nodes[k + 'Day'].value); }
 
@@ -162,7 +175,11 @@
         endDate: nodes.endDateMode.value === 'auto' ? null : mdValue('endDate'),
         seasonCalendar: nodes.seasonCalendar.value,
         enablePreseason: radio('enablePreseason') || 'off',
-        preseasonGames: nodes.preseasonGames.value.trim()
+        preseasonGames: nodes.preseasonGames.value.trim(),
+        tradeDeadline: radio('tradeDeadline') || 'on',
+        tradeDeadlineMode: nodes.tradeDeadlineMode.value,
+        tradeDeadlinePct: nodes.tradeDeadlinePct.value.trim(),
+        tradeDeadlineDate: mdValue('tradeDeadlineDate')
       };
     }
 
@@ -175,13 +192,16 @@
         if (!auto) nodes[k].value = String(r[k]);
       });
       nodes.scheduleFormat.value = r.scheduleFormat; nodes.seasonCalendar.value = r.seasonCalendar;
-      [['openingDate', r.openingDate], ['endDate', r.endDate]].forEach(function (x) {
+      [['openingDate', r.openingDate], ['endDate', r.endDate], ['tradeDeadlineDate', r.tradeDeadlineDate]].forEach(function (x) {
         var md = /^(\d{2})-(\d{2})$/.exec(x[1] || '');
         if (x[0] === 'endDate') nodes.endDateMode.value = md ? 'set' : 'auto';
         if (md) { nodes[x[0] + 'Month'].value = String(Number(md[1])); fillDays(x[0], Number(md[2])); }
       });
       sections[2].querySelectorAll('input[name="' + fid('enablePreseason') + '"]').forEach(function (i) { i.checked = i.value === r.enablePreseason; });
       nodes.preseasonGames.value = String(r.preseasonGames);
+      sections[3].querySelectorAll('input[name="' + fid('tradeDeadline') + '"]').forEach(function (i) { i.checked = i.value === r.tradeDeadline; });
+      nodes.tradeDeadlineMode.value = r.tradeDeadlineMode;
+      nodes.tradeDeadlinePct.value = String(r.tradeDeadlinePct);
       refresh();
     }
 
@@ -211,6 +231,14 @@
       setHint('seasonCalendar', (O.seasonCalendar[v.seasonCalendar] || {}).detail || '');
       setHint('endDate', endAuto ? 'Automatic: worked out from the season length and the automatic window.' : 'The last day of the regular season (January–June dates fall in the season’s second year). February 29 is February 28 in common years.');
       show('preseasonGames', v.enablePreseason === 'on');
+      var tdOn = radio('tradeDeadline') !== 'off', tdDate = nodes.tradeDeadlineMode.value === 'date';
+      show('tradeDeadlineMode', tdOn); show('tradeDeadlinePct', tdOn && !tdDate); show('tradeDeadlineDate', tdOn && tdDate);
+      setHint('tradeDeadline', tdOn ? 'Trading closes at the deadline and reopens after the Finals.' : 'No deadline: trades are allowed throughout the regular season. Trades are still never allowed during the playoffs.');
+      setHint('tradeDeadlineMode', (O.tradeDeadlineMode[nodes.tradeDeadlineMode.value] || {}).detail || '');
+      var pctNum = /^\d+$/.test(nodes.tradeDeadlinePct.value) ? Number(nodes.tradeDeadlinePct.value) : null;
+      if (pctNum != null && pctNum <= 100) { nodes.tradeDeadlinePctRange.value = String(pctNum); nodes.tradeDeadlinePctRange.setAttribute('aria-valuetext', pctNum + '%'); }
+      setHint('tradeDeadlinePct', 'One league-wide date: the day the league has played this share of its scheduled regular-season games (0% = before opening night, 100% = the last day). It’s fixed when the schedule is generated.');
+      setHint('tradeDeadlineDate', 'The last day trades are allowed. ' + (season.year != null ? 'For ' + Sn().label(season.year) + ', July–December dates fall in ' + season.year + ' and January–June dates in ' + (season.year + 1) + '.' : 'January–June dates fall in the season’s second year.'));
       setHint('divisionGames', !st.hasDivisions ? '' : nodes.divisionGamesMode.value === 'auto' ? 'Automatic: no separate division quota.' : 'Games against division opponents, spread as evenly as possible.');
       setHint('conferenceGames', !st.hasConferences ? '' : nodes.conferenceGamesMode.value === 'auto' ? 'Automatic: no separate conference quota.' : (st.hasDivisions ? 'Games against the rest of the conference (not division games).' : 'Games against the other teams in the conference.'));
 
@@ -226,7 +254,7 @@
       lastAnalysis = an;
       showErrors(errs);
       problems.textContent = '';
-      var list = Object.keys(errs).filter(function (k) { return k in { seasonGames: 1, divisionGames: 1, conferenceGames: 1, openingDate: 1, endDate: 1, preseasonGames: 1, teams: 1, scheduleFormat: 1, seasonCalendar: 1 }; });
+      var list = Object.keys(errs).filter(function (k) { return k in { seasonGames: 1, divisionGames: 1, conferenceGames: 1, openingDate: 1, endDate: 1, preseasonGames: 1, teams: 1, scheduleFormat: 1, seasonCalendar: 1, tradeDeadline: 1, tradeDeadlineMode: 1, tradeDeadlinePct: 1, tradeDeadlineDate: 1 }; });
       if (list.length) problems.appendChild(el('p', { class: 'sch-problem is-error', role: 'alert' }, [dom.icon('alert'), el('span', { text: errs[list[0]] })]));
       if (an) an.warnings.forEach(function (w) { problems.appendChild(el('p', { class: 'sch-problem is-warning' }, [dom.icon('alert'), el('span', { text: w })])); });
 
@@ -246,7 +274,8 @@
         row('Calendar format', 'Dual calendar year (' + Sn().label(season.year) + ')'),
         row('Opening night', cal ? fmt(cal.opening) : '—', 'Projected'),
         row('Regular season ends', cal ? fmt(cal.finale) : '—', 'Projected' + (v.endDate ? '' : ' (automatic)')),
-        row('Trade deadline', cal ? fmt(cal.allStar ? Sn().addDays(cal.allStar.game, -10) : null) || '—' : '—', cal && !cal.allStar ? 'No All-Star break: the second Thursday of February' : 'Projected: 10 days before the All-Star Game'),
+        row('Trade deadline', v.tradeDeadline === 'off' ? 'None' : an && an.tradeDeadline && !errs.tradeDeadlineDate ? fmt(an.tradeDeadline) : '—',
+          v.tradeDeadline === 'off' ? 'Trades allowed all regular season (never in the playoffs)' : v.tradeDeadlineMode === 'date' ? 'Fixed date' : (check.valid ? 'Projected: when ' + v.tradeDeadlinePct + '% of league games are played; set when the schedule is generated' : null)),
         row('Estimated season duration', cal ? (Sn().daysBetween(pre ? cal.preseasonStart : cal.opening, cal.finale) + 1) + ' days' : '—',
           cal ? (pre ? 'Preseason to finale' : 'Opening night to finale') + '; playoffs can run to ' + fmt(S().postseasonEnd(cal, v)) : null)
       ];
@@ -257,7 +286,7 @@
         var cs = season.confirmed, cc = cs.calendar, keys = S().keyDates(cs);
         var dl2 = el('dl', { class: 'sch-dl' });
         [row('Games per team', cs.config.seasonGames + ' regular season' + (cs.config.preseasonGames ? ' + ' + cs.config.preseasonGames + ' preseason' : '')),
-          row('Opening night', fmt(cc.opening), 'Confirmed'), row('Regular season ends', fmt(cc.finale), 'Confirmed'), row('Trade deadline', fmt(keys.deadline), 'Confirmed')]
+          row('Opening night', fmt(cc.opening), 'Confirmed'), row('Regular season ends', fmt(cc.finale), 'Confirmed'), row('Trade deadline', keys.deadline ? fmt(keys.deadline) : 'None', keys.deadline ? 'Confirmed' : 'No deadline this season')]
           .forEach(function (pair) { dl2.appendChild(pair); });
         summaryBox.appendChild(el('p', { class: 'sch-sum-head', text: 'Current schedule: ' + Sn().label(cs.seasonYear) + ' (confirmed)' }));
         summaryBox.appendChild(dl2);
@@ -288,6 +317,7 @@
       sec.addEventListener('input', function (e) {
         var t = e.target;
         if (t.classList.contains('sch-num')) { var d = t.value.replace(/\D/g, ''); if (d !== t.value) t.value = d; }
+        if (t.hasAttribute('data-sch-range')) nodes[t.getAttribute('data-sch-range')].value = t.value;
         refresh();
       });
       sec.addEventListener('click', function (e) {
@@ -305,7 +335,7 @@
   }
 
   // The scheduling rule keys this component owns (everything else stays with its screen)
-  var KEYS = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'openingDate', 'endDate', 'seasonCalendar', 'enablePreseason', 'preseasonGames'];
+  var KEYS = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'openingDate', 'endDate', 'seasonCalendar', 'enablePreseason', 'preseasonGames', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate'];
 
   window.HDScheduleSettingsUI = { build: build, KEYS: KEYS };
 })();

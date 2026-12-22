@@ -228,7 +228,7 @@
       root.appendChild(el('div', { class: 'tr-banner' + (W.open ? '' : ' is-closed') + (W.open && left != null && left >= 0 && left <= 14 ? ' is-soon' : ''), role: 'note' }, [
         dom.icon(W.open ? 'schedule' : 'lock'),
         el('div', null, [
-          el('p', { class: 'tr-banner-title', text: 'Trade deadline: ' + (dl ? Sn().formatDate(dl, 'long') : '—') + (W.open && left != null && left >= 0 && !W.deadlinePassed ? ' · ' + (left === 0 ? 'today' : left + (left === 1 ? ' day left' : ' days left')) : '') }),
+          el('p', { class: 'tr-banner-title', text: 'Trade deadline: ' + (dl ? Sn().formatDate(dl, 'long') : W.reason === 'offseason' || W.reason === 'expansion' ? '—' : 'none this season') + (W.open && left != null && left >= 0 && !W.deadlinePassed ? ' · ' + (left === 0 ? 'today' : left + (left === 1 ? ' day left' : ' days left')) : '') }),
           el('p', { class: 'tr-banner-text', text: W.label + '. ' + W.detail })
         ])
       ]));

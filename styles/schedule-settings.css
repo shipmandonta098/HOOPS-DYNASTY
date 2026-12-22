@@ -19,6 +19,12 @@
 .sch-date .sch-day { flex: 0 1 5.5rem; }
 .sch-date[hidden], .sch-field[hidden], .sch-num[hidden] { display: none; }
 
+.sch-pct-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.sch-range { flex: 1 1 10rem; min-width: 0; accent-color: var(--accent); }
+.sch-pct { display: inline-flex; align-items: center; gap: 0.35rem; flex: none; }
+.sch-pct .sch-num { width: 4.5rem; }
+.sch-pct-unit { font-weight: 700; color: var(--text-soft); }
+
 .sch-calc { display: block; font-weight: 700; font-size: 1.0625rem; color: var(--text); font-variant-numeric: tabular-nums; }
 
 .sch-summary-panel { grid-column: 1 / -1; }
