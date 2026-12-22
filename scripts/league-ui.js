@@ -28,6 +28,8 @@
      score, best record, award winners) with links to that season's standings,
      bracket, awards, draft and statistics.
    - Rivalries: franchise and player rivalries (scripts/rivalries-ui.js, HDRivalriesUI).
+   - Head-to-Head: every franchise's record against every other, as a matrix, and each
+     matchup's detail (scripts/head-to-head-ui.js, HDHeadToHeadUI).
    ========================================================================== */
 (function () {
   'use strict';
@@ -36,7 +38,7 @@
   function L() { return window.HDLeague; }
   var state = null;
 
-  var TABS = [['overview', 'Overview'], ['power', 'Power Rankings'], ['teams', 'Teams'], ['injuries', 'Injury Report'], ['transactions', 'Transactions'], ['trends', 'League Trends'], ['records', 'Records'], ['history', 'History'], ['rivalries', 'Rivalries']];
+  var TABS = [['overview', 'Overview'], ['power', 'Power Rankings'], ['teams', 'Teams'], ['injuries', 'Injury Report'], ['transactions', 'Transactions'], ['trends', 'League Trends'], ['records', 'Records'], ['history', 'History'], ['rivalries', 'Rivalries'], ['h2h', 'Head-to-Head']];
 
   function fmtPct(p) { return p == null ? '—' : window.HDStandings.fmtPct(p); }
   function d1(v) { return v == null ? '—' : v.toFixed(1); }
@@ -641,7 +643,8 @@
         return el('button', { class: 'sc-tab', type: 'button', role: 'tab', 'aria-selected': String(state.tab === t[0]), 'data-lg-tab': t[0], text: t[1] });
       })));
       var views = { power: power, teams: teams, injuries: injuries, transactions: transactions, trends: trends, records: records, history: history,
-        rivalries: function (sv) { return window.HDRivalriesUI ? window.HDRivalriesUI.leagueView(sv, ctx) : []; } };
+        rivalries: function (sv) { return window.HDRivalriesUI ? window.HDRivalriesUI.leagueView(sv, ctx) : []; },
+        h2h: function (sv) { return window.HDHeadToHeadUI ? window.HDHeadToHeadUI.leagueView(sv, ctx) : []; } };
       var kids = (views[state.tab] || overview)(save);
       kids.forEach(function (k) { root.appendChild(k); });
       var ch = root.querySelector('[data-lg-chart]');
