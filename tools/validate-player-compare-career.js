@@ -41,7 +41,7 @@ function ok(c, msg) { checks++; console.log((c ? '  ok   ' : '  FAIL ') + msg); 
 function near(a, b) { return a == null && b == null || (a != null && b != null && Math.abs(a - b) < 1e-9); }
 
 // a short season with the Play-In, so a Play-In loser's postseason games can be told from a playoff appearance
-var rules = Object.assign({}, D.DEFAULT_RULES, { seasonGames: 29, playoffFormat: 'play-in', seriesLength: 3 });
+var rules = Object.assign({}, D.DEFAULT_RULES, { seasonGames: 29, divisionGames: 'auto', conferenceGames: 'auto', playoffFormat: 'play-in', seriesLength: 3 });
 var save = D.createDynasty({ leagueName: 'Career Check', gmName: 'Career Check', inauguralYear: '2026', franchiseId: 'fr-001', seed: 'player-compare-career-1', rules: rules }, F, new Date('2026-01-01T00:00:00Z'));
 var Y = save.calendar.seasonYear;
 var games = save.schedule.seasons[Y].games;

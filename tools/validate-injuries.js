@@ -80,7 +80,7 @@ ok(per10k >= 4.5 && per10k <= 8.5, 'in-game injury rate out of range: ' + per10k
 ok(diffNoInj === 0, diffNoInj + ' injury-free v14 games differ from v13');
 
 /* --- Part 2: a season through the real pipeline --------------------------------------- */
-var rules = Object.assign({}, D.DEFAULT_RULES, { seasonGames: 41, enablePreseason: 'on', preseasonGames: 2 });
+var rules = Object.assign({}, D.DEFAULT_RULES, { seasonGames: 41, divisionGames: 'auto', conferenceGames: 'auto', enablePreseason: 'on', preseasonGames: 2 });
 var s2 = D.createDynasty({ leagueName: 'Injury Season', gmName: 'Injury Season', inauguralYear: '2026', franchiseId: 'fr-001', rules: rules }, F);
 var days = 0, gamesPlayed = 0, startersBad = 0, playedHurt = 0;
 var Sched = require(R + '/scripts/schedule.js');

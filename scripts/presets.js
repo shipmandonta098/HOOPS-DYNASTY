@@ -174,8 +174,14 @@
   function migrate(p) {
     var x = clone(p);
     if (x.category === 'league' && x.config && x.config.rules) {
-      var def = D().DEFAULT_RULES;
-      Object.keys(def).forEach(function (k) { if (x.config.rules[k] === undefined) x.config.rules[k] = def[k]; });
+      var def = D().DEFAULT_RULES, r = x.config.rules;
+      // presets saved before opponent quotas existed keep the distribution they were made with
+      // (automatic, except the standard 82-game NBA format, which is exactly 16 / 36)
+      if (r.divisionGames === undefined && r.conferenceGames === undefined && !(Number(r.seasonGames || 82) === 82 && (r.scheduleFormat || 'nba') === 'nba')) {
+        r.divisionGames = 'auto'; r.conferenceGames = 'auto';
+      }
+      if (r.preseasonGames != null && !(Number(r.preseasonGames) >= 1)) r.preseasonGames = def.preseasonGames;
+      Object.keys(def).forEach(function (k) { if (r[k] === undefined) r[k] = def[k]; });
       if (!Array.isArray(x.config.excluded)) x.config.excluded = SETUP_FIELDS.filter(function (f) { return !x.config.setup || x.config.setup[f] === undefined; });
     }
     if (x.category === 'franchises' && x.config && Array.isArray(x.config.teams)) {

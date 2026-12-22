@@ -8,6 +8,12 @@
    - Regular season / playoffs: Difficulty still applies immediately; Game
      Length (quarter and overtime length) applies from the next game after a
      confirmation; every other rule change is scheduled for next season.
+   - Scheduling (Dy.SCHEDULE_RULES, the Scheduling category built by
+     HDScheduleSettingsUI): applies now in the offseason, rebuilds the
+     schedule in a preseason with nothing played yet, and otherwise waits for
+     next season. The category's summary previews the affected schedule,
+     explains every conflict with a suggested fix (never changing a value by
+     itself) and blocks Save until the configuration is valid.
 
    HDGameSettings.render(container, save, ctx)
      ctx.replaceSave(save)   adopt the saved copy in the shell
@@ -58,7 +64,7 @@
         wrap.appendChild(el('span', { class: 'gss-tag is-open', text: 'Changes apply immediately' }));
       } else if (Dy.RULE_TIMING[key] === 'next-game') {
         wrap.appendChild(el('span', { class: 'gss-tag is-open', text: inSeason ? 'Applies from the next game (asks first)' : 'Changes apply immediately' }));
-      } else if (inSeason) {
+      } else if (Dy.ruleLocked ? Dy.ruleLocked(save, key) : inSeason) {
         wrap.appendChild(el('span', { class: 'gss-tag is-locked' }, [dom.icon('lock'), el('span', { text: 'Locked until ' + nextLabel })]));
       }
       if (Object.prototype.hasOwnProperty.call(pending, key)) {
@@ -149,7 +155,6 @@
     form.appendChild(el('div', { class: 'nd-rules-grid gss-grid' }, [
       el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-season' }, [
         el('h2', { class: 'hd-eyebrow', id: id + '-h-season', text: 'Season' }),
-        selectField('seasonGames', 'Season Length', O.seasonGames.map(function (n) { return { value: n, label: n + ' games' }; })),
         selectField('playoffFormat', 'Playoff Format', Object.keys(O.playoffFormat).map(function (k) { return { value: k, label: O.playoffFormat[k].label }; })),
         segField('seriesLength', 'Playoff Series', O.seriesLength.map(function (n) { return { value: n, label: 'Best of ' + n }; }))
       ]),
@@ -209,9 +214,36 @@
       ])
     ]));
 
+    /* --- Scheduling (scripts/schedule-settings-ui.js) ------------------------ */
+    var SSU = window.HDScheduleSettingsUI;
+    var schedLocked = Dy.ruleLocked(save, 'seasonGames');
+    var schedYear = schedLocked || save.calendar.phase === 'offseason' ? save.calendar.seasonYear + 1 : save.calendar.seasonYear;
+    var curSched = window.HDSchedule.season(save, save.calendar.seasonYear);
+    var sched = SSU.build({
+      prefix: id, rules: next, teams: function () { return save.teams; }, lockNote: lockNote,
+      season: function () {
+        var changed = SSU.KEYS.some(function (k) { return String(sched ? sched.values()[k] : '') !== String(next[k] == null ? '' : next[k]); });
+        return { year: schedYear, label: Dy.seasonLabel(schedYear), confirmed: curSched,
+          timing: schedLocked ? (changed ? 'These scheduling changes will take effect next season (' + nextLabel + '). This season’s schedule, results and stats stay as they are.' : 'Changes made now take effect next season (' + nextLabel + ').')
+            : save.calendar.phase === 'offseason' ? 'These settings shape the ' + nextLabel + ' schedule, made when the next season begins.'
+            : 'No games have been played yet: saving a scheduling change rebuilds the ' + save.calendar.seasonLabel + ' schedule.' };
+      },
+      onChange: function () { if (typeof refresh === 'function' && initial != null) refresh(true); }
+    });
+    form.appendChild(el('div', { class: 'gss-category', 'aria-labelledby': id + '-h-scheduling' }, [
+      el('div', { class: 'gss-category-head' }, [
+        el('h2', { class: 'gss-category-title', id: id + '-h-scheduling', text: 'Scheduling' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-sched-defaults': '', text: 'Restore scheduling defaults' })
+      ]),
+      el('p', { class: 'gss-category-sub', text: 'Season length, opponents, the season calendar and the preseason. The summary updates as you change things; nothing is rebuilt until you save.' }),
+      el('div', { class: 'nd-rules-grid gss-grid' }, sched.sections)
+    ]));
+
     var status = el('p', { class: 'gss-status', role: 'status', 'aria-live': 'polite' });
+    var dirtyNote = el('span', { class: 'gss-dirty', hidden: true, text: 'Unsaved changes' });
     var saveBtn = el('button', { class: 'hd-btn is-primary', type: 'submit', disabled: true, text: 'Save changes' });
     form.appendChild(el('div', { class: 'gss-actions' }, [
+      dirtyNote,
       el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-defaults': '', text: 'Reset to defaults' }),
       el('button', { class: 'hd-btn', type: 'button', 'data-discard': '', disabled: true, text: 'Discard' }),
       saveBtn
@@ -233,14 +265,17 @@
       var v = {};
       form.querySelectorAll('[data-rule]').forEach(function (inp) {
         var k = inp.getAttribute('data-rule');
+        if (SSU.KEYS.indexOf(k) !== -1) return;
         if (inp.type === 'radio') { if (inp.checked) v[k] = inp.value; }
         else v[k] = inp.value;
       });
-      return v;
+      return Object.assign(v, sched.values());
     }
-    var initial = JSON.stringify(Dy.validateRules(values()).values);
+    var initial = null;
+    initial = JSON.stringify(Dy.validateRules(values()).values);
 
-    function refresh() {
+    function refresh(fromSched) {
+      if (!fromSched) sched.refresh();
       var check = Dy.validateRules(values());
       var v = check.values;
       form.querySelector('[data-detail="playoffFormat"]').textContent = (O.playoffFormat[v.playoffFormat] || {}).detail || '';
@@ -251,6 +286,7 @@
       ['hofEnabled', 'hofStandard', 'hofTiming', 'rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay', 'rivalryAttendance', 'rivalryNews', 'rivalryTicker'].forEach(function (k) { form.querySelector('[data-detail="' + k + '"]').textContent = (O[k][v[k]] || {}).detail || ''; });
       form.querySelector('[data-detail="hofWait"]').textContent = 'Years between a player’s retirement and the first ceremony they can be inducted at.';
       var dirty = JSON.stringify(v) !== initial;
+      dirtyNote.hidden = !dirty;
       saveBtn.disabled = !dirty;
       form.querySelector('[data-discard]').disabled = !dirty;
       return check;
@@ -275,6 +311,7 @@
     function summary(res) {
       var parts = [];
       res.applied.forEach(function (a) { parts.push(Dy.RULE_LABELS[a.key] + ' is now ' + Dy.ruleValueLabel(a.key, a.to) + '.'); });
+      if (res.regenerated) parts.push('The ' + save.calendar.seasonLabel + ' schedule was rebuilt.');
       res.scheduled.forEach(function (a) { parts.push(Dy.RULE_LABELS[a.key] + ' changes to ' + Dy.ruleValueLabel(a.key, a.to) + ' in ' + nextLabel + '.'); });
       res.cancelled.forEach(function (a) { parts.push('Scheduled ' + Dy.RULE_LABELS[a.key].toLowerCase() + ' change cancelled.'); });
       if (res.applied.some(function (a) { return a.key === 'quarterMinutes'; }) && save.rotations && Object.keys(save.rotations).length) {
@@ -300,8 +337,8 @@
       });
     }
 
-    form.addEventListener('input', function () { refresh(); });
-    form.addEventListener('change', function () { refresh(); });
+    form.addEventListener('input', function (e) { if (!e.target.closest('.sch-panel')) refresh(); });
+    form.addEventListener('change', function (e) { if (!e.target.closest('.sch-panel')) refresh(); });
 
     form.addEventListener('click', function (e) {
       var b = e.target.closest('button');
@@ -315,9 +352,15 @@
         return;
       }
       if (b.hasAttribute('data-discard')) { rerender(save, 'Changes discarded.'); container.querySelector('h1').focus({ preventScroll: true }); return; }
+      if (b.hasAttribute('data-sched-defaults')) {
+        var sd = {}; SSU.KEYS.forEach(function (k) { sd[k] = Dy.DEFAULT_RULES[k]; });
+        sched.set(Object.assign({}, values(), sd));
+        status.textContent = 'Standard scheduling filled in (82 games: 16 division, 36 conference, 30 interconference; no preseason; opening night October 21). Save to apply it.';
+        return;
+      }
       if (b.hasAttribute('data-defaults')) {
         var d = Dy.DEFAULT_RULES;
-        form.querySelector('[data-rule="seasonGames"]').value = String(d.seasonGames);
+        sched.set(d);
         form.querySelector('[data-rule="playoffFormat"]').value = d.playoffFormat;
         form.querySelector('[data-rule="seriesLength"][value="' + d.seriesLength + '"]').checked = true;
         form.querySelector('[data-rule="difficulty"][value="' + d.difficulty + '"]').checked = true;
@@ -356,8 +399,9 @@
       e.preventDefault();
       if (busy) return;
       var check = refresh();
-      if (!check.valid) {
-        showErrors(check.errors);
+      var sr = sched.refresh();
+      if (!check.valid || Object.keys(sr.errors).length) {
+        showErrors(Object.assign({}, check.errors, sr.errors));
         var first = form.querySelector('[aria-invalid="true"]');
         if (first) first.focus();
         return;
@@ -376,6 +420,7 @@
       }
       if (!res.ok) {
         showErrors(res.errors);
+        sched.showErrors(res.errors);
         var bad = form.querySelector('#' + id + '-' + Object.keys(res.errors)[0]);
         if (bad) bad.focus();
         return;

@@ -353,7 +353,13 @@ console.log('J) franchise control, realignment, the schedule');
   ok(st.teams === 32 && !st.blocked && st.seasonGames === 82, 'structure for ' + label(DY) + ': ' + st.teams + ' teams, ' + st.conferences.map(function (c) { return c.shortName + ' ' + c.size; }).join(', '));
   fs.forEach(function (f) { var tm = clone(f.team); tm.division = 'atlantic'; X.update(s, f.id, tm, null); });
   st = X.structure(s, DY);
-  ok(st.issues.filter(function (i) { return i.kind === 'balance'; }).length === 2 && !st.blocked, 'both new teams in the Atlantic: ' + st.issues.map(function (i) { return i.text; }).join(' '));
+  // uneven conferences can't give every team the same explicit interconference quota (17 × 30 ≠ 15 × 30):
+  // the season is blocked with the fix, and nothing is changed by itself
+  ok(st.issues.filter(function (i) { return i.kind === 'balance'; }).length === 2 && st.blocked && st.issues.some(function (i) { return i.kind === 'schedule' && /Automatic/.test(i.text); }) && s.league.rules.conferenceGames === 36,
+    'both new teams in the Atlantic, explicit 16 / 36: blocked with the fix — ' + st.issues.map(function (i) { return i.text; }).join(' '));
+  var sAuto = clone(s); sAuto.league.rules.divisionGames = sAuto.league.rules.conferenceGames = 'auto';
+  var stA = X.structure(sAuto, DY);
+  ok(stA.issues.filter(function (i) { return i.kind === 'balance'; }).length === 2 && !stA.blocked, 'with Automatic quotas: only the balance warnings');
   var sug = X.suggestRealignment(s, DY);
   ok(X.setRealignment(s, DY, sug, 'suggested').ok && !X.structure(s, DY).issues.length, 'suggested realignment balances it: ' + X.structure(s, DY).plan.moves.map(function (m) { return m.fullName + ' ' + m.from + '→' + m.to; }).join(', '));
   ok(!X.setRealignment(s, Y, sug).ok, 'no realignment of the current season');
@@ -364,14 +370,14 @@ console.log('J) franchise control, realignment, the schedule');
   ok(!valid(s), 'save validates with a plan ' + valid(s));
   // the schedule: an odd league can't play an odd season length
   var o = clone(approvedSave); X.cancel(o, X.incoming(o)[1].id);
-  var ch = D.changeRules(o, rulesWith(o, { seasonGames: 41 }));
+  var ch = D.changeRules(o, rulesWith(o, { seasonGames: 41, divisionGames: 'auto', conferenceGames: 'auto' }));
   ok(!ch.ok && /31 teams/.test(ch.errors.seasonGames || ''), 'League Rules: ' + ch.errors.seasonGames);
-  ok(D.changeRules(clone(approvedSave), rulesWith(approvedSave, { seasonGames: 41 })).ok, '32 teams can play 41 games');
-  o.league.rules.seasonGames = 41;
+  ok(D.changeRules(clone(approvedSave), rulesWith(approvedSave, { seasonGames: 41, divisionGames: 'auto', conferenceGames: 'auto' })).ok, '32 teams can play 41 games');
+  o.league.rules.seasonGames = 41; o.league.rules.divisionGames = o.league.rules.conferenceGames = 'auto';
   ok(X.structure(o, DY).blocked && X.seasonBlockers(o, DY)[0].kind === 'schedule', 'structure check blocks: ' + X.seasonBlockers(o, DY)[0].text);
   var hold = clone(atProtection);
   hold.expansion.franchises.push(Object.assign(clone(X.incoming(hold)[0]), { id: 'xp-99', status: 'approved', userControl: false }));
-  hold.league.rules.seasonGames = 41;
+  hold.league.rules.seasonGames = 41; hold.league.rules.divisionGames = hold.league.rules.conferenceGames = 'auto';
   var r0 = G.startNextSeason(hold);
   ok(!r0.started && r0.reason === 'expansion-structure' && hold.calendar.seasonYear === Y && X.draftOf(hold, DY).status === 'protection', 'the rollover waits (' + (r0.issues && r0.issues[0].text) + '), nothing changed');
   // taking over a new franchise through its expansion draft
@@ -416,7 +422,10 @@ console.log('J) franchise control, realignment, the schedule');
   // an odd league: 31 teams play their full season
   var odd = clone(approvedSave); X.cancel(odd, X.incoming(odd)[1].id);
   var teams31 = X.projectedTeams(odd, DY, true);
-  ok(require('../scripts/schedule.js').validateConfig(teams31, odd.league.rules).length === 0, '31 teams × 82 games is a valid configuration');
+  var SchM = require('../scripts/schedule.js');
+  var e31 = SchM.validateConfig(teams31, odd.league.rules);
+  ok(e31.length === 1 && /uneven/.test(e31[0]) && /Automatic/.test(e31[0]), '31 teams with explicit 16 / 36: refused with the fix (' + e31[0] + ')');
+  ok(SchM.validateConfig(teams31, Object.assign({}, odd.league.rules, { divisionGames: 'auto', conferenceGames: 'auto' })).length === 0, '31 teams × 82 games with Automatic quotas is a valid configuration');
 })();
 
 console.log((fails ? fails + ' FAILED' : 'ALL PASS') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');

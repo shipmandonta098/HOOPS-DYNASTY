@@ -28,6 +28,19 @@
    games per season, playoff format, series length). Results come only
    from recordResult() — called by the game engine once it exists; nothing
    here invents a score.
+
+   Scheduling settings (Settings › Scheduling):
+     seasonGames any count; divisionGames / conferenceGames a number or 'auto'
+     (interconference = the rest: quotasOf). Explicit quotas are met exactly
+     for every team (quotaCounts / fillCounts, each matchup within one of its
+     fair share, two when group sizes force it); 82 games with 16 / 36 keep
+     the exact NBA matrix; all-Automatic leagues keep the weighted matrix.
+     openingDate / endDate (MM-DD; endDate null = automatic: the playable days
+     scale with the season, plus the fixed breaks; 82+ games unchanged).
+     analyze(teams, rules, Y) is the one validator: errors keyed by rule with a
+     plain-language fix (it never changes a value), warnings, the projected
+     calendar, quotas, per-category counts and league totals. Anything it
+     accepts generates (tools/validate-scheduling.js sweeps that).
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -70,21 +83,352 @@
 
   /* --- validation of a configuration --------------------------------------------- */
 
-  /** Errors for scheduling `teams` (save or setup teams) with `rules`. */
-  function validateConfig(teams, rules) {
-    var errors = [];
-    var n = (teams || []).length, g = Number(rules && rules.seasonGames);
-    if (n < 2) errors.push('A league needs at least 2 teams to play a schedule.');
-    if (!Number.isInteger(g) || g < 1) errors.push('Invalid number of regular-season games.');
-    if (!errors.length && (n * g) % 2 !== 0) {
-      errors.push(n + ' teams can’t each play ' + g + ' games: every game needs two teams, so the total (' + n + ' × ' + g + ') must be even. Add or remove a team, or choose another season length.');
+  /** Errors for scheduling `teams` (save or setup teams) with `rules` (strings; see analyze). */
+  function validateConfig(teams, rules, Y) {
+    return analyze(teams, rules, Y).errors.map(function (e) { return e.text; });
+  }
+
+  /* --- structure, quotas and the schedule summary --------------------------------------- */
+
+  // The league's actual structure: divisions and conferences in use, opponents per category
+  function structureOf(teams) {
+    var confs = {}, divs = {};
+    teams.forEach(function (t) {
+      confs[t.conference] = (confs[t.conference] || 0) + 1;
+      if (t.division) divs[t.conference + '|' + t.division] = (divs[t.conference + '|' + t.division] || 0) + 1;
+    });
+    var hasDivisions = teams.some(function (t) { return !!t.division; });
+    return { teams: teams.length, conferences: confs, divisions: divs, hasDivisions: hasDivisions, hasConferences: Object.keys(confs).length >= 2 };
+  }
+  // Explicit quota or null (Automatic / not applicable to this structure)
+  function quotaValue(v) { return v === 'auto' || v == null || v === '' ? null : Number(v); }
+  /**
+   * Exact per-team targets by category (null = the generator decides):
+   *   division     games against the same division (needs divisions)
+   *   conference   same conference, other divisions (needs 2+ conferences; without divisions: the whole conference)
+   *   inter        other conferences = games − division − conference, when both applicable quotas are explicit
+   */
+  function quotasOf(teams, rules) {
+    var st = structureOf(teams), G = Number(rules.seasonGames);
+    var d = st.hasDivisions ? quotaValue(rules.divisionGames) : null;
+    var c = st.hasConferences ? quotaValue(rules.conferenceGames) : null;
+    var i = null;
+    if (st.hasConferences && c != null && (d != null || !st.hasDivisions)) i = G - c - (d || 0);
+    // one conference: everything that isn't a division game is a "conference" game
+    if (!st.hasConferences && d != null) c = G - d;
+    return { division: d, conference: c, inter: i, structure: st };
+  }
+  function category(a, b) { return a.division && a.division === b.division && a.conference === b.conference ? 0 : a.conference === b.conference ? 1 : 2; }
+
+  /**
+   * Symmetric games-per-pair matrix where team i plays target[i] games against
+   * eligible opponents (w(i, j) > 0), spread as evenly as the weights allow;
+   * leftover matchups go to random pairs (so they rotate from season to season).
+   * -> { c, short: [teams still short] }
+   */
+  function fillCounts(n, w, target, r) {
+    var x = [], c = [], deficit = [];
+    for (var i = 0; i < n; i++) {
+      x.push([]); c.push([]);
+      var sum = 0;
+      for (var j = 0; j < n; j++) sum += i === j ? 0 : w(i, j);
+      for (var k = 0; k < n; k++) x[i][k] = i === k || !sum ? 0 : target[i] * w(i, k) / sum;
     }
-    var cal = buildCalendar(2025, rules || {});
-    var days = Season.daysBetween(cal.opening, cal.finale) + 1 - Object.keys(cal.off).length;
-    var dens = DENSITY[(rules && rules.densityRules) || 'modern'] || DENSITY.modern;
-    var maxPerTeam = Math.floor(days * dens.windows[2][1] / dens.windows[2][0]);
-    if (g > maxPerTeam) errors.push('A ' + g + '-game season doesn’t fit in this calendar under the density rules (about ' + maxPerTeam + ' games at most). Choose a longer season calendar or relaxed density rules.');
-    return errors;
+    for (i = 0; i < n; i++) for (j = 0; j < n; j++) c[i][j] = i === j || !w(i, j) ? 0 : Math.floor(Math.min(x[i][j], x[j][i]) + 1e-9);
+    function games(t) { var s0 = 0; for (var q = 0; q < n; q++) s0 += c[t][q]; return s0; }
+    for (i = 0; i < n; i++) deficit[i] = target[i] - games(i);
+    // Even spread: no pair above the ceiling of its fair share while that can be avoided
+    var lim = [];
+    for (i = 0; i < n; i++) { lim.push([]); for (j = 0; j < n; j++) lim[i].push(i === j || !w(i, j) ? 0 : Math.ceil(Math.max(x[i][j], x[j][i]) - 1e-9)); }
+    /* Alternating path from a short team a: add a game u–v (below the cap), take away a game
+       v–x, add x–y, … until a game is added to another short team (or a again, if it is short
+       by 2+). Degrees change only at the two ends. BFS over (team, step parity). */
+    function augment(a, capped) {
+      var prev = {}, queue = [[a, 0]], seen = {};
+      seen[a + ':0'] = true;
+      while (queue.length) {
+        var cur = queue.shift(), u = cur[0], par = cur[1];
+        var order = []; for (var q = 0; q < n; q++) order.push(q);
+        for (var z = n - 1; z > 0; z--) { var y = Math.floor(r.next() * (z + 1)), t0 = order[z]; order[z] = order[y]; order[y] = t0; }
+        for (var oi = 0; oi < n; oi++) {
+          var v = order[oi];
+          if (v === u) continue;
+          if (par === 0) {                                   // add u–v
+            if (!w(u, v) || (capped && c[u][v] >= lim[u][v])) continue;
+            var key = v + ':1';
+            if (seen[key]) continue;
+            seen[key] = true; prev[key] = [u, 0];
+            if (deficit[v] > 0 && (v !== a || deficit[a] >= 2)) {
+              // apply the path back to a
+              var node = v, p2 = 1;
+              while (!(node === a && p2 === 0)) {
+                var pr = prev[node + ':' + p2], from = pr[0];
+                if (p2 === 1) { c[from][node]++; c[node][from]++; } else { c[from][node]--; c[node][from]--; }
+                node = from; p2 = pr[1];
+              }
+              deficit[a]--; deficit[v]--;
+              return true;
+            }
+            queue.push([v, 1]);
+          } else {                                           // take away u–v
+            if (c[u][v] <= 0) continue;
+            var key2 = v + ':0';
+            if (seen[key2]) continue;
+            seen[key2] = true; prev[key2] = [u, 1];
+            queue.push([v, 0]);
+          }
+        }
+      }
+      return false;
+    }
+    function fill(capped) {
+      for (var guard = 0; guard < 100000; guard++) {
+        var need = [];
+        for (var t = 0; t < n; t++) if (deficit[t] > 0) need.push(t);
+        if (!need.length) return true;
+        need.sort(function (p, q) { return deficit[q] - deficit[p] || (r.next() - 0.5); });
+        if (!need.some(function (t2) { return augment(t2, capped); })) return false;
+      }
+      return false;
+    }
+    // the path search can miss a route through an odd cycle: retry the even fill from the
+    // floor with fresh random orders before allowing a pair above its fair share
+    var floorC = c.map(function (row) { return row.slice(); }), floorD = deficit.slice();
+    for (var attempt = 0; attempt < 25; attempt++) {
+      if (fill(true)) break;
+      c = floorC.map(function (row) { return row.slice(); }); deficit = floorD.slice();
+      if (attempt === 24) fill(false);
+    }
+    /* Even out: swap around a 4-cycle (i–j and k–l lose a game, i–k and j–l gain one; every
+       team keeps its total) while that brings pairs closer to their fair share. */
+    function dev(p, q, v) { var f = (x[p][q] + x[q][p]) / 2; return (v - f) * (v - f); }
+    for (var pass = 0; pass < 40; pass++) {
+      var moved = false;
+      for (var i1 = 0; i1 < n; i1++) for (var j1 = 0; j1 < n; j1++) {
+        if (j1 === i1 || c[i1][j1] <= 0) continue;
+        for (var k1 = 0; k1 < n; k1++) {
+          if (k1 === i1 || k1 === j1 || !w(i1, k1) || c[i1][k1] + 1 > c[i1][j1] - 1 + 1) continue;
+          for (var l1 = 0; l1 < n; l1++) {
+            if (l1 === i1 || l1 === j1 || l1 === k1 || c[k1][l1] <= 0 || !w(j1, l1)) continue;
+            var d = dev(i1, j1, c[i1][j1] - 1) - dev(i1, j1, c[i1][j1]) + dev(k1, l1, c[k1][l1] - 1) - dev(k1, l1, c[k1][l1]) +
+                    dev(i1, k1, c[i1][k1] + 1) - dev(i1, k1, c[i1][k1]) + dev(j1, l1, c[j1][l1] + 1) - dev(j1, l1, c[j1][l1]);
+            if (d < -1e-9) {
+              c[i1][j1]--; c[j1][i1]--; c[k1][l1]--; c[l1][k1]--; c[i1][k1]++; c[k1][i1]++; c[j1][l1]++; c[l1][j1]++;
+              moved = true;
+              if (c[i1][j1] <= 0) break;
+            }
+          }
+          if (c[i1][j1] <= 0) break;
+        }
+      }
+      if (!moved) break;
+    }
+    var short = [];
+    for (i = 0; i < n; i++) if (deficit[i] !== 0) short.push(i);
+    return { c: c, short: short };
+  }
+
+  /**
+   * Games-per-pair matrix for explicit quotas: each explicit category exactly
+   * (evenly over its opponents), the rest of the season over the remaining
+   * categories with the opponent-format weights. Throws { reason } if impossible.
+   */
+  function quotaCounts(teams, rules, r) {
+    var n = teams.length, G = Number(rules.seasonGames), Q = quotasOf(teams, rules);
+    var cats = [Q.division, Q.conference, Q.inter], c = [];
+    for (var i = 0; i < n; i++) { c.push([]); for (var j = 0; j < n; j++) c[i].push(0); }
+    var catOf = [];
+    for (i = 0; i < n; i++) { catOf.push([]); for (j = 0; j < n; j++) catOf[i].push(i === j ? -1 : category(teams[i], teams[j])); }
+    var used = 0, NAMES = ['division', 'conference', 'interconference'];
+    [0, 1, 2].forEach(function (k) {
+      if (cats[k] == null || cats[k] === 0) return;
+      var tgt = teams.map(function () { return cats[k]; });
+      var res = fillCounts(n, function (a, b) { return catOf[a][b] === k ? 1 : 0; }, tgt, r);
+      if (res.short.length) { var e = new Error(NAMES[k] + ' quota'); e.category = NAMES[k]; e.team = teams[res.short[0]]; throw e; }
+      for (var a = 0; a < n; a++) for (var b = 0; b < n; b++) c[a][b] += res.c[a][b];
+      used += cats[k];
+    });
+    var rest = G - used;
+    if (rest > 0) {
+      var W = rules.scheduleFormat === 'balanced' ? [1, 1, 1] : [CONFIG.weights.division, CONFIG.weights.conference, CONFIG.weights.other];
+      var open = [0, 1, 2].map(function (k) { return cats[k] == null; });
+      var res2 = fillCounts(n, function (a, b) { var k = catOf[a][b]; return k >= 0 && open[k] ? W[k] : 0; }, teams.map(function () { return rest; }), r);
+      if (res2.short.length) { var e2 = new Error('remaining games'); e2.category = 'remaining'; e2.team = teams[res2.short[0]]; throw e2; }
+      for (var a2 = 0; a2 < n; a2++) for (var b2 = 0; b2 < n; b2++) c[a2][b2] += res2.c[a2][b2];
+    }
+    return c;
+  }
+  function usesQuotas(teams, rules) { var Q = quotasOf(teams, rules); return Q.division != null || Q.conference != null; }
+
+  // Plain-language reasons a quota can't work in this structure (null: none found by the checks)
+  function quotaProblem(teams, rules) {
+    var Q = quotasOf(teams, rules), st = Q.structure, G = Number(rules.seasonGames);
+    var d = Q.division, c = Q.conference;
+    if (d != null && (d < 0 || !Number.isInteger(d))) return { key: 'divisionGames', text: 'Division games must be a whole number, 0 or more.' };
+    if (st.hasConferences && c != null && (c < 0 || !Number.isInteger(c))) return { key: 'conferenceGames', text: 'Conference games must be a whole number, 0 or more.' };
+    if (d != null && d > G) return { key: 'divisionGames', text: d + ' division games is more than the ' + G + '-game season.' };
+    if (Q.inter != null && Q.inter < 0) return { key: 'conferenceGames', text: (d || 0) + ' division + ' + c + ' conference games is ' + ((d || 0) + c) + ', more than the ' + G + '-game season (that would leave ' + Q.inter + ' interconference games).' };
+    if (d) {
+      var dk = Object.keys(st.divisions);
+      for (var i = 0; i < dk.length; i++) {
+        var k = st.divisions[dk[i]], name = dk[i].split('|')[1];
+        if (k < 2) return { key: 'divisionGames', text: 'A division with a single team (' + name + ') can’t play division games.' };
+        if ((k * d) % 2) return { key: 'divisionGames', text: 'A ' + k + '-team division can’t give every team ' + d + ' division games: ' + k + ' × ' + d + ' is odd, and every game needs two teams.' };
+      }
+      if (teams.some(function (t) { return !t.division; })) return { key: 'divisionGames', text: 'Some teams have no division, so they can’t play division games.' };
+    }
+    if (st.hasConferences && c) {
+      var ck = Object.keys(st.conferences);
+      for (var j = 0; j < ck.length; j++) {
+        var members = teams.filter(function (t) { return t.conference === ck[j]; });
+        var anyOther = members.every(function (t) { return members.some(function (u) { return u !== t && category(t, u) === 1; }); });
+        if (!anyOther) return { key: 'conferenceGames', text: 'Some teams have no conference opponents outside their own division, so they can’t play non-division conference games.' };
+        if ((members.length * c) % 2) return { key: 'conferenceGames', text: 'A ' + members.length + '-team conference can’t give every team ' + c + ' conference games: ' + members.length + ' × ' + c + ' is odd.' };
+      }
+    }
+    if (Q.inter) {
+      var sizes = Object.keys(st.conferences).map(function (x) { return st.conferences[x]; });
+      var biggest = Math.max.apply(null, sizes);
+      if (biggest * 2 > teams.length) return { key: 'conferenceGames', text: 'Conference sizes are uneven (' + sizes.join(' and ') + ' teams), so not every team can play ' + Q.inter + ' interconference games: the bigger conference has more games to give than the others can take.' };
+      if ((teams.length * Q.inter) % 2) return { key: 'conferenceGames', text: teams.length + ' teams can’t each play ' + Q.inter + ' interconference games (the total is odd).' };
+    }
+    return null;
+  }
+  // Can the opponent matrix be built (a few seeded tries)?
+  function matrixOk(teams, rules) {
+    if (!usesQuotas(teams, rules)) return true;
+    for (var a = 1; a <= 3; a++) { try { quotaCounts(teams, rules, R.rng('schedule-check:' + a)); return true; } catch (e) { void e; } }
+    return false;
+  }
+  // Closest quotas that work in this structure (same season length)
+  function suggestQuotas(teams, rules) {
+    var Q = quotasOf(teams, rules), st = Q.structure, G = Number(rules.seasonGames);
+    var d0 = Q.division, c0 = st.hasConferences ? quotaValue(rules.conferenceGames) : null, best = null;
+    for (var dd = 0; dd <= 8 && !best; dd++) for (var dc = 0; dc <= 12 && !best; dc++) {
+      [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(function (sg) {
+        if (best) return;
+        var d = d0 == null ? null : d0 + sg[0] * dd, c = c0 == null ? null : c0 + sg[1] * dc;
+        if ((d != null && d < 0) || (c != null && c < 0) || (d || 0) + (c || 0) > G) return;
+        var r2 = Object.assign({}, rules, { divisionGames: d == null ? 'auto' : d, conferenceGames: c == null ? 'auto' : c });
+        if (!quotaProblem(teams, r2) && matrixOk(teams, r2)) best = { divisionGames: d, conferenceGames: c };
+      });
+    }
+    return best;
+  }
+
+  // Month-day setting ('10-21') -> { month, day } or null
+  function monthDay(v) {
+    var m = /^(\d{1,2})-(\d{1,2})$/.exec(String(v == null ? '' : v));
+    if (!m) return null;
+    var mo = Number(m[1]), d = Number(m[2]);
+    if (mo < 1 || mo > 12 || d < 1 || d > [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1]) return null;
+    return { month: mo, day: d };
+  }
+  // The date of a month-day in season Y (July–December: the start year; January–June: the end year).
+  // February 29 falls on February 28 in common years.
+  function seasonDate(Y, md) {
+    var y = md.month >= 7 ? Y : Y + 1;
+    return Season.isoDate(y, md.month, Math.min(md.day, Season.daysInMonth(y, md.month)));
+  }
+
+  // Projected last possible day of the Finals (every series going the distance)
+  var SERIES_DAYS = { 1: 1, 3: 5, 5: 10, 7: 14 };
+  function postseasonEnd(cal, rules) {
+    var fmt = rules.playoffFormat || 'sixteen', rounds = fmt === 'eight' ? 3 : 4;
+    var len = Number(rules.seriesLength) || 7, per = (SERIES_DAYS[len] || len * 2) + 1;   // next round starts 2 days after the last game
+    return Season.addDays(cal.playoffStart, rounds * per - 2);
+  }
+  function lotteryDay(Y) { var first = Season.isoDate(Y + 1, 5, 1); return Season.addDays(first, mod(1 - Season.weekday(first), 7) + 7); }
+  function draftDay(Y) { var last = Season.isoDate(Y + 1, 6, 30); return Season.addDays(last, -mod(Season.weekday(last) - 4, 7)); }
+
+  /**
+   * Everything about scheduling `teams` with `rules` in season Y (default 2025),
+   * without generating anything: errors (each { key, text }, with a suggested fix
+   * where one exists), warnings, the calendar and per-team game counts.
+   * The counts are exact when every applicable quota is explicit; otherwise they
+   * come from a trial matrix (the generator's own method) as a range.
+   */
+  function analyze(teams, rules, Y) {
+    teams = teams || []; rules = rules || {};
+    Y = Y == null ? 2025 : Y;
+    var errors = [], warnings = [];
+    function err(key, text) { errors.push({ key: key, text: text }); }
+    var n = teams.length, G = Number(rules.seasonGames);
+    if (n < 2) err('teams', 'A league needs at least 2 teams to play a schedule.');
+    if (!Number.isInteger(G) || G < 1) err('seasonGames', 'Invalid number of regular-season games.');
+    var pre = preseasonCount(rules);
+    if (!errors.length && (n * G) % 2 !== 0) {
+      err('seasonGames', n + ' teams can’t each play ' + G + ' games: every game needs two teams, so the total (' + n + ' × ' + G + ') must be even. Choose ' + (G - 1) + ' or ' + (G + 1) + ' games, or add or remove a team.');
+    }
+    if (!errors.length && pre && (n * pre) % 2 !== 0) err('preseasonGames', n + ' teams can’t each play ' + pre + ' preseason games (the total is odd). Choose ' + (pre > 1 ? (pre - 1) + ' or ' : '') + (pre + 1) + '.');
+    if (rules.openingDate != null && !monthDay(rules.openingDate)) err('openingDate', 'Choose a valid opening date.');
+    if (rules.endDate != null && rules.endDate !== '' && !monthDay(rules.endDate)) err('endDate', 'Choose a valid ending date.');
+    var cal = null, Q = quotasOf(teams, rules);
+    if (!errors.length) {
+      cal = buildCalendar(Y, rules, n);
+      var D = Season.daysBetween(cal.opening, cal.finale) + 1;
+      if (D < 1) err('endDate', 'The regular season ends (' + Season.formatDate(cal.finale) + ') before it opens (' + Season.formatDate(cal.opening) + ').');
+      var eveDay = Season.isoDate(Y, 12, 24);
+      if (cal.opening === eveDay) err('openingDate', 'No games are played on Christmas Eve: choose another opening date.');
+      if (rules.endDate && cal.finale === eveDay) err('endDate', 'No games are played on Christmas Eve: choose another ending date (December 23, or later).');
+      else {
+        var earliest = Season.addDays(cal.phaseStart, cal.preseasonLead);
+        if (Season.compareDates(cal.opening, earliest) < 0) {
+          err('openingDate', 'Opening night (' + Season.formatDate(cal.opening) + ') is too early: the preseason phase begins ' + Season.formatDate(cal.phaseStart) + ' after the offseason' +
+            (pre ? ', and ' + pre + ' preseason games need until ' + Season.formatDate(earliest) : '') + '. Open on ' + Season.formatDate(earliest) + ' or later' + (pre ? ', or play fewer preseason games.' : '.'));
+        }
+        var days = D - Object.keys(cal.off).filter(function (x) { return Season.compareDates(x, cal.opening) >= 0 && Season.compareDates(x, cal.finale) <= 0; }).length;
+        var dens = DENSITY[rules.densityRules || 'modern'] || DENSITY.modern;
+        var maxPerTeam = Math.floor(days * dens.windows[2][1] / dens.windows[2][0]);
+        if (G > maxPerTeam) {
+          var need = Math.ceil(G * dens.windows[2][0] / dens.windows[2][1]) + (D - days);
+          err(rules.endDate ? 'endDate' : 'seasonGames', 'A ' + G + '-game season doesn’t fit between ' + Season.formatDate(cal.opening) + ' and ' + Season.formatDate(cal.finale) + ' under the density rules (about ' + maxPerTeam + ' games at most). It needs about ' + need + ' days: ' +
+            (rules.endDate ? 'move the ending date to ' + Season.formatDate(Season.addDays(cal.opening, need - 1)) + ' or later, ' : 'choose a longer automatic window or set a later ending date, ') + 'choose relaxed density rules, or play fewer games.');
+        }
+        // The lottery and the draft wait for the standings / the Finals (warnings); free agency opens June 30,
+        // when the season's books close (a hard limit)
+        var lot = lotteryDay(Y), dr = draftDay(Y), fa = Season.isoDate(Y + 1, 6, 30), pend = postseasonEnd(cal, rules);
+        var lastPlayIn = rules.playoffFormat === 'play-in' ? Season.addDays(cal.playInStart, 3) : cal.finale;
+        if (Season.compareDates(pend, fa) >= 0) err('endDate', 'The playoffs could run to ' + Season.formatDate(pend) + ', past June 30, when free agency opens and the season ends. End the regular season by ' +
+          Season.formatDate(Season.addDays(cal.finale, -Season.daysBetween(fa, pend) - 1)) + ', open sooner, or shorten the playoff series.');
+        else if (Season.compareDates(lastPlayIn, lot) >= 0) warnings.push('The regular season' + (rules.playoffFormat === 'play-in' ? ' and play-in' : '') + ' run past the usual draft lottery date (' + Season.formatDate(lot) + '): the lottery waits for the final standings.');
+        else if (Season.compareDates(pend, dr) >= 0) warnings.push('Long playoff series could run past the usual draft date (' + Season.formatDate(dr) + '): the draft waits until the Finals end.');
+        if (!errors.length && G / days > (82 / 160) * 1.15) warnings.push('This schedule is denser than a standard pro season (' + (G / days * 7).toFixed(1) + ' games per team per week): expect more back-to-backs and tired legs.');
+      }
+    }
+    if (!errors.length) {
+      var qp = quotaProblem(teams, rules);
+      if (!qp && !matrixOk(teams, rules)) qp = { key: Q.conference != null ? 'conferenceGames' : 'divisionGames', text: 'These division and conference quotas can’t be met in this league’s structure.' };
+      if (qp) {
+        var sg = suggestQuotas(teams, rules);
+        var fix = sg ? ' Try ' + [sg.divisionGames != null ? sg.divisionGames + ' division' : null, sg.conferenceGames != null ? sg.conferenceGames + ' conference' : null].filter(Boolean).join(' and ') + ' games' +
+          (Q.structure.hasConferences && sg.conferenceGames != null && (sg.divisionGames != null || !Q.structure.hasDivisions) ? ' (' + (G - (sg.divisionGames || 0) - sg.conferenceGames) + ' interconference)' : '') + ', or set them to Automatic.' : ' Set the quotas to Automatic.';
+        err(qp.key, qp.text + fix);
+        qp.suggestion = sg;
+      }
+    }
+    // per-team counts by category: exact for explicit quotas; otherwise a trial matrix
+    var counts = null;
+    if (!errors.length) {
+      var C = null;
+      try {
+        var tr = R.rng('schedule-summary');
+        if (standardStructure(teams, rules)) C = standardGames(teams, standardStructure(teams, rules), Y).counts;
+        else if (usesQuotas(teams, rules)) C = quotaCounts(teams, rules, tr);
+        else C = pairCounts(teams, G, tr, rules.scheduleFormat === 'balanced' ? { division: 1, conference: 1, other: 1 } : CONFIG.weights);
+      } catch (e) { void e; }
+      if (C) {
+        var per = [[], [], []];
+        for (var a = 0; a < n; a++) {
+          var row = [0, 0, 0];
+          for (var b = 0; b < n; b++) if (a !== b) row[category(teams[a], teams[b])] += C[a][b];
+          for (var k = 0; k < 3; k++) per[k].push(row[k]);
+        }
+        counts = per.map(function (l) { return { min: Math.min.apply(null, l), max: Math.max.apply(null, l) }; });
+      }
+    }
+    return { errors: errors, warnings: warnings, calendar: cal, quotas: Q, counts: counts, preseason: pre,
+      leagueGames: Number.isInteger(G) ? n * G / 2 : null };
   }
 
   /* --- opponent counts ---------------------------------------------------------- */
@@ -162,6 +506,8 @@
       // BFS: over -> ... -> someone under target, flipping edges where the earlier team is home
       var prev = {}, seen = {}; seen[over] = true;
       var queue = [over], found = -1;
+      // odd G: a team above the ceiling can hand a home game to anyone below the ceiling
+      var room = home[over] > Math.ceil(target) ? Math.ceil(target) : Math.floor(target);
       while (queue.length && found < 0) {
         var u = queue.shift();
         for (var ei = 0; ei < odd.length; ei++) {
@@ -170,7 +516,7 @@
           var v = e2[0] === u ? e2[1] : e2[0];
           if (seen[v]) continue;
           seen[v] = true; prev[v] = ei;
-          if (home[v] < Math.floor(target)) { found = v; break; }
+          if (home[v] < room) { found = v; break; }
           queue.push(v);
         }
       }
@@ -179,8 +525,36 @@
       while (w !== over) { var edge = odd[prev[w]]; var from = edge.home; edge.home = w; w = from; }
       home[over]--; home[found]++;
     }
+    var lo = Math.floor(target), hi = Math.ceil(target);
+    if (home.some(function (h) { return h < lo || h > hi; })) balanceSingles(n, odd, r);
     odd.forEach(function (e) { games.push(e.home === e[0] ? [e[0], e[1]] : [e[1], e[0]]); });
     return games;   // [homeIndex, awayIndex]
+  }
+
+  /* Fallback when the repair above leaves a team unbalanced (some odd season lengths): orient
+     the single games along an Euler circuit of their graph, with a dummy team joined to every
+     team of odd degree. Each team then leaves as often as it arrives, give or take the dummy
+     edge, so its single games split home/away within one, and so does its season. */
+  function balanceSingles(n, odd, r) {
+    var adj = [], edges = [], deg = [];
+    for (var i = 0; i <= n; i++) { adj.push([]); deg.push(0); }
+    function add(a, b, ref) { var id = edges.length; edges.push({ a: a, b: b, ref: ref, used: false }); adj[a].push(id); adj[b].push(id); }
+    odd.forEach(function (e) { add(e[0], e[1], e); deg[e[0]]++; deg[e[1]]++; });
+    for (i = 0; i < n; i++) if (deg[i] % 2) add(i, n, null);
+    adj.forEach(function (l) { for (var z = l.length - 1; z > 0; z--) { var y = Math.floor(r.next() * (z + 1)), t = l[z]; l[z] = l[y]; l[y] = t; } });
+    var ptr = adj.map(function () { return 0; });
+    for (var s0 = 0; s0 <= n; s0++) {
+      var stack = [s0];
+      while (stack.length) {
+        var u = stack[stack.length - 1];
+        while (ptr[u] < adj[u].length && edges[adj[u][ptr[u]]].used) ptr[u]++;
+        if (ptr[u] === adj[u].length) { stack.pop(); continue; }
+        var ed = edges[adj[u][ptr[u]]]; ed.used = true;
+        var v = ed.a === u ? ed.b : ed.a;
+        if (ed.ref) ed.ref.home = u;            // walked u -> v: u is home
+        stack.push(v);
+      }
+    }
   }
 
   /* --- standard NBA-style matrix (2 conferences × 3 divisions × 5 teams, 82 games) --- */
@@ -189,7 +563,9 @@
 
   // [conference][division] -> team indices, or null when the league isn't the standard shape
   function standardStructure(teams, rules) {
-    if (Number(rules.seasonGames) !== 82 || (rules.scheduleFormat || 'nba') !== 'nba') return null;
+    if (Number(rules.seasonGames) !== 82) return null;
+    var dq = quotaValue(rules.divisionGames), cq = quotaValue(rules.conferenceGames);
+    if (!((dq === 16 && cq === 36) || (dq == null && cq == null && (rules.scheduleFormat || 'nba') === 'nba'))) return null;
     var confs = {};
     teams.forEach(function (t, i) { var c = confs[t.conference] = confs[t.conference] || {}; (c[t.division] = c[t.division] || []).push(i); });
     var cids = Object.keys(confs).sort();
@@ -302,30 +678,65 @@
     return list.sort(function (a, b) { return Season.compareDates(a.date, b.date); });
   }
 
-  /** Dates for a season from the league rules (any year: no hardcoded weekdays). */
-  function buildCalendar(Y, rules) {
-    var oct20 = Season.isoDate(Y, 10, 20);
-    var opening = Season.addDays(oct20, mod(2 - Season.weekday(oct20), 7));          // a Tuesday, Oct 20–26
-    if (rules.seasonCalendar === 'extended') opening = Season.addDays(opening, -7);
-    var finale = nearestSunday(Season.addDays(opening, (CAL_DAYS[rules.seasonCalendar] || 174) - 1));
-    var pre = preseasonCount(rules);
+  // Preseason rounds: an odd number of teams needs an extra round so everyone gets their games
+  function preseasonRounds(n, pre) { return pre ? pre + (n % 2 ? Math.ceil(pre / Math.max(1, n - 1)) : 0) : 0; }
+  // Automatic regular-season window: the season calendar's length for 82 games, scaled to the season length
+  /* The automatic window: the playable days scale with the season length; the fixed breaks
+     (the All-Star week and two holidays, AUTO_BREAK days) don't shrink with it. 82+ games keep
+     the plain proportion, so the standard calendars are unchanged. */
+  var AUTO_BREAK = 9;
+  var ALL_STAR_MIN_DAYS = 42;   // a season of six weeks or more keeps its All-Star break (and All-Star selections)
+  function autoDays(rules) {
+    var cal = CAL_DAYS[rules.seasonCalendar] || CAL_DAYS.standard, G = Number(rules.seasonGames) || 82;
+    return Math.max(14, Math.round(G >= 82 ? cal * G / 82 : (cal - AUTO_BREAK) * G / 82 + AUTO_BREAK));
+  }
+  var DEFAULT_OPENING = { month: 10, day: 21 };
+
+  /**
+   * Dates for a season from the league rules (any year: no hardcoded weekdays).
+   *   opening   rules.openingDate (month-day, default October 21)
+   *   finale    rules.endDate when set; otherwise the automatic window (autoDays) ending on the nearest Sunday
+   *   preseason rules.preseasonGames rounds every 3 days before opening night (closer together when the
+   *             preseason phase, which begins October 1, leaves less room; at least every 2 days)
+   *   All-Star  the third Sunday of February when it falls 40–85% of the way through the season,
+   *             otherwise the Sunday nearest the two-thirds mark; none in seasons under 70 days
+   * `n` (teams) only matters for an odd-sized league's extra preseason round.
+   */
+  function buildCalendar(Y, rules, n) {
+    var opening = seasonDate(Y, monthDay(rules.openingDate) || DEFAULT_OPENING);
+    var md = rules.endDate ? monthDay(rules.endDate) : null;
+    var eve = Season.isoDate(Y, 12, 24);
+    var finale = md ? seasonDate(Y, md) : nearestSunday(Season.addDays(opening, autoDays(rules) - 1));
+    if (!md && finale === eve) finale = Season.addDays(finale, -1);   // no games on Christmas Eve
+    var D = Season.daysBetween(opening, finale) + 1;
+    function inside(x) { return Season.compareDates(x, opening) >= 0 && Season.compareDates(x, finale) <= 0; }
+    var pre = preseasonCount(rules), rounds = preseasonRounds(n || 2, pre);
+    var phaseStart = Season.phaseStartDate(Y, 'preseason');
+    var preseasonStart = Season.addDays(opening, -(rounds * 3 + 3)), spacing = 3;
+    if (rounds && Season.compareDates(preseasonStart, phaseStart) < 0) {
+      preseasonStart = phaseStart;
+      spacing = Math.max(2, Math.floor((Season.daysBetween(phaseStart, opening) - 2) / rounds));
+    }
     var off = {};
-    off[nthWeekday(Y, 11, 4, 4)] = 'Thanksgiving';
-    off[Season.isoDate(Y, 12, 24)] = 'Christmas Eve';
+    // holiday off days, except a Thanksgiving opening night or finale (Christmas Eve ones are refused by analyze)
+    [[nthWeekday(Y, 11, 4, 4), 'Thanksgiving'], [eve, 'Christmas Eve']].forEach(function (x) { if (inside(x[0]) && (x[1] !== 'Thanksgiving' || (x[0] !== opening && x[0] !== finale))) off[x[0]] = x[1]; });
     var allStar = null;
-    if (rules.allStarBreak !== 'off') {
-      var asg = nthWeekday(Y + 1, 2, 0, 3);                                          // third Sunday of February
+    if (rules.allStarBreak !== 'off' && D >= ALL_STAR_MIN_DAYS) {
+      var asg = nthWeekday(Y + 1, 2, 0, 3), f = Season.daysBetween(opening, asg) / D;     // third Sunday of February
+      if (f < 0.4 || f > 0.85) asg = nearestSunday(Season.addDays(opening, Math.round(D * 2 / 3)));
       allStar = { start: Season.addDays(asg, -3), end: Season.addDays(asg, 3), game: asg };
       for (var i = -3; i <= 3; i++) off[Season.addDays(asg, i)] = 'All-Star Break';
     }
-    var christmas = rules.holidayGames !== 'off' ? Season.isoDate(Y, 12, 25) : null;
+    var xmas = Season.isoDate(Y, 12, 25);
+    var christmas = rules.holidayGames !== 'off' && inside(xmas) && Season.compareDates(xmas, opening) > 0 && Season.compareDates(xmas, finale) < 0 ? xmas : null;
     var events = [{ date: opening, type: 'opening-night', label: 'Opening Night' }];
     if (christmas) events.push({ date: christmas, type: 'christmas', label: 'Christmas Day' });
     if (allStar) events.push({ date: allStar.game, type: 'all-star', label: 'All-Star Weekend (no games ' + allStar.start + ' – ' + allStar.end + ')' });
     events.push({ date: finale, type: 'finale', label: 'Regular-Season Finale' });
     return {
-      preseasonStart: Season.addDays(opening, -(pre * 3 + 3)), opening: opening, finale: finale,
-      allStar: allStar, christmas: christmas, off: off, events: events,
+      preseasonStart: rounds ? preseasonStart : Season.addDays(opening, -3), preseasonSpacing: spacing, preseasonRounds: rounds,
+      phaseStart: phaseStart, preseasonLead: rounds ? rounds * 2 + 2 : 0,
+      opening: opening, finale: finale, allStar: allStar, christmas: christmas, off: off, events: events,
       playInStart: Season.addDays(finale, 3), playoffStart: Season.addDays(finale, rules.playoffFormat === 'play-in' ? 7 : 4)
     };
   }
@@ -447,7 +858,11 @@
     var travel = rules.travelOptimization !== 'off';
     var geo = teams.map(function (t) { return Geo.forTeam(t); });
     var dist = geo.map(function (a) { return geo.map(function (b) { return Geo.miles(a, b); }); });
-    var b2bTarget = (B2B_TARGET[rules.backToBacks] || 14.5) * G / 82 * (174 / (CAL_DAYS[rules.seasonCalendar] || 174));
+    /* the per-82-game target, scaled to this season's length and its density against a standard
+       season (82 games in 174 days). An automatic window counts as the calendar setting's nominal
+       length (exactly the original formula); a set ending date uses the real span. */
+    var span = rules.endDate ? D : (CAL_DAYS[rules.seasonCalendar] || 174) * G / 82;
+    var b2bTarget = (B2B_TARGET[rules.backToBacks] || 14.5) * (G / 82) * ((G / span) / (82 / 174));
 
     // Each team's own back-to-back plan: a total around the target and random target dates
     // (day indexes) across the season. A team may only play a back-to-back while it is behind
@@ -793,24 +1208,26 @@
 
   // Preseason: rounds against nearby opponents, a few days apart
   function placePreseason(teams, cal, P, r) {
-    var n = teams.length, out = [], met = {}, homeCount = teams.map(function () { return 0; });
+    var n = teams.length, out = [], met = {}, homeCount = teams.map(function () { return 0; }), left = teams.map(function () { return P; });
     var geo = teams.map(function (t) { return Geo.forTeam(t); });
-    for (var round = 0; round < P; round++) {
+    var rounds = cal.preseasonRounds != null ? cal.preseasonRounds : P, gap = cal.preseasonSpacing || 3;
+    for (var round = 0; round < rounds; round++) {
       var order = teams.map(function (t, i) { return i; });
       for (var i = n - 1; i > 0; i--) { var j = r.int(0, i), tmp = order[i]; order[i] = order[j]; order[j] = tmp; }
+      if (n % 2) order = order.filter(function (a) { return left[a] > 0; }).sort(function (a, b) { return left[b] - left[a]; });
       var used = {};
       order.forEach(function (a, idx) {
-        if (used[a]) return;
-        var options = order.filter(function (b) { return b !== a && !used[b]; })
+        if (used[a] || left[a] <= 0) return;
+        var options = order.filter(function (b) { return b !== a && !used[b] && left[b] > 0; })
           .map(function (b) { return { b: b, d: Geo.miles(geo[a], geo[b]) + (met[Math.min(a, b) + '|' + Math.max(a, b)] ? 5000 : 0) + r.next() * 400 }; })
           .sort(function (x, y) { return x.d - y.d; });
         if (!options.length) return;
         var b = options[0].b;
-        used[a] = used[b] = true;
+        used[a] = used[b] = true; left[a]--; left[b]--;
         met[Math.min(a, b) + '|' + Math.max(a, b)] = true;
         var home = homeCount[a] < homeCount[b] || (homeCount[a] === homeCount[b] && r.chance(0.5)) ? a : b;
         homeCount[home]++;
-        var day = Season.addDays(cal.preseasonStart, round * 3 + (idx % 2));
+        var day = Season.addDays(cal.preseasonStart, round * gap + (gap > 2 ? idx % 2 : 0));
         out.push({ date: day, home: home, away: home === a ? b : a });
       });
     }
@@ -832,6 +1249,14 @@
     });
     per.forEach(function (c, t) { if (c !== G) problems.push(teams[t].fullName + ' has ' + c + ' games'); });
     home.forEach(function (h, t) { if (Math.abs(h - (G - h)) > 1) problems.push(teams[t].fullName + ' home/away is ' + h + '–' + (G - h)); });
+    var Qx = quotasOf(teams, rules);
+    if (!struct && (Qx.division != null || Qx.conference != null)) {
+      for (var tq = 0; tq < n; tq++) {
+        var got = [0, 0, 0];
+        placedGames.forEach(function (g) { if (g.home === tq || g.away === tq) got[category(teams[tq], teams[g.home === tq ? g.away : g.home])]++; });
+        [Qx.division, Qx.conference, Qx.inter].forEach(function (want, k) { if (want != null && got[k] !== want) problems.push(teams[tq].fullName + ' has ' + got[k] + ' ' + ['division', 'conference', 'interconference'][k] + ' games (wanted ' + want + ')'); });
+      }
+    }
     if (struct) {
       // exact NBA distribution
       for (var t2 = 0; t2 < n; t2++) {
@@ -895,20 +1320,22 @@
     var Y = seasonYear == null ? save.calendar.seasonYear : seasonYear;
     if (st.seasons[Y]) return st.seasons[Y];
     var rules = save.league.rules;
-    var errors = validateConfig(save.teams, rules);
+    var errors = validateConfig(save.teams, rules, Y);
     if (errors.length) { var e = new Error(errors[0]); e.errors = errors; throw e; }
     var t0 = Date.now();
     var teams = save.teams.slice();
     var n = teams.length, G = Number(rules.seasonGames);
-    var cal = buildCalendar(Y, rules);
-    var struct = standardStructure(teams, rules);
+    var cal = buildCalendar(Y, rules, n);
+    var struct = standardStructure(teams, rules), quotas = !struct && usesQuotas(teams, rules);
     var regular = null, attempts = 0, lastErr = null, directed = null;
     for (attempts = 1; attempts <= 8 && !regular; attempts++) {
       // regenerations get a fresh draw (the first schedule keeps its original seed)
       var regen = st.regens && st.regens[Y] ? ':r' + st.regens[Y] : '';
       var r = R.rng('schedule:' + R.seedOf(save) + ':' + Y + ':' + attempts + regen);
       if (struct) directed = standardGames(teams, struct, Y).games;
-      else {
+      else if (quotas) {
+        try { directed = orient(teams, quotaCounts(teams, rules, r), G, r); } catch (qe) { lastErr = qe; continue; }
+      } else {
         var W = rules.scheduleFormat === 'balanced' ? { division: 1, conference: 1, other: 1 } : CONFIG.weights;
         directed = orient(teams, pairCounts(teams, G, r, W), G, r);
       }
@@ -953,6 +1380,8 @@
         preseasonGames: preseasonCount(rules), scheduleFormat: rules.scheduleFormat || 'nba',
         backToBacks: rules.backToBacks || 'standard', seasonCalendar: rules.seasonCalendar || 'standard', densityRules: rules.densityRules || 'modern',
         travelOptimization: rules.travelOptimization || 'on', structure: struct ? 'standard' : 'custom',
+        divisionGames: quotaValue(rules.divisionGames), conferenceGames: quotaValue(rules.conferenceGames),
+        openingDate: rules.openingDate || null, endDate: rules.endDate || null,
         attempts: attempts - 1, generationMs: Date.now() - t0 },
       calendar: { preseasonStart: cal.preseasonStart, opening: cal.opening, finale: cal.finale, allStar: cal.allStar, christmas: cal.christmas,
         playInStart: cal.playInStart, playoffStart: cal.playoffStart, off: cal.off },
@@ -1454,7 +1883,7 @@
 
   return {
     VERSION: VERSION, CONFIG: CONFIG, SPREAD: SPREAD, ROUND_NAMES: ROUND_NAMES,
-    validateConfig: validateConfig, generateSeason: generateSeason, ensure: ensure, regenerateSeason: regenerateSeason,
+    validateConfig: validateConfig, analyze: analyze, quotaCounts: quotaCounts, fillCounts: fillCounts, quotasOf: quotasOf, structureOf: structureOf, monthDay: monthDay, postseasonEnd: postseasonEnd, generateSeason: generateSeason, ensure: ensure, regenerateSeason: regenerateSeason,
     buildCalendar: buildCalendar, standardStructure: standardStructure, standardGames: standardGames, DENSITY: DENSITY, B2B_TARGET: B2B_TARGET, B2B_PLAN: B2B_PLAN, planBackToBacks: planBackToBacks, VARIETY: VARIETY, eventsFor: eventsFor, keyDates: keyDates,
     context: context, overview: overview, absoluteTime: absoluteTime,
     season: season, seasons: seasons, games: games, get: get, teamGames: teamGames, gamesOn: gamesOn, seasonOfDate: seasonOfDate,

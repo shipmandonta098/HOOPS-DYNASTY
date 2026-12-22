@@ -1,0 +1,43 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Scheduling settings (Settings › Scheduling and New Dynasty
+   › League Rules; scripts/schedule-settings-ui.js). Theme tokens and rem only.
+   ========================================================================== */
+
+.gss-category { margin-top: 1.75rem; }
+.gss-category-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.gss-category-title { margin: 0; font-family: var(--font-display); font-size: 1.375rem; line-height: 1.2; color: var(--text); }
+.gss-category-sub { margin: 0.35rem 0 0; color: var(--text-soft); font-size: 0.9375rem; max-width: 48rem; }
+
+.sch-num-row { display: flex; align-items: center; gap: 0.5rem; }
+.sch-num { width: 5.5rem; max-width: 100%; text-align: center; font-variant-numeric: tabular-nums; }
+.sch-quota { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.sch-quota .hd-select-wrap { flex: 1 1 9rem; min-width: 0; }
+.sch-quota .sch-num { flex: 0 0 auto; }
+.sch-date-row { display: flex; flex-direction: column; gap: 0.5rem; }
+.sch-date { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.sch-date .hd-select-wrap { flex: 1 1 8rem; min-width: 0; }
+.sch-date .sch-day { flex: 0 1 5.5rem; }
+.sch-date[hidden], .sch-field[hidden], .sch-num[hidden] { display: none; }
+
+.sch-calc { display: block; font-weight: 700; font-size: 1.0625rem; color: var(--text); font-variant-numeric: tabular-nums; }
+
+.sch-summary-panel { grid-column: 1 / -1; }
+.sch-timing { margin: 0 0 0.75rem; padding: 0.6rem 0.75rem; border-left: 0.2rem solid var(--accent); border-radius: var(--radius); background: var(--surface-raised); color: var(--text); font-size: 0.9375rem; }
+.sch-problems:empty { display: none; }
+.sch-problems { display: grid; gap: 0.5rem; margin-bottom: 0.75rem; }
+.sch-problem { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0; padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); font-size: 0.9375rem; color: var(--text); background: var(--surface-raised); }
+.sch-problem .hd-icon { flex: none; width: 1.15rem; height: 1.15rem; margin-top: 0.05rem; }
+.sch-problem.is-error { border-color: var(--accent); }
+.sch-problem.is-error .hd-icon { color: var(--accent-text); }
+.sch-problem.is-warning .hd-icon { color: var(--rating-average); }
+
+.sch-sum-head { margin: 0 0 0.5rem; font-weight: 700; color: var(--text-soft); font-size: 0.8125rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.sch-sum-head:not(:first-child) { margin-top: 1.25rem; }
+.sch-dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 0.25rem 1.25rem; margin: 0; }
+.sch-pair { min-width: 0; padding: 0.5rem 0 0.35rem; border-top: 1px solid var(--line); }
+.sch-dl dt { margin: 0; color: var(--text-muted); font-size: 0.8125rem; }
+.sch-dl dd { margin: 0; color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sch-sub { display: block; font-weight: 400; color: var(--text-muted); font-size: 0.8125rem; }
+
+.gss-dirty { align-self: center; font-size: 0.875rem; font-weight: 700; color: var(--accent-text); }
+.gss-dirty[hidden] { display: none; }
