@@ -85,3 +85,17 @@
   .h2h-score { justify-items: start; }
   .h2h-panel, .h2h-sec { padding: 0.75rem 0.8rem; }
 }
+
+/* Team History › Head-to-Head */
+.h2h-th { gap: 0.75rem; }
+.h2h-overview { margin-top: 0; }
+.h2h-opp { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2rem; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; text-align: left; }
+.h2h-opp:hover span { text-decoration: underline; }
+.h2h-opp:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 0.15rem; }
+.h2h-team .is-win { color: var(--rating-elite); font-weight: 700; }
+.h2h-team .is-loss { color: var(--rating-poor); font-weight: 700; }
+.h2h-tag { margin-left: 0.4rem; padding: 0.05rem 0.4rem; border: 1px solid currentColor; border-radius: 999px; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: middle; }
+.h2h-tag.is-best { color: var(--rating-elite); }
+.h2h-tag.is-worst { color: var(--rating-poor); }
+.h2h-team tr.is-best .cs-sticky { box-shadow: inset 3px 0 0 var(--rating-elite); }
+.h2h-team tr.is-worst .cs-sticky { box-shadow: inset 3px 0 0 var(--rating-poor); }

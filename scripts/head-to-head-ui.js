@@ -24,6 +24,16 @@
                  never makes two teams rivals) and the game log (newest or oldest first,
                  20 a page; each game opens the game dialog with its box score and
                  play-by-play). Names in the log are the franchise's at the time.
+   teamSection(save, teamId)   Team History › Head-to-Head: an overview (opponents faced, record
+                 against everyone, best and worst matchups with at least MIN_MEETINGS meetings,
+                 longest current head-to-head streaks, the primary rival when an Established or
+                 hotter rivalry exists) over a sortable table of every opponent (GP, W, L, WIN%,
+                 PTS, OPP PTS, DIFF, HOME, AWAY, L10, STRK, last meeting; winning records green,
+                 losing red, best / worst tagged), with the matrix's filters (all-time regular
+                 season by default). An opponent opens detailView in place (no Swap sides; a
+                 link to the League matrix's detail instead).
+   fullButton(a, b, text)  a "View full head-to-head history" button for other screens (View
+                 Matchup); one document listener opens the matchup with open()
    open(save, a, b, f)     open a matchup in League › Head-to-Head from another screen
                  (game-shell supplies how to reach the League tab, configure({ open }))
    ========================================================================== */
@@ -187,12 +197,13 @@
         el('span', { class: 'h2h-who' }, [logo(B, 'h2h-logo is-big'), el('span', { class: 'h2h-name', text: B.name })])
       ]),
       el('p', { class: 'h2h-muted h2h-period', text: periodLabel(save, D.season) + ' · ' + compLabel(D.comp) + ' · records from ' + A.abbr + '’s side' }),
-      filters(save, 'd', st.dSeason, st.dComp, [el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-h2h-open': b + '|' + a, text: 'Swap sides' })])
+      filters(save, 'd', st.dSeason, st.dComp, opts.noSwap ? (canOpen() ? [el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-h2h-league': a + '|' + b, text: 'League head-to-head' })] : []) : [el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-h2h-open': b + '|' + a, text: 'Swap sides' })])
     ]));
     // summary
     var facts = [
       fact('Games', String(s.g)), fact('Record', wlp(s)),
       fact(A.abbr + ' points / game', s.ppg == null ? '—' : s.ppg.toFixed(1)), fact(B.abbr + ' points / game', s.oppg == null ? '—' : s.oppg.toFixed(1)),
+      fact('Total points', s.pf + '–' + s.pa),
       fact('Average margin', s.diff == null ? '—' : (s.diff > 0 ? '+' : '') + s.diff.toFixed(1)),
       fact('Home (' + A.abbr + ')', wlp(s.home)), fact('Away (' + A.abbr + ')', wlp(s.away))
     ];
@@ -280,6 +291,46 @@
 
   /* --- League sub-tab ---------------------------------------------------------------------- */
 
+  // One event handler for the League view and the Team History section (st: that view's state; table:
+  // the filter prefix of the matrix 'm' or the team table 't'; 'd' is the detail's)
+  function bind(host, save, st, draw) {
+    host.addEventListener('click', function (e) {
+      var x;
+      if ((x = e.target.closest('[data-h2h-open]'))) {
+        var ids = x.getAttribute('data-h2h-open').split('|');
+        if (!st.open) { st.dSeason = st.season; st.dComp = st.comp; }
+        st.open = ids; st.page = 0;
+        draw('.h2h-back'); host.scrollIntoView({ block: 'start' }); return;
+      }
+      if (e.target.closest('[data-h2h-back]')) { var was = st.open; st.open = null; draw(was ? '[data-h2h-open="' + was.join('|') + '"]' : null); return; }
+      if ((x = e.target.closest('[data-h2h-step]'))) {
+        var p = x.getAttribute('data-h2h-step').split(':');
+        if (p[1] === '') return;
+        if (p[0] === 'd') { st.dSeason = Number(p[1]); st.page = 0; } else st.season = Number(p[1]);
+        draw('[data-h2h-step^="' + p[0] + ':"]:not([disabled])'); return;
+      }
+      if ((x = e.target.closest('[data-h2h-page]'))) { st.page = Math.max(0, Number(x.getAttribute('data-h2h-page'))); draw('[data-h2h-page]:not([disabled])'); return; }
+      if ((x = e.target.closest('[data-h2h-sort]'))) {
+        var k = x.getAttribute('data-h2h-sort');
+        st.sort = st.sort.key === k ? { key: k, dir: st.sort.dir === 'asc' ? 'desc' : 'asc' } : { key: k, dir: k === 'team' || k === 'abbr' ? 'asc' : 'desc' };
+        draw('[data-h2h-sort="' + k + '"]'); return;
+      }
+      if ((x = e.target.closest('[data-h2h-league]'))) { var q = x.getAttribute('data-h2h-league').split('|'); open(save, q[0], q[1], { season: st.dSeason, comp: st.dComp }); return; }
+      if ((x = e.target.closest('[data-h2h-game]')) || (x = e.target.closest('[data-tm-game]'))) {
+        var gid = x.getAttribute('data-h2h-game') || x.getAttribute('data-tm-game');
+        if (window.HDScheduleUI && window.HDScheduleUI.openGame) window.HDScheduleUI.openGame(save, gid, null);
+      }
+    });
+    host.addEventListener('change', function (e) {
+      var t = e.target, k;
+      if ((k = t.getAttribute('data-h2h-season'))) { var v = t.value === 'all' ? 'all' : Number(t.value); if (k === 'd') { st.dSeason = v; st.page = 0; } else st.season = v; draw('#h2h-' + k + '-season'); return; }
+      if ((k = t.getAttribute('data-h2h-comp'))) { if (k === 'd') { st.dComp = t.value; st.page = 0; } else st.comp = t.value; draw('[name="h2h-' + k + '-comp"]:checked'); return; }
+      if (t.hasAttribute('data-h2h-order')) { st.order = t.value; draw('#h2h-order'); return; }
+      if (t.hasAttribute('data-h2h-mine')) { st.mine = t.checked; draw('[data-h2h-mine]'); return; }
+      if (t.hasAttribute('data-h2h-logorder')) { st.newest = t.value === 'new'; st.page = 0; draw('[name="h2h-order-log"]:checked'); }
+    });
+  }
+
   function leagueView(save, ctx) {
     ensure(save);
     var host = el('div', { class: 'h2h-root' });
@@ -291,42 +342,129 @@
       } else host.appendChild(matrixPanel(save));
       if (focus) { var f = host.querySelector(focus); if (f) f.focus(); }
     }
-    host.addEventListener('click', function (e) {
-      var x;
-      if ((x = e.target.closest('[data-h2h-open]'))) {
-        var ids = x.getAttribute('data-h2h-open').split('|');
-        if (!state.open) { state.dSeason = state.season; state.dComp = state.comp; }
-        state.open = ids; state.page = 0;
-        draw('.h2h-back'); host.scrollIntoView({ block: 'start' }); return;
-      }
-      if (e.target.closest('[data-h2h-back]')) { var was = state.open; state.open = null; draw(was ? '[data-h2h-open="' + was.join('|') + '"]' : null); return; }
-      if ((x = e.target.closest('[data-h2h-step]'))) {
-        var p = x.getAttribute('data-h2h-step').split(':');
-        if (p[1] === '') return;
-        if (p[0] === 'm') state.season = Number(p[1]); else { state.dSeason = Number(p[1]); state.page = 0; }
-        draw('[data-h2h-step^="' + p[0] + ':"]:not([disabled])'); return;
-      }
-      if ((x = e.target.closest('[data-h2h-page]'))) { state.page = Math.max(0, Number(x.getAttribute('data-h2h-page'))); draw('[data-h2h-page]:not([disabled])'); return; }
-      if ((x = e.target.closest('[data-h2h-game]')) || (x = e.target.closest('[data-tm-game]'))) {
-        var gid = x.getAttribute('data-h2h-game') || x.getAttribute('data-tm-game');
-        if (window.HDScheduleUI && window.HDScheduleUI.openGame) window.HDScheduleUI.openGame(save, gid, null);
-      }
-    });
-    host.addEventListener('change', function (e) {
-      var t = e.target, k;
-      if ((k = t.getAttribute('data-h2h-season'))) { var v = t.value === 'all' ? 'all' : Number(t.value); if (k === 'm') state.season = v; else { state.dSeason = v; state.page = 0; } draw('#h2h-' + k + '-season'); return; }
-      if ((k = t.getAttribute('data-h2h-comp'))) { if (k === 'm') state.comp = t.value; else { state.dComp = t.value; state.page = 0; } draw('[name="h2h-' + k + '-comp"]:checked'); return; }
-      if (t.hasAttribute('data-h2h-order')) { state.order = t.value; draw('#h2h-order'); return; }
-      if (t.hasAttribute('data-h2h-mine')) { state.mine = t.checked; draw('[data-h2h-mine]'); return; }
-      if (t.hasAttribute('data-h2h-logorder')) { state.newest = t.value === 'new'; state.page = 0; draw('[name="h2h-order-log"]:checked'); }
-    });
+    bind(host, save, state, draw);
     draw();
     return [host];
   }
 
+  /* --- Team History › Head-to-Head ----------------------------------------------------------- */
+
+  var tstate = {};
+  var TCOLS = [
+    ['team', 'Opponent', 'Opponent', function (r) { return r.ident.name; }],
+    ['abbr', 'Abbr', 'Abbreviation', function (r) { return r.ident.abbr; }],
+    ['g', 'GP', 'Games played', function (r) { return r.g; }],
+    ['w', 'W', 'Wins', function (r) { return r.w; }],
+    ['l', 'L', 'Losses', function (r) { return r.l; }],
+    ['pct', 'WIN%', 'Winning percentage', function (r) { return r.pct; }],
+    ['ppg', 'PTS', 'Points per game', function (r) { return r.ppg; }],
+    ['oppg', 'OPP PTS', 'Opponent points per game', function (r) { return r.oppg; }],
+    ['diff', 'DIFF', 'Average scoring margin', function (r) { return r.diff; }],
+    ['home', 'HOME', 'Home record', function (r) { return r.home.g ? r.home.pct : null; }],
+    ['away', 'AWAY', 'Away record', function (r) { return r.away.g ? r.away.pct : null; }],
+    ['l10', 'L10', 'Last 10 meetings', function (r) { return r.last10.g ? r.last10.w / r.last10.g : null; }],
+    ['strk', 'STRK', 'Current head-to-head streak', function (r) { return r.streak ? (r.streak.type === 'W' ? 1 : -1) * r.streak.n : null; }],
+    ['last', 'Last meeting', 'Most recent meeting', function (r) { return r.last ? r.last.date : null; }]
+  ];
+  function sortRows(rows, sort) {
+    var col = TCOLS.filter(function (c) { return c[0] === sort.key; })[0] || TCOLS[5], sign = sort.dir === 'asc' ? 1 : -1;
+    return rows.slice().sort(function (a, b) {
+      var x = col[3](a), y = col[3](b);
+      if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+      return sign * (typeof x === 'string' ? x.localeCompare(y) : x - y) || b.g - a.g || a.ident.abbr.localeCompare(b.ident.abbr);
+    });
+  }
+  function primaryRival(save, teamId) {
+    var RV = window.HDRivalries;
+    if (!RV || !save.rivalries || !RV.list) return null;
+    var list = RV.list(save, { type: 'team', status: 'active' }).filter(function (x) {
+      return x.rec.ids.indexOf(teamId) !== -1 && x.cls && ['established', 'heated', 'historic'].indexOf(x.cls.id) !== -1;
+    }).sort(function (a, b) { return b.intensity - a.intensity; });
+    return list[0] ? { id: list[0].rec.ids[0] === teamId ? list[0].rec.ids[1] : list[0].rec.ids[0], cls: list[0].cls, intensity: list[0].intensity } : null;
+  }
+
+  function teamTable(save, tid, st) {
+    var f = { season: st.season, comp: st.comp }, O = M().teamOverview(save, tid, f), me = M().identity(save, tid);
+    var Y = st.season === 'all' ? null : st.season;
+    var rows = O.rows.map(function (r) { return Object.assign({ ident: M().identity(save, r.opponentId, Y) }, r); });
+    var kids = [filters(save, 't', st.season, st.comp)];
+    function opp(r) { return r ? M().identity(save, r.opponentId, Y).abbr + ' ' + rec(r) + ' (' + pctText(r.pct) + ')' : '—'; }
+    var rival = primaryRival(save, tid);
+    kids.push(el('dl', { class: 'tm-form-facts h2h-facts h2h-overview' }, [
+      fact('Opponents faced', String(O.opponents)),
+      fact('Record vs. everyone', O.g ? rec(O) + ' (' + pctText(O.pct) + ')' : '—'),
+      fact('Best matchup', O.best ? opp(O.best) : 'Needs ' + O.min + '+ meetings'),
+      fact('Worst matchup', O.worst ? opp(O.worst) : 'Needs ' + O.min + '+ meetings'),
+      fact('Longest current win streak', O.hotW ? 'W' + O.hotW.streak.n + ' vs. ' + M().identity(save, O.hotW.opponentId, Y).abbr : '—'),
+      fact('Longest current losing streak', O.hotL ? 'L' + O.hotL.streak.n + ' vs. ' + M().identity(save, O.hotL.opponentId, Y).abbr : '—'),
+      fact('Primary rival', rival ? M().identity(save, rival.id).name + ' (' + rival.cls.label + ', ' + Math.round(rival.intensity) + ')' : 'None established')
+    ]));
+    if (!rows.length) { kids.push(el('p', { class: 'lg-empty', text: me.name + ' have no completed ' + compLabel(st.comp).toLowerCase() + ' games in this period.' })); return kids; }
+    var sorted = sortRows(rows, st.sort);
+    function cell(r, k) {
+      switch (k) {
+        case 'team': return el('button', { class: 'h2h-opp', type: 'button', 'data-h2h-open': tid + '|' + r.opponentId, title: 'Open the history against ' + r.ident.name }, [logo(r.ident), el('span', { text: r.ident.name })]);
+        case 'abbr': return r.ident.abbr;
+        case 'g': return String(r.g); case 'w': return String(r.w); case 'l': return String(r.l);
+        case 'pct': return pctText(r.pct);
+        case 'ppg': return r.ppg == null ? '—' : r.ppg.toFixed(1);
+        case 'oppg': return r.oppg == null ? '—' : r.oppg.toFixed(1);
+        case 'diff': return r.diff == null ? '—' : (r.diff > 0 ? '+' : '') + r.diff.toFixed(1);
+        case 'home': return r.home.g ? rec(r.home) : '—';
+        case 'away': return r.away.g ? rec(r.away) : '—';
+        case 'l10': return rec(r.last10);
+        case 'strk': return r.streak ? r.streak.type + r.streak.n : '—';
+        case 'last': return r.last ? el('button', { class: 'h2h-link', type: 'button', 'data-h2h-game': r.last.gameId, text: (r.last.win ? 'W ' : 'L ') + r.last.us + '–' + r.last.them + ' · ' + date(r.last.date) }) : '—';
+      }
+      return '—';
+    }
+    var TEXT = { team: 1, abbr: 1, last: 1 };
+    kids.push(el('div', { class: 'cs-wrap', tabindex: '0', role: 'region', 'aria-label': 'Head-to-head records (scrolls sideways)' }, [el('table', { class: 'cs-table h2h-team' }, [
+      el('caption', { class: 'hd-visually-hidden', text: me.name + ' head-to-head, ' + periodLabel(save, st.season) + ', ' + compLabel(st.comp) }),
+      el('thead', null, [el('tr', null, TCOLS.map(function (c, i) {
+        var on = c[0] === st.sort.key;
+        return el('th', { scope: 'col', class: 'cs-th' + (TEXT[c[0]] ? ' is-text' : '') + (i === 0 ? ' cs-sticky' : ''), 'aria-sort': on ? (st.sort.dir === 'asc' ? 'ascending' : 'descending') : null }, [
+          el('button', { class: 'cs-sort', type: 'button', 'data-h2h-sort': c[0], title: c[2] + ' (sort)' }, [el('abbr', { title: c[2], text: c[1] })])
+        ]);
+      }))]),
+      el('tbody', null, sorted.map(function (r) {
+        var tag = O.best && r.opponentId === O.best.opponentId ? 'best' : O.worst && r.opponentId === O.worst.opponentId ? 'worst' : null;
+        var tone = r.w > r.l ? 'is-win' : r.w < r.l ? 'is-loss' : '';
+        return el('tr', { class: 'cs-row' + (tag ? ' is-' + tag : '') }, TCOLS.map(function (c, i) {
+          var v = cell(r, c[0]), node = typeof v === 'string' ? null : v;
+          var cls = (TEXT[c[0]] ? 'is-text' : '') + (i === 0 ? ' cs-sticky' : '') + (c[0] === 'pct' || c[0] === 'diff' ? ' ' + tone : '');
+          var kidsC = node ? [node] : null;
+          if (i === 0 && tag) kidsC = [node, el('span', { class: 'h2h-tag is-' + tag, text: tag === 'best' ? 'Best' : 'Worst' })];
+          return el(i === 0 ? 'th' : 'td', { scope: i === 0 ? 'row' : null, class: cls, text: node ? null : v }, kidsC);
+        }));
+      }))
+    ])]));
+    kids.push(el('p', { class: 'lg-legend', text: 'Records are ' + me.abbr + '’s side, from every completed game since ' + seasonLabel(M().coverage(save).first) + '. Best and worst need at least ' + O.min +
+      ' meetings in the period. Streaks and last 10 count meetings with that opponent only, not the overall record. Open an opponent for the full history.' }));
+    return kids;
+  }
+
+  /** Team History › Head-to-Head: the overview and table for one franchise; an opponent opens its history in place. */
+  function teamSection(save, teamId) {
+    var key = save.id + '|' + teamId;
+    var st = tstate[key] || (tstate[key] = { season: 'all', comp: 'regular', sort: { key: 'g', dir: 'desc' }, open: null, dSeason: 'all', dComp: 'regular', page: 0, newest: true });
+    var host = el('div', { class: 'h2h-root h2h-th' });
+    function draw(focus) {
+      host.textContent = '';
+      if (st.open) {
+        host.appendChild(el('button', { class: 'hd-btn is-quiet h2h-back', type: 'button', 'data-h2h-back': '', text: '‹ All opponents' }));
+        host.appendChild(detailView(save, st.open[0], st.open[1], st, { noSwap: true }));
+      } else teamTable(save, teamId, st).forEach(function (k) { host.appendChild(k); });
+      if (focus) { var f = host.querySelector(focus); if (f) f.focus(); }
+    }
+    bind(host, save, st, draw);
+    draw();
+    return host;
+  }
+
   /* --- other screens ----------------------------------------------------------------------- */
 
-  var cfg = { open: null };
+  var cfg = { open: null, save: null };
   function configure(o) { Object.keys(o || {}).forEach(function (k) { cfg[k] = o[k]; }); }
   function canOpen() { return !!cfg.open; }
   /** Open a matchup (a's side) in League › Head-to-Head; f = { season, comp } (all-time combined by default). */
@@ -340,5 +478,16 @@
     cfg.open();
   }
 
-  window.HDHeadToHeadUI = { leagueView: leagueView, detailView: detailView, configure: configure, canOpen: canOpen, open: open, tone: tone, pctText: pctText };
+  function fullButton(a, b, text) {
+    return canOpen() ? el('button', { class: 'hd-btn is-quiet h2h-full', type: 'button', 'data-h2h-full': a + '|' + b, text: text || 'View full head-to-head history' }) : null;
+  }
+  document.addEventListener('click', function (e) {
+    var x = e.target.closest && e.target.closest('[data-h2h-full]');
+    if (!x || !cfg.save) return;
+    var sv = cfg.save(); if (!sv) return;
+    var q = x.getAttribute('data-h2h-full').split('|');
+    open(sv, q[0], q[1]);
+  });
+
+  window.HDHeadToHeadUI = { leagueView: leagueView, detailView: detailView, teamSection: teamSection, fullButton: fullButton, configure: configure, canOpen: canOpen, open: open, tone: tone, pctText: pctText };
 })();

@@ -21,7 +21,10 @@
      (tenure, record for the games they were in charge, playoffs, titles,
      Coach / Executive of the Year), Rivalries (scripts/rivalries-ui.js teamSection: every
      rivalry on record with intensity, class, peak, all-time and series records from this
-     franchise's side; History opens it in League › Rivalries).
+     franchise's side; History opens it in League › Rivalries), Head-to-Head (scripts/
+     head-to-head-ui.js teamSection: overview, a sortable table of every opponent faced with the
+     League matrix's season and competition filters, all-time regular season by default; an
+     opponent opens the full matchup history in place).
 
    Season Overview (model: scripts/team-season.js), with Back and previous /
    next season:
@@ -643,6 +646,7 @@
         el('p', { class: 'th-legend', text: 'Hall of Fame members who played for this franchise, with only what they did here: seasons, totals and championships with this franchise, and awards from seasons spent mostly here.' })
       ]));
       if (window.HDRivalriesUI && save.rivalries) root.appendChild(fold('rivalries', 'Rivalries', window.HDRivalriesUI.teamSection(save, state.teamId)));
+      if (window.HDHeadToHeadUI) root.appendChild(fold('h2h', 'Head-to-Head', [window.HDHeadToHeadUI.teamSection(save, state.teamId)]));
       root.appendChild(staffPanel(save, state.teamId));
     }
 
