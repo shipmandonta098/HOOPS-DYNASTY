@@ -222,8 +222,8 @@
       'expansionDraft' in ms ? { key: 'expansionDraft', label: 'Expansion draft', date: ms.expansionDraft, major: true } : null,
       hasDraft ? { key: 'lottery', label: 'Draft lottery', date: ms.lottery || null, note: ms.lottery ? null : 'After the expansion draft' } : null,
       hasDraft ? { key: 'draft', label: 'Draft', date: ms.draft, major: true } : null,
-      { key: 'options', label: 'Player and team option deadline', date: D.Season.isoDate(Y + 1, 6, 29) },
-      { key: 'freeAgency', label: 'Free agency opens · the next season can begin', date: ms.freeAgency || D.Season.isoDate(Y + 1, 6, 30), major: true }
+      { key: 'options', label: 'Player and team option deadline', date: D.Season.dates(Y).options },
+      { key: 'freeAgency', label: 'Free agency opens · the next season can begin', date: ms.freeAgency || D.Season.dates(Y).freeAgency, major: true }
     ].filter(Boolean);
     list.forEach(function (e) {
       e.state = !e.date ? 'tbd' : e.date < today ? 'past' : e.date === today ? 'today' : 'upcoming';

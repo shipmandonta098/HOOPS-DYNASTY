@@ -56,7 +56,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 51;
+  var SCHEMA_VERSION = 52;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -161,6 +161,11 @@
     },
     tradeDeadlinePct: { min: 0, max: 100 },
     tradeDeadlineDate: { default: '02-05' },
+    // Calendar format (scripts/season.js CALENDARS): from the next season (never mid-season)
+    calendarFormat: {
+      'dual':   { label: 'Dual calendar year', detail: 'NBA-style: the season opens in the fall and ends the next year (for example 2025–26).' },
+      'single': { label: 'Single calendar year', detail: 'WNBA-style: the regular season and the playoffs fall in one calendar year (for example 2026).' }
+    },
     playoffFormat: {
       'play-in': { label: '20 teams with play-in', detail: 'Top 6 per conference advance; seeds 7–10 meet in a play-in tournament.', teamsPerConference: 10 },
       'sixteen': { label: '16 teams', detail: 'Top 8 per conference advance directly.', teamsPerConference: 8 },
@@ -262,7 +267,7 @@
     }
   });
   // Schedule rules that are a choice from a list (validated generically)
-  var SCHEDULE_CHOICES = ['enablePreseason', 'scheduleFormat', 'backToBacks', 'seasonCalendar', 'allStarBreak', 'holidayGames', 'travelOptimization', 'densityRules'];
+  var SCHEDULE_CHOICES = ['calendarFormat', 'enablePreseason', 'scheduleFormat', 'backToBacks', 'seasonCalendar', 'allStarBreak', 'holidayGames', 'travelOptimization', 'densityRules'];
 
   var DEFAULT_RULES = Object.freeze({
     seasonGames: 82,
@@ -270,6 +275,7 @@
     conferenceGames: 36,
     openingDate: '10-21',
     endDate: null,
+    calendarFormat: 'dual',
     tradeDeadline: 'on',
     tradeDeadlineMode: 'percent',
     tradeDeadlinePct: 65,
@@ -465,14 +471,14 @@
   // immediately only while the current season's schedule can be rebuilt (preseason, nothing
   // played yet: the schedule is regenerated) or in the offseason (the next schedule isn't made
   // yet); otherwise they take effect next season. See changeRules.
-  var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate'];
-  var RULE_KEYS = ['divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
+  var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat'];
+  var RULE_KEYS = ['calendarFormat', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES);
   var RULE_TIMING = Object.freeze({
     seasonGames: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
     enablePreseason: 'schedule', preseasonGames: 'schedule', openingDate: 'schedule', endDate: 'schedule', seasonCalendar: 'schedule',
-    tradeDeadline: 'schedule', tradeDeadlineMode: 'schedule', tradeDeadlinePct: 'schedule', tradeDeadlineDate: 'schedule',
+    tradeDeadline: 'schedule', tradeDeadlineMode: 'schedule', tradeDeadlinePct: 'schedule', tradeDeadlineDate: 'schedule', calendarFormat: 'schedule',
     playoffFormat: 'next-season',   // seeding races depend on it
     seriesLength: 'next-season',
     difficulty: 'anytime',
@@ -503,7 +509,7 @@
     seasonGames: 'Season length', playoffFormat: 'Playoff format',
     divisionGames: 'Division games', conferenceGames: 'Conference games', scheduleFormat: 'Automatic opponent format', enablePreseason: 'Preseason',
     preseasonGames: 'Preseason games', openingDate: 'Opening date', endDate: 'Regular-season ending date', seasonCalendar: 'Automatic season window',
-    tradeDeadline: 'Trade deadline', tradeDeadlineMode: 'Trade deadline method', tradeDeadlinePct: 'Trade deadline (share of the season)', tradeDeadlineDate: 'Trade deadline date', seriesLength: 'Playoff series',
+    calendarFormat: 'Calendar format', tradeDeadline: 'Trade deadline', tradeDeadlineMode: 'Trade deadline method', tradeDeadlinePct: 'Trade deadline (share of the season)', tradeDeadlineDate: 'Trade deadline date', seriesLength: 'Playoff series',
     difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax line',
     quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
     hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out',
@@ -523,12 +529,14 @@
   }
 
   function ruleLocked(save, key) {
+    // the calendar format changes between seasons: in the offseason it shapes the next season; otherwise it waits
+    if (key === 'calendarFormat') return save.calendar.phase !== 'offseason';
     if (RULE_TIMING[key] === 'schedule') return seasonInProgress(save) || (save.calendar.phase === 'preseason' && currentSeasonStarted(save));
     return seasonInProgress(save) && RULE_TIMING[key] !== 'anytime' && RULE_TIMING[key] !== 'next-game';
   }
 
   // Rules added after a league was created read as their defaults (no change is reported)
-  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES).concat(['divisionGames', 'conferenceGames', 'openingDate', 'endDate', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate']);
+  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES).concat(['divisionGames', 'conferenceGames', 'openingDate', 'endDate', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat']);
   function withLaterRules(r) {
     LATER_RULES.forEach(function (k) { if (r && r[k] === undefined) r[k] = k === 'divisionGames' || k === 'conferenceGames' ? 'auto' : DEFAULT_RULES[k]; });
     return r;
@@ -551,7 +559,7 @@
       case 'openingDate': case 'endDate': return value ? monthDayLabel(value) : 'Automatic';
       case 'tradeDeadlineDate': return value ? monthDayLabel(value) : '—';
       case 'tradeDeadlinePct': return value + '% of the season';
-      case 'scheduleFormat': case 'enablePreseason': case 'seasonCalendar': case 'tradeDeadline': case 'tradeDeadlineMode': return (o[key][value] || {}).label || String(value);
+      case 'scheduleFormat': case 'enablePreseason': case 'seasonCalendar': case 'tradeDeadline': case 'tradeDeadlineMode': case 'calendarFormat': return (o[key][value] || {}).label || String(value);
       case 'playoffFormat': return (o.playoffFormat[value] || {}).label || String(value);
       case 'seriesLength': return 'Best of ' + value;
       case 'difficulty': return (o.difficulty[value] || {}).label || String(value);
@@ -658,8 +666,11 @@
     // can still be rebuilt, else the next): the league's real structure, calendar and quotas
     var Sch = deps().schedule;
     var schedChanged = SCHEDULE_RULES.filter(function (k) { return want[k] !== rules[k] || Object.prototype.hasOwnProperty.call(pending, k); });
+    // a calendar format change waits for next season, and the scheduling rules changed with it (its dates) wait too
+    var formatWaits = (want.calendarFormat || 'dual') !== (rules.calendarFormat || 'dual') && ruleLocked(save, 'calendarFormat');
+    function lockedKey(key) { return ruleLocked(save, key) || (formatWaits && RULE_TIMING[key] === 'schedule'); }
     if (schedChanged.length && Sch && Sch.analyze && save.teams) {
-      var lockedNow = ruleLocked(save, 'seasonGames'), Yt = lockedNow || save.calendar.phase === 'offseason' ? save.calendar.seasonYear + 1 : save.calendar.seasonYear;
+      var lockedNow = ruleLocked(save, 'seasonGames') || formatWaits, Yt = lockedNow || save.calendar.phase === 'offseason' ? save.calendar.seasonYear + 1 : save.calendar.seasonYear;
       var an = Sch.analyze(save.teams, want, Yt);
       if (an.errors.length) {
         result.errors = {};
@@ -669,7 +680,7 @@
     }
     RULE_KEYS.forEach(function (key) {
       var to = want[key];
-      if (!ruleLocked(save, key)) {
+      if (!lockedKey(key)) {
         if (to !== rules[key]) {
           var from = rules[key];
           rules[key] = to;
@@ -1045,9 +1056,12 @@
     var v = check.values;
     var stamp = now.toISOString();
     // 2026 -> 2025–26: the dynasty starts in the preseason of October 2025.
-    var inaugural = deps().season.fromInauguralYear(v.inauguralYear);
     var ruleCheck = validateRules(setup.rules || DEFAULT_RULES);
     if (!ruleCheck.valid) throw new Error('Invalid league rules: ' + JSON.stringify(ruleCheck.errors));
+    // the first season's calendar entry (scripts/season.js): permanent, like every later season's
+    var inaugural = deps().season.fromInauguralYear(v.inauguralYear, ruleCheck.values.calendarFormat);
+    var calendars = {};
+    calendars[inaugural.startYear] = deps().season.defaultInfo(inaugural.startYear, ruleCheck.values.calendarFormat);
 
     // The league as customized during setup (edited / deleted / relocated
     // teams), or the default franchises.
@@ -1083,7 +1097,8 @@
         }),
         divisions: divisionsFor(teams),
         teamIds: teams.map(function (t) { return t.id; }),
-        rules: ruleCheck.values
+        rules: ruleCheck.values,
+        calendars: calendars
       },
       gm: { name: v.gmName, teamId: userTeam.id },
       calendar: {
@@ -1096,6 +1111,8 @@
       userTeamId: userTeam.id,
       teams: teams
     };
+    deps().season.bind(save);
+    save.calendar.currentDate = defaultDate(inaugural.startYear, 'preseason');
     attachSystems(save, null);
     // League news: the founding events (scripts/news.js)
     deps().news.addFoundingNews(save);
@@ -1913,6 +1930,17 @@
       }
       s.schemaVersion = 51;
       return s;
+    },
+    // v51 -> v52: the season calendar service (scripts/season.js). Every season so far was a dual
+    // calendar year season with the long-standing dates: each gets its permanent calendar entry.
+    51: function (s) {
+      if (s.league && s.calendar) {
+        var cals = s.league.calendars = s.league.calendars || {};
+        var from = Number.isInteger(s.calendar.startYear) ? s.calendar.startYear : s.calendar.seasonYear;
+        for (var y = Math.min(from, s.calendar.seasonYear); y <= s.calendar.seasonYear; y++) if (!cals[y]) cals[y] = { format: 'dual', year: y };
+      }
+      s.schemaVersion = 52;
+      return s;
     }
   };
 
@@ -1937,6 +1965,7 @@
       if (!step) throw new UnsupportedVersionError(s.schemaVersion);
       s = step(s);
     }
+    deps().season.bind(s);           // the loaded save's season calendars (scripts/season.js)
     return s;
   }
 

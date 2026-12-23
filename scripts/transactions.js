@@ -125,19 +125,11 @@
   function cmp(a, b) { return Season.compareDates(a, b); }
 
   // Season a date falls in (league year turns over on July 1)
-  function seasonOf(iso) {
-    var d = Season.parseDate(iso);
-    if (!d) return null;
-    return d.month >= 7 ? d.year : d.year - 1;
-  }
+  function seasonOf(iso) { return Season.seasonOfDate(iso); }   // HDSeason: July–June, or the season's own calendar
 
-  // League calendar rule: the draft is held on the last Thursday of June.
-  function draftDate(year) {
-    for (var day = 30; day >= 24; day--) {
-      if (new Date(Date.UTC(year, 5, day)).getUTCDay() === 4) return Season.isoDate(year, 6, day);
-    }
-    return Season.isoDate(year, 6, 26);
-  }
+  // League calendar rule (HDSeason.dates): the draft of draft year `year` (season year − 1) is held on the
+  // last Thursday of June (single calendar year: the last Thursday of November)
+  function draftDate(year) { return Season.dates(year - 1).draft; }
 
   function leagueAbbr(save) {
     var words = String((save.league && save.league.name) || '').split(/\s+/).filter(Boolean);
@@ -481,7 +473,7 @@
   /* --- queries ----------------------------------------------------------------- */
 
   // Undated pre-league records sit just before the league's first day.
-  function sortKey(save, t) { return t.date || Season.isoDate(save.calendar.startYear, 9, 30); }
+  function sortKey(save, t) { return t.date || Season.addDays(Season.phaseStartDate(save.calendar.startYear, 'preseason'), -1); }
   function chronological(save, list) {
     return list.slice().sort(function (a, b) { return cmp(sortKey(save, a), sortKey(save, b)) || (a.seq - b.seq); });
   }

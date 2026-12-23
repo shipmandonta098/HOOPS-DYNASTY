@@ -239,11 +239,9 @@
     var v = save.league && save.league.rules && save.league.rules.tradePickYears;
     return Number.isInteger(v) && v >= CONFIG.pickYears.min && v <= CONFIG.pickYears.max ? v : CONFIG.pickYears.standard;
   }
-  // The draft of season Y is held on the last Thursday of June of Y + 1 (as HDGameSim.milestones)
-  function draftDate(year) {
-    var Sn = deps().Season, last = Sn.isoDate(year, 6, Sn.daysInMonth(year, 6));
-    return Sn.addDays(last, -(((Sn.weekday(last) - 4) + 7) % 7));
-  }
+  // The draft of season Y (draft year Y + 1) is held on the last Thursday of June of Y + 1
+  // (single calendar year: the last Thursday of November) — HDSeason.dates, as HDGameSim.milestones
+  function draftDate(year) { return deps().Season.dates(year - 1).draft; }
   // First draft still ahead: the current season's until it's held (scripts/draft.js; a save
   // without a draft record: until its date passes)
   function nextDraft(save) {
@@ -446,7 +444,7 @@
     var out = d.Morale && d.Morale.contractOutlook ? d.Morale.contractOutlook(m, p.personality, p.traits) : { resignWillingness: 0.6 };
     R.contract = left >= 3 ? 0.2 : left >= 2 ? 0.1 : left >= 1 ? 0 : -0.25;
     if (left < 1.5 && out.resignWillingness < 0.4) R.contract -= 0.2;                           // likely gone in free agency
-    var asked = p.condition && p.condition.tradeRequestAt && p.condition.tradeRequestAt >= d.Season.isoDate(save.calendar.seasonYear - (C.offseason ? 0 : 1), 7, 1);
+    var asked = p.condition && p.condition.tradeRequestAt && p.condition.tradeRequestAt >= d.Season.windowStart(save.calendar.seasonYear - (C.offseason ? 0 : 1));
     R.morale = asked ? -0.6 : m < 30 ? -0.3 : m < 45 ? -0.15 : m >= 70 ? 0.05 : 0;
     R.direction = dir === 'contending' ? 0.35 : dir === 'middle' ? 0.1 : -0.15;
     var sal = salaryOf(save, p, C.baseYear), pay = d.Contracts.teamPayroll(save, tp.id, C.baseYear) || 0;
@@ -1209,7 +1207,7 @@
     });
     // morale: the traded players react (a requested trade is welcome)
     if (d.Morale && d.Morale.recordEvent) traded.forEach(function (x) {
-      var p = x.p, c = p.condition || {}, requested = !!(c.tradeRequestAt && cmp(c.tradeRequestAt, d.Season.isoDate(save.calendar.seasonYear, 7, 1)) >= 0);
+      var p = x.p, c = p.condition || {}, requested = !!(c.tradeRequestAt && cmp(c.tradeRequestAt, d.Season.windowStart(save.calendar.seasonYear)) >= 0);
       var calm = ['leader', 'professional', 'easygoing'].indexOf(p.personality) !== -1;
       var contender = direction(save, x.to, C) === 'contending';
       var delta = requested ? 6 : (calm ? -2 : -4) + (contender && p.personality === 'competitor' ? 3 : 0);

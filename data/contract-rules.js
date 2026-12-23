@@ -57,7 +57,14 @@
   var GUARANTEE_DATE = { month: 1, day: 10 };
   var GUARANTEE_KINDS = ['full', 'partial', 'none'];
   var PARTIAL_RANGE = { min: 0.1, max: 0.9, step: 0.05 };   // share of the salary guaranteed
+  // the season calendar service (scripts/season.js) when loaded: single-calendar-year seasons move these dates
+  function seasonDates(Y) {
+    var Sn = typeof module === 'object' && module.exports ? require('../scripts/season.js') : (typeof HDSeason !== 'undefined' ? HDSeason : null);
+    return Sn && Sn.dates ? Sn.dates(Y) : null;
+  }
   function guaranteeDate(seasonYear) {
+    var sd = seasonDates(seasonYear);
+    if (sd) return sd.guarantee;
     return (seasonYear + 1) + '-' + String(GUARANTEE_DATE.month).padStart(2, '0') + '-' + String(GUARANTEE_DATE.day).padStart(2, '0');
   }
 
@@ -71,6 +78,8 @@
      short at the end of the regular season. */
   var TEN_DAY = { opens: { month: 1, day: 5 }, days: 10, games: 3, maxPerTeam: 2 };
   function tenDayOpens(seasonYear) {
+    var sd = seasonDates(seasonYear);
+    if (sd) return sd.tenDay;
     return (seasonYear + 1) + '-' + String(TEN_DAY.opens.month).padStart(2, '0') + '-' + String(TEN_DAY.opens.day).padStart(2, '0');
   }
   function proratedMinimum(exp, cap, days, seasonDays) {

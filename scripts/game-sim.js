@@ -193,6 +193,7 @@
   /** Finish today, then move to the next day (phases, contracts, pruning). */
   function advanceDay(save) {
     var d = deps();
+    d.season.bind(save);
     // a fired GM must accept a new job before the calendar moves (HDGMOffice)
     if (d.gmOffice && d.gmOffice.blocked(save)) return { played: 0, date: today(save), blocked: true };
     var played = simulateDay(save);
@@ -315,9 +316,9 @@
    *   deadline     the season's trade deadline (HDSchedule.keyDates; absent when the league has none)
    *   allStar      All-Star Weekend (Friday)
    *   playoffs     first postseason day (play-in if enabled)
-   *   lottery      draft lottery: 2nd Monday of May
-   *   draft        last Thursday of June
-   *   freeAgency   June 30 (free agency opens)
+   *   lottery      draft lottery (HDSeason.dates: 2nd Monday of May; single calendar year: of October)
+   *   draft        last Thursday of June (single calendar year: last Thursday of November)
+   *   freeAgency   June 30 (single calendar year: November 30): free agency opens
    * -> [{ key, label, date }] in calendar order
    */
   function milestones(save, seasonYear) {
@@ -333,8 +334,8 @@
       expansionMilestones(save, Y, 'protection'),
       expansionMilestones(save, Y, 'expansionDraft'),
       lotteryMilestone(save, Y),
-      { key: 'draft', label: 'Draft', date: nthWeekday(Y + 1, 6, 4, -1) },
-      { key: 'freeAgency', label: 'Free Agency', date: d.season.isoDate(Y + 1, 6, 30) }
+      { key: 'draft', label: 'Draft', date: d.season.dates(Y).draft },
+      { key: 'freeAgency', label: 'Free Agency', date: d.season.dates(Y).freeAgency }
     ].filter(Boolean);
     return list;
   }
@@ -354,7 +355,7 @@
       var day = X.lotteryDay(save, Y + 1);
       return day ? { key: 'lottery', label: 'Draft Lottery', date: day } : null;
     }
-    return { key: 'lottery', label: 'Draft Lottery', date: nthWeekday(Y + 1, 5, 1, 2) };
+    return { key: 'lottery', label: 'Draft Lottery', date: deps().season.dates(Y).lottery };
   }
 
   /** Same day next month (clamped to the month's length). */
@@ -385,7 +386,9 @@
    * options, expirations, re-signings, signings from the pool), CPU rosters
    * trimmed to the maximum and the next draft class revealed (HDDraft.onNewSeason),
    * reset standings and season totals, apply scheduled rule changes and generate
-   * the new schedule. Only once the season is complete.
+   * the new schedule. Only once the season is complete. The next season's permanent
+   * calendar entry (HDSeason: its format, from the rules in force next season, placed
+   * after this one by infoAfter) is stored before the calendar moves.
    */
   function startNextSeason(save) {
     var d = deps(), Sn = d.season;
@@ -401,7 +404,8 @@
       if (blockers.length) return { started: false, reason: 'expansion-structure', issues: blockers };
     }
     if (d.awards && d.awards.finalsMvp) d.awards.finalsMvp(save, save.calendar.seasonYear);   // a season that skipped it (older saves)
-    var oldYear = save.calendar.seasonYear, faDate = Sn.isoDate(oldYear + 1, 6, 30);
+    Sn.bind(save);
+    var oldYear = save.calendar.seasonYear, faDate = Sn.dates(oldYear).freeAgency;
     // close the season's books first: last paychecks, luxury tax, playoff / title hype, frozen history
     if (d.franchiseFinance && save.finances) d.franchiseFinance.closeSeason(save, save.calendar.currentDate);
     // retirements, if the season-end decisions haven't run yet (before the expansion and the draft)
@@ -412,7 +416,13 @@
     // player development (scripts/development.js): growth and aging once per offseason, after the
     // season's ratings are archived and before free agency, so re-signings see the new ratings
     var development = d.development ? d.development.offseason(save, oldYear, faDate) : null;
-    var nc = Sn.nextCalendar(save.calendar), Y = nc.seasonYear;
+    // the next season's permanent calendar entry: the format it will be played in (a scheduled change
+    // applies now), placed so it never overlaps this one (scripts/season.js infoAfter)
+    var nextFormat = (d.dynasty.nextSeasonRules ? d.dynasty.nextSeasonRules(save) : save.league.rules).calendarFormat;
+    var nextInfo = (save.league.calendars && save.league.calendars[oldYear + 1]) || Sn.infoAfter(Sn.info(oldYear), oldYear + 1, nextFormat);
+    (save.league.calendars = save.league.calendars || {})[oldYear + 1] = nextInfo;
+    Sn.bind(save);
+    var nc = Sn.nextCalendar(save.calendar, nextInfo), Y = nc.seasonYear;
     save.calendar = nc;
     if (d.expansion && save.expansion) d.expansion.applyRealignment(save, Y);      // a planned realignment, before the schedule is made
     save.players.forEach(function (p) {

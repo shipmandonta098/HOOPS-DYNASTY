@@ -73,9 +73,11 @@
     // The selected year is the year the inaugural season ENDS.
     // Defaults to the current real-world year; any supported year is allowed.
     function defaultYear() { return window.HDSeason.currentYear(); }
+    // a new league has no season calendars yet: never read the last dynasty opened (scripts/season.js)
+    window.HDSeason.bind(null);
     $('[data-year-hint]').textContent =
-      'The year your first season ends: ' + defaultYear() + ' starts the ' +
-      window.HDSeason.fromInauguralYear(defaultYear()).label + ' season. Type any year or use − / +.';
+      'The year your first season ends (its postseason): with the dual calendar year format ' + defaultYear() + ' is the ' +
+      window.HDSeason.fromInauguralYear(defaultYear()).label + ' season; with the single calendar year format, the ' + defaultYear() + ' season. Type any year or use − / +.';
 
     // League structure summary is computed from the data, not hardcoded.
     (function renderStructure() {
@@ -110,12 +112,18 @@
       });
     }
 
-    function updateSeasonLabel() {
-      var year = D.parseYear(inputs.inauguralYear.value);
-      var ok = !D.validateYear(inputs.inauguralYear.value);
-      var season = ok ? window.HDSeason.fromInauguralYear(year) : null;
+    // The inaugural season in the chosen calendar format (HDSeason): 2026 -> "2025–26" (opens October 2025)
+    // or "2026" (opens May 2026); the postseason is in 2026 either way
+    function seasonPreview() {
+      var Sn = window.HDSeason, year = D.parseYear(inputs.inauguralYear.value), ok = !D.validateYear(inputs.inauguralYear.value);
+      var format = typeof sched !== 'undefined' && sched ? sched.values().calendarFormat : D.DEFAULT_RULES.calendarFormat;
+      var season = ok ? Sn.fromInauguralYear(year, format) : null;
+      var pre = season ? Sn.parseDate(Sn.datesFor(Sn.defaultInfo(season.startYear, format)).preseason) : null;
       $('[data-season-label]').textContent = season ? season.label : '—';
-      $('[data-season-start]').textContent = season ? '· preseason begins ' + window.HDSeason.openingMonthLabel(season.startYear) : '';
+      $('[data-season-start]').textContent = season ? '· preseason begins ' + Sn.MONTHS[pre.month - 1] + ' ' + pre.year + ' · postseason ' + year : '';
+    }
+    function updateSeasonLabel() {
+      seasonPreview();
       if (typeof sched !== 'undefined' && sched) sched.refresh();    // the summary's season and dates follow the year
     }
 
@@ -216,14 +224,17 @@
       season: function () {
         var y = D.parseYear(inputs.inauguralYear.value), ok = y != null && !D.validateYear(inputs.inauguralYear.value);
         var start = ok ? y - 1 : new Date().getFullYear() - 1;
-        return { year: start, label: D.seasonLabel(start) + ' (inaugural season)' };
+        window.HDSeason.bind(null);     // a league being set up has no season calendars (never a dynasty opened earlier)
+        return { year: start, suffix: ' (inaugural season)' };
       },
-      onChange: function () { if (typeof updateRuleDetails === 'function' && ruleEls.densityRules) updateRuleDetails(true); }
+      onChange: function () {
+        if (typeof updateRuleDetails === 'function' && ruleEls.densityRules) updateRuleDetails(true);
+        if (typeof sched !== 'undefined' && sched) seasonPreview();      // the label follows the calendar format
+      }
     });
     sched.sections.forEach(function (sec) { $('[data-scheduling-rules]').appendChild(sec); });
     $('[data-sched-defaults]').addEventListener('click', function () {
-      var sd = {}; window.HDScheduleSettingsUI.KEYS.forEach(function (k) { sd[k] = D.DEFAULT_RULES[k]; });
-      sched.set(sd);
+      sched.set(window.HDScheduleSettingsUI.standardRules(sched.values().calendarFormat));   // keeps the calendar format
       if (leaguePresets) leaguePresets.refresh();
     });
     $('[data-roster-hint]').textContent = 'Players per team, ' + O.rosterSize.min + '–' + O.rosterSize.max + '. Rosters are generated at this size.';

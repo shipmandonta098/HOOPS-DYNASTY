@@ -6,7 +6,7 @@
    pathway's entry age so experience fits the player's story.
 
    Consistency rules:
-   - birthDate matches the stored age on the season's opening day (Oct 1)
+   - birthDate matches the stored age on the season's opening day (HDSeason.openingDay: Oct 1, or Apr 15 in a single-calendar-year season)
    - experience = age - pathway.entryAge (0 = rookie)
    - weight follows height and position only (never nationality)
    Each player uses its own seeded generator; results are stored once.
@@ -44,11 +44,13 @@
     var entryAge = player.pathway && Number.isInteger(player.pathway.entryAge) ? player.pathway.entryAge : 20;
     var experience = Math.max(0, player.age - entryAge);
 
-    // Birthday such that the player is exactly `age` on Oct 1 of seasonYear.
+    // Birthday such that the player is exactly `age` on the season's opening day (HDSeason: October 1;
+    // single calendar year: April 15 of the season's year)
     var month = r.int(1, 12);
     var day = r.int(1, month === 2 ? 28 : (month === 4 || month === 6 || month === 9 || month === 11) ? 30 : 31);
-    var hadBirthday = month < 10 || (month === 10 && day <= 1);
-    var birthYear = seasonYear - player.age - (hadBirthday ? 0 : 1);
+    var od = Season.parseDate(Season.openingDay ? Season.openingDay(seasonYear) : Season.isoDate(seasonYear, 10, 1));
+    var hadBirthday = month < od.month || (month === od.month && day <= od.day);
+    var birthYear = od.year - player.age - (hadBirthday ? 0 : 1);
 
     var female = player.gender === 'F';
     var base = (female ? WEIGHT_BASE_F : WEIGHT_BASE)[player.position] || (female ? 168 : 215);

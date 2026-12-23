@@ -249,8 +249,7 @@
     var span = row && row.debutSeason != null ? S.label(row.debutSeason) + ' to ' + (row.finalSeason != null ? S.label(row.finalSeason) : '—') : null;
     if (!span && p.debut && p.debut.date) {
       // the season of the debut (seasons open in the fall): career stats only reach back to the league's first season
-      var dy = Number(p.debut.date.slice(0, 4)), dm = Number(p.debut.date.slice(5, 7));
-      span = S.label(dm >= 7 ? dy : dy - 1) + ' to ' + (x.status === 'active' ? 'present' : x.status === 'free-agent' && teams.length ? S.label(Math.max.apply(null, (save.careerStats.players[id] || []).map(function (s) { return s.seasonYear; }))) : '—');
+      span = S.label(S.seasonOfDate(p.debut.date)) + ' to ' + (x.status === 'active' ? 'present' : x.status === 'free-agent' && teams.length ? S.label(Math.max.apply(null, (save.careerStats.players[id] || []).map(function (s) { return s.seasonYear; }))) : '—');
     }
     if (!span && teams.length) {
       var ss = (save.careerStats.players[id] || []).map(function (s) { return s.seasonYear; });

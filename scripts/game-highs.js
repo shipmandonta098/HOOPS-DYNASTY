@@ -143,7 +143,7 @@
     var list = save.careerStats && save.careerStats.players && save.careerStats.players[player.id] || [];
     var st = list.filter(function (s) { return s.seasonYear === year && s.age != null; })[0];
     if (st) return st.age;
-    return player.birthDate && Season.ageOn ? Season.ageOn(player.birthDate, Season.isoDate(year + 1, 2, 1)) : null;
+    return player.birthDate && Season.ageOn ? Season.ageOn(player.birthDate, Season.dates(year).statAge) : null;
   }
   function teamAbbr(save, player, year, teamId) {
     var list = save.careerStats && save.careerStats.players && save.careerStats.players[player.id] || [];
