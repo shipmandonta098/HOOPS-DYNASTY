@@ -1319,9 +1319,9 @@
     return out;
   }
 
-  // 'Owner & Chairman' <-> 'Owner & Chairwoman' (every other title is the same for anyone)
+  // 'Owner & Chairman' <-> 'Owner & Chairwoman', 'Owner & Chair' with no gender on record (every other title is the same for anyone)
   function ownerTitle(title, gender) {
-    return gender === 'F' ? String(title).replace(/Chairman/g, 'Chairwoman') : String(title).replace(/Chairwoman/g, 'Chairman');
+    return String(title).replace(/Chair(wo)?man/g, gender === 'F' ? 'Chairwoman' : gender === 'M' ? 'Chairman' : 'Chair');
   }
 
   // A newly generated owner of the given gender. The franchise's catalog owner (if any) still decides

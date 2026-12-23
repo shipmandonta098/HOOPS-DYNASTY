@@ -134,9 +134,10 @@
         if (pairs >= MAX_PAIRS || !rng.chance(0.1)) continue;
         pairs++;
         var a = group[i], b = group[i + 1];
-        var relation = Math.abs(a.age - b.age) <= 7 ? (a.gender === 'F' ? 'Sister' : 'Brother') : 'Cousin';
-        a.relatives.push({ relation: relation, name: Identity.fullName(b), playerId: b.id });
-        b.relatives.push({ relation: relation, name: Identity.fullName(a), playerId: a.id });
+        // each side names the other's relation, from the other's stored gender (Sibling when none is on record)
+        var sib = Math.abs(a.age - b.age) <= 7, rel = function (x) { return !sib ? 'Cousin' : x.gender === 'F' ? 'Sister' : x.gender === 'M' ? 'Brother' : 'Sibling'; };
+        a.relatives.push({ relation: rel(b), name: Identity.fullName(b), playerId: b.id });
+        b.relatives.push({ relation: rel(a), name: Identity.fullName(a), playerId: a.id });
       }
     });
     // Former professionals in the family (fictional people)

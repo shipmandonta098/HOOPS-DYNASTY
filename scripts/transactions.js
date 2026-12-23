@@ -247,10 +247,9 @@
   }
   function article(word) { return /^(one|uni|eu)/i.test(word) ? 'a' : /^[aeiou]/i.test(word) ? 'an' : 'a'; }
 
-  function pronoun(save, pid) {
-    var p = anyPlayer(save, pid);
-    return p && p.gender === 'F' ? 'her' : 'his';
-  }
+  // the player's possessive pronoun (scripts/personnel.js; 'their' when no gender is on record)
+  function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
+  function pronoun(save, pid) { return Pers().pronoun(anyPlayer(save, pid), 'possessive'); }
 
   // Segment builders
   function txt(s) { return { text: s }; }
@@ -362,7 +361,7 @@
         team(to); s[0] = txt('The '); s.push(txt(' exercised ' + his + ' team option for the ' + Season.label(tx.meta.optionSeason) + ' season' + (m.salary ? ' (' + money(m.salary) + ')' : '') + '.'));
         break;
       case 'team-option-declined':
-        team(to); s[0] = txt('The '); s.push(txt(' declined ' + his + ' team option for the ' + Season.label(tx.meta.optionSeason) + ' season; ' + (his === 'her' ? 'she' : 'he') + ' will become ' + faWords(tx.meta.faStatus) + '.'));
+        team(to); s[0] = txt('The '); s.push(txt(' declined ' + his + ' team option for the ' + Season.label(tx.meta.optionSeason) + ' season; ' + Pers().pronoun(anyPlayer(save, pid), 'subject') + ' will become ' + faWords(tx.meta.faStatus) + '.'));
         break;
       case 'player-option-exercised':
         s.push(txt('Exercised ' + his + ' player option with ')); team(to); s.push(txt(' for the ' + Season.label(tx.meta.optionSeason) + ' season' + (m.salary ? ' (' + money(m.salary) + ')' : '') + '.'));
@@ -413,7 +412,7 @@
         break;
       case 'expansion-draft':
         s.push(txt('Selected by ')); team(to); if (from) { s.push(txt(' from ')); team(from); }
-        s.push(txt(' in the ' + (tx.meta && tx.meta.season ? tx.meta.season + ' ' : '') + 'expansion draft' + (tx.meta && tx.meta.overall ? ' (pick ' + tx.meta.overall + ')' : '') + '; his contract moved with him.'));
+        s.push(txt(' in the ' + (tx.meta && tx.meta.season ? tx.meta.season + ' ' : '') + 'expansion draft' + (tx.meta && tx.meta.overall ? ' (pick ' + tx.meta.overall + ')' : '') + '; ' + his + ' contract moved with ' + Pers().pronoun(anyPlayer(save, pid), 'object') + '.'));
         break;
       case 'trade':
         return describeTrade(save, tx, pid);

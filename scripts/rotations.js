@@ -41,6 +41,8 @@
   else root.HDRotations = api;
 })(typeof self !== 'undefined' ? self : this, function (Coaches, Energy, Morale, Schedule) {
   'use strict';
+  // the person's own pronouns (scripts/personnel.js; they/them when no gender is on record)
+  function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
 
   var POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C'];
   var TOTAL = 240, MAX = 48;          // regulation 48-minute game; see gameMinutes(save)
@@ -589,13 +591,13 @@
       .sort(function (a, b) { return Math.abs(b.d) - Math.abs(a.d); }).slice(0, 2)
       .forEach(function (x) {
         if (x.d > 0) push('info', name(x.p) + ' is ' + x.d + ' minutes above the staff’s plan (' + rec.minutes[x.p.id] + ').', x.p.id);
-        else if ((rec.minutes[x.p.id] || 0) >= rec.game * 0.4) push('info', name(x.p) + ' is ' + (-x.d) + ' minutes below the staff’s plan; ' + (x.p.gender === 'F' ? 'she' : 'he') + '’s one of your better options (' + x.p.overall + ' OVR).', x.p.id);
+        else if ((rec.minutes[x.p.id] || 0) >= rec.game * 0.4) push('info', name(x.p) + ' is ' + (-x.d) + ' minutes below the staff’s plan; ' + Pers().pronoun(x.p, 'subject') + Pers().verb(x.p, '’s', '’re') + ' one of your better options (' + x.p.overall + ' OVR).', x.p.id);
       });
     // morale: a player whose expectation is far above his minutes (only if it's already hurting)
     if (M && M.roleExpectation) {
       ids.map(function (id) { return byId[id]; }).filter(Boolean).forEach(function (p) {
         var exp = M.roleExpectation(save, p), m = draft.minutes[p.id] * 48 / rec.game, mor = p.condition && typeof p.condition.morale === 'number' ? p.condition.morale : 70;
-        if (exp.min >= 12 && m < exp.min - 4 && mor < 70) push('warn', name(p) + ' expects ' + exp.min + '–' + exp.max + ' MPG as a ' + exp.label.toLowerCase() + ' and ' + (p.gender === 'F' ? 'her' : 'his') + ' morale is ' + Math.round(mor) + '. At ' + draft.minutes[p.id] + ' minutes it will keep sliding.', p.id);
+        if (exp.min >= 12 && m < exp.min - 4 && mor < 70) push('warn', name(p) + ' expects ' + exp.min + '–' + exp.max + ' MPG as a ' + exp.label.toLowerCase() + ' and ' + Pers().pronoun(p, 'possessive') + ' morale is ' + Math.round(mor) + '. At ' + draft.minutes[p.id] + ' minutes it will keep sliding.', p.id);
       });
     }
     // rotation size for the phase

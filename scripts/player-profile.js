@@ -171,7 +171,7 @@
         }))
       ]));
     });
-    return el('div', null, [grid, el('p', { class: 'cs-legend', text: 'Tendencies are how often a player chooses each action in games (0–100), not how well he does it.' })]);
+    return el('div', null, [grid, el('p', { class: 'cs-legend', text: 'Tendencies are how often a player chooses each action in games (0–100), not how well they do it.' })]);
   }
 
   function attributesView(ctx) {

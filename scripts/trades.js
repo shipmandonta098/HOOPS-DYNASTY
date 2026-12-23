@@ -126,6 +126,8 @@
   else root.HDTrades = api;
 })(typeof self !== 'undefined' ? self : this, function (deps) {
   'use strict';
+  // the person's own pronouns (scripts/personnel.js; they/them when no gender is on record)
+  function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
 
   var VERSION = 1;
   var CONFIG = {
@@ -180,7 +182,7 @@
     'ten-day': 'is on a 10-day contract (10-day contracts can’t be traded).',
     'no-trade': 'has a no-trade clause.',
     'recently-signed': 'signed as a free agent recently and can’t be traded yet.',
-    'expiring': 'is at the end of his contract (it expires before next season).',
+    'expiring': 'is in the final season of a contract (it expires before next season).',
     'not-owned': 'is no longer owned by that team.',
     'lapsed': 'is from a draft that has already passed.',
     'beyond-horizon': 'is beyond the league’s trading horizon for future picks.',
@@ -783,7 +785,7 @@
     changed: 'Circumstances have changed on our end, so we’re going to pass on this one.'
   };
   function valueLine(save, ev) {
-    if (ev.top && ev.top.kind === 'player') return 'We don’t believe the proposed return reflects his value to our organization.';
+    if (ev.top && ev.top.kind === 'player') return 'We don’t believe the proposed return reflects the player’s value to our organization.';
     if (ev.top && ev.top.kind === 'pick') return 'We don’t believe the proposed return reflects the value of that pick to our organization.';
     return 'We don’t believe the proposed return reflects what we’d be giving up.';
   }
@@ -1100,7 +1102,7 @@
     if (deal.teams.indexOf(user) === -1 || !teamById(save, cpuId)) return { ok: false, accepted: false, message: ISSUES.teams, errors: [{ code: 'teams', text: ISSUES.teams }] };
     var s = store(save);
     var prot = deal.assets.filter(function (a) { return a.kind === 'player' && a.from === user && s.untouchable.indexOf(a.id) !== -1; });
-    if (prot.length) return { ok: false, accepted: false, message: name(playerById(save, prot[0].id)) + ' is untouchable. Remove his protection first.', errors: [{ code: 'untouchable', text: 'Remove untouchable status first.' }] };
+    if (prot.length) return { ok: false, accepted: false, message: name(playerById(save, prot[0].id)) + ' is untouchable. Remove the protection first.', errors: [{ code: 'untouchable', text: 'Remove untouchable status first.' }] };
     var v = validate(save, deal, C);
     if (!v.ok) return { ok: false, accepted: false, message: LINES.illegal, errors: v.errors, check: v };
     if (talksLeft(save, cpuId) <= 0) return { ok: true, accepted: false, message: LINES.talks, reason: 'talks', check: v };
@@ -1212,7 +1214,7 @@
       var contender = direction(save, x.to, C) === 'contending';
       var delta = requested ? 6 : (calm ? -2 : -4) + (contender && p.personality === 'competitor' ? 3 : 0);
       d.Morale.recordEvent(save, { id: 'trade:' + id + ':' + p.id, playerId: p.id, teamId: x.to, kind: 'roster', delta: delta,
-        reason: requested ? 'Got the trade he asked for.' : 'Adjusting after being traded.', date: today(save), expires: d.Season.addDays(today(save), 30) });
+        reason: requested ? Pers().fill('Got the trade {he} asked for.', p) : 'Adjusting after being traded.', date: today(save), expires: d.Season.addDays(today(save), 30) });
     });
     if (d.Morale && d.Morale.ensureState) d.Morale.ensureState(save);
     // proposals that used these assets can't go ahead any more

@@ -32,7 +32,7 @@
 
   function t(key, group, label, desc, ends) { return Object.freeze({ key: key, group: group, label: label, desc: desc, ends: ends || null }); }
   var TENDENCIES = Object.freeze([
-    t('threePoint', 'scoring', 'Three-Point Frequency', 'How often he pulls from deep instead of taking a two.'),
+    t('threePoint', 'scoring', 'Three-Point Frequency', 'How often the player pulls from deep instead of taking a two.'),
     t('catchShoot', 'scoring', 'Catch-and-Shoot vs. Pull-Up', 'Spot-up shooter or off-the-dribble jumpers.', ['Pull-Up', 'Catch & Shoot']),
     t('deepRange', 'scoring', 'Deep / Limitless Range', 'Launches well past the arc.'),
     t('drive', 'scoring', 'Drive vs. Jumper', 'Attacks the lane or settles for perimeter shots.', ['Jumper', 'Drive']),
@@ -41,18 +41,18 @@
     t('midRange', 'scoring', 'Mid-Range vs. Paint', 'Elbow and baseline jumpers versus post-ups and dump-offs inside.', ['Paint', 'Mid-Range']),
     t('postUp', 'scoring', 'Post-Up Frequency', 'Backs down a defender in the low or mid post.'),
     t('flashyDunk', 'scoring', 'Flashy Dunk / Putback', 'Highlight finishes on breakaways and offensive rebounds.'),
-    t('passFirst', 'playmaking', 'Pass-First vs. Shot-First', 'Moves the ball quickly or hunts his own shot.', ['Shot-First', 'Pass-First']),
+    t('passFirst', 'playmaking', 'Pass-First vs. Shot-First', 'Moves the ball quickly or hunts their own shot.', ['Shot-First', 'Pass-First']),
     t('driveKick', 'playmaking', 'Drive-and-Kick', 'Drives into traffic to draw help and kick out to shooters.'),
     t('pnrHandler', 'playmaking', 'Pick-and-Roll: Handler vs. Screener', 'Calls for screens or sets them to slip and roll.', ['Screener', 'Ball Handler']),
     t('transition', 'playmaking', 'Transition Push', 'Pushes the tempo off defensive rebounds and turnovers.'),
     t('riskyPass', 'playmaking', 'Flashy / Risky Pass', 'Skip passes and no-looks — with more turnovers.'),
-    t('iso', 'playmaking', 'Iso / Hero Ball', 'Holds the ball for his own isolation late in the clock.'),
+    t('iso', 'playmaking', 'Iso / Hero Ball', 'Holds the ball for their own isolation late in the clock.'),
     t('onBallPressure', 'defense', 'On-Ball Pressure', 'Pressures up the floor instead of sagging off.'),
     t('gamble', 'defense', 'Gambling for Steals', 'Reaches into lanes and dribbles — and gets blown by or fouls.'),
     t('helpBlock', 'defense', 'Shot-Blocking / Help Contest', 'Rotates to contest at the rim instead of staying home.'),
     t('chargeDraw', 'defense', 'Foul / Charge Draw', 'Takes charges and initiates contact for shooting fouls.'),
     t('crashGlass', 'defense', 'Offensive Rebound Crash', 'Crashes the glass at the expense of transition defense.'),
-    t('boxOut', 'defense', 'Box-Out Priority', 'Pins his man out instead of chasing loose rebounds.'),
+    t('boxOut', 'defense', 'Box-Out Priority', 'Pins the matchup out instead of chasing loose rebounds.'),
     t('clutch', 'situational', 'Clutch / Late-Clock Aggression', 'Takes over in the final minutes and closing seconds.'),
     t('foulCaution', 'situational', 'Foul Trouble Caution', 'Scales back drives, steals and blocks with fouls piling up.'),
     t('hotHand', 'situational', 'Hot-Hand / Cold-Hand Reaction', 'Chases shots after makes and defers after misses.', ['Steady', 'Streaky'])
