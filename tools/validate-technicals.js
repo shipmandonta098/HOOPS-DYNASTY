@@ -20,7 +20,9 @@ var E = require(R + '/scripts/game-engine.js');
 var N = Number(process.argv[2]) || 400;
 var V = E.VERSION;
 
-var save = D.createDynasty({ leagueName: 'Technical Check', gmName: 'Technical Check', inauguralYear: '2026', franchiseId: 'fr-001' }, F);
+// a fixed league seed: the same league, schedule and games every run (the rates and the v9/v10 foul
+// comparison are measured on identical games, so the result never depends on a random league)
+var save = D.createDynasty({ leagueName: 'Technical Check', gmName: 'Technical Check', inauguralYear: '2026', franchiseId: 'fr-001', seed: 'technicals-check' }, F);
 var games = save.schedule.seasons[save.calendar.seasonYear].games.filter(function (g) { return g.phase === 'regular'; }).slice(0, N);
 var byId = {}; save.players.forEach(function (p) { byId[p.id] = p; });
 
