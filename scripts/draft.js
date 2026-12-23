@@ -729,9 +729,11 @@
 
   /*
    * Rookie contract, signed on draft night (data/contract-rules.js). Rookie scale on: round 1 →
-   * the four-year scale by slot (scaled to the league's size: the last first-round pick earns the
-   * last scale share in any league), team options in years 3 and 4; later rounds → a two-year
-   * minimum, the second year non-guaranteed. Rookie scale off: the market asking price
+   * the scale by slot (scaled to the league's size: the last first-round pick earns the last scale
+   * share in any league) for rookieYears seasons, team options on the last rookieOptionYears
+   * (HDDraftRules.rookieTerms; default 4 seasons, options in 3 and 4); later rounds → a
+   * laterRoundYears-season minimum (default 2), every season after the first non-guaranteed.
+   * Contracts already signed never change. Rookie scale off: the market asking price
    * (HDFreeAgency.demand), any round, with the usual annual raise.
    */
   function signRookie(save, p, teamId, round, slot, D, date) {
@@ -745,19 +747,21 @@
     }
     if (round === 1) {
       var N = Math.max(2, nTeams(save)), scaled = N === 30 ? slot : 1 + (slot - 1) * 29 / (N - 1);
-      var base = Rules.rookieScale(scaled, cap), sal = base, list = [];
-      for (var i = 0; i < Rules.ROOKIE.YEARS; i++) { sal = i === 0 ? base : Math.round(sal * Rules.ROOKIE.RAISES[i]); list.push(sal); }
+      var terms = d.DRules.rookieTerms(save.league.rules), base = Rules.rookieScale(scaled, cap), sal = base, list = [];
+      for (var i = 0; i < terms.years; i++) { sal = i === 0 ? base : Math.round(sal * terms.raises[i]); list.push(sal); }
       var opts = {};
-      Rules.ROOKIE.TEAM_OPTION_YEARS.forEach(function (n) { opts[n - 1] = 'team'; });
+      terms.optionSeasons.forEach(function (n) { opts[n - 1] = 'team'; });
       var c = K.sign(save, p.id, list, { teamId: teamId, date: date, startSeason: D, type: 'rookie-scale', options: opts, forceTxType: 'signed-rookie-scale',
         eventKey: 'draft-signing:' + D + ':' + p.id, teamNames: names });
       // rookie-scale options are decided a year ahead (as for rookie deals at the league's creation)
       if (c) c.years.forEach(function (y) { if (y.option) y.optionDeadline = deps().Season.dates(y.seasonYear - 1).optionDecideAhead; });
       return c;
     }
-    var c2 = K.sign(save, p.id, [Rules.minimumFor(0, cap), Rules.minimumFor(1, cap)], { teamId: teamId, date: date, startSeason: D, type: 'minimum',
+    var later = d.DRules.rookieTerms(save.league.rules).laterYears, mins = [];
+    for (var m = 0; m < later; m++) mins.push(Rules.minimumFor(m, cap));
+    var c2 = K.sign(save, p.id, mins, { teamId: teamId, date: date, startSeason: D, type: 'minimum',
       eventKey: 'draft-signing:' + D + ':' + p.id, teamNames: names });
-    if (c2 && c2.years[1]) { c2.years[1].guarantee = 'none'; c2.years[1].guaranteedAmount = null; c2.years[1].guaranteeDate = Rules.guaranteeDate(c2.years[1].seasonYear); }
+    if (c2) c2.years.slice(1).forEach(function (y) { y.guarantee = 'none'; y.guaranteedAmount = null; y.guaranteeDate = Rules.guaranteeDate(y.seasonYear); });
     return c2;
   }
 
@@ -1154,6 +1158,14 @@
       if (s < 8 || i === 0) return;
       story(save, 'draft-lottery-jump:' + y.year + ':' + id, { category: 'draft-pick', importance: id === save.userTeamId ? 3 : 2, teamIds: [id], playerIds: [],
         headline: 'Lottery luck: ' + city(save, id) + ' leap from No. ' + s + ' to No. ' + (i + 1) + '.', body: '' }, { date: L.date });
+    });
+    // bad luck: a team with top odds (pre-lottery inside the drawn picks) that falls two or more spots
+    L.teams.forEach(function (id, j) {
+      var s = j + 1, now = L.order.indexOf(id) + 1;
+      if (s > L.drawn.length || now < s + 2) return;
+      story(save, 'draft-lottery-fall:' + y.year + ':' + id, { category: 'draft-pick', importance: id === save.userTeamId ? 3 : 2, teamIds: [id], playerIds: [],
+        headline: city(save, id) + ' fall to No. ' + now + ' in the ' + y.year + ' draft after the lottery.',
+        body: city(save, id) + ' entered the lottery at No. ' + s + ' with ' + (Math.round((L.odds[id] ? L.odds[id][0] : 0) * 1000) / 10) + '% odds at the first pick.' }, { date: L.date });
     });
   }
   function newsPick(save, y, sel) {

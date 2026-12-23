@@ -75,7 +75,7 @@ console.log('A) rule');
   ok(row({}) === 'On' && /existing/.test(row({ pickSwaps: 'off' })) && row({ pickTrading: 'off' }) === '—', 'summary row: ' + row({}) + ' / ' + row({ pickSwaps: 'off' }));
   var old = clone(base); delete old.league.rules.pickSwaps; delete old.draftPicks.swaps; old.schemaVersion = 56;
   var m = D.migrate(old);
-  ok(D.SCHEMA_VERSION === 57 && m.schemaVersion === 57 && m.league.rules.pickSwaps === 'on' && m.draftPicks.swaps && !Object.keys(m.draftPicks.swaps).length && D.validateDynasty(m).valid, 'migration 56 -> 57: rule default, empty swap list, valid');
+  ok(D.SCHEMA_VERSION >= 57 && m.schemaVersion === D.SCHEMA_VERSION && m.league.rules.pickSwaps === 'on' && m.draftPicks.swaps && !Object.keys(m.draftPicks.swaps).length && D.validateDynasty(m).valid, 'migration 56 -> 57: rule default, empty swap list, valid');
   var s = clone(base); T.execute(s, standard(s), { source: 'test' });
   var r = D.changeRules(s, rules(Object.assign({}, s.league.rules, { draftEnabled: 'off' })));
   ok(!r.ok && /pick swap/.test(r.errors.draftEnabled), 'turning the draft off is blocked while a swap is owed: ' + r.errors.draftEnabled);
