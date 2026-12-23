@@ -12,6 +12,14 @@
      assistant: { ratings: {...RATINGS}, traits: [TRAIT ids] } (assistants)
      inheritedLoyalty: morale points carried over by a Groomed Successor
      history:   [ { date, text } ]   contract & job events
+   and poolRefreshedAt: the date of the last onNewSeason (season rollover).
+
+   Hiring pool: 8 head-coach and 6 assistant candidates generated with the
+   league; every season rollover (onNewSeason) balances that offseason's former
+   players who went into coaching with generated candidates of the
+   under-represented gender (HDPersonnel.balance, at most POOL.balanceCap) and
+   tops the pool back up to POOL.head / POOL.assistant from the Coaches setting,
+   so candidates keep following the setting after the first season.
    Every coach also keeps head-coach attributes (scripts/coaches.js), so an
    assistant promoted to (interim) head coach works with every existing effect.
 
@@ -225,6 +233,47 @@
       s.poolGenerated = true;
     }
     return save;
+  }
+
+  /*
+   * Season rollover: new coaching candidates, so the hiring pool keeps following the Coaches setting
+   * (scripts/personnel.js) every season, not only at league creation. Former players who went into
+   * coaching this offseason are an inflow nobody generated; HDPersonnel.balance adds the fewest
+   * generated candidates of the under-represented gender that bring that inflow to the setting (at
+   * most POOL.balanceCap a season). The pool is also topped up to POOL.head head-coach and
+   * POOL.assistant assistant candidates, each drawn from the setting. Nobody already in the league
+   * changes; hires and firings stay the teams' decisions. -> [new coach ids]
+   */
+  var POOL = { head: 8, assistant: 6, balanceCap: 6 };
+  function onNewSeason(save, Y) {
+    var s = save.coaches;
+    if (!s || !s.items) return [];
+    var P = Pers(), share = coachShare(save), now = save.calendar.currentDate;
+    var since = s.poolRefreshedAt || Season.addDays(now, -365);
+    var items = Object.keys(s.items).map(function (id) { return s.items[id]; });
+    var used = {};
+    (save.players || []).concat(items).forEach(function (x) { used[Identity().fold(Identity().fullName(x))] = true; });
+    var entered = items.filter(function (c) {
+      return c.source === 'former-player' && c.asPlayer && c.asPlayer.retiredDate && Season.compareDates(c.asPlayer.retiredDate, since) > 0;
+    });
+    var r = R.rng('coach-pool:' + R.seedOf(save) + ':' + Y);
+    var bal = P.balance(entered.filter(function (c) { return c.gender === 'F'; }).length, entered.filter(function (c) { return c.gender === 'M'; }).length, share, r, POOL.balanceCap);
+    var avail = items.filter(function (c) { return c.status === 'available'; });
+    var heads = avail.filter(function (c) { return (c.role || 'head') === 'head'; }).length, assts = avail.filter(function (c) { return c.role === 'assistant'; }).length;
+    var hg = [], ag = [], i;
+    for (i = 0; i < bal.F; i++) hg.push('F');
+    for (i = 0; i < bal.M; i++) hg.push('M');
+    while (heads + hg.length < POOL.head) hg.push(P.genderFor(r, share));
+    while (assts + ag.length < POOL.assistant) ag.push(P.genderFor(r, share));
+    var made = [];
+    hg.forEach(function (g, n) {
+      var c = C().newCoachRecord(save, 'pool-' + Y + '-' + (n + 1), { used: used, gender: g });
+      c.role = 'head'; c.interim = false; c.history = []; c.contract = null;
+      s.items[c.id] = c; made.push(c.id);
+    });
+    ag.forEach(function (g, n) { var a = newAssistant(save, 'pool-' + Y + '-' + (n + 1), used, g); s.items[a.id] = a; made.push(a.id); });
+    s.poolRefreshedAt = now;
+    return made;
   }
 
   /* --- personnel moves ------------------------------------------------------------- */
@@ -443,7 +492,7 @@
 
   return {
     ASSISTANTS_PER_TEAM: ASSISTANTS_PER_TEAM, RATINGS: RATINGS, RATING_KEYS: RATING_KEYS, RATING_GROUPS: RATING_GROUPS, TRAITS: TRAITS,
-    ensure: ensure, assistants: assistants, staff: staff, available: available, overall: overall, assistantOverall: assistantOverall,
+    POOL: POOL, ensure: ensure, onNewSeason: onNewSeason, assistants: assistants, staff: staff, available: available, overall: overall, assistantOverall: assistantOverall,
     roleLabel: roleLabel, yearsLeft: yearsLeft, remainingOwed: remainingOwed, interimCandidate: interimCandidate, loyaltyModifier: loyaltyModifier,
     terminate: terminate, extend: extend, hireHead: hireHead, hireAssistant: hireAssistant,
     moraleEffects: moraleEffects, developmentBonus: developmentBonus, teachingModifier: teachingModifier, autoSimManager: autoSimManager,

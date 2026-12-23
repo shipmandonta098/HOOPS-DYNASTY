@@ -1303,19 +1303,15 @@
     };
   }
 
-  // Owner genders for a league created at once (HDPersonnel.assign: exactly round(n × share) women).
-  // Which franchises get the women's places is random, never by market, quality or region; the draw
-  // goes first among franchises whose catalog owner (data/owners.js) is a woman and then among the
-  // rest, so as many hand-written owners as possible are kept. -> { teamId: 'M' | 'F' }
+  // Owner genders for a league created at once (HDPersonnel.assign: exactly round(n × share) women,
+  // shuffled across all franchises: never by market, quality, region or the catalog owner's gender, so
+  // women and men aren't concentrated in particular franchises). A catalog owner (data/owners.js) is
+  // kept wherever the drawn gender matches; elsewhere a generated owner keeps the franchise's personality
+  // and traits. -> { teamId: 'M' | 'F' }
   function ownerGenders(save, teams) {
     var x = deps(), P = x.personnel, r = x.random.rng('owner-genders:' + seedOf(save));
-    var k = P.assign(teams.length, P.share(save.league.rules, 'owners'), r).filter(function (g) { return g === 'F'; }).length;
-    var fem = [], other = [];
-    teams.forEach(function (t) { var b = x.owners.byFranchise(t.franchiseId); (b && b.gender === 'F' ? fem : other).push(t.id); });
-    var order = (k > 0 && k < teams.length ? r.shuffle(fem) : fem).concat(k > 0 && k < teams.length ? r.shuffle(other) : other);
-    var out = {};
-    teams.forEach(function (t) { out[t.id] = 'M'; });
-    order.slice(0, k).forEach(function (id) { out[id] = 'F'; });
+    var gs = P.assign(teams.length, P.share(save.league.rules, 'owners'), r), out = {};
+    teams.forEach(function (t, i) { out[t.id] = gs[i]; });
     return out;
   }
 

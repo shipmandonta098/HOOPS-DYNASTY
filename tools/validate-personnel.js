@@ -94,6 +94,12 @@ ok(keptAll, 'a catalog owner is kept whenever the assigned gender matches');
 var seats = {};
 ['o1', 'o2', 'o3', 'o4', 'o5', 'o6'].forEach(function (sd) { make({}, sd).owners.forEach(function (o) { if (o.gender === 'F') seats[o.franchiseId] = true; }); });
 ok(Object.keys(seats).length > 5, 'which franchises get women owners varies by league (' + Object.keys(seats).length + ' different franchises over 6 leagues)');
+// women owners aren't concentrated in the franchises whose catalog owner is a woman
+var catF = {}, hitsCat = 0, womenSeats = 0;
+d0.teams.forEach(function (t) { var c = Own.byFranchise(t.franchiseId); if (c && c.gender === 'F') catF[t.id] = true; });
+for (var oi = 0; oi < 12; oi++) make(custom('owners', 50), 'own-' + oi).owners.forEach(function (o) { if (o.gender === 'F') { womenSeats++; if (catF[o.teamId]) hitsCat++; } });
+var catShare = Object.keys(catF).length / d0.teams.length;
+ok(Math.abs(hitsCat / womenSeats - catShare) < 0.12, 'owners at 50%: ' + (100 * hitsCat / womenSeats).toFixed(1) + '% of women owners sit at catalog-woman franchises, about their ' + (100 * catShare).toFixed(1) + '% share of the league (random, not concentrated)');
 var mixed = leagues['custom 50/50 everywhere'], perTeam = {};
 rostered(mixed).forEach(function (p) { perTeam[p.teamId] = (perTeam[p.teamId] || 0) + (p.gender === 'F' ? 1 : 0); });
 var vals = Object.keys(perTeam).map(function (k) { return perTeam[k]; });
@@ -114,6 +120,28 @@ ok(Math.abs(fem(gen) / gen.length - 0.4) < 0.06, 'later free agents at 40%: ' + 
 var cs = make(custom('coaches', 35), 'coach-long'), hires = [];
 for (var h = 0; h < 400; h++) hires.push(Co.newCoachRecord(cs, 'later-' + h, { used: {} }));
 ok(Math.abs(fem(hires) / hires.length - 0.35) < 0.06, 'later coach candidates at 35%: ' + (100 * fem(hires) / hires.length).toFixed(1) + '% of 400');
+// balance: generated candidates next to an inflow nobody generated (former players entering coaching)
+var rb = Rand.rng('bal'), addF = 0;
+for (var bi = 0; bi < 400; bi++) addF += P.balance(0, 5, 0.1, rb).F;
+ok(Math.abs(addF / 400 - 5 * 0.1 / 0.9) < 0.08, 'balance: 5 men at 10% -> ' + (addF / 400).toFixed(2) + ' women a season on average (expected 0.56)');
+ok(P.balance(8, 0, 0.4, rb).M === 12 && P.balance(8, 0, 0.4, rb, 6).M === 6 && P.balance(3, 3, 0.5, rb).F === 0 && P.balance(4, 0, 1, rb).M === 0 && P.balance(0, 0, 0.3, rb).F === 0, 'balance: 8 women at 40% -> 12 men (cap 6); already balanced, pure shares or no inflow -> none');
+// the coaching pool's rollover: former players' inflow balanced and the pool topped up from the Coaches setting
+var St = require(R + '/scripts/coaching-staff.js');
+var cp = make(Object.assign(custom('players', 100), custom('coaches', 40)), 'pool-roll');
+var keen = function (p) { return Object.assign({}, p, { traits: Object.assign({}, p.traits, { leadership: 100, workEthic: 100, volatility: 0 }), mental: Object.assign({}, p.mental, { iq: 100 }) }); };
+var entered = 0;
+cp.players.filter(function (p) { return p.teamId; }).slice(0, 40).forEach(function (p) { if (Co.considerCoaching(cp, keen(p), cp.calendar.currentDate)) entered++; });
+var made = St.onNewSeason(cp, cp.calendar.seasonYear + 1).map(function (id) { return cp.coaches.items[id]; });
+var mHeads = made.filter(function (c) { return c.role === 'head'; });
+ok(entered > 10 && fem(mHeads) === 0 && mHeads.length >= Math.min(6, Math.floor(entered * 0.6 / 0.4)), 'women\'s league, coaches 40%: ' + entered + ' former women players entered coaching -> ' + mHeads.length + ' generated men candidates (capped at 6)');
+var poolHeads = Co.available(cp).filter(function (c) { return (c.role || 'head') === 'head'; }), poolAsst = Co.available(cp).filter(function (c) { return c.role === 'assistant'; });
+ok(poolHeads.length >= St.POOL.head && poolAsst.length >= St.POOL.assistant, 'the pool holds at least ' + St.POOL.head + ' head-coach and ' + St.POOL.assistant + ' assistant candidates');
+ok(St.onNewSeason(cp, cp.calendar.seasonYear + 1).length === 0, 'a second rollover with no new entrants and a full pool generates nobody');
+var cm = make(Object.assign(custom('players', 100), { coachGender: 'male' }), 'pool-male');
+ok(cm.players.filter(function (p) { return p.teamId; }).slice(0, 40).every(function (p) { return Co.considerCoaching(cm, keen(p), cm.calendar.currentDate) === null; }), 'Coaches: Male -> former women players do not enter coaching');
+var noG = keen(cp.players[0]); delete noG.gender; noG.id = 'nog';
+var cg = Co.considerCoaching(cp, noG, cp.calendar.currentDate);
+ok(!cg || cg.gender === null, 'a former player with no gender on record keeps none as a coach (never guessed)');
 // expansion owners follow the Owners setting
 var ex = make({ ownerGender: 'female' }, 'exp');
 var t = Object.assign({}, ex.teams[0], { id: 'tm-x1', franchiseId: 'fr-x1', city: 'Testville', name: 'Testers', fullName: 'Testville Testers', abbreviation: 'TST' });
@@ -156,7 +184,7 @@ ok(res.ok && cg.league.rules.playerGender === 'female' && res.applied.length >= 
 ok(JSON.stringify([cg.players.map(function (p) { return p.gender; }), cg.owners.map(function (o) { return o.gender + o.name; })]) === snapshot, 'existing players and owners unchanged');
 ok(fem(FA.generate(cg, 20, 'later')) === 20 && Co.newCoachRecord(cg, 'after-change', { used: {} }).gender === 'F', 'newly generated players and coaches follow the new setting');
 ok(D.ruleLocked(Object.assign(clone(cg), { calendar: Object.assign({}, cg.calendar, { phase: 'regular-season' }) }), 'playerGender') === false, 'personnel settings can change during the season');
-ok(P.NOTICE === 'Changes to personnel generation apply to newly generated individuals. Existing personnel will remain unchanged.', 'the notice text');
+ok(P.NOTICE === 'Changes to gender distribution apply to newly generated personnel. Existing players, coaches and owners will remain unchanged.', 'the notice text');
 function legacy(s, mode) {
   var o = clone(s); o.schemaVersion = 53; o.league.rules.playerGender = mode;
   ['playerFemalePct', 'coachGender', 'coachFemalePct', 'ownerGender', 'ownerFemalePct'].forEach(function (k) { delete o.league.rules[k]; });

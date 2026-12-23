@@ -81,24 +81,30 @@
     if (opts.save) {
       demo = el('section', { class: 'hd-panel gs-panel ps-panel ps-demo', 'aria-labelledby': pre + '-demo-h' }, [
         el('h3', { class: 'hd-eyebrow', id: pre + '-demo-h', text: 'Personnel Demographics' }),
-        el('p', { class: 'hd-hint', text: 'The people in this league right now (players on rosters, head coaches, owners). These are actual counts, not the generation settings above.' }),
-        el('div', { class: 'ps-demo-wrap', tabindex: '0', role: 'region', 'aria-label': 'Personnel demographics (scrolls sideways)' }, [demoTable(Ps.demographics(opts.save))])
+        el('p', { class: 'hd-hint', text: 'Saved setting: the generation preference for new people. Active, Male and Female: the people in this league right now (players on rosters, head coaches, primary owners), which can differ from the setting.' }),
+        el('div', { class: 'ps-demo-wrap', tabindex: '0', role: 'region', 'aria-label': 'Personnel demographics (scrolls sideways)' }, [demoTable(Ps.demographics(opts.save), opts.save.league && opts.save.league.rules)])
       ]);
       sections.push(demo);
     }
 
-    function demoTable(dm) {
-      function pct(n, t) { return t ? ' (' + Math.round(100 * n / t) + '%)' : ''; }
+    // the saved generation preference ('75% female, 25% male') beside the actual counts (one decimal)
+    function configured(rules, c) {
+      var st = Ps.setting(rules, c);
+      return st.mode === 'male' ? '100% male' : st.mode === 'female' ? '100% female' : st.pct + '% female, ' + (100 - st.pct) + '% male';
+    }
+    function demoTable(dm, rules) {
+      function pct(n, t) { return t ? ' (' + (Math.round(1000 * n / t) / 10).toFixed(1) + '%)' : ''; }
       return el('table', { class: 'ps-demo-table' }, [
-        el('caption', { class: 'hd-visually-hidden', text: 'Actual personnel by gender' }),
-        el('thead', null, [el('tr', null, ['Category', 'Male', 'Female', 'Total'].map(function (h) { return el('th', { scope: 'col', text: h }); }))]),
+        el('caption', { class: 'hd-visually-hidden', text: 'Saved generation setting and actual personnel by gender' }),
+        el('thead', null, [el('tr', null, ['Category', 'Saved setting', 'Active', 'Male', 'Female'].map(function (h) { return el('th', { scope: 'col', text: h }); }))]),
         el('tbody', null, Ps.CATEGORIES.map(function (c) {
           var x = dm[c], t = x.total;
           return el('tr', null, [
-            el('th', { scope: 'row', text: c === 'coaches' ? 'Head coaches' : Ps.LABELS[c] }),
+            el('th', { scope: 'row', text: c === 'coaches' ? 'Head coaches' : c === 'owners' ? 'Primary owners' : 'Active players' }),
+            el('td', { text: configured(rules, c) }),
+            el('td', { text: t ? String(t) + (x.unknown ? ' (' + x.unknown + ' not recorded)' : '') : '—' }),
             el('td', { text: t ? x.male + pct(x.male, t) : '—' }),
-            el('td', { text: t ? x.female + pct(x.female, t) : '—' }),
-            el('td', { text: t ? String(t) + (x.unknown ? ' (' + x.unknown + ' not recorded)' : '') : '—' })
+            el('td', { text: t ? x.female + pct(x.female, t) : '—' })
           ]);
         }))
       ]);

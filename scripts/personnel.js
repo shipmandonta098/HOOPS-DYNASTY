@@ -26,6 +26,11 @@
                               creation): round(n × share) women, shuffled. Later
                               generation uses genderFor: the share is a long-run target,
                               small groups (one draft class, one hire) aren't forced to it.
+     balance(f, m, share, rng, cap)  new people to generate alongside an inflow that
+                              isn't generated (f women, m men: former players entering
+                              coaching) so the inflow as a whole follows the share:
+                              { F, M }, the fewest that do it (fractions rounded at
+                              random, so unbiased over the seasons), at most cap.
    Pronouns (pronouns(person)): from the person's stored gender: 'F' she/her,
    'M' he/him, anything else (no gender on record) they/them. Never guessed from a name.
    fill(text, person) fills '{He} want{s} {his} …' templates (text about one person);
@@ -60,7 +65,7 @@
     coaches: { mode: 'custom', pct: 10 },
     owners: { mode: 'custom', pct: 15 }
   };
-  var NOTICE = 'Changes to personnel generation apply to newly generated individuals. Existing personnel will remain unchanged.';
+  var NOTICE = 'Changes to gender distribution apply to newly generated personnel. Existing players, coaches and owners will remain unchanged.';
 
   function defaultRules() {
     var o = {};
@@ -91,6 +96,21 @@
     var k = Math.round(n * Math.max(0, Math.min(1, sh || 0))), out = [];
     for (var i = 0; i < n; i++) out.push(i < k ? 'F' : 'M');
     return k > 0 && k < n ? rng.shuffle(out) : out;
+  }
+  /**
+   * How many new women / men to generate next to an inflow of f women and m men (people who
+   * weren't generated: former players entering coaching) so the whole inflow follows the share.
+   * Only the under-represented side is added; a pure share (0 or 1) adds nobody (that inflow
+   * is filtered at the source instead). -> { F, M }
+   */
+  function balance(f, m, sh, rng, cap) {
+    var out = { F: 0, M: 0 };
+    if (!(sh > 0 && sh < 1) || f + m === 0) return out;
+    var need = f / (f + m) < sh ? m * sh / (1 - sh) - f : f * (1 - sh) / sh - m, side = f / (f + m) < sh ? 'F' : 'M';
+    if (need <= 0) return out;
+    var n = Math.floor(need) + (rng.chance(need - Math.floor(need)) ? 1 : 0);
+    out[side] = Math.min(n, cap == null ? n : cap);
+    return out;
   }
   /** Estimated men / women for n people at a share (the Settings preview). */
   function estimate(n, sh) { var f = Math.round(n * sh); return { male: n - f, female: f }; }
@@ -163,7 +183,7 @@
 
   return {
     CATEGORIES: CATEGORIES, KEYS: KEYS, LABELS: LABELS, MODES: MODES, DEFAULTS: DEFAULTS, NOTICE: NOTICE,
-    defaultRules: defaultRules, setting: setting, share: share, genderFor: genderFor, assign: assign, estimate: estimate,
+    defaultRules: defaultRules, setting: setting, share: share, genderFor: genderFor, assign: assign, balance: balance, estimate: estimate,
     validate: validate, pronouns: pronouns, pronoun: pronoun, verb: verb, fill: fill, demographics: demographics
   };
 });
