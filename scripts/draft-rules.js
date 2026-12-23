@@ -32,6 +32,12 @@
      pickSwaps           'on' | 'off'          off: no new swap rights (existing ones stay until resolved)
      stepienRule         'on' | 'off'
      rookieScale         'on' | 'off'          off: draftees sign at their market asking price
+     rookieYears         2..5                 first-round scale length in seasons (default 4)
+     rookieOptionYears   0..rookieYears-1     team options on the last N seasons of it (default 2)
+     laterRoundYears     1..3                 later-round picks: a minimum deal of N seasons, every
+                                              season after the first non-guaranteed (default 2)
+                                              (the three apply to contracts signed from now on;
+                                              rookieTerms turns them into a contract shape)
      (tradePickYears, the future pick horizon, stays in HDDynasty with its 3–7 range.)
 
    Lottery drawing: each draw picks one remaining team with probability
@@ -50,18 +56,21 @@
   'use strict';
 
   var KEYS = ['draftEnabled', 'draftRounds', 'lotteryEnabled', 'lotteryFormat', 'lotteryEligibility', 'lotteryBottom', 'lotteryDraws', 'lotteryOdds',
-    'draftMinAge', 'draftMaxAge', 'draftClassSize', 'draftClassCustom', 'draftQuality', 'pickTrading', 'pickProtections', 'pickSwaps', 'stepienRule', 'rookieScale'];
+    'draftMinAge', 'draftMaxAge', 'draftClassSize', 'draftClassCustom', 'draftQuality', 'pickTrading', 'pickProtections', 'pickSwaps', 'stepienRule', 'rookieScale',
+    'rookieYears', 'rookieOptionYears', 'laterRoundYears'];
   var DEFAULTS = Object.freeze({
     draftEnabled: 'on', draftRounds: 2, lotteryEnabled: 'on', lotteryFormat: 'weighted', lotteryEligibility: 'non-playoff', lotteryBottom: 14,
     lotteryDraws: 4, lotteryOdds: '', draftMinAge: 19, draftMaxAge: 23, draftClassSize: 'auto', draftClassCustom: 90, draftQuality: 'normal',
-    pickTrading: 'on', pickProtections: 'on', pickSwaps: 'on', stepienRule: 'on', rookieScale: 'on'
+    pickTrading: 'on', pickProtections: 'on', pickSwaps: 'on', stepienRule: 'on', rookieScale: 'on',
+    rookieYears: 4, rookieOptionYears: 2, laterRoundYears: 2
   });
   // Structural rules: read when a draft's order is formed (HDDynasty RULE_TIMING 'draft')
   var STRUCTURAL = ['draftEnabled', 'draftRounds', 'lotteryEnabled', 'lotteryFormat', 'lotteryEligibility', 'lotteryBottom', 'lotteryDraws', 'lotteryOdds'];
   // Read when the next class is generated
   var GENERATION = ['draftMinAge', 'draftMaxAge', 'draftClassSize', 'draftClassCustom', 'draftQuality'];
   var LIMITS = { draftRounds: { min: 1, max: 7 }, lotteryBottom: { min: 2, max: 60 }, lotteryDraws: { min: 1, max: 40 },
-    draftMinAge: { min: 17, max: 22 }, draftMaxAge: { min: 17, max: 26 }, draftClassCustom: { min: 10, max: 400 } };
+    draftMinAge: { min: 17, max: 22 }, draftMaxAge: { min: 17, max: 26 }, draftClassCustom: { min: 10, max: 400 },
+    rookieYears: { min: 2, max: 5 }, rookieOptionYears: { min: 0, max: 4 }, laterRoundYears: { min: 1, max: 3 } };
   var ONOFF = { on: { label: 'On' }, off: { label: 'Off' } };
   var OPTIONS = {
     draftEnabled: { on: { label: 'On', detail: 'An annual rookie draft after the lottery, on draft night.' }, off: { label: 'Off', detail: 'No lottery and no draft: each year’s incoming players enter free agency on draft night and sign by negotiation. No new draft picks are created; history and existing picks are kept.' } },
@@ -170,6 +179,10 @@
     range('draftMinAge', 'Minimum draft age must be ' + LIMITS.draftMinAge.min + '–' + LIMITS.draftMinAge.max + '.');
     range('draftMaxAge', 'Maximum prospect age must be ' + LIMITS.draftMaxAge.min + '–' + LIMITS.draftMaxAge.max + '.');
     range('draftClassCustom', 'Class size must be ' + LIMITS.draftClassCustom.min + '–' + LIMITS.draftClassCustom.max + ' prospects.');
+    range('rookieYears', 'Rookie scale length must be ' + LIMITS.rookieYears.min + '–' + LIMITS.rookieYears.max + ' seasons.');
+    range('rookieOptionYears', 'Team-option seasons must be ' + LIMITS.rookieOptionYears.min + '–' + LIMITS.rookieOptionYears.max + '.');
+    range('laterRoundYears', 'Later-round contracts must be ' + LIMITS.laterRoundYears.min + '–' + LIMITS.laterRoundYears.max + ' seasons.');
+    if (!e.rookieYears && !e.rookieOptionYears && v.rookieOptionYears > v.rookieYears - 1) e.rookieOptionYears = 'At most ' + (v.rookieYears - 1) + ' of a ' + v.rookieYears + '-season deal can be team options: the first season is always guaranteed.';
     if (!e.draftMinAge && !e.draftMaxAge && v.draftMaxAge < v.draftMinAge) e.draftMaxAge = 'The maximum prospect age can’t be below the minimum draft age (' + v.draftMinAge + ').';
     var raw = r.lotteryOdds === undefined || r.lotteryOdds === null ? DEFAULTS.lotteryOdds : r.lotteryOdds;
     var list = parseOdds(raw);
@@ -319,6 +332,8 @@
     if (key === 'lotteryDraws') return v + (Number(v) === 1 ? ' pick drawn' : ' picks drawn');
     if (key === 'draftMinAge' || key === 'draftMaxAge') return 'Age ' + v;
     if (key === 'draftClassCustom') return v + ' prospects';
+    if (key === 'rookieYears' || key === 'laterRoundYears') return v + (Number(v) === 1 ? ' season' : ' seasons');
+    if (key === 'rookieOptionYears') return Number(v) === 0 ? 'No team options' : v + (Number(v) === 1 ? ' team-option season' : ' team-option seasons');
     if (key === 'lotteryOdds') return v ? parseOdds(v).map(function (x) { return x + '%'; }).join(' · ') : 'Default weighted odds';
     var o = OPTIONS[key] || ONOFF;
     return (o[v] || {}).label || String(v);
@@ -356,8 +371,26 @@
       rows.push({ key: 'swaps', label: 'Pick swaps', value: r.pickTrading === 'on' ? (r.pickSwaps === 'on' ? 'On' : 'Off (existing swaps stay)') : '—' });
       rows.push({ key: 'stepien', label: 'Stepien Rule', value: r.pickTrading === 'on' ? (r.stepienRule === 'on' ? 'On' : 'Off') : '—' });
       rows.push({ key: 'scale', label: 'Rookie salary scale', value: r.rookieScale === 'on' ? 'On' : 'Off (market contracts)' });
+      if (r.rookieScale === 'on') rows.push({ key: 'terms', label: 'Rookie contracts', value: termsText(rules) });
     }
     return rows;
+  }
+  var RAISES = [1, 1.05, 1.05, 1.1, 1.1];            // year-over-year scale multipliers (the first four: data/contract-rules.js ROOKIE.RAISES)
+  /**
+   * Contract shape for rookie-scale signings: { years, raises: [multiplier per season], optionSeasons: [1-based seasons
+   * with team options], laterYears }. The defaults give the classic 4 seasons, options in 3 and 4, a 2-season later-round minimum.
+   */
+  function rookieTerms(rules) {
+    var r = read(rules), y = clampInt(r.rookieYears, LIMITS.rookieYears), o = Math.min(clampInt(r.rookieOptionYears, LIMITS.rookieOptionYears), y - 1), opt = [];
+    for (var i = y - o + 1; i <= y; i++) opt.push(i);
+    return { years: y, raises: RAISES.slice(0, y), optionSeasons: opt, laterYears: clampInt(r.laterRoundYears, LIMITS.laterRoundYears) };
+  }
+  function clampInt(v, lim) { v = Math.round(Number(v)); return isFinite(v) ? Math.max(lim.min, Math.min(lim.max, v)) : lim.min; }
+  /** "1st round: 4 seasons (team options in 3–4) · later rounds: 2-season minimum" */
+  function termsText(rules) {
+    var t = rookieTerms(rules), o = t.optionSeasons;
+    return '1st round: ' + t.years + ' seasons (' + (o.length ? 'team option' + (o.length > 1 ? 's in seasons ' + o[0] + '–' + o[o.length - 1] : ' in season ' + o[0]) : 'no team options') + ') · later rounds: ' +
+      t.laterYears + '-season minimum' + (t.laterYears > 1 ? ' (only the first guaranteed)' : '');
   }
   /** Warnings about a configuration that is valid but probably unintended (teams: for the playoff field). -> [text] */
   function warnings(rules, n, teams) {
@@ -393,7 +426,7 @@
     read: read, validate: validate, problem: problem, warnings: warnings, summary: summary, valueLabel: valueLabel,
     lotteryOn: lotteryOn, format: format, qualifiers: qualifiers, eligibleCount: eligibleCount, weights: weights, firstPickOdds: firstPickOdds, draws: draws, oddsTable: oddsTable,
     parseOdds: parseOdds, oddsString: oddsString, normalize: normalize, equalOdds: equalOdds, defaultOdds: defaultOdds, resample: resample,
-    classSize: classSize, selections: selections, ageWeights: ageWeights, agesStandard: agesStandard, qualityLevel: qualityLevel,
+    classSize: classSize, selections: selections, rookieTerms: rookieTerms, termsText: termsText, ageWeights: ageWeights, agesStandard: agesStandard, qualityLevel: qualityLevel,
     ordinal: ordinal, roundShort: roundShort, roundWord: roundWord
   };
 });

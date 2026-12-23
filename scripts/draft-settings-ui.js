@@ -144,6 +144,9 @@
       el('section', { class: 'hd-panel gs-panel sch-panel ds-panel', 'aria-labelledby': fid('h-rookie'), 'data-ds-needs': 'draft' }, [
         el('h3', { class: 'hd-eyebrow', id: fid('h-rookie'), text: 'Rookie Contracts' }),
         seg('rookieScale', 'Rookie Salary Scale', r0.rookieScale),
+        field('rookieYears', 'First-Round Contract Length', select('rookieYears', range(O.rookieYears.min, O.rookieYears.max, function (x) { return x + ' seasons'; }, Dy.DEFAULT_RULES.rookieYears), r0.rookieYears)),
+        field('rookieOptionYears', 'Team-Option Seasons', select('rookieOptionYears', range(O.rookieOptionYears.min, O.rookieOptionYears.max, function (x) { return x === 0 ? 'None' : x + (x === 1 ? ' season' : ' seasons'); }, Dy.DEFAULT_RULES.rookieOptionYears), r0.rookieOptionYears), 'The last seasons of a first-round deal; the team decides a year ahead.'),
+        field('laterRoundYears', 'Later-Round Contract Length', select('laterRoundYears', range(O.laterRoundYears.min, O.laterRoundYears.max, function (x) { return x + (x === 1 ? ' season' : ' seasons'); }, Dy.DEFAULT_RULES.laterRoundYears), r0.laterRoundYears), 'A minimum-salary deal; only the first season is guaranteed.'),
         el('p', { class: 'hd-hint', 'data-ds-scale': '' })
       ]),
       el('section', { class: 'hd-panel gs-panel sch-panel ds-panel ds-wide', 'aria-labelledby': fid('h-sum') }, [
@@ -164,7 +167,7 @@
     }
     function values() {
       var v = {};
-      ['draftRounds', 'lotteryFormat', 'lotteryEligibility', 'draftMinAge', 'draftMaxAge', 'draftQuality', 'tradePickYears'].forEach(function (k) { v[k] = nodes[k].value; });
+      ['draftRounds', 'lotteryFormat', 'lotteryEligibility', 'draftMinAge', 'draftMaxAge', 'draftQuality', 'tradePickYears', 'rookieYears', 'rookieOptionYears', 'laterRoundYears'].forEach(function (k) { v[k] = nodes[k].value; });
       ['draftEnabled', 'lotteryEnabled', 'draftClassSize', 'pickTrading', 'pickProtections', 'pickSwaps', 'stepienRule', 'rookieScale'].forEach(function (k) { v[k] = radio(k); });
       v.lotteryBottom = nodes.lotteryBottom.value;
       v.draftClassCustom = nodes.draftClassCustom.value;
@@ -174,7 +177,7 @@
     }
     function set(r) {
       var x = Object.assign({}, Dy.DEFAULT_RULES, r || {});
-      ['draftRounds', 'lotteryFormat', 'lotteryEligibility', 'draftMinAge', 'draftMaxAge', 'draftQuality', 'tradePickYears'].forEach(function (k) { nodes[k].value = String(x[k]); });
+      ['draftRounds', 'lotteryFormat', 'lotteryEligibility', 'draftMinAge', 'draftMaxAge', 'draftQuality', 'tradePickYears', 'rookieYears', 'rookieOptionYears', 'laterRoundYears'].forEach(function (k) { nodes[k].value = String(x[k]); });
       ['draftEnabled', 'lotteryEnabled', 'draftClassSize', 'pickTrading', 'pickProtections', 'pickSwaps', 'stepienRule', 'rookieScale'].forEach(function (k) { setRadio(k, x[k]); });
       nodes.lotteryBottom.value = String(x.lotteryBottom);
       nodes.draftClassCustom.value = String(x.draftClassCustom);
@@ -268,6 +271,7 @@
       show(nodes.lotteryBottomField, lot && nodes.lotteryEligibility.value === 'bottom');
       show(nodes.draftClassCustomField, radio('draftClassSize') === 'custom');
       show(nodes.tradePickYearsField, raw.pickTrading === 'on'); show(nodes.stepienRuleField, raw.pickTrading === 'on'); show(nodes.pickProtectionsField, raw.pickTrading === 'on'); show(nodes.pickSwapsField, raw.pickTrading === 'on');
+      ['rookieYearsField', 'rookieOptionYearsField', 'laterRoundYearsField'].forEach(function (k) { show(nodes[k], raw.rookieScale === 'on'); });
       var L = lotteryTeams(raw);
       if (nodes.lotteryDraws && Number(nodes.lotteryDraws.options[nodes.lotteryDraws.options.length - 1].value) !== Math.max(L, Number(nodes.lotteryDraws.value))) renderDraws(Number(nodes.lotteryDraws.value));
       // hints
@@ -286,7 +290,9 @@
       var hc = sections[2].querySelector('[data-ds-hint="draftClassCustom"]');
       if (hc) hc.textContent = DR.LIMITS.draftClassCustom.min + '–' + DR.LIMITS.draftClassCustom.max + ' prospects. Automatic would generate ' + DR.classSize(Object.assign({}, v, { draftClassSize: 'auto' }), n()) + '.';
       var sc = sections[4].querySelector('[data-ds-scale]');
-      if (sc) sc.textContent = raw.rookieScale === 'on' ? 'Salaries follow the league’s salary cap (no fixed dollar amounts): the first pick earns about 7.2% of the cap in year 1, the last first-round pick about 1.6%, with raises of 5%, 5% and 10% after that. Contracts already signed never change.' : 'Contracts already signed never change.';
+      var rz = DR.rookieTerms(raw).raises.slice(1).map(function (x) { return Math.round((x - 1) * 100) + '%'; });
+      if (sc) sc.textContent = raw.rookieScale === 'on' ? 'Salaries follow the league’s salary cap (no fixed dollar amounts): the first pick earns about 7.2% of the cap in year 1, the last first-round pick about 1.6%, with raises of ' +
+        (rz.length > 1 ? rz.slice(0, -1).join(', ') + ' and ' + rz[rz.length - 1] : rz[0]) + ' after that. Contracts already signed never change.' : 'Contracts already signed never change.';
       // custom odds + preview
       var errs = {};
       Object.keys(check.errors).forEach(function (k) { if (KEYS.indexOf(k) !== -1) errs[k] = check.errors[k]; });
