@@ -20,6 +20,10 @@
        source: 'generated' | 'former-player'
      }
 
+   Former players enter coaching on their own personality (considerCoaching);
+   a Male or Female Coaches setting takes only that gender, a custom share
+   anyone (scripts/coaching-staff.js balances the inflow at each rollover).
+
    Effects (single place): gameModifiers() for the game engine,
    progressionMultiplier() for development, scoutingError() for scouting,
    moraleFactor() / rotationSize() / rotationOrder() used by morale today,
@@ -240,12 +244,16 @@
     var s = store(save);
     var id = 'coach-p-' + player.id;
     if (s.items[id]) return s.items[id];
+    // a Male or Female Coaches setting (scripts/personnel.js) takes only that gender into coaching;
+    // a custom share takes anyone (scripts/coaching-staff.js onNewSeason balances the inflow)
+    var sh = coachShare(save);
+    if ((sh <= 0 && player.gender === 'F') || (sh >= 1 && player.gender === 'M')) return null;
     var r = R.rng('coach-career:' + R.seedOf(save) + ':' + player.id);
     if (!r.chance(coachingInterest(player))) return null;
     var c = {
       id: id,
       firstName: player.firstName, lastName: player.lastName, suffix: player.suffix || null,
-      nameOrder: player.nameOrder, nameOrigin: player.nameOrigin, gender: player.gender || 'M',
+      nameOrder: player.nameOrder, nameOrigin: player.nameOrigin, gender: player.gender === 'F' || player.gender === 'M' ? player.gender : null,   // never guessed
       birthDate: player.birthDate, nationality: player.nationality, birthCity: player.birthCity, birthRegion: player.birthRegion || null,
       birthCountry: player.birthCountry, college: player.college,
       relatives: (player.relatives || []).map(function (x) { return { relation: x.relation, name: x.name, playerId: x.playerId || null }; }),

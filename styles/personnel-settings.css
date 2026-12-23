@@ -38,6 +38,8 @@
 .ps-demo-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 0.9375rem; }
 .ps-demo-table th, .ps-demo-table td { padding: 0.45rem 0.6rem; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; color: var(--text); }
 .ps-demo-table th:first-child { text-align: left; }
+.ps-demo-table td:nth-child(2), .ps-demo-table thead th:nth-child(2) { text-align: left; }
+.ps-demo-table td:nth-child(2) { white-space: normal; min-width: 7.5rem; }
 .ps-demo-table thead th { color: var(--text-muted); font-size: 0.8125rem; font-weight: 700; }
 
 @media (prefers-reduced-motion: reduce) { .ps-bar-m, .ps-bar-f { transition: none; } }
