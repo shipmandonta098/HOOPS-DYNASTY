@@ -18,7 +18,8 @@
      createdAt, updatedAt, lastPlayedAt,          // ISO timestamps
      league:   { name, foundedYear, conferences[{ id, name, teamIds[] }], teamIds[],
                  rules: { seasonGames, playoffRounds, playoffSeries, playoffByes, playoffPlayIn, playoffSplit, playoffReseed, difficulty,
-                          rosterSize, salaryCap, luxuryTax } },   // chosen at creation
+                          rosterSize, salaryCap, luxuryTax, playerGender, playerFemalePct, coachGender, coachFemalePct,
+                          ownerGender, ownerFemalePct } },   // chosen at creation (personnel: scripts/personnel.js)
      gm:       { name, teamId },
      calendar: { startYear, seasonYear, seasonLabel, phase, currentDate },
      onboarding: { ownerIntroCompleted, completedAt },
@@ -56,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 53;
+  var SCHEMA_VERSION = 54;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -84,6 +85,7 @@
       playerCareer: dep('HDPlayerCareer', './player-career.js'),
       season: dep('HDSeason', './season.js'),
       playoffFormat: dep('HDPlayoffFormat', './playoff-format.js'),
+      personnel: dep('HDPersonnel', './personnel.js'),
       energy: dep('HDEnergy', './energy.js'),
       teams: dep('HDTeams', './teams.js'),
       playerAttributes: dep('HDPlayerAttributes', './player-attributes.js'),
@@ -232,13 +234,26 @@
       'first-non-lottery': { label: 'After all lottery teams', detail: 'A new franchise picks after every lottery team and before the playoff teams.' },
       'last': { label: 'Last in each round', detail: 'A new franchise picks after every existing team.' }
     },
-    // Who is generated (heights, names, colleges, portraits...). Set at
-    // creation only: changing it would mean regenerating every player.
+    // Personnel generation (scripts/personnel.js): who is generated in each category — players,
+    // coaches, owners — set independently. Applies to people generated from then on; nobody who
+    // already exists changes. Each category also has a women's share 0–100 for Custom Distribution
+    // (playerFemalePct / coachFemalePct / ownerFemalePct).
     playerGender: {
-      'male':   { label: 'Men', detail: 'A men’s league.' },
-      'female': { label: 'Women', detail: 'A women’s league: shorter at every position, far fewer dunks, women’s college powerhouses.' },
-      'mixed':  { label: 'Mixed', detail: 'About half the players are women and half are men.' }
+      'male':   { label: 'Male', detail: 'Every new player is a man.' },
+      'female': { label: 'Female', detail: 'Every new player is a woman: shorter at every position, far fewer dunks, women’s college powerhouses.' },
+      'custom': { label: 'Custom Distribution', detail: 'Men and women in the share you choose, on the same rosters, standings, drafts and leaderboards.' }
     },
+    coachGender: {
+      'male':   { label: 'Male', detail: 'Every new coach is a man.' },
+      'female': { label: 'Female', detail: 'Every new coach is a woman.' },
+      'custom': { label: 'Custom Distribution', detail: 'Men and women in the share you choose. Gender never affects a coach’s ability, contract or hiring.' }
+    },
+    ownerGender: {
+      'male':   { label: 'Male', detail: 'Every new owner is a man.' },
+      'female': { label: 'Female', detail: 'Every new owner is a woman.' },
+      'custom': { label: 'Custom Distribution', detail: 'Men and women in the share you choose. Gender never affects an owner’s wealth, personality or traits.' }
+    },
+    femalePct: { min: 0, max: 100 },
     salaryCap: { min: 50000000, max: 500000000 },
     luxuryTax: { min: 50000000, max: 600000000 },
     // Schedule (scripts/schedule.js) — used when a season's schedule is generated
@@ -319,6 +334,11 @@
     rivalryNews: 'on',
     rivalryTicker: 'on',
     playerGender: 'male',
+    playerFemalePct: 50,
+    coachGender: 'custom',
+    coachFemalePct: 10,
+    ownerGender: 'custom',
+    ownerFemalePct: 15,
     salaryCap: 141000000,
     luxuryTax: 171300000,
     enablePreseason: 'off',
@@ -353,7 +373,6 @@
     var v = {
       seasonGames: input.seasonGames != null ? num(input.seasonGames) : DEFAULT_RULES.seasonGames,
       difficulty: input.difficulty || DEFAULT_RULES.difficulty,
-      playerGender: input.playerGender || DEFAULT_RULES.playerGender,
       rosterSize: input.rosterSize != null ? num(input.rosterSize) : DEFAULT_RULES.rosterSize,
       salaryCap: money('salaryCap'),
       luxuryTax: money('luxuryTax'),
@@ -443,7 +462,10 @@
     if (pin.playoffSeries !== undefined && PF.seriesList(pin.playoffSeries).length !== pn.rounds) errors.playoffSeries = 'Choose a series length for each of the ' + pn.rounds + ' rounds.';
     PF.structure(v, null, { rulesOnly: true }).errors.forEach(function (e) { if (!errors[e.key]) errors[e.key] = e.text; });
     if (!Object.prototype.hasOwnProperty.call(o.difficulty, v.difficulty)) errors.difficulty = 'Choose a difficulty.';
-    if (!Object.prototype.hasOwnProperty.call(o.playerGender, v.playerGender)) errors.playerGender = 'Choose who plays in the league.';
+    // personnel generation (HDPersonnel.validate: an old 'mixed' player setting reads as custom 50%)
+    var pg = deps().personnel.validate(input);
+    Object.keys(pg.values).forEach(function (k) { v[k] = pg.values[k]; });
+    Object.keys(pg.errors).forEach(function (k) { errors[k] = pg.errors[k]; });
     if (!Number.isInteger(v.rosterSize) || v.rosterSize < o.rosterSize.min || v.rosterSize > o.rosterSize.max) {
       errors.rosterSize = 'Roster size must be ' + o.rosterSize.min + '–' + o.rosterSize.max + ' players.';
     }
@@ -481,6 +503,12 @@
       (n.byes ? ', ' + n.byes + (n.byes === 1 ? ' bye' : ' byes') : '') + (n.split ? '' : ', league-wide') + (n.reseed ? ', reseeded' : '');
   }
 
+  // 'Male' / 'Female' / '60% men, 40% women'
+  function personnelText(r, cat) {
+    var st = deps().personnel.setting(r, cat);
+    return st.mode === 'custom' ? (100 - st.pct) + '% men, ' + st.pct + '% women' : RULE_OPTIONS.playerGender[st.mode].label;
+  }
+
   function rulesSummary(rules) {
     var r = rules || DEFAULT_RULES;
     var gl = gameLength(r);
@@ -492,7 +520,9 @@
       playoffs: playoffSummaryText(r),
       difficulty: (RULE_OPTIONS.difficulty[r.difficulty] || {}).label,
       roster: r.rosterSize + ' players',
-      players: (RULE_OPTIONS.playerGender[r.playerGender || 'male'] || {}).label,
+      players: personnelText(r, 'players'),
+      coaches: personnelText(r, 'coaches'),
+      owners: personnelText(r, 'owners'),
       salaryCap: '$' + (r.salaryCap / 1e6).toFixed(1) + 'M',
       luxuryTax: '$' + (r.luxuryTax / 1e6).toFixed(1) + 'M'
     };
@@ -512,7 +542,8 @@
   var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat'];
   var RULE_KEYS = ['calendarFormat', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'seasonGames', 'playoffRounds', 'playoffSeries', 'playoffByes', 'playoffPlayIn', 'playoffSplit', 'playoffReseed', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
-    'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES);
+    'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES)
+    .concat(['playerGender', 'playerFemalePct', 'coachGender', 'coachFemalePct', 'ownerGender', 'ownerFemalePct']);
   var RULE_TIMING = Object.freeze({
     seasonGames: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
     enablePreseason: 'schedule', preseasonGames: 'schedule', openingDate: 'schedule', endDate: 'schedule', seasonCalendar: 'schedule',
@@ -542,7 +573,9 @@
     hofEnabled: 'anytime', hofWait: 'anytime', hofStandard: 'anytime', hofTiming: 'anytime',
     // rivalries read their rules at every event
     rivalries: 'anytime', rivalryTeams: 'anytime', rivalryPlayers: 'anytime', rivalryGeo: 'anytime', rivalryGrowth: 'anytime', rivalryDecay: 'anytime',
-    rivalryAttendance: 'anytime', rivalryNews: 'anytime', rivalryTicker: 'anytime'
+    rivalryAttendance: 'anytime', rivalryNews: 'anytime', rivalryTicker: 'anytime',
+    // personnel generation: read whenever someone is generated (existing personnel never changes)
+    playerGender: 'anytime', playerFemalePct: 'anytime', coachGender: 'anytime', coachFemalePct: 'anytime', ownerGender: 'anytime', ownerFemalePct: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
@@ -559,7 +592,9 @@
     expansionOrder: 'Expansion: draft order', expansionRookie: 'Expansion: first rookie-draft pick',
     hofEnabled: 'Hall of Fame', hofWait: 'Hall of Fame waiting period', hofStandard: 'Hall of Fame standard', hofTiming: 'Hall of Fame ceremony',
     rivalries: 'Rivalries', rivalryTeams: 'Franchise rivalries', rivalryPlayers: 'Player rivalries', rivalryGeo: 'Geographic rivalries',
-    rivalryGrowth: 'Rivalry growth', rivalryDecay: 'Rivalry decay', rivalryAttendance: 'Rivalry attendance and fan hype', rivalryNews: 'Rivalry news', rivalryTicker: 'Rivalry ticker'
+    rivalryGrowth: 'Rivalry growth', rivalryDecay: 'Rivalry decay', rivalryAttendance: 'Rivalry attendance and fan hype', rivalryNews: 'Rivalry news', rivalryTicker: 'Rivalry ticker',
+    playerGender: 'Player generation', playerFemalePct: 'Players: women’s share', coachGender: 'Coach generation', coachFemalePct: 'Coaches: women’s share',
+    ownerGender: 'Owner generation', ownerFemalePct: 'Owners: women’s share'
   });
 
   // True while the regular season or playoffs are under way
@@ -618,6 +653,8 @@
       case 'rivalries': case 'rivalryTeams': case 'rivalryPlayers': case 'rivalryGeo': case 'rivalryGrowth': case 'rivalryDecay':
       case 'rivalryAttendance': case 'rivalryNews': case 'rivalryTicker': return (o[key][value] || {}).label || String(value);
       case 'hofWait': return value + (value === 1 ? ' year' : ' years');
+      case 'playerGender': case 'coachGender': case 'ownerGender': return (o[key][value] || {}).label || String(value);
+      case 'playerFemalePct': case 'coachFemalePct': case 'ownerFemalePct': return value + '%';
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
   }
@@ -1266,15 +1303,55 @@
     };
   }
 
-  // The owner of a team (the catalog owner, or a neutral ownership group)
-  function ownerFor(save, t) {
-    var x = deps(), rules = save.league.rules || DEFAULT_RULES;
-    var base = x.owners.byFranchise(t.franchiseId) || {
-      // A team with no catalog owner (e.g. an expansion franchise): neutral defaults.
-      id: 'own-' + t.id, franchiseId: t.franchiseId, name: t.city + ' Ownership Group', title: 'Ownership Group',
-      personality: 'balanced', traits: { ambition: 60, patience: 60, spending: 55 },
-      portrait: x.portraits.generate('owner:' + t.id, { older: true })
+  // Owner genders for a league created at once (HDPersonnel.assign: exactly round(n × share) women).
+  // Which franchises get the women's places is random, never by market, quality or region; the draw
+  // goes first among franchises whose catalog owner (data/owners.js) is a woman and then among the
+  // rest, so as many hand-written owners as possible are kept. -> { teamId: 'M' | 'F' }
+  function ownerGenders(save, teams) {
+    var x = deps(), P = x.personnel, r = x.random.rng('owner-genders:' + seedOf(save));
+    var k = P.assign(teams.length, P.share(save.league.rules, 'owners'), r).filter(function (g) { return g === 'F'; }).length;
+    var fem = [], other = [];
+    teams.forEach(function (t) { var b = x.owners.byFranchise(t.franchiseId); (b && b.gender === 'F' ? fem : other).push(t.id); });
+    var order = (k > 0 && k < teams.length ? r.shuffle(fem) : fem).concat(k > 0 && k < teams.length ? r.shuffle(other) : other);
+    var out = {};
+    teams.forEach(function (t) { out[t.id] = 'M'; });
+    order.slice(0, k).forEach(function (id) { out[id] = 'F'; });
+    return out;
+  }
+
+  // 'Owner & Chairman' <-> 'Owner & Chairwoman' (every other title is the same for anyone)
+  function ownerTitle(title, gender) {
+    return gender === 'F' ? String(title).replace(/Chairman/g, 'Chairwoman') : String(title).replace(/Chairwoman/g, 'Chairman');
+  }
+
+  // A newly generated owner of the given gender. The franchise's catalog owner (if any) still decides
+  // personality, traits and attire: gender changes the name, title wording and portrait only.
+  function generatedOwner(save, t, gender, base) {
+    var x = deps(), seed = seedOf(save), used = {};
+    (save.players || []).forEach(function (p) { if (p.firstName) used[x.playerIdentity.fold(x.playerIdentity.fullName(p))] = true; });
+    (save.owners || []).forEach(function (o) { used[x.playerIdentity.fold(o.name)] = true; });
+    var idn = x.playerIdentity.generateIdentity({ id: 'owner-' + t.id, age: 60, gender: gender }, seed + ':owner', { usShare: 0.85, used: used });
+    var portrait = x.portraits.generate('owner:' + seed + ':' + t.id, { older: true, female: gender === 'F' });
+    if (base) portrait.attire = base.portrait.attire;
+    return {
+      id: base ? base.id + '-' + gender.toLowerCase() : 'own-' + t.id, franchiseId: t.franchiseId, gender: gender,
+      name: x.playerIdentity.fullName(idn), title: base ? ownerTitle(base.title, gender) : 'Principal Owner',
+      personality: base ? base.personality : 'balanced',
+      traits: base ? base.traits : { ambition: 60, patience: 60, spending: 55 },
+      portrait: portrait
     };
+  }
+
+  /**
+   * The owner of a team. gender: from ownerGenders at league creation; omitted (an expansion
+   * franchise, a replacement) it is drawn from the Owners setting (HDPersonnel). The catalog owner
+   * is used when the genders match; otherwise a new owner is generated (generatedOwner).
+   */
+  function ownerFor(save, t, gender) {
+    var x = deps(), rules = save.league.rules || DEFAULT_RULES, P = x.personnel;
+    if (!gender) gender = P.genderFor(x.random.rng('owner-gender:' + seedOf(save) + ':' + t.id), P.share(rules, 'owners'));
+    var cat = x.owners.byFranchise(t.franchiseId);
+    var base = cat && cat.gender === gender ? cat : generatedOwner(save, t, gender, cat);
     var market = x.franchises.marketSize(t.marketSize);
     return x.ownership.buildOwner(base, t, {
       gmName: save.gm.name,
@@ -1483,7 +1560,7 @@
 
     // Rosters first: team strength is then derived from the roster.
     if (!Array.isArray(save.players)) {
-      var league = x.roster.generateLeague(save.teams, seedOf(save), { rosterSize: rules.rosterSize, gender: rules.playerGender || 'male' });
+      var league = x.roster.generateLeague(save.teams, seedOf(save), { rosterSize: rules.rosterSize, genderShare: x.personnel.share(rules, 'players') });
       save.players = league.players;
       save.lineups = league.lineups;
       save.teams.forEach(function (t) {
@@ -1504,7 +1581,9 @@
     if (!Array.isArray(save.rosterHistory)) save.rosterHistory = [];
 
     if (!Array.isArray(save.owners)) {
-      save.owners = save.teams.map(function (t) { return ownerFor(save, t); });
+      var og = ownerGenders(save, save.teams);
+      save.owners = [];
+      save.teams.forEach(function (t) { save.owners.push(ownerFor(save, t, og[t.id])); });
     }
 
     if (!save.standings) {
@@ -2033,6 +2112,31 @@
       }
       s.schemaVersion = 53;
       return s;
+    },
+    // v53 -> v54: personnel generation settings (scripts/personnel.js). The player setting keeps its
+    // meaning ('mixed' becomes custom 50%); coaches keep what the player setting used to give them
+    // (men's league: men; women's: 65% women; mixed: 50%); owners take the default. Owners on record
+    // get their catalog gender (data/owners.js); an ownership group has none (they). Nobody's existing
+    // gender changes.
+    53: function (s) {
+      var r = s.league && s.league.rules;
+      if (r && r.coachGender === undefined) {
+        var old = r.playerGender || 'male';
+        r.playerGender = old === 'mixed' ? 'custom' : old === 'female' ? 'female' : 'male';
+        r.playerFemalePct = 50;
+        r.coachGender = old === 'male' ? 'male' : 'custom';
+        r.coachFemalePct = old === 'female' ? 65 : old === 'mixed' ? 50 : DEFAULT_RULES.coachFemalePct;
+        r.ownerGender = DEFAULT_RULES.ownerGender;
+        r.ownerFemalePct = DEFAULT_RULES.ownerFemalePct;
+      }
+      var cat = deps().owners;
+      (s.owners || []).forEach(function (o) {
+        if (o.gender !== undefined) return;
+        var c = cat.OWNERS.filter(function (x) { return x.id === o.id; })[0];
+        o.gender = c && c.name === o.name ? c.gender : null;
+      });
+      s.schemaVersion = 54;
+      return s;
     }
   };
 
@@ -2220,7 +2324,8 @@
           o.traits && isInt(o.traits.ambition, 0, 100) && isInt(o.traits.patience, 0, 100) && isInt(o.traits.spending, 0, 100) &&
           isInt(o.confidence, 0, 100) && validPortrait(o.portrait) && o.expectations &&
           validObjectives(o.expectations.season) && validObjectives(o.expectations.financial) && validObjectives(o.expectations.longTerm) &&
-          (o.welcomeMessage === null || isText(o.welcomeMessage, 2000));
+          (o.welcomeMessage === null || isText(o.welcomeMessage, 2000)) &&
+          (o.gender === undefined || o.gender === null || o.gender === 'M' || o.gender === 'F');
         req(ok, 'Invalid ownership record.');
         if (o) ownerTeams[o.teamId] = true;
       });

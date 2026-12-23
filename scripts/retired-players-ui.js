@@ -233,6 +233,7 @@
     add(c.mip, 'Most Improved Player', 'Most Improved Player awards');
     add(c.sixthMan, 'Sixth Man of the Year', 'Sixth Man of the Year awards');
     add(c.sixthWoman, 'Sixth Woman of the Year', 'Sixth Woman of the Year awards');
+    add(c.sixthPlayer, 'Sixth Player of the Year', 'Sixth Player of the Year awards');
     // weekly and monthly honors (scripts/honors.js): "18× Player of the Week"
     [['potw', 'Player of the Week'], ['potm', 'Player of the Month'], ['rotm', 'Rookie of the Month']].forEach(function (x) {
       if (c[x[0]]) items.push({ n: c[x[0]] + '×', label: x[1], detail: null });

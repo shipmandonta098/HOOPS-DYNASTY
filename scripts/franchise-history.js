@@ -85,7 +85,7 @@
       cols.forEach(function (k) {
         var w = s.winners[k];
         if (!w || w.teamId !== teamId) return;
-        out.push({ seasonYear: Y, award: k, label: Aw.label(save, k), kind: w.kind, id: w.id || null, name: w.name || null, user: !!w.user });
+        out.push({ seasonYear: Y, award: k, label: w.label || Aw.label(save, k), kind: w.kind, id: w.id || null, name: w.name || null, user: !!w.user });
       });
     });
     return out;

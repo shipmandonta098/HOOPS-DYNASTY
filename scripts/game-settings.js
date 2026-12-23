@@ -158,11 +158,6 @@
     form.appendChild(el('div', { class: 'nd-rules-grid gss-grid' }, [
       el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-comp' }, [
         el('h2', { class: 'hd-eyebrow', id: id + '-h-comp', text: 'Competition' }),
-        el('div', { class: 'hd-field gss-field', 'data-field': 'playerGender' }, [
-          el('span', { class: 'hd-label', text: 'Players' }),
-          el('p', { class: 'gss-fixed', text: (O.playerGender[cur.playerGender || 'male'] || O.playerGender.male).label }),
-          el('div', { class: 'gss-rule-note' }, [el('span', { class: 'gss-tag' }, [dom.icon('lock'), el('span', { text: 'Set when the league was created' })])])
-        ]),
         segField('difficulty', 'Difficulty', Object.keys(O.difficulty).map(function (k) { return { value: k, label: O.difficulty[k].label }; })),
         rosterField
       ]),
@@ -273,6 +268,22 @@
       el('div', { class: 'nd-rules-grid gss-grid pf-grid' }, pf.sections)
     ]));
 
+    /* --- Personnel & Generation (scripts/personnel-settings-ui.js) ---------------- */
+    var PeU = window.HDPersonnelSettingsUI;
+    var ps = PeU.build({
+      prefix: id + '-ps', rules: next, save: save,
+      sizes: function () { var n = save.teams.length; return { players: n * (Number(rosterInput.value) || next.rosterSize), coaches: n, owners: n }; },
+      onChange: function () { if (typeof refresh === 'function' && initial != null) refresh(); }
+    });
+    form.appendChild(el('div', { class: 'gss-category', 'aria-labelledby': id + '-h-personnel' }, [
+      el('div', { class: 'gss-category-head' }, [
+        el('h2', { class: 'gss-category-title', id: id + '-h-personnel', text: 'Personnel & Generation' })
+      ]),
+      el('p', { class: 'gss-category-sub', text: 'Who is generated as players, coaches and owners, set separately for each. Gender sets names, portraits and (players) height, never ability, potential, contracts, wealth or traits.' }),
+      el('p', { class: 'ps-notice', role: 'note' }, [dom.icon('alert'), el('span', { text: window.HDPersonnel.NOTICE })]),
+      el('div', { class: 'nd-rules-grid gss-grid ps-grid' }, ps.sections)
+    ]));
+
     var status = el('p', { class: 'gss-status', role: 'status', 'aria-live': 'polite' });
     var dirtyNote = el('span', { class: 'gss-dirty', hidden: true, text: 'Unsaved changes' });
     var saveBtn = el('button', { class: 'hd-btn is-primary', type: 'submit', disabled: true, text: 'Save changes' });
@@ -303,7 +314,7 @@
         if (inp.type === 'radio') { if (inp.checked) v[k] = inp.value; }
         else v[k] = inp.value;
       });
-      return Object.assign(v, sched.values(), pf.values());
+      return Object.assign(v, sched.values(), pf.values(), ps.values());
     }
     var initial = null;
     initial = JSON.stringify(Dy.validateRules(values()).values);
@@ -406,6 +417,7 @@
         var d = Dy.DEFAULT_RULES;
         sched.set(d);
         pf.set(d);
+        ps.set(d);
         form.querySelector('[data-rule="difficulty"][value="' + d.difficulty + '"]').checked = true;
         rosterInput.value = String(d.rosterSize);
         form.querySelector('[data-rule="salaryCapM"]').value = (d.salaryCap / 1e6).toFixed(1);
@@ -446,6 +458,7 @@
       if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length) {
         showErrors(Object.assign({}, check.errors, sr.errors));
         pf.showErrors(pr.errors);
+        ps.showErrors(check.errors);
         if (pf.focusError()) return;
         var first = form.querySelector('[aria-invalid="true"]');
         if (first) first.focus();
@@ -467,12 +480,14 @@
         showErrors(res.errors);
         sched.showErrors(res.errors);
         pf.showErrors(res.errors);
+        ps.showErrors(res.errors);
         if (pf.focusError()) return;
         var bad = form.querySelector('#' + id + '-' + Object.keys(res.errors)[0]);
         if (bad) bad.focus();
         return;
       }
       showErrors({});
+      ps.showErrors({});
       persist(copy, summary(res, copy));
     });
 

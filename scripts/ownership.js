@@ -209,6 +209,7 @@
       id: base.id,
       franchiseId: base.franchiseId,
       teamId: team.id,
+      gender: base.gender === 'F' || base.gender === 'M' ? base.gender : null,   // null: an ownership group (they)
       name: base.name,
       title: base.title,
       personality: base.personality,

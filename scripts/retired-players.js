@@ -330,7 +330,7 @@
       champ: aw.CHAMP || 0, mvp: aw.MVP || 0, fmvp: aw.FMVP || 0, dpoy: aw.DPOY || 0, as: aw.AS || 0,
       allLeague: (aw.ALL1 || 0) + (aw.ALL2 || 0) + (aw.ALL3 || 0), all1: aw.ALL1 || 0, all2: aw.ALL2 || 0, all3: aw.ALL3 || 0,
       allDef: (aw.DEF1 || 0) + (aw.DEF2 || 0), def1: aw.DEF1 || 0, def2: aw.DEF2 || 0,
-      roy: aw.ROY || 0, mip: aw.MIP || 0, sixthMan: (aw.SMOY || 0) + (aw['6MOY'] || 0), sixthWoman: aw['6WOY'] || 0
+      roy: aw.ROY || 0, mip: aw.MIP || 0, sixthMan: (aw.SMOY || 0) + (aw['6MOY'] || 0), sixthWoman: aw['6WOY'] || 0, sixthPlayer: aw['6POY'] || 0
     };
     // weekly and monthly honors (scripts/honors.js; every one counts, several a season)
     var hon = deps().Hon && save.honors ? deps().Hon.counts(save, pid) : { POTW: 0, POTM: 0, ROTM: 0 };

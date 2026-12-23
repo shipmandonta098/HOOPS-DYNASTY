@@ -575,7 +575,7 @@
         .concat([el('span', { class: 'lg-muted', text: '×' + top })]));
     }
     var sixth = Aw && Aw.sixthLabel ? Aw.sixthLabel(save) : 'Sixth Man of the Year';
-    var AW = { MVP: ['MVP', 'Most Valuable Player'], DPOY: ['DPOY', 'Defensive Player of the Year'], ROY: ['ROY', 'Rookie of the Year'], SMOY: [/Woman/.test(sixth) ? '6WOY' : '6MOY', sixth],
+    var AW = { MVP: ['MVP', 'Most Valuable Player'], DPOY: ['DPOY', 'Defensive Player of the Year'], ROY: ['ROY', 'Rookie of the Year'], SMOY: [Aw && Aw.shortLabel ? Aw.shortLabel(save, 'SMOY') : '6MOY', sixth],
       MIP: ['MIP', 'Most Improved Player'], COTY: ['COTY', 'Coach of the Year'], EOTY: ['EOTY', 'Executive of the Year'] };
     function winnerCell(w, r) {
       if (!w) return el('span', { class: 'lg-muted', text: r.current && !r.awardsFinal ? 'Pending' : '—' });

@@ -16,7 +16,8 @@
           player / coach / GM records, events, news; idempotent; playoffs change nothing
         · history kept into the next season; save / load; the 32 → 33 migration
         · All-Defensive Teams from the position-adjusted DPOY ranking; the DPOY race stays league-wide
-     B) A 29-game women's league: requirements scale, "Sixth Woman of the Year" / 6WOY.
+     B) A 29-game women's league: requirements scale, "Sixth Woman of the Year" / 6WOY;
+        a mixed league: "Sixth Player of the Year" / 6POY.
      node tools/validate-awards.js */
 'use strict';
 var F = require('../data/franchises.js');
@@ -208,7 +209,7 @@ ok(sw.finalized && sw.races.MVP.rows.length > 0 && sw.races.MVP.rows.every(funct
 ok(sw.winners.SMOY && sw.winners.SMOY.code === '6WOY' && (w.careerStats.awards[sw.winners.SMOY.id] || []).some(function (a) { return a.code === '6WOY'; }), '6WOY on the winner’s record');
 ok(D.validateDynasty(w).valid, 'valid save');
 var mixed = mk('Mixed League', 'fr-005', { seasonGames: 29, playerGender: 'mixed' });
-ok(A.label(mixed, 'SMOY') === 'Sixth Man / Sixth Woman of the Year' && A.code(mixed, 'SMOY', 'F') === '6WOY' && A.code(mixed, 'SMOY', 'M') === '6MOY', 'mixed league: the code follows the winner');
+ok(A.label(mixed, 'SMOY') === 'Sixth Player of the Year' && A.code(mixed, 'SMOY') === '6POY' && A.shortLabel(mixed, 'SMOY') === '6POY', 'mixed league: Sixth Player of the Year / 6POY');
 
 console.log(fails ? '\n' + fails + ' check(s) FAILED' : '\nAll award checks passed');
 process.exit(fails ? 1 : 0);

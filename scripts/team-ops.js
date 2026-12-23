@@ -64,8 +64,8 @@
   'use strict';
   var node = typeof module === 'object' && module.exports;
   var api = factory(function () {
-    return node ? { R: require('./random.js'), Identity: require('./player-identity.js'), Portraits: require('./portraits.js'), Season: require('./season.js') }
-      : { R: root.HDRandom, Identity: root.HDPlayerIdentity, Portraits: root.HDPortraits, Season: root.HDSeason };
+    return node ? { R: require('./random.js'), Identity: require('./player-identity.js'), Portraits: require('./portraits.js'), Season: require('./season.js'), Personnel: require('./personnel.js') }
+      : { R: root.HDRandom, Identity: root.HDPlayerIdentity, Portraits: root.HDPortraits, Season: root.HDSeason, Personnel: root.HDPersonnel };
   });
   if (node) module.exports = api;
   else root.HDTeamOps = api;
@@ -133,7 +133,7 @@
   function newStaff(save, role, salt) {
     var st = save.teamOps, id = 'staff-' + (st.nextId++), r = deps().R.rng('team-ops:' + st.seed + ':' + id + ':' + salt);
     var C = CONFIG.rating, rating = Math.round(clamp(C.mean + r.normal() * C.sd, C.min, C.max));
-    var age = r.int(30, 66), gender = (save.league && save.league.rules && save.league.rules.playerGender) === 'female' && r.next() < 0.5 ? 'F' : r.next() < 0.12 ? 'F' : 'M';
+    var age = r.int(30, 66), gender = deps().Personnel.genderFor(r, deps().Personnel.share(save.league && save.league.rules, 'coaches'));   // staff follow the Coaches setting
     var idn = deps().Identity.generateIdentity({ id: id, age: age, gender: gender }, seedOf(save) + ':staff', { usShare: 0.8 });
     var P = deps().Portraits;
     return {

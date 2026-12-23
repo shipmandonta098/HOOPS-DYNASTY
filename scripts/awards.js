@@ -1,8 +1,10 @@
 /* ==========================================================================
    HOOPS DYNASTY — season awards (races, final results and history). No DOM.
 
-   Awards: MVP, DPOY, Sixth Man / Sixth Woman of the Year (id SMOY; the code
-   on a player's record is 6MOY or 6WOY), MIP, ROY, COTY (races of the top 10)
+   Awards: MVP, DPOY, Sixth Man / Sixth Woman / Sixth Player of the Year (id
+   SMOY; named for who is on the rosters: all men, all women or mixed; the code
+   on a player's record is 6MOY, 6WOY or 6POY; a past season keeps its winner's
+   stored name and code), MIP, ROY, COTY (races of the top 10)
    and Executive of the Year (EOTY: decided once, at the end of the regular
    season; no running race).
 
@@ -71,9 +73,9 @@
   var api = factory(function () {
     return node ? { CS: require('./career-stats.js'), LS: require('./league-stats.js'), Season: require('./season.js'), Schedule: require('./schedule.js'),
       Identity: require('./player-identity.js'), Coaches: require('./coaches.js'), News: require('./news.js'), Contracts: require('./contracts.js'),
-      FF: require('./franchise-finance.js'), Log: require('./game-log.js') }
+      FF: require('./franchise-finance.js'), Log: require('./game-log.js'), Personnel: require('./personnel.js') }
       : { CS: root.HDCareerStats, LS: root.HDLeagueStats, Season: root.HDSeason, Schedule: root.HDSchedule, Identity: root.HDPlayerIdentity,
-        Coaches: root.HDCoaches, News: root.HDNews, Contracts: root.HDContracts, FF: root.HDFranchiseFinance, Log: root.HDGameLog };
+        Coaches: root.HDCoaches, News: root.HDNews, Contracts: root.HDContracts, FF: root.HDFranchiseFinance, Log: root.HDGameLog, Personnel: root.HDPersonnel };
   });
   if (node) module.exports = api;
   else root.HDAwards = api;
@@ -145,24 +147,30 @@
     if (!it) return [];
     return Array.isArray(it) ? it : Object.keys(it).map(function (k) { return it[k]; });
   }
-  function gender(save) { return (save.league && save.league.rules && save.league.rules.playerGender) || 'male'; }
-  /** The Sixth award's name for this league (mixed leagues: by the winner's gender once there is one). */
-  function sixthLabel(save, winnerGender) {
-    var g = gender(save);
-    if (g === 'female' || winnerGender === 'F') return 'Sixth Woman of the Year';
-    if (g === 'male' || winnerGender === 'M') return 'Sixth Man of the Year';
-    return 'Sixth Man / Sixth Woman of the Year';
+  // Who the league's players are now: 'male' (every rostered player a man), 'female' (every one a
+  // woman) or 'mixed'. From the actual rosters, not the generation setting, so a league that changes the
+  // setting keeps the right name until its rosters change. An empty league reads the setting.
+  function gender(save) {
+    var m = 0, f = 0;
+    (save.players || []).forEach(function (p) { if (!p.teamId) return; if (p.gender === 'F') f++; else m++; });
+    if (!m && !f) { var P = deps().Personnel, sh = P ? P.share(save.league && save.league.rules, 'players') : 0; return sh >= 1 ? 'female' : sh > 0 ? 'mixed' : 'male'; }
+    return f && m ? 'mixed' : f ? 'female' : 'male';
   }
-  function label(save, award, winnerGender) { return award === 'SMOY' ? sixthLabel(save, winnerGender) : LABELS[award]; }
-  function code(save, award, winnerGender) {
+  /** The Sixth award's name: Sixth Man (men's league), Sixth Woman (women's), Sixth Player (mixed). */
+  function sixthLabel(save) {
+    var g = gender(save);
+    return g === 'female' ? 'Sixth Woman of the Year' : g === 'mixed' ? 'Sixth Player of the Year' : 'Sixth Man of the Year';
+  }
+  // A finished season's winner keeps the name the award had then (winner.label); the second argument is unused
+  function label(save, award) { return award === 'SMOY' ? sixthLabel(save) : LABELS[award]; }
+  function code(save, award) {
     if (award !== 'SMOY') return award;
-    var g = winnerGender || (gender(save) === 'female' ? 'F' : 'M');
-    return g === 'F' ? '6WOY' : '6MOY';
+    var g = gender(save);
+    return g === 'female' ? '6WOY' : g === 'mixed' ? '6POY' : '6MOY';
   }
   function shortLabel(save, award) {
     if (award !== 'SMOY') return award;
-    var g = gender(save);
-    return g === 'female' ? '6WOY' : g === 'male' ? '6MOY' : '6MOY / 6WOY';
+    return code(save, award);
   }
 
   /* --- storage ---------------------------------------------------------------------------- */
@@ -556,7 +564,7 @@
       if (k === 'MIP' && !mipStatus(save, Y).on) sr.races[k].off = mipStatus(save, Y).reason;
       // News Feed: a new leader in the race (a projection, never announced as the winner)
       var now = sr.races[k].rows;
-      if (NE && save.news && settled && prev && !sr.races[k].off && !prev.off && now[0]) NE.awardRace(save, Y, k, prev.rows, now, date, { label: label(save, k, now[0].gender) });
+      if (NE && save.news && settled && prev && !sr.races[k].off && !prev.off && now[0]) NE.awardRace(save, Y, k, prev.rows, now, date, { label: label(save, k) });
     });
     return true;
   }
@@ -625,7 +633,7 @@
 
   function teamName(save, Y, id) { var idn = deps().Schedule.identity(save, Y, id); return idn ? idn.fullName : id; }
   function headline(save, Y, award, w) {
-    var lab = label(save, award, w.gender);
+    var lab = label(save, award);
     if (w.kind === 'player') return w.name + (award === 'MVP' ? ' is named ' : ' wins ') + lab + '.';
     if (w.kind === 'coach') return 'The ' + teamName(save, Y, w.teamId) + (w.interim ? ' interim' : '') + ' head coach, ' + w.name + ', is named ' + lab + '.';
     return (w.name ? w.name + ' of the ' + teamName(save, Y, w.teamId) : 'The ' + teamName(save, Y, w.teamId) + ' front office') + ' wins ' + lab + '.';
@@ -651,8 +659,8 @@
       if (k === 'MIP' && !mipStatus(save, Y).on) sr.races[k].off = mipStatus(save, Y).reason;
       var w = rows[0];
       if (!w) return;
-      var cd = code(save, k, w.gender);
-      var winner = { award: k, code: cd, label: label(save, k, w.gender), kind: w.kind, id: w.id, name: w.name, teamId: w.teamId, gender: w.gender || null,
+      var cd = code(save, k);
+      var winner = { award: k, code: cd, label: label(save, k), kind: w.kind, id: w.id, name: w.name, teamId: w.teamId, gender: w.gender || null,
         interim: !!w.interim, user: !!w.user, record: w.record, v: w.v, pos: w.pos || null, age: w.age != null ? w.age : null, gp: w.gp != null ? w.gp : null, mpg: w.mpg != null ? w.mpg : null };
       sr.winners[k] = winner;
       // records: the player's Awards column, the coach's and the GM's own lists

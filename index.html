@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="styles/league-editor.css">
   <link rel="stylesheet" href="styles/game-settings.css">
   <link rel="stylesheet" href="styles/schedule-settings.css">
+  <link rel="stylesheet" href="styles/personnel-settings.css">
   <link rel="stylesheet" href="styles/load-dynasty.css">
   <link rel="stylesheet" href="styles/owner-welcome.css">
   <link rel="stylesheet" href="styles/game.css">
@@ -776,11 +777,6 @@
             <section class="hd-panel nd-panel" aria-labelledby="nd-rules-competition">
               <h2 class="hd-eyebrow" id="nd-rules-competition">Competition</h2>
               <fieldset class="hd-field nd-fieldset">
-                <legend class="hd-label">Players</legend>
-                <div class="hd-segmented nd-seg-full" data-rule-group="playerGender"></div>
-                <p class="hd-hint" data-rule-detail="playerGender"></p>
-              </fieldset>
-              <fieldset class="hd-field nd-fieldset">
                 <legend class="hd-label">Difficulty</legend>
                 <div class="hd-segmented nd-seg-full nd-seg-wrap" data-rule-group="difficulty"></div>
                 <p class="hd-hint" data-rule-detail="difficulty"></p>
@@ -847,6 +843,14 @@
             </div>
             <p class="gss-category-sub">Rounds, series lengths, byes, the play-in tournament and seeding, checked against the league you set up. They apply from the first season.</p>
             <div class="nd-rules-grid pf-grid" data-playoff-rules></div>
+          </div>
+          <!-- Personnel & Generation: built by scripts/personnel-settings-ui.js (shared with Settings) -->
+          <div class="gss-category nd-personnel" aria-labelledby="nd-personnel-title">
+            <div class="gss-category-head">
+              <h2 class="gss-category-title" id="nd-personnel-title">Personnel &amp; Generation</h2>
+            </div>
+            <p class="gss-category-sub">Who is generated as players, coaches and owners, set separately for each. The preview shows the initial league at its size. Gender sets names, portraits and (players) height, never ability, potential, contracts, wealth or traits.</p>
+            <div class="nd-rules-grid gss-grid ps-grid" data-personnel-rules></div>
           </div>
           <div class="nd-rules-foot">
             <p class="hd-hint">These rules apply only to this dynasty.</p>
@@ -1125,6 +1129,7 @@
   <script src="scripts/random.js"></script>
   <script src="scripts/season.js"></script>
   <script src="scripts/playoff-format.js"></script>
+  <script src="scripts/personnel.js"></script>
   <script src="scripts/injuries.js"></script>
   <script src="scripts/ratings.js"></script>
   <script src="data/rating-config.js"></script>
@@ -1243,6 +1248,7 @@
   <script src="scripts/team-management.js"></script>
   <script src="scripts/schedule-settings-ui.js"></script>
   <script src="scripts/playoff-settings-ui.js"></script>
+  <script src="scripts/personnel-settings-ui.js"></script>
   <script src="scripts/game-settings.js"></script>
   <script src="scripts/presets.js"></script>
   <script src="scripts/preset-store.js"></script>

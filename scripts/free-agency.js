@@ -126,13 +126,13 @@
   var api = factory(function () {
     if (node) return {
       R: require('./random.js'), Season: require('./season.js'), Rules: require('../data/contract-rules.js'), Contracts: require('./contracts.js'),
-      Roster: require('./roster.js'), Ratings: require('./player-ratings.js'), Portraits: require('./portraits.js'), Identity: require('./player-identity.js'),
+      Roster: require('./roster.js'), Ratings: require('./player-ratings.js'), Personnel: require('./personnel.js'), Portraits: require('./portraits.js'), Identity: require('./player-identity.js'),
       Bio: require('./player-bio.js'), Career: require('./player-career.js'), Morale: require('./morale.js'), Mental: require('./player-mental.js'),
       Tendencies: require('./player-tendencies.js'), CareerStats: require('./career-stats.js'), Tx: require('./transactions.js'), Schedule: require('./schedule.js'),
       Staff: require('./coaching-staff.js'), News: require('./news.js')
     };
     return {
-      R: root.HDRandom, Season: root.HDSeason, Rules: root.HDContractRules, Contracts: root.HDContracts, Roster: root.HDRoster, Ratings: root.HDPlayerRatings,
+      R: root.HDRandom, Season: root.HDSeason, Rules: root.HDContractRules, Contracts: root.HDContracts, Roster: root.HDRoster, Ratings: root.HDPlayerRatings, Personnel: root.HDPersonnel,
       Portraits: root.HDPortraits, Identity: root.HDPlayerIdentity, Bio: root.HDPlayerBio, Career: root.HDPlayerCareer, Morale: root.HDMorale,
       Mental: root.HDPlayerMental, Tendencies: root.HDTendencies, CareerStats: root.HDCareerStats, Tx: root.HDTransactions, Schedule: root.HDSchedule,
       Staff: root.HDStaff, News: root.HDNews
@@ -226,7 +226,9 @@
   function generate(save, count, tag) {
     var d = deps(), Y = save.calendar.seasonYear, sd = seed(save);
     var ids = usedIds(save), list = [];
-    var mode = save.league.rules.playerGender || 'male';
+    var share = d.Personnel.share(save.league.rules, 'players');     // the Players setting (scripts/personnel.js)
+    // the league's first pool is generated at once: exactly round(count × share) women (HDPersonnel.assign)
+    var exact = tag === 'initial' ? d.Personnel.assign(count, share, d.R.rng('fa-genders:' + sd + ':' + Y)) : null;
     var used = {};
     (save.players || []).concat(save.freeAgents || [], save.retiredPlayers || []).forEach(function (p) { if (p.firstName) used[d.Identity.fold(d.Identity.fullName(p))] = true; });
     for (var i = 0, n = 0; list.length < count && n < count * 3; n++) {
@@ -234,7 +236,7 @@
       if (ids[id]) continue;
       var rng = d.R.rng('fa-gen:' + sd + ':' + id);
       var t = targetOverall(rng), age = ageFor(rng, t.value), pos = rng.pick(POSITIONS);
-      var gender = mode !== 'male' ? d.Ratings.genderFor(rng, mode) : 'M';
+      var gender = exact ? exact[list.length] : d.Ratings.genderFor(rng, share);
       var heightIn = gender === 'F' ? d.Ratings.heightFor(rng, pos, 'F') : rng.int(HEIGHTS[pos][0], HEIGHTS[pos][1]);
       // Overall is computed from the attributes, so aim again (lower) when it lands above the band's ceiling
       var aim = t.value, rated = null;

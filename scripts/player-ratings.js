@@ -295,7 +295,7 @@
     var rng = R.rng('draft-class:' + seed);
     var size = opts.size || D.SIZE;
     var quality = rng.normal() * D.QUALITY_SD;
-    var mode = opts.gender || 'male';
+    var mode = opts.gender != null ? opts.gender : 'male';     // a women's share 0..1, or 'male' | 'female' | 'mixed'
     var ages = Object.keys(D.AGE_WEIGHTS).map(function (a) { return [Number(a), D.AGE_WEIGHTS[a]]; });
     var out = [];
     for (var i = 0; i < size; i++) {
@@ -315,8 +315,10 @@
     return out;
   }
 
-  // League setting -> one player's gender
+  // One player's gender from the women's share 0..1 (HDPersonnel.share), or an old mode string.
+  // A share of 0 or 1 draws nothing (men's and women's leagues keep their exact random sequence).
   function genderFor(rng, mode) {
+    if (typeof mode === 'number') return !(mode > 0) ? 'M' : mode >= 1 ? 'F' : rng.chance(mode) ? 'F' : 'M';
     if (mode === 'female') return 'F';
     if (mode === 'mixed') return rng.chance(C.GENDER.MIXED_FEMALE_SHARE) ? 'F' : 'M';
     return 'M';

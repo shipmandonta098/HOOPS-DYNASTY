@@ -274,7 +274,7 @@ old.league.pendingRules = { seasonYear: old.calendar.seasonYear + 1, values: { p
 var os = S.season(old, old.calendar.seasonYear);
 delete os.config.playoff; os.config.playoffFormat = 'sixteen'; os.config.seriesLength = 3;
 var m = D.migrate(JSON.parse(JSON.stringify(old)));
-ok(m.schemaVersion === D.SCHEMA_VERSION && D.SCHEMA_VERSION === 53, 'migrated to schema 53');
+ok(m.schemaVersion === D.SCHEMA_VERSION && D.SCHEMA_VERSION >= 53, 'migrated to the current schema (53+)');
 ok(m.league.rules.playoffRounds === 4 && m.league.rules.playoffSeries === '5,5,5,5' && m.league.rules.playoffPlayIn === 'on' && m.league.rules.playoffFormat === undefined, 'rules converted (play-in, best of 5)');
 ok(m.league.pendingRules && m.league.pendingRules.values.playoffRounds === 3 && m.league.pendingRules.values.playoffPlayIn === 'off' && m.league.pendingRules.values.playoffSeries === '5,5,5', 'scheduled change converted (8 teams next season)');
 var ms = S.season(m, m.calendar.seasonYear), of = PF.ofSeason(ms);

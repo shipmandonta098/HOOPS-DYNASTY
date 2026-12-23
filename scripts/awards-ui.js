@@ -271,7 +271,7 @@
       if (view.finalized) { root.appendChild(selectionsPanel(save, view, 'ALL')); root.appendChild(selectionsPanel(save, view, 'DEF')); }
       if (!sr) return;
       races.forEach(function (k) {
-        var race = sr.races[k], label = Aw.label(save, k, sr.winners[k] && sr.winners[k].gender);
+        var race = sr.races[k], label = (sr.winners[k] && sr.winners[k].label) || Aw.label(save, k);
         var title = (view.finalized ? 'Final Award Results · ' : 'Award Race · ') + label;
         var bodyEl;
         var mipOff = k === 'MIP' ? (race && race.off) || (view.current && !view.mip.on && !race ? view.mip.reason : null) : null;

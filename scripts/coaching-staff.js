@@ -137,11 +137,15 @@
     };
   }
 
-  function newAssistant(save, seed, used) {
+  // personnel generation (scripts/personnel.js): the Coaches setting decides who is generated
+  function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
+  function coachShare(save) { return Pers().share(save.league && save.league.rules, 'coaches'); }
+
+  // gender: given for a group generated at once (HDPersonnel.assign), else drawn from the Coaches setting
+  function newAssistant(save, seed, used, gender) {
     var r = R.rng('assistant:' + R.seedOf(save) + ':' + seed);
     var age = Math.min(r.int(30, 65), save.calendar.seasonYear - 2);
-    var mode = (save.league.rules && save.league.rules.playerGender) || 'male';
-    var gender = mode === 'female' ? (r.chance(0.65) ? 'F' : 'M') : mode === 'mixed' ? (r.chance(0.5) ? 'F' : 'M') : 'M';
+    gender = gender || Pers().genderFor(r, coachShare(save));
     var idn = Identity().generateIdentity({ id: 'asst-' + seed, age: age, gender: gender }, R.seedOf(save) + ':assistant', { usShare: 0.85, used: used });
     var ratings = generateRatings(r, age);
     var traits = generateTraits(r, ratings);
@@ -172,6 +176,11 @@
     var used = {};
     (save.players || []).forEach(function (p) { used[Identity().fold(Identity().fullName(p))] = true; });
     Object.keys(s.items).forEach(function (id) { used[Identity().fold(Identity().fullName(s.items[id]))] = true; });
+    // The league's first assistants: exactly round(n × share) women across every staff (HDPersonnel.assign);
+    // later openings draw from the Coaches setting
+    var abt = s.assistantsByTeam || {};
+    var noStaff = !Object.keys(abt).some(function (k) { return (abt[k] || []).length; });
+    var firstStaff = noStaff ? Pers().assign((save.teams || []).length * ASSISTANTS_PER_TEAM, coachShare(save), R.rng('asst-genders:' + R.seedOf(save))) : null, fi = 0;
     // Head coaches: role + contract (signed before the league began)
     (save.teams || []).forEach(function (t) {
       var h = C().forTeam(save, t.id);
@@ -186,7 +195,7 @@
       }
       var list = s.assistantsByTeam[t.id] = s.assistantsByTeam[t.id] || [];
       for (var i = list.length; i < ASSISTANTS_PER_TEAM; i++) {
-        var a = newAssistant(save, t.id + '-' + (i + 1), used);
+        var a = newAssistant(save, t.id + '-' + (i + 1), used, firstStaff ? firstStaff[fi++] : undefined);
         var ra = R.rng('asst-contract:' + R.seedOf(save) + ':' + a.id);
         a.status = 'employed'; a.teamId = t.id;
         var La = ra.int(1, 3);
@@ -206,12 +215,13 @@
     });
     // A hiring pool: head coach candidates and assistants between jobs
     if (!s.poolGenerated) {
+      var share = coachShare(save), hg = Pers().assign(8, share, R.rng('coach-pool-genders:' + R.seedOf(save))), ag = Pers().assign(6, share, R.rng('asst-pool-genders:' + R.seedOf(save)));
       for (var j = 1; j <= 8; j++) {
-        var hc = C().newCoachRecord(save, 'pool-' + j, { used: used });
+        var hc = C().newCoachRecord(save, 'pool-' + j, { used: used, gender: hg[j - 1] });
         hc.role = 'head'; hc.interim = false; hc.history = []; hc.contract = null;
         s.items[hc.id] = hc;
       }
-      for (var k = 1; k <= 6; k++) { var pa = newAssistant(save, 'pool-' + k, used); s.items[pa.id] = pa; }
+      for (var k = 1; k <= 6; k++) { var pa = newAssistant(save, 'pool-' + k, used, ag[k - 1]); s.items[pa.id] = pa; }
       s.poolGenerated = true;
     }
     return save;
