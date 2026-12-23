@@ -94,7 +94,7 @@ console.log('B) rule');
   Object.keys(old.draftPicks.picks).forEach(function (id) { delete old.draftPicks.picks[id].protection; });
   old.schemaVersion = 55;
   var m = D.migrate(old);
-  ok(m.schemaVersion === D.SCHEMA_VERSION && D.SCHEMA_VERSION === 56 && m.league.rules.pickProtections === 'on', 'migration 55 -> 56 fills the rule');
+  ok(m.schemaVersion === D.SCHEMA_VERSION && D.SCHEMA_VERSION >= 56 && m.league.rules.pickProtections === 'on', 'migration 55 -> 56 fills the rule');
   ok(Object.keys(m.draftPicks.picks).every(function (id) { return m.draftPicks.picks[id].protection === null; }), 'migration: every existing pick unprotected');
   ok(D.validateDynasty(m).valid, 'migrated save validates');
 })();

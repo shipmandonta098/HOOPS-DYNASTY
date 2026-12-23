@@ -125,6 +125,13 @@
     var spec = a && a.protection;
     return spec ? T().protectionTerms({ protection: spec }) : pk.protection ? T().protectionTerms(pk) : T().protectionLabel(pk);
   }
+  function swapsBlock(save, swaps) {
+    if (!swaps || !swaps.length) return null;
+    return el('div', { class: 'tr-swaps' }, [
+      el('h4', { class: 'tr-side-title', text: 'Pick swaps' }),
+      el('ul', { class: 'tr-assets' }, swaps.map(function (sw) { return el('li', { class: 'tr-asset tr-swap-item', text: T().swapPhrase(save, sw, save.userTeamId) + ' if it lands earlier.' }); }))
+    ]);
+  }
   function assetItem(save, a, from, C) {
     if (a.kind === 'player') {
       var p = playerOf(save, a.id);
@@ -145,7 +152,7 @@
       el('span', { class: 'tr-pick-icon', 'aria-hidden': 'true', text: window.HDDraftRules.roundShort(pk.round) }),
       el('span', { class: 'tr-asset-text' }, [
         el('span', { class: 'tr-asset-name', text: T().pickLabel(save, pk, { ownerId: from }) }),
-        el('span', { class: 'fa-sub', text: pickTermsText(pk, a) + (proj.range ? ' · Projected ' + proj.text.replace('Picks ', '') : '') + (pk.originalTeamId !== from ? ' · Originally ' + (teamOf(save, pk.originalTeamId) || {}).abbreviation : '') })
+        el('span', { class: 'fa-sub', text: pickTermsText(pk, a) + (T().swapLabel(save, pk) ? ' · ' + T().swapLabel(save, pk) : '') + (proj.range ? ' · Projected ' + proj.text.replace('Picks ', '') : '') + (pk.originalTeamId !== from ? ' · Originally ' + (teamOf(save, pk.originalTeamId) || {}).abbreviation : '') })
       ])
     ]);
   }
@@ -401,6 +408,7 @@
         ]), p.date === save.calendar.currentDate ? el('span', { class: 'tr-new', text: 'New' }) : null]),
         quote(save, p.teamId, p.gm, p.message),
         el('div', { class: 'tr-sides' }, [assetColumn(save, 'You send', p.give, user, C), assetColumn(save, 'You receive', p.get, p.teamId, C)]),
+        swapsBlock(save, p.swaps),
         moneyRows(save, x.state.check, user, p.teamId),
         el('div', { class: 'tr-card-actions' }, [
           el('button', { class: 'hd-btn', type: 'button', 'data-tr-review': p.id, 'aria-haspopup': 'dialog', text: 'Review Trade' }),
@@ -418,10 +426,11 @@
         el('h2', { class: 'hd-dialog-title', text: 'Review Trade: ' + cityName(t) }),
         quote(save, teamId, gm, message),
         el('div', { class: 'tr-sides' }, [assetColumn(save, 'You send', give, user, C), assetColumn(save, 'You receive', get, teamId, C)]),
+        swapsBlock(save, deal.swaps),
         check.ok ? el('p', { class: 'tr-ok', text: 'This trade meets every league rule the game enforces.' }) : errorsList(check.errors),
         moneyRows(save, check, user, teamId),
         el('div', { class: 'tr-whys' }, [whyBlock(save, T().why(save, deal, user, C, check), 'For you'), whyBlock(save, T().why(save, deal, teamId, C, check), 'For the ' + (t ? t.name : 'other team'))]),
-        el('p', { class: 'fa-hint', text: window.HDDraftRules.read(save.league.rules).pickProtections === 'on' ? 'Protect your own picks when you trade them, in Build a Trade. Pick swaps aren’t supported.' : 'Pick protections are off (League Rules › Draft & Lottery); protections already agreed stay in force. Pick swaps aren’t supported.' }),
+        el('p', { class: 'fa-hint', text: pickRulesHint() }),
         el('div', { class: 'hd-dialog-actions' }, [el('button', { class: 'hd-btn', value: 'close', text: 'Close', autofocus: true })])
       ]);
       var d = el('dialog', { class: 'hd-dialog tr-dialog tr-dialog-wide', 'aria-label': 'Review trade' }, [form]);
@@ -489,7 +498,7 @@
             el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, k.originalTeamId))]),
             showOwner ? el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, k.ownerId))]) : null,
             el('td', { class: 'st-col-text', text: T().protectionLabel(k) }),
-            el('td', { class: 'st-col-text st-muted', title: 'Pick swaps aren’t supported', text: '—' }),
+            el('td', { class: 'st-col-text' + (T().swapLabel(save, k) ? '' : ' st-muted'), text: T().swapLabel(save, k) || '—' }),
             el('td', { class: 'st-col-text', text: row.projection.text }),
             el('td', { class: 'st-col-text' }, [row.issue ? el('span', { class: 'is-bad', text: T().ISSUES[row.issue] || 'Not tradable' }) : el('span', { class: 'is-good', text: 'Eligible' })]),
             actions ? el('td', { class: 'st-col-text tr-col-act' }, actions(k)) : null
@@ -537,7 +546,7 @@
 
     function drawPicks(host) {
       var book = T().pickBook(save);
-      host.appendChild(el('p', { class: 'st-count', text: 'Tradable future drafts: ' + book.horizon + ' (' + book.nextDraft + '–' + (book.nextDraft + book.horizon - 1) + '; change it in Settings › Draft & Lottery). ' + (window.HDDraftRules.read(save.league.rules).pickProtections === 'on' ? 'A team can protect its own pick when it trades it; protected picks resolve once the draft order is official. ' : 'Pick protections are off: no new ones can be agreed, and existing ones stay in force until they resolve. ') + 'Pick swaps aren’t supported. Projections appear once the next draft’s order takes shape. Picks a draft doesn’t use lapse.' }));
+      host.appendChild(el('p', { class: 'st-count', text: 'Tradable future drafts: ' + book.horizon + ' (' + book.nextDraft + '–' + (book.nextDraft + book.horizon - 1) + '; change it in Settings › Draft & Lottery). ' + pickRulesHint() + ' Projections appear once the next draft’s order takes shape. Picks a draft doesn’t use lapse.' }));
       host.appendChild(el('h3', { class: 'tr-h3', text: 'Your picks (' + book.owned.length + ')' }));
       host.appendChild(book.owned.length ? pickTable('Your picks', book.owned, null, false) : el('p', { class: 'st-muted', text: 'You don’t own any picks.' }));
       host.appendChild(el('h3', { class: 'tr-h3', text: 'Picks you owe (' + book.outgoing.length + ')' }));
@@ -546,8 +555,13 @@
 
     /* --- Build a Trade ---------------------------------------------------------------------------------- */
 
-    function openBuilder(teamId, give, get, fromProposalId) {
-      var b = { teamId: teamId || '', mine: {}, theirs: {}, prot: {}, fromProposalId: fromProposalId || null, reply: null };
+    function pickRulesHint() {
+      var r = window.HDDraftRules.read(save.league.rules);
+      return (r.pickProtections === 'on' ? 'A team can protect its own pick when it trades it (Build a Trade); protections resolve once the draft order is official.' : 'Pick protections are off: no new ones can be agreed; existing ones stay in force until they resolve.') + ' ' +
+        (r.pickSwaps === 'on' ? 'Pick swaps can be added in Build a Trade: the holder takes the earlier of the two picks once the order is official.' : 'Pick swaps are off: no new ones can be agreed; existing ones stay in force.');
+    }
+    function openBuilder(teamId, give, get, fromProposalId, swaps) {
+      var b = { teamId: teamId || '', mine: {}, theirs: {}, prot: {}, swaps: (swaps || []).map(function (x) { return Object.assign({}, x); }), fromProposalId: fromProposalId || null, reply: null };
       (give || []).forEach(function (a) { b.mine[a.id] = a.kind; if (a.protection) b.prot[a.id] = a.protection; });
       (get || []).forEach(function (a) { b.theirs[a.id] = a.kind; });
       if (!b.teamId) { var t = (save.teams || []).filter(function (x) { return x.id !== user; })[0]; b.teamId = t ? t.id : ''; }
@@ -557,7 +571,46 @@
       var b = state.builder, f = function (m, prot) {
         return Object.keys(m).map(function (id) { var a = { kind: m[id], id: id }; if (prot && prot[id] && canProtect(id)) a.protection = prot[id]; return a; });
       };
-      return T().makeDeal(user, b.teamId, f(b.mine, b.prot), f(b.theirs));
+      return T().makeDeal(user, b.teamId, f(b.mine, b.prot), f(b.theirs), b.swaps);
+    }
+    // Pick swaps: a pair of same-draft, same-round picks (one each); either side may hold the right
+    function swapOptions() {
+      var b = state.builder, Tr = T(), out = [];
+      if (window.HDDraftRules.read(save.league.rules).pickSwaps !== 'on') return out;
+      var inDeal = {}; Object.keys(b.mine).concat(Object.keys(b.theirs)).forEach(function (id) { inDeal[id] = true; });
+      (b.swaps || []).forEach(function (x) { inDeal[x.favored] = true; inDeal[x.subject] = true; });
+      var ok = function (x) { return !x.issue && !inDeal[x.pick.id] && !x.pick.protection && !Tr.swapOf(save, x.pick.id) && !Tr.swapSettled(save, x.pick.year); };
+      var mine = Tr.assetsOf(save, user, C).picks.filter(ok), theirs = Tr.assetsOf(save, b.teamId, C).picks.filter(ok);
+      mine.forEach(function (m) {
+        theirs.forEach(function (o) {
+          if (m.pick.year !== o.pick.year || m.pick.round !== o.pick.round) return;
+          var lm = Tr.pickLabel(save, m.pick, { ownerId: user }), lo = Tr.pickLabel(save, o.pick, { ownerId: b.teamId });
+          out.push({ id: 'u:' + m.pick.id + ':' + o.pick.id, label: 'You may swap your ' + lm + ' for their ' + lo, sw: { from: b.teamId, to: user, favored: m.pick.id, subject: o.pick.id } });
+          out.push({ id: 't:' + o.pick.id + ':' + m.pick.id, label: 'They may swap their ' + lo + ' for your ' + lm, sw: { from: user, to: b.teamId, favored: o.pick.id, subject: m.pick.id } });
+        });
+      });
+      return out;
+    }
+    function swapEditor() {
+      var b = state.builder, on = window.HDDraftRules.read(save.league.rules).pickSwaps === 'on';
+      var list = (b.swaps || []).map(function (sw, i) {
+        return el('li', { class: 'tr-swap-row' }, [el('span', { text: T().swapPhrase(save, sw, user) + ' if it lands earlier.' }), el('button', { class: 'hd-btn is-quiet tr-mini', type: 'button', 'data-tr-swapdel': String(i), text: 'Remove' })]);
+      });
+      if (!on) return el('div', { class: 'tr-swap-edit' }, [list.length ? el('ul', { class: 'tr-swap-list' }, list) : null, el('p', { class: 'fa-hint', text: 'Pick swaps are off (League Rules › Draft & Lottery).' })]);
+      var opts = swapOptions();
+      state.swapOpts = opts;
+      return el('div', { class: 'tr-swap-edit' }, [
+        el('h4', { class: 'tr-side-title', text: 'Pick swaps' }),
+        list.length ? el('ul', { class: 'tr-swap-list' }, list) : null,
+        opts.length ? el('div', { class: 'tr-swap-add' }, [
+          el('div', { class: 'hd-field tr-prot-field' }, [
+            el('label', { class: 'hd-label', for: 'tr-swap-sel', text: 'Swap right' }),
+            el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: 'tr-swap-sel', 'data-tr-swapsel': '' }, opts.map(function (o) { return el('option', { value: o.id, text: o.label }); }))])
+          ]),
+          el('button', { class: 'hd-btn', type: 'button', 'data-tr-swapadd': '', text: 'Add Swap' })
+        ]) : el('p', { class: 'st-muted', text: 'No pick pairs are available to swap (same draft and round, unprotected, not already in a swap).' }),
+        el('p', { class: 'fa-hint', text: 'Once the draft order is official, the holder takes whichever of the two picks comes first; the other team gets the other one.' })
+      ]);
     }
     // your own unprotected pick, with League Rules › Pick Protections on
     function canProtect(id) {
@@ -606,7 +659,7 @@
         return el('li', { class: 'tr-opt' + (why ? ' is-off' : '') + (sel[k.id] ? ' is-on' : '') }, [
           el('label', { title: why }, [
             el('input', { type: 'checkbox', 'data-tr-b': which + ':pick:' + k.id, checked: !!sel[k.id], disabled: !!why && !sel[k.id] }),
-            el('span', { class: 'tr-opt-main' }, [el('span', { class: 'tr-opt-name', text: T().pickLabel(save, k, { ownerId: teamId }) }), el('span', { class: 'fa-sub', text: why || (pickTermsText(k) + ' · ' + T().projection(save, k, C).text) })])
+            el('span', { class: 'tr-opt-main' }, [el('span', { class: 'tr-opt-name', text: T().pickLabel(save, k, { ownerId: teamId }) }), el('span', { class: 'fa-sub', text: why || (pickTermsText(k) + (T().swapLabel(save, k) ? ' · ' + T().swapLabel(save, k) : '') + ' · ' + T().projection(save, k, C).text) })])
           ]),
           mineSide && sel[k.id] && canProtect(k.id) ? protEditor(k) : null
         ]);
@@ -621,17 +674,18 @@
         el('h3', { class: 'tr-card-title', text: b.fromProposalId ? 'Counteroffer' : 'Build a Trade' }),
         select('tr-bteam', 'Trade with', b.teamId, teams.map(function (t) { return [t.id, cityName(t)]; }), 'data-tr-bteam')
       ]));
-      var mineCount = Object.keys(b.mine).length, theirCount = Object.keys(b.theirs).length;
+      var mineCount = Object.keys(b.mine).length, theirCount = Object.keys(b.theirs).length, swapCount = (b.swaps || []).length;
       root.appendChild(el('div', { class: 'tr-builder' }, [
         el('section', { class: 'hd-panel tr-col', 'aria-label': 'You send' }, [el('h4', { class: 'tr-side-title' }, [teamBadge(uTeam), el('span', { text: ' You send (' + mineCount + ')' })])].concat(sidePicker(user, 'mine', b.mine))),
         el('section', { class: 'hd-panel tr-col', 'aria-label': 'You receive' }, [el('h4', { class: 'tr-side-title' }, [teamBadge(other), el('span', { text: ' You receive (' + theirCount + ')' })]),
           el('p', { class: 'fa-sub', text: 'GM ' + T().gmOf(save, b.teamId).name + ' · ' + dirLabel(b.teamId) })].concat(sidePicker(b.teamId, 'theirs', b.theirs)))
       ]));
-      var deal = builderDeal(), check = T().validate(save, deal, C), empty = !mineCount && !theirCount;
+      var deal = builderDeal(), check = T().validate(save, deal, C), empty = !mineCount && !theirCount && !swapCount;
       var summary = el('section', { class: 'hd-panel tr-summary', 'aria-label': 'Trade summary' }, [
         el('h4', { class: 'tr-side-title', text: 'Summary' }),
         el('div', { class: 'tr-sides' }, [assetColumn(save, 'You send', deal.assets.filter(function (a) { return a.from === user; }), user, C), assetColumn(save, 'You receive', deal.assets.filter(function (a) { return a.to === user; }), b.teamId, C)]),
-        empty ? el('p', { class: 'st-muted', text: 'Select players or picks on either side.' }) : check.ok ? el('p', { class: 'tr-ok', text: 'This trade meets every league rule the game enforces.' }) : errorsList(check.errors),
+        swapEditor(),
+        empty ? el('p', { class: 'st-muted', text: 'Select players or picks on either side, or add a pick swap.' }) : check.ok ? el('p', { class: 'tr-ok', text: 'This trade meets every league rule the game enforces.' }) : errorsList(check.errors),
         empty ? null : moneyRows(save, check, user, b.teamId),
         b.reply ? quote(save, b.teamId, T().gmOf(save, b.teamId).name, b.reply.message) : null,
         b.reply && b.reply.counterText ? el('p', { class: 'fa-hint', text: 'Their counteroffer is waiting in Trade Proposals (it expires in a few days).' }) : null,
@@ -691,7 +745,7 @@
         return;
       }
       if ((v = t.getAttribute('data-tr-review'))) { var p = proposalById(v); if (p) reviewDialog(T().proposalDeal(save, p), p.teamId, p.gm, p.message); return; }
-      if ((v = t.getAttribute('data-tr-counter'))) { var p2 = proposalById(v); if (p2) openBuilder(p2.teamId, p2.give, p2.get, p2.id); return; }
+      if ((v = t.getAttribute('data-tr-counter'))) { var p2 = proposalById(v); if (p2) openBuilder(p2.teamId, p2.give, p2.get, p2.id, p2.swaps); return; }
       if ((v = t.getAttribute('data-tr-decline'))) { commit(function (copy) { return T().respond(copy, v, 'decline'); }, function (r) { say(r.message); }); return; }
       if ((v = t.getAttribute('data-tr-accept'))) {
         var p3 = proposalById(v); if (!p3) return;
@@ -711,7 +765,13 @@
         return;
       }
       if (t.hasAttribute('data-tr-back')) { state.builder = null; say(''); draw(); return; }
-      if (t.hasAttribute('data-tr-bclear')) { state.builder.mine = {}; state.builder.theirs = {}; state.builder.prot = {}; state.builder.reply = null; draw(); return; }
+      if (t.hasAttribute('data-tr-bclear')) { state.builder.mine = {}; state.builder.theirs = {}; state.builder.prot = {}; state.builder.swaps = []; state.builder.reply = null; draw(); return; }
+      if (t.hasAttribute('data-tr-swapadd')) {
+        var sel = root.querySelector('[data-tr-swapsel]'), opt = sel && (state.swapOpts || []).filter(function (o) { return o.id === sel.value; })[0];
+        if (opt) { state.builder.swaps = (state.builder.swaps || []).concat([opt.sw]); state.builder.reply = null; state.focus = ['data-tr-swapadd', '']; draw(); }
+        return;
+      }
+      if ((v = t.getAttribute('data-tr-swapdel')) != null) { state.builder.swaps.splice(+v, 1); state.builder.reply = null; draw(); return; }
       if (t.hasAttribute('data-tr-bsubmit')) { submitBuilder(); return; }
       if (t.hasAttribute('data-tr-bcomplete')) { var bd = builderDeal(), tid = state.builder.teamId; completeDeal(bd, tid, function () { state.builder = null; }); return; }
     });
@@ -728,7 +788,7 @@
         commit(function (copy) { return T().setPreference(copy, pref, pos); }, function () { say('Preferred return saved.'); });
         return;
       }
-      if (t.hasAttribute('data-tr-bteam')) { state.builder.teamId = t.value; state.builder.theirs = {}; state.builder.reply = null; draw(); return; }
+      if (t.hasAttribute('data-tr-bteam')) { state.builder.teamId = t.value; state.builder.theirs = {}; state.builder.swaps = []; state.builder.reply = null; draw(); return; }
       if ((v = t.getAttribute('data-tr-prot')) || (v = t.getAttribute('data-tr-protc')) || (v = t.getAttribute('data-tr-protn'))) {
         var P = window.HDPickProtections, pr = state.builder.prot = state.builder.prot || {}, cur = pr[v] || null, attr = t.hasAttribute('data-tr-prot') ? 'data-tr-prot' : t.hasAttribute('data-tr-protc') ? 'data-tr-protc' : 'data-tr-protn';
         state.focus = [attr, v];

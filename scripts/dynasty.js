@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 56;
+  var SCHEMA_VERSION = 57;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -333,6 +333,7 @@
     draftQuality: 'normal',
     pickTrading: 'on',
     pickProtections: 'on',
+    pickSwaps: 'on',
     stepienRule: 'on',
     rookieScale: 'on',
     expansionProtect: 8,
@@ -567,7 +568,7 @@
   var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat'];
   // Draft & Lottery rules (scripts/draft-rules.js)
   var DRAFT_RULES = ['draftEnabled', 'draftRounds', 'lotteryEnabled', 'lotteryFormat', 'lotteryEligibility', 'lotteryBottom', 'lotteryDraws', 'lotteryOdds',
-    'draftMinAge', 'draftMaxAge', 'draftClassSize', 'draftClassCustom', 'draftQuality', 'pickTrading', 'pickProtections', 'stepienRule', 'rookieScale'];
+    'draftMinAge', 'draftMaxAge', 'draftClassSize', 'draftClassCustom', 'draftQuality', 'pickTrading', 'pickProtections', 'pickSwaps', 'stepienRule', 'rookieScale'];
   var RULE_KEYS = ['calendarFormat', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'seasonGames', 'playoffRounds', 'playoffSeries', 'playoffByes', 'playoffPlayIn', 'playoffSplit', 'playoffReseed', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES)
@@ -612,7 +613,7 @@
     // prospect generation: read when the next class is generated (a class already revealed never changes)
     draftMinAge: 'anytime', draftMaxAge: 'anytime', draftClassSize: 'anytime', draftClassCustom: 'anytime', draftQuality: 'anytime',
     // pick trading and the Stepien rule are checked trade by trade; the rookie scale at each signing
-    pickTrading: 'anytime', pickProtections: 'anytime', stepienRule: 'anytime', rookieScale: 'anytime'
+    pickTrading: 'anytime', pickProtections: 'anytime', pickSwaps: 'anytime', stepienRule: 'anytime', rookieScale: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
@@ -635,7 +636,7 @@
     draftEnabled: 'Rookie draft', draftRounds: 'Draft rounds', lotteryEnabled: 'Draft lottery', lotteryFormat: 'Lottery format',
     lotteryEligibility: 'Lottery eligibility', lotteryBottom: 'Lottery: bottom teams', lotteryDraws: 'Lottery picks drawn', lotteryOdds: 'Custom lottery odds',
     draftMinAge: 'Minimum draft age', draftMaxAge: 'Maximum prospect age', draftClassSize: 'Draft class size', draftClassCustom: 'Draft class size (custom)',
-    draftQuality: 'Draft class quality', pickTrading: 'Draft pick trading', pickProtections: 'Pick protections', stepienRule: 'Stepien Rule', rookieScale: 'Rookie salary scale'
+    draftQuality: 'Draft class quality', pickTrading: 'Draft pick trading', pickProtections: 'Pick protections', pickSwaps: 'Pick swaps', stepienRule: 'Stepien Rule', rookieScale: 'Rookie salary scale'
   });
 
   // True while the regular season or playoffs are under way
@@ -705,7 +706,7 @@
       case 'playerGender': case 'coachGender': case 'ownerGender': return (o[key][value] || {}).label || String(value);
       case 'playerFemalePct': case 'coachFemalePct': case 'ownerFemalePct': return value + '%';
       case 'draftEnabled': case 'draftRounds': case 'lotteryEnabled': case 'lotteryFormat': case 'lotteryEligibility': case 'lotteryBottom': case 'lotteryDraws': case 'lotteryOdds':
-      case 'draftMinAge': case 'draftMaxAge': case 'draftClassSize': case 'draftClassCustom': case 'draftQuality': case 'pickTrading': case 'pickProtections': case 'stepienRule': case 'rookieScale':
+      case 'draftMinAge': case 'draftMaxAge': case 'draftClassSize': case 'draftClassCustom': case 'draftQuality': case 'pickTrading': case 'pickProtections': case 'pickSwaps': case 'stepienRule': case 'rookieScale':
         return deps().draftRules.valueLabel(key, value);
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
@@ -1472,10 +1473,15 @@
     var owed = Object.keys(book).map(function (id) { return book[id]; }).filter(function (k) {
       return k.status === 'active' && k.ownerId !== k.originalTeamId && (off || k.round > want.draftRounds);
     });
+    var sw = save.draftPicks.swaps || {};
+    Object.keys(sw).forEach(function (id) {
+      var x = sw[id];
+      if (x && x.status === 'active' && (off || x.round > want.draftRounds)) owed.push(x);
+    });
     if (!owed.length) return null;
     var DR = deps().draftRules;
     return off
-      ? { key: 'draftEnabled', text: owed.length + ' traded draft pick' + (owed.length === 1 ? ' is' : 's are') + ' still owed to other teams. The draft can’t be turned off until ' + (owed.length === 1 ? 'it has' : 'they have') + ' been used: picks already traded keep their owners.' }
+      ? { key: 'draftEnabled', text: owed.length + ' traded draft pick' + (owed.length === 1 ? '' : 's') + ' or pick swap' + (owed.length === 1 ? ' is' : 's are') + ' still owed to other teams. The draft can’t be turned off until ' + (owed.length === 1 ? 'it has' : 'they have') + ' been used: picks already traded keep their owners.' }
       : { key: 'draftRounds', text: owed.length + ' traded ' + DR.roundWord(want.draftRounds + 1).replace('-round', '') + '-round-or-later pick' + (owed.length === 1 ? ' is' : 's are') + ' still owed to other teams, so the draft can’t drop below ' + cur.draftRounds + ' rounds until ' + (owed.length === 1 ? 'it has' : 'they have') + ' been used.' };
   }
 
@@ -2231,6 +2237,15 @@
       var book = s.draftPicks && s.draftPicks.picks;
       if (book) Object.keys(book).forEach(function (id) { if (book[id] && typeof book[id].protection !== 'object') book[id].protection = null; });
       s.schemaVersion = 56;
+      return s;
+    },
+    // 56 -> 57: draft-pick swaps (scripts/trades.js). The new rule takes its default; the pick book gets
+    // an empty swap list. No existing pick changes.
+    56: function (s) {
+      var r = s.league && s.league.rules;
+      if (r && r.pickSwaps === undefined) r.pickSwaps = DEFAULT_RULES.pickSwaps;
+      if (s.draftPicks && typeof s.draftPicks === 'object' && (!s.draftPicks.swaps || typeof s.draftPicks.swaps !== 'object')) s.draftPicks.swaps = {};
+      s.schemaVersion = 57;
       return s;
     }
   };
