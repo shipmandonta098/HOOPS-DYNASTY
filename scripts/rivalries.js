@@ -1096,6 +1096,14 @@
   /* --- text (generated from the records; nothing invented) ---------------------------- */
 
   var ROUND = { 1: 'First Round', 2: 'Conference Semifinals', 3: 'Conference Finals', finals: 'Finals', 'play-in': 'Play-In' };
+  // the round's name in that season's own format (league-wide brackets have no Conference Finals)
+  function roundName(save, Y, round) {
+    if (typeof round !== 'number') return ROUND[round] || 'playoff';
+    var s = save.schedule && save.schedule.seasons && save.schedule.seasons[Y];
+    if (!s) return ROUND[round] || 'playoff';
+    var f = (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s);
+    return f.rounds > 1 ? (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).roundNames(f.rounds, f.split)[round - 1] || 'playoff' : 'playoff';
+  }
   function teamName(save, id) { var t = teamOf(save, id); return t ? (t.city || t.fullName) : 'A former franchise'; }
   function playerName(save, id) { var p = findPlayer(save, id); return p ? [p.firstName, p.lastName].filter(Boolean).join(' ') : 'A former player'; }
   function nm(save, r, id) { return r.type === 'team' ? teamName(save, id) : playerName(save, id); }
@@ -1123,7 +1131,7 @@
         return s;
       }
       case 'series': {
-        var rd = ROUND[x.round] || 'playoff';
+        var rd = roundName(save, e.Y, x.round);
         if (r.type === 'team') {
           return nm(save, r, e.w) + ' beat ' + nm(save, r, other(e.w)) + ' ' + score(e.sc) + ' in the ' + rd + (x.seven ? ', winning Game 7' : x.decider ? ' in the deciding game' : '') + '.' +
             (x.prior ? ' Their ' + ordinal(x.prior + 1) + ' postseason meeting in ' + (CONFIG.weights.repeatSeasons + 1) + ' seasons.' : '');

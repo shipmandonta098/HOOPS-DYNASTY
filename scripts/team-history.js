@@ -126,6 +126,18 @@
 
   function formatOf(s) { return (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s); }
   function roundsOf(s) { return formatOf(s).rounds - 1; }
+  /**
+   * A playoff appearance: a place in the bracket. A first-round bye counts (the team is in the
+   * field without playing a first-round series); a play-in team counts only once it wins a place.
+   */
+  function madePlayoffs(s, teamId) {
+    if ((s.series || []).some(function (x) { return x.round !== 'play-in' && (x.topId === teamId || x.bottomId === teamId); })) return true;
+    var sd = s.postseason && s.postseason.seeds;
+    if (!sd) return false;
+    var f = formatOf(s), Q = Math.pow(2, f.split ? f.rounds - 1 : f.rounds) - (f.split ? f.byes / 2 : f.byes);
+    // seeds lists hold the play-in teams too until the play-in is decided
+    return Object.keys(sd).some(function (p) { return sd[p].length <= Q && sd[p].indexOf(teamId) !== -1; });
+  }
 
   /** How the franchise's postseason went in season Y. */
   function playoffResult(save, teamId, Y) {
@@ -192,7 +204,7 @@
       netRtg: ts.netRtg == null ? null : ts.netRtg,
       ppg: gp && row ? row.pf / gp : null, oppPpg: gp && row ? row.pa / gp : null,
       coaches: coachesFor(save, teamId, w), gms: gmsFor(save, teamId, w),
-      result: result, playoffs: (s.series || []).some(function (x) { return x.round !== 'play-in' && (x.topId === teamId || x.bottomId === teamId); }),
+      result: result, playoffs: madePlayoffs(s, teamId), split: formatOf(s).split,
       champion: result.key === 'champion', complete: !!st.complete
     };
   }
@@ -223,7 +235,8 @@
       h.w += r.w; h.l += r.l;
       if (r.playoffs) h.playoffApps++;
       if (r.complete && r.divRank === 1) h.divTitles++;
-      if (r.result.round === 'finals' && r.result.key !== 'in-progress') h.confTitles++;
+      // a conference title is reaching the Finals from a conference bracket (league-wide seasons have none)
+      if (r.split && r.result.round === 'finals' && r.result.key !== 'in-progress') h.confTitles++;
       if (r.champion) h.titles++;
     });
     years.forEach(function (Y) {
