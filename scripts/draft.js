@@ -76,14 +76,14 @@
   var node = typeof module === 'object' && module.exports;
   var api = factory(function () {
     return node ? {
-      R: require('./random.js'), Season: require('./season.js'), Ratings: require('./player-ratings.js'), Portraits: require('./portraits.js'),
+      R: require('./random.js'), Season: require('./season.js'), Ratings: require('./player-ratings.js'), Personnel: require('./personnel.js'), Portraits: require('./portraits.js'),
       Identity: require('./player-identity.js'), Bio: require('./player-bio.js'), Morale: require('./morale.js'), Mental: require('./player-mental.js'),
       Tendencies: require('./player-tendencies.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
       Tx: require('./transactions.js'), FA: require('./free-agency.js'), Trades: require('./trades.js'), Schedule: require('./schedule.js'),
       Standings: require('./standings.js'), News: require('./news.js'), CareerStats: require('./career-stats.js'), Roster: require('./roster.js'),
       Expansion: require('./expansion.js')
     } : {
-      R: root.HDRandom, Season: root.HDSeason, Ratings: root.HDPlayerRatings, Portraits: root.HDPortraits, Identity: root.HDPlayerIdentity,
+      R: root.HDRandom, Season: root.HDSeason, Ratings: root.HDPlayerRatings, Personnel: root.HDPersonnel, Portraits: root.HDPortraits, Identity: root.HDPlayerIdentity,
       Bio: root.HDPlayerBio, Morale: root.HDMorale, Mental: root.HDPlayerMental, Tendencies: root.HDTendencies, Contracts: root.HDContracts,
       Rules: root.HDContractRules, Tx: root.HDTransactions, FA: root.HDFreeAgency, Trades: root.HDTrades, Schedule: root.HDSchedule,
       Standings: root.HDStandings, News: root.HDNews, CareerStats: root.HDCareerStats, Roster: root.HDRoster, Expansion: root.HDExpansion
@@ -189,8 +189,8 @@
 
   function generateClass(save, D) {
     var d = deps(), s = store(save), seed = s.seed, size = classSize(save);
-    var mode = (save.league && save.league.rules && save.league.rules.playerGender) || 'male';
-    var rated = d.Ratings.generateDraftClass(seed + ':' + D, { size: size, gender: mode });
+    var share = d.Personnel.share(save.league && save.league.rules, 'players');     // the Players setting (scripts/personnel.js)
+    var rated = d.Ratings.generateDraftClass(seed + ':' + D, { size: size, gender: share });
     var ids = usedIds(save), used = {}, list = [];
     (save.players || []).concat(save.freeAgents || [], save.retiredPlayers || [], prospects(save)).forEach(function (p) { if (p.firstName) used[d.Identity.fold(fullName(p))] = true; });
     var jr = d.R.rng('draft-jersey:' + seed + ':' + D);

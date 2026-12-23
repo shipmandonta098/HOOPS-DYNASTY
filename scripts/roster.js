@@ -28,11 +28,12 @@
     node ? require('./random.js') : root.HDRandom,
     node ? require('./portraits.js') : root.HDPortraits,
     node ? require('./player-identity.js') : root.HDPlayerIdentity,
-    node ? require('./player-ratings.js') : root.HDPlayerRatings
+    node ? require('./player-ratings.js') : root.HDPlayerRatings,
+    node ? require('./personnel.js') : root.HDPersonnel
   );
   if (node) module.exports = api;
   else root.HDRoster = api;
-})(typeof self !== 'undefined' ? self : this, function (R, Portraits, Identity, Ratings) {
+})(typeof self !== 'undefined' ? self : this, function (R, Portraits, Identity, Ratings, Personnel) {
   'use strict';
 
   var POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C'];
@@ -77,10 +78,8 @@
     return list;
   }
 
-  function buildPlayer(seed, team, profile, pos, targetOverall, id, jersey, mode) {
+  function buildPlayer(seed, team, profile, pos, targetOverall, id, jersey, gender) {
     var r = R.rng('ratings:' + seed + ':' + id);
-    // Men's leagues keep their exact random sequence (gender draws only otherwise)
-    var gender = mode && mode !== 'male' ? Ratings.genderFor(R.rng('gender:' + seed + ':' + id), mode) : 'M';
     var age = Ratings.ageFor(r, targetOverall, profile.type);
     var heightIn = gender === 'F' ? Ratings.heightFor(r, pos, 'F') : r.int(HEIGHTS[pos][0], HEIGHTS[pos][1]);
     var rated = Ratings.generatePlayer(r, { position: pos, age: age, heightIn: heightIn, targetOverall: targetOverall, gender: gender });
@@ -105,7 +104,10 @@
    * @param teams  dynasty team records (id; overall = franchise strength,
    *               used only to bias talent allocation)
    * @param seed   any string (the dynasty id), for reproducibility
-   * @param opts   { rosterSize (default 15), gender: 'male'|'female'|'mixed' }
+   * @param opts   { rosterSize (default 15), genderShare: the women's share 0..1 (HDPersonnel.share;
+   *               or the old gender: 'male'|'female'|'mixed') }. The league gets exactly
+   *               round(players × share) women (HDPersonnel.assign), shuffled across every roster on
+   *               a stream of its own (ratings, positions and talent are drawn exactly as before).
    * @returns { players[], lineups{ teamId: {PG,SG,SF,PF,C} }, ratings{ teamId: n },
    *            profiles{ teamId: { strength, type } } }
    */
@@ -118,12 +120,14 @@
     teams.forEach(function (t) { sizes[t.id] = size; profiles[t.id] = Ratings.teamProfile(rng, t); });
     var values = Ratings.allocate(rng, teams, sizes, profiles);
     var out = { players: [], lineups: {}, ratings: {}, profiles: profiles };
+    var g = opts && opts.gender, share = opts && opts.genderShare != null ? opts.genderShare : g === 'female' ? 1 : g === 'mixed' ? 0.5 : 0;
+    var genders = Personnel.assign(teams.length * size, share, R.rng('gender-assign:' + seed)), gi = 0;
     teams.forEach(function (team) {
       var positions = rng.shuffle(positionsFor(size));
       var mine = rng.shuffle(values[team.id]);
       var jerseys = rng.shuffle(JERSEYS);
       var players = positions.map(function (pos, i) {
-        return buildPlayer(seed, team, profiles[team.id], pos, mine[i], nextId(), jerseys[i], opts && opts.gender);
+        return buildPlayer(seed, team, profiles[team.id], pos, mine[i], nextId(), jerseys[i], genders[gi++]);
       });
       out.players = out.players.concat(players);
       out.lineups[team.id] = bestLineup(players);

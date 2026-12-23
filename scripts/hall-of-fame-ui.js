@@ -366,7 +366,7 @@
   function franchiseSection(save, teamId) {
     if (!HF()) return null;
     var list = HF().franchiseMembers(save, teamId);
-    var short = { MVP: 'MVP', FMVP: 'Finals MVP', DPOY: 'DPOY', AS: 'All-Star', ALL1: 'All-League 1st', ALL2: 'All-League 2nd', ALL3: 'All-League 3rd', DEF1: 'All-Defensive 1st', DEF2: 'All-Defensive 2nd', ROY: 'ROY', MIP: 'MIP', SMOY: '6MOY', '6MOY': '6MOY', '6WOY': '6WOY' };
+    var short = { MVP: 'MVP', FMVP: 'Finals MVP', DPOY: 'DPOY', AS: 'All-Star', ALL1: 'All-League 1st', ALL2: 'All-League 2nd', ALL3: 'All-League 3rd', DEF1: 'All-Defensive 1st', DEF2: 'All-Defensive 2nd', ROY: 'ROY', MIP: 'MIP', SMOY: '6MOY', '6MOY': '6MOY', '6WOY': '6WOY', '6POY': '6POY' };
     var body = !list.length ? el('p', { class: 'th-empty', text: 'No Hall of Fame members have played for this franchise yet.' })
       : el('div', { class: 'cs-wrap', tabindex: '0', role: 'region', 'aria-label': 'Franchise Hall of Fame (scrolls sideways)' }, [
         el('table', { class: 'cs-table hf-franchise' }, [

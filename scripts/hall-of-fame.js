@@ -87,7 +87,7 @@
     // weekly and monthly honors (scripts/honors.js): small per honor and capped, since the same seasons
     // already earn MVP / All-League / All-Star credit
     periodic: { POTW: 0.15, POTM: 0.35, ROTM: 0.1 }, periodicCap: 3,
-    honor: { MVP: 8, FMVP: 3, DPOY: 4, ALL1: 4, ALL2: 2.5, ALL3: 1.5, AS: 1.5, DEF1: 1.5, DEF2: 0.75, ROY: 0.5, MIP: 0.5, SMOY: 0.5, '6MOY': 0.5, '6WOY': 0.5 },
+    honor: { MVP: 8, FMVP: 3, DPOY: 4, ALL1: 4, ALL2: 2.5, ALL3: 1.5, AS: 1.5, DEF1: 1.5, DEF2: 0.75, ROY: 0.5, MIP: 0.5, SMOY: 0.5, '6MOY': 0.5, '6WOY': 0.5, '6POY': 0.5 },
     champ: 2.5, champShare: 0.6,                    // full credit at 60% of a starter's playoff minutes
     title: 1.5,
     record: { top10: 2, first: 4 },

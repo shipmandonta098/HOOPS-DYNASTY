@@ -74,7 +74,7 @@
   var AWARD_ROWS = [
     [['CHAMP'], 'Championships', true], [['FMVP'], 'Finals MVP', true], [['MVP'], 'Most Valuable Player', true],
     [['DPOY'], 'Defensive Player of the Year', false], [['ROY'], 'Rookie of the Year', false], [['MIP'], 'Most Improved Player', false],
-    [['SMOY', '6MOY'], 'Sixth Man of the Year', false], [['6WOY'], 'Sixth Woman of the Year', false],
+    [['SMOY', '6MOY'], 'Sixth Man of the Year', false], [['6WOY'], 'Sixth Woman of the Year', false], [['6POY'], 'Sixth Player of the Year', false],
     [['ALL1'], 'All-League First Team', false], [['ALL2'], 'All-League Second Team', false], [['ALL3'], 'All-League Third Team', false],
     [['DEF1'], 'All-Defensive First Team', false], [['DEF2'], 'All-Defensive Second Team', false], [['AS'], 'All-Star', false]
   ];

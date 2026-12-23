@@ -105,11 +105,9 @@
     return Season.isoDate(y, m, d);
   }
 
-  function genderFor(r, mode) {
-    if (mode === 'female') return r.chance(0.65) ? 'F' : 'M';
-    if (mode === 'mixed') return r.chance(0.5) ? 'F' : 'M';
-    return 'M';
-  }
+  // personnel generation (scripts/personnel.js): the Coaches setting decides who is generated
+  function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
+  function coachShare(save) { return Pers().share(save.league && save.league.rules, 'coaches'); }
 
   function generateAttributes(r, age) {
     var q = clamp(64 + r.normal() * 7 + (age - 50) * 0.15, 45, 88);   // overall quality; experience helps a little
@@ -132,7 +130,7 @@
   function newCoach(save, seed, opts) {
     var r = R.rng('coach:' + R.seedOf(save) + ':' + seed);
     var age = Math.min(opts.age || r.int(36, 68), save.calendar.seasonYear - 2);   // very early inaugural years: no birth before year 1
-    var gender = opts.gender || genderFor(r, (save.league.rules && save.league.rules.playerGender) || 'male');
+    var gender = opts.gender || Pers().genderFor(r, coachShare(save));      // never from the player setting
     var stub = { id: 'coach-' + seed, age: age, gender: gender };
     var idn = Identity().generateIdentity(stub, R.seedOf(save) + ':coach', { usShare: 0.85, used: opts.used });
     return {
@@ -174,10 +172,14 @@
     var s = store(save);
     var used = {};
     (save.players || []).forEach(function (p) { used[Identity().fold(fullName(p))] = true; });
+    var initial = !Object.keys(s.items).length;
     Object.keys(s.items).forEach(function (id) { used[Identity().fold(fullName(s.items[id]))] = true; });
-    (save.teams || []).forEach(function (t) {
-      if (s.byTeam[t.id] && s.items[s.byTeam[t.id]]) return;
-      var c = newCoach(save, t.id, { used: used });
+    // The league's first head coaches: exactly round(teams × share) women, at random franchises
+    // (HDPersonnel.assign); a later vacancy (an expansion team) draws from the share.
+    var need = (save.teams || []).filter(function (t) { return !(s.byTeam[t.id] && s.items[s.byTeam[t.id]]); });
+    var gs = initial ? Pers().assign(need.length, coachShare(save), R.rng('coach-genders:' + R.seedOf(save))) : [];
+    need.forEach(function (t, i) {
+      var c = newCoach(save, t.id, { used: used, gender: gs[i] });
       c.teamId = t.id; c.status = 'employed';
       // Hired before the league began: the date isn't on record
       c.career.push({ teamId: t.id, teamName: t.fullName, role: 'Head Coach', from: null, to: null });

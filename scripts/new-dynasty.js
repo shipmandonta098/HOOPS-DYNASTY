@@ -192,7 +192,6 @@
       });
     }
     segmented('difficulty', 'nd-difficulty', Object.keys(O.difficulty).map(function (k) { return { value: k, label: O.difficulty[k].label }; }));
-    segmented('playerGender', 'nd-gender', Object.keys(O.playerGender).map(function (k) { return { value: k, label: O.playerGender[k].label }; }));
     // Schedule rules (preseason games, opponent format, back-to-backs, calendar, events, travel, density)
     // Game Length rules go in their own panel (third item: 'game'); the rest in Schedule & Games
     var SCHED = [['quarterMinutes', 'Quarter Length', 'game'], ['overtimeMinutes', 'Overtime Length', 'game'],
@@ -246,6 +245,17 @@
       pfui.set(window.HDPlayoffSettingsUI.defaults());
       if (leaguePresets) leaguePresets.refresh();
     });
+    // Personnel & Generation (scripts/personnel-settings-ui.js): estimates for the league being set up
+    var psui = window.HDPersonnelSettingsUI.build({
+      prefix: 'nd-ps', rules: D.DEFAULT_RULES,
+      sizes: function () {
+        var n = (typeof league !== 'undefined' && league ? league : window.HDTeams.defaultLeague()).length;
+        var rs = typeof ruleEls !== 'undefined' && ruleEls.rosterSize ? Number(ruleEls.rosterSize.value) || D.DEFAULT_RULES.rosterSize : D.DEFAULT_RULES.rosterSize;
+        return { players: n * rs, coaches: n, owners: n };
+      },
+      onChange: function () { if (typeof updateRuleDetails === 'function' && ruleEls.densityRules) updateRuleDetails('ps'); if (leaguePresets) leaguePresets.refresh(); }
+    });
+    psui.sections.forEach(function (sec) { $('[data-personnel-rules]').appendChild(sec); });
     $('[data-sched-defaults]').addEventListener('click', function () {
       sched.set(window.HDScheduleSettingsUI.standardRules(sched.values().calendarFormat));   // keeps the calendar format
       if (leaguePresets) leaguePresets.refresh();
@@ -259,7 +269,6 @@
     function rulesValues() {
       return Object.assign({
         difficulty: checked('nd-difficulty'),
-        playerGender: checked('nd-gender'),
         rosterSize: ruleEls.rosterSize.value,
         salaryCapM: ruleEls.salaryCapM.value,
         luxuryTaxM: ruleEls.luxuryTaxM.value,
@@ -267,13 +276,13 @@
         backToBacks: ruleEls.backToBacks.value,
         allStarBreak: ruleEls.allStarBreak.value, holidayGames: ruleEls.holidayGames.value,
         travelOptimization: ruleEls.travelOptimization.value, densityRules: ruleEls.densityRules.value
-      }, sched.values(), pfui.values());
+      }, sched.values(), pfui.values(), psui.values());
     }
     function setRules(r) {
       sched.set(r);
       pfui.set(r);
+      psui.set(r);
       root.querySelector('input[name="nd-difficulty"][value="' + r.difficulty + '"]').checked = true;
-      root.querySelector('input[name="nd-gender"][value="' + (r.playerGender || 'male') + '"]').checked = true;
       ruleEls.rosterSize.value = String(r.rosterSize);
       ruleEls.salaryCapM.value = (r.salaryCap / 1e6).toFixed(1);
       ruleEls.luxuryTaxM.value = (r.luxuryTax / 1e6).toFixed(1);
@@ -283,6 +292,7 @@
     }
     var RULE_ERROR_INPUT = { rosterSize: 'rosterSize', salaryCap: 'salaryCapM', luxuryTax: 'luxuryTaxM' };
     function showRuleErrors(errors) {
+      if (typeof psui !== 'undefined' && psui) psui.showErrors(errors);
       Object.keys(RULE_ERROR_INPUT).forEach(function (k) {
         var msg = errors[k] || '';
         $('[data-rule-error="' + k + '"]').textContent = msg;
@@ -292,6 +302,7 @@
     function updateRuleDetails(fromSched) {
       if (!fromSched) sched.refresh();
       if (fromSched !== 'pf' && typeof pfui !== 'undefined' && pfui) pfui.refresh();     // the playoff panel follows the league and the calendar
+      if (fromSched !== 'ps' && typeof psui !== 'undefined' && psui) psui.refresh();     // estimates follow the league size and roster size
       var v = rulesValues();
       $('[data-rule-detail="difficulty"]').textContent = (O.difficulty[v.difficulty] || {}).detail || '';
       SCHED.forEach(function (x) {
@@ -301,7 +312,6 @@
         if (Array.isArray(O[x[0]])) { $('[data-rule-detail="' + x[0] + '"]').textContent = GAME_DETAIL[x[0]] || ''; return; }
         $('[data-rule-detail="' + x[0] + '"]').textContent = (O[x[0]][v[x[0]]] || {}).detail || '';
       });
-      $('[data-rule-detail="playerGender"]').textContent = ((O.playerGender[v.playerGender] || {}).detail || '') + ' Can’t be changed once the league is created.';
       // "Custom" badge on the tab when anything differs from the defaults
       var check = D.validateRules(v);
       var def = D.DEFAULT_RULES;
@@ -426,7 +436,7 @@
         selectTab('rules');
         var badKey = Object.keys(RULE_ERROR_INPUT).filter(function (k) { return rules.errors[k]; })[0];
         if (badKey) ruleEls[RULE_ERROR_INPUT[badKey]].focus();
-        else if (!sched.focusError()) pfui.focusError();
+        else if (!sched.focusError() && !pfui.focusError()) { var pb = root.querySelector('.ps-panel [aria-invalid="true"]'); if (pb) pb.focus(); }
         return;
       }
       options.navigate(2);
@@ -701,6 +711,8 @@
         ['Team Overall', [window.HDRatings.el(team.overall), document.createTextNode(' · ' + F.ratingTier(team.overall))]],
         ['Season & Playoffs', rs.season + ' · ' + rs.playoffs],
         ['Players', rs.players + ' · ' + rs.roster],
+        ['Coaches', rs.coaches],
+        ['Owners', rs.owners],
         ['Difficulty', rs.difficulty],
         ['Game Length', rs.gameLength],
         ['Salary Cap / Tax Line', rs.salaryCap + ' / ' + rs.luxuryTax]

@@ -656,7 +656,7 @@
     var majors = [];
     if (counts.CHAMP) majors.push(counts.CHAMP + '× Champion');
     R.MAJOR_ORDER.forEach(function (k) { if (counts[k]) majors.push(counts[k] + '× ' + R.MAJOR_SHORT[k]); });
-    var OTHER = { ROY: 'Rookie of the Year', SMOY: 'Sixth Man of the Year', '6MOY': 'Sixth Man of the Year', '6WOY': 'Sixth Woman of the Year', MIP: 'Most Improved' };
+    var OTHER = { ROY: 'Rookie of the Year', SMOY: 'Sixth Man of the Year', '6MOY': 'Sixth Man of the Year', '6WOY': 'Sixth Woman of the Year', '6POY': 'Sixth Player of the Year', MIP: 'Most Improved' };
     Object.keys(OTHER).forEach(function (k) { if (counts[k]) majors.push(counts[k] + '× ' + OTHER[k]); });
     return { counts: counts, majors: majors };
   }

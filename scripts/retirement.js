@@ -115,13 +115,13 @@
     notable: { ovr: 68, seasons: 10 },
     keepReports: 3
   };
-  var AWARD_WEIGHT = { MVP: 4, FMVP: 2, DPOY: 2, ALL1: 2, ALL2: 1.5, ALL3: 1, AS: 1, DEF1: 1, DEF2: 0.5, CHAMP: 1, ROY: 0.5, SMOY: 0.5, '6MOY': 0.5, '6WOY': 0.5, MIP: 0.5 };
-  var AWARD_ORDER = ['MVP', 'FMVP', 'CHAMP', 'DPOY', 'ALL1', 'ALL2', 'ALL3', 'AS', 'DEF1', 'DEF2', 'ROY', 'SMOY', '6MOY', '6WOY', 'MIP'];
+  var AWARD_WEIGHT = { MVP: 4, FMVP: 2, DPOY: 2, ALL1: 2, ALL2: 1.5, ALL3: 1, AS: 1, DEF1: 1, DEF2: 0.5, CHAMP: 1, ROY: 0.5, SMOY: 0.5, '6MOY': 0.5, '6WOY': 0.5, '6POY': 0.5, MIP: 0.5 };
+  var AWARD_ORDER = ['MVP', 'FMVP', 'CHAMP', 'DPOY', 'ALL1', 'ALL2', 'ALL3', 'AS', 'DEF1', 'DEF2', 'ROY', 'SMOY', '6MOY', '6WOY', '6POY', 'MIP'];
   var AWARD_SHORT = { MVP: ['MVP', 'MVPs'], FMVP: ['Finals MVP', 'Finals MVPs'], CHAMP: ['championship', 'championships'], DPOY: ['Defensive Player of the Year', 'Defensive Player of the Year awards'],
     ALL1: ['All-League First Team', 'All-League First Team selections'], ALL2: ['All-League Second Team', 'All-League Second Team selections'], ALL3: ['All-League Third Team', 'All-League Third Team selections'],
     AS: ['All-Star selection', 'All-Star selections'], DEF1: ['All-Defensive First Team', 'All-Defensive First Team selections'], DEF2: ['All-Defensive Second Team', 'All-Defensive Second Team selections'],
     ROY: ['Rookie of the Year', 'Rookie of the Year awards'], SMOY: ['Sixth Man of the Year', 'Sixth Man of the Year awards'], '6MOY': ['Sixth Man of the Year', 'Sixth Man of the Year awards'],
-    '6WOY': ['Sixth Woman of the Year', 'Sixth Woman of the Year awards'], MIP: ['Most Improved Player', 'Most Improved Player awards'] };
+    '6WOY': ['Sixth Woman of the Year', 'Sixth Woman of the Year awards'], '6POY': ['Sixth Player of the Year', 'Sixth Player of the Year awards'], MIP: ['Most Improved Player', 'Most Improved Player awards'] };
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function fullName(p) { return ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || p.name || 'Player'; }

@@ -1,0 +1,43 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Personnel & Generation settings (Settings and New Dynasty ›
+   League Rules; scripts/personnel-settings-ui.js). Theme tokens and rem only.
+   ========================================================================== */
+
+.ps-grid { margin-top: 1rem; }
+.ps-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; }
+.ps-head .hd-eyebrow { margin: 0; }
+.ps-restore { padding-inline: 0.5rem; }
+.ps-modes { flex-wrap: wrap; }
+.ps-modes label { flex: 1 1 auto; }
+
+.ps-custom { display: grid; gap: 0.6rem; margin-top: 0.75rem; }
+.ps-custom[hidden] { display: none; }
+.ps-nums { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+.ps-num-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.ps-num-wrap { display: inline-flex; align-items: center; gap: 0.35rem; }
+.ps-num { width: 4.5rem; text-align: center; font-variant-numeric: tabular-nums; }
+.ps-pct { font-weight: 700; color: var(--text-soft); }
+.ps-slider { width: 100%; min-height: var(--tap); accent-color: var(--accent); }
+
+/* distribution bar: men (neutral) | women (accent), always labelled in text below */
+.ps-bar { display: flex; gap: 0.125rem; height: 0.75rem; border-radius: var(--radius); overflow: hidden; background: var(--surface-raised); }
+.ps-bar-m, .ps-bar-f { display: block; height: 100%; min-width: 0; transition: width 0.15s var(--ease-out); }
+.ps-bar-m { background: var(--text-muted); border-radius: var(--radius) 0 0 var(--radius); }
+.ps-bar-f { background: var(--accent); border-radius: 0 var(--radius) var(--radius) 0; }
+.ps-bar-legend { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+
+.ps-estimate { margin: 0.6rem 0 0; font-size: 0.875rem; color: var(--text-soft); }
+.ps-estimate:empty, .ps-panel .hd-error:empty { display: none; }
+
+.ps-notice { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.75rem 0 0; padding: 0.6rem 0.75rem; max-width: 48rem;
+  border-left: 0.2rem solid var(--accent); border-radius: var(--radius); background: var(--surface-raised); color: var(--text); font-size: 0.9375rem; }
+.ps-notice .hd-icon { flex: none; width: 1.15rem; height: 1.15rem; margin-top: 0.05rem; color: var(--accent-text); }
+
+.ps-demo { grid-column: 1 / -1; }
+.ps-demo-wrap { overflow-x: auto; max-width: 100%; }
+.ps-demo-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 0.9375rem; }
+.ps-demo-table th, .ps-demo-table td { padding: 0.45rem 0.6rem; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; color: var(--text); }
+.ps-demo-table th:first-child { text-align: left; }
+.ps-demo-table thead th { color: var(--text-muted); font-size: 0.8125rem; font-weight: 700; }
+
+@media (prefers-reduced-motion: reduce) { .ps-bar-m, .ps-bar-f { transition: none; } }
