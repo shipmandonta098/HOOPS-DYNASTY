@@ -204,9 +204,9 @@
     var s = seasonRec(save);
     return !!(s && (s.series || []).some(function (x) { return x.round === 'finals' && (x.topId === teamId || x.bottomId === teamId); }));
   }
-  function wonRound(save, teamId, round) {
+  function wonSeries(save, teamId) {
     var s = seasonRec(save);
-    return !!(s && (s.series || []).some(function (x) { return x.round === round && x.winnerId === teamId; }));
+    return !!(s && (s.series || []).some(function (x) { return x.round !== 'play-in' && x.winnerId === teamId; }));
   }
   // The playoff field once it's set (every play-in decided): its seeds, first-round byes included
   function playoffField(save) {
@@ -313,12 +313,14 @@
         return { status: !g ? 'pending' : p2 && p2 <= row.perConf ? 'on-track' : 'at-risk', detail: p2 ? ordinal(p2) + ' in the ' + (lw ? 'league' : 'conference') + ' now (top ' + row.perConf + ' make' + (row.standings && row.standings.format.playIn ? ' the postseason' : ' it') + ').' : 'No games yet.' };
       }
       case 'playoff-round': {
-        var reach = mt.reach === 'finals' ? reachedFinals(save, uid) : wonRound(save, uid, 1);
+        // a first-round bye is an appearance, not a series win: any playoff series won counts
+        var reach = mt.reach === 'finals' ? reachedFinals(save, uid) : wonSeries(save, uid);
         var label = mt.reach === 'finals' ? 'reach the Finals' : 'win a playoff series';
         if (reach) return { status: 'met', detail: 'Done: ' + label + '.' };
         if (final || eliminated(save, uid)) return { status: 'failed', detail: 'Eliminated before they could ' + label + '.' };
-        var p3 = row.confRank || confPosition(row, uid);
-        return { status: !g ? 'pending' : p3 && p3 <= Math.max(2, Math.round(row.perConf / 2)) ? 'on-track' : 'at-risk', detail: p3 ? ordinal(p3) + ' in the conference now.' : 'No games yet.' };
+        var lw3 = row.standings && row.standings.format.split === false;
+        var p3 = (lw3 ? row.poolRank : row.confRank) || confPosition(row, uid);
+        return { status: !g ? 'pending' : p3 && p3 <= Math.max(2, Math.round(row.perConf / 2)) ? 'on-track' : 'at-risk', detail: p3 ? ordinal(p3) + ' in the ' + (lw3 ? 'league' : 'conference') + ' now.' : 'No games yet.' };
       }
       case 'under-tax': {
         var pay = payrollOf(save, uid), tax = taxOf(save);

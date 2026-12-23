@@ -8,6 +8,9 @@
      D  projected bracket and standings indicators
      E  saves: the schema 53 migration and seasons generated before keep their format
      F  rule timing: preseason applies, in season waits for next season, past seasons keep theirs
+     G  news and history over a real season (league-wide, byes, play-in, reseeding): clinch and
+        play-in stories by pool, the byes and reseeding stories, no duplicates; byes count as
+        appearances (not series wins), play-in losers don't, no conference titles league-wide
      node tools/validate-playoff-format.js */
 'use strict';
 var F = require('../data/franchises.js');
@@ -311,6 +314,53 @@ var nsn = S.season(t, t.calendar.seasonYear);
 ok(nsn && nsn.config.playoff.split === false && nsn.config.playoff.reseed === true, 'the new season uses the new format');
 ok(json(ts2.config.playoff) === snapBefore, 'the finished season keeps its own format');
 ok(P.bracket(t, ts2.seasonYear).sides.length === 2 && P.bracket(t, t.calendar.seasonYear).sides[0] === 'league', 'past bracket by conference, new one league-wide');
+
+/* --- G: news, ticker and history over a real season --------------------------------------- */
+console.log('G  news and history (league-wide, byes, play-in, reseeding; a real season day by day)');
+var NE = require('../scripts/news-events.js'), N = require('../scripts/news.js'), TH = require('../scripts/team-history.js');
+var gR = rules({ playoffSplit: 'off', playoffByes: 4, playoffPlayIn: 'on', playoffReseed: 'on', playoffSeries: '5,7,7,7' });
+var gs = D.createDynasty({ leagueName: 'Format News', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-004', seed: 'pf-news', rules: gR }, F);
+var gY = gs.calendar.seasonYear, gSe = S.season(gs, gY), gQ = 12, byeCheck = false, gDays = 0;
+while (!(gSe.postseason && gSe.postseason.champion) && gDays++ < 420) {
+  Gs.advanceDay(gs);
+  // the field is set (play-in decided) but the bye teams haven't played: already playoff teams
+  if (!byeCheck && gSe.postseason && gSe.postseason.seeds.league.length === gQ) {
+    byeCheck = true;
+    var b4 = gSe.postseason.seeds.league.slice(0, 4);
+    ok(b4.every(function (id) { return !gSe.series.some(function (x) { return x.round === 2 && (x.topId === id || x.bottomId === id); }); }), 'G: bye teams have no series yet when the field is set');
+    ok(b4.every(function (id) { var r = TH.seasonRow(gs, id, gY); return r.playoffs && r.result.key === 'in-progress'; }), 'G: Team History counts a bye team as a playoff team at once (in progress)');
+  }
+}
+ok(!!gSe.postseason.champion && byeCheck, 'G: the season and postseason finish');
+var gNews = gs.news.items.filter(function (n) { return n.seasonYear === gY && n.category === 'playoffs'; });
+var gSeeds = gSe.postseason.seeds.league, gByes = gSeeds.slice(0, 4);
+function storyFor(re, id) { return gNews.filter(function (n) { return re.test(n.headline) && (!id || n.teamIds.indexOf(id) !== -1); }); }
+var bClinch = storyFor(/clinch a first-round bye|clinch the league’s top seed/);
+ok(bClinch.length >= 3 && bClinch.every(function (n) { return gByes.indexOf(n.teamIds[0]) !== -1; }), 'G: bye clinch stories (' + bClinch.length + ') only for teams that got a bye');
+ok(storyFor(/clinch a first-round bye/).every(function (n) { return storyFor(/clinch a first-round bye/, n.teamIds[0]).length === 1; }), 'G: one bye clinch story a team');
+ok(storyFor(/clinch at least a play-in spot/).every(function (n) { return /no lower than 14th in the league/.test(n.body); }), 'G: play-in clinches name the pool’s last play-in seed (14th in the league)');
+var gPi = storyFor(/in the play-in/);
+ok(gPi.length === 3 && !gPi.some(function (n) { return /\b(7|8) seed/.test(n.headline); }) && gPi.some(function (n) { return /11 seed|12 seed/.test(n.headline); }), 'G: play-in results name seeds 11 and 12, never 7 or 8');
+ok(storyFor(/First-round byes set/).length === 1, 'G: one first-round byes story for the pool');
+ok(storyFor(/set after reseeding/).length === 2, 'G: reseeding stories for the quarterfinals and semifinals');
+ok(!gNews.some(function (n) { return /Conference|conference/.test(n.headline + ' ' + n.body); }), 'G: no conference wording in a league-wide postseason');
+ok(storyFor(/reach the Finals/).length === 2, 'G: two teams reach the Finals (no conference titles)');
+// re-running the day hooks adds nothing
+var gn0 = gs.news.items.length;
+gSe.games.map(function (g) { return g.date; }).filter(function (d, i, a) { return a.indexOf(d) === i; }).slice(-30).forEach(function (d) { NE.afterDay(gs, d); });
+ok(gs.news.items.length === gn0, 'G: re-running the day hooks adds no duplicate stories');
+// history: appearances = bracket teams; play-in losers and byes
+var bracketTeams = gSeeds.slice(0, gQ);
+var apps = gs.teams.filter(function (t) { return TH.seasonRow(gs, t.id, gY).playoffs; }).map(function (t) { return t.id; });
+ok(apps.length === gQ && bracketTeams.every(function (id) { return apps.indexOf(id) !== -1; }), 'G: playoff appearances = the ' + gQ + ' bracket teams (byes included)');
+var piLosers = gSe.series.filter(function (x) { return x.round === 'play-in' && !/-PI78$/.test(x.id); }).map(function (x) { return x.winnerId === x.topId ? x.bottomId : x.topId; });
+ok(piLosers.length === 2 && piLosers.every(function (id) { var r = TH.seasonRow(gs, id, gY); return !r.playoffs && r.result.key === 'play-in'; }), 'G: play-in losers get no playoff appearance');
+ok(gs.teams.every(function (t) { return TH.overview(gs, t.id).header.confTitles === 0; }), 'G: no conference titles in a league-wide season');
+ok(gByes.every(function (id) { return !gSe.series.some(function (x) { return x.round === 1 && (x.topId === id || x.bottomId === id); }); }), 'G: byes never appear as first-round series (no series win credited)');
+var champ = gSe.postseason.champion, champWins = gSe.series.filter(function (x) { return x.winnerId === champ && x.round !== 'play-in'; }).reduce(function (a, x) { return a + x.wins[champ]; }, 0);
+var champBye = gByes.indexOf(champ) !== -1;
+ok(champWins === (champBye ? 12 : 15), 'G: the champion won ' + champWins + ' playoff games (' + (champBye ? 'with a bye: 4+4+4' : '3+4+4+4') + '), not 16');
+console.log('  ' + gDays + ' days simulated');
 
 console.log(checks + ' checks, ' + (fails ? fails + ' FAILED' : 'all passed'));
 process.exit(fails ? 1 : 0);

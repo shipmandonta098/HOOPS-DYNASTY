@@ -13,7 +13,9 @@
                                           career highs / milestones, league records,
                                           comebacks, playoff series and championships
      afterDay(save, date)                 once a date's games are final (and after each
-                                          Advance Day): clinches, eliminations, play-in,
+                                          Advance Day): clinches (top seed, first-round bye, berth,
+                                          play-in) and eliminations by seeding pool, the play-in,
+                                          first-round byes, reseeded rounds,
                                           first-round matchups, streaks, winning seasons,
                                           franchise win records
      deadlineNews(save, date)             HDGameSim.advanceDay, daily: the trade deadline is a
@@ -408,11 +410,17 @@
 
   /* playoff series: results, upsets, Game 7s, conference titles and the championship */
   function seasonRec(save, Y) { return save.schedule && save.schedule.seasons && save.schedule.seasons[Y]; }
+  function PFmt() { return typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js'); }
   function roundLabel(s, sr) {
     if (sr.round === 'play-in') return 'play-in';
     if (sr.round === 'finals') return 'Finals';
-    var f = (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s);
+    var f = PFmt().ofSeason(s);
     return D().Playoffs.roundNames(f.rounds - 1, f.split)[sr.round - 1];
+  }
+  // places in a pool's bracket (Q): the play-in decides seeds Q−1 and Q
+  function placesOf(s) {
+    var f = PFmt().ofSeason(s);
+    return Math.pow(2, f.split ? f.rounds - 1 : f.rounds) - (f.split ? f.byes / 2 : f.byes);
   }
   function series(save, c) {
     var s = seasonRec(save, c.g.seasonYear);
@@ -420,26 +428,34 @@
     if (!sr || !sr.winnerId || lastFinal(s, sr) !== c.g.id) return;
     var win = sr.winnerId, lose = win === sr.topId ? sr.bottomId : sr.topId;
     var wSeed = win === sr.topId ? sr.topSeed : sr.bottomSeed, lSeed = win === sr.topId ? sr.bottomSeed : sr.topSeed;
-    var games = sr.wins[win] + sr.wins[lose], label = roundLabel(s, sr), confName = sr.conference ? confLabel(save, s, sr.conference) : '';
+    var games = sr.wins[win] + sr.wins[lose], label = roundLabel(s, sr), lw = sr.conference === 'league';
+    var confName = sr.conference && !lw ? confLabel(save, s, sr.conference) : '';
+    // a decisive last game of a long series (Game 7 of a best of 7, Game 9 of a best of 9)
     var seven = sr.needed >= 4 && games === sr.needed * 2 - 1, upset = wSeed && lSeed && wSeed - lSeed >= 3;
+    var f = PFmt().ofSeason(s), R = f.rounds - 1;
     var Y = c.g.seasonYear, h, b, imp = 2, cat = 'playoffs';
     if (sr.round === 'play-in') {
-      var note = sr.key && /PI78$/.test(sr.key) ? ' and claim the 7 seed' : sr.key && /PI8$/.test(sr.key) ? ' and claim the 8 seed' : '';
+      var Q = placesOf(s), id = sr.key || sr.id;
+      var note = /PI78$/.test(id) ? ' and claim the ' + (Q - 1) + ' seed' : /PI8$/.test(id) ? ' and claim the ' + Q + ' seed' : '';
       h = city(save, win) + ' beat ' + city(save, lose) + ' in the play-in' + note + '.';
-      b = 'The ' + fullName(save, win) + ' defeated the ' + fullName(save, lose) + ' ' + c.final + ' in the ' + confName + ' play-in tournament (' + sr.name + ').';
+      b = 'The ' + fullName(save, win) + ' defeated the ' + fullName(save, lose) + ' ' + c.final + ' in the ' + (confName ? confName + ' ' : '') + 'play-in tournament (' + sr.name + ').' +
+        (/PI910$/.test(id) ? ' The ' + fullName(save, lose) + ' are eliminated; the ' + fullName(save, win) + ' play for the ' + Q + ' seed.' : /PI78$/.test(id) ? ' The ' + fullName(save, lose) + ' get a second chance for the ' + Q + ' seed.' : ' The ' + fullName(save, lose) + ' are eliminated.');
       imp = isUser(save, [win, lose]) ? 2 : 1;
     } else if (sr.round === 'finals') {
       return championship(save, c, s, sr, win, lose, games);
     } else {
-      var conf = label === 'Conference Finals';
-      h = conf ? city(save, win) + ' win the ' + confName + ' title' + (seven ? ' in Game 7' : '') + '.'
-        : seven ? city(save, win) + ' eliminate ' + city(save, lose) + ' in seven-game ' + label.toLowerCase() + ' series.'
+      // the last pool round sends its winner to the Finals: a conference title when split by conference
+      var last = sr.round === R, conf = last && !lw;
+      var next = last ? 'the Finals' : 'the ' + D().Playoffs.roundNames(R, f.split)[sr.round].toLowerCase();
+      h = conf ? city(save, win) + ' win the ' + confName + ' title' + (seven ? ' in Game ' + games : '') + '.'
+        : last ? city(save, win) + ' reach the Finals' + (seven ? ' with a Game ' + games + ' win over ' + city(save, lose) : ', eliminating ' + city(save, lose)) + '.'
+        : seven ? city(save, win) + ' eliminate ' + city(save, lose) + ' in a ' + word(games) + '-game ' + label.toLowerCase() + ' series.'
         : upset ? (wSeed - lSeed >= 5 ? 'No. ' + wSeed + ' ' + city(save, win) + ' stun top-seeded ' + city(save, lose) : city(save, win) + ' upset ' + city(save, lose)) + ' in the ' + label.toLowerCase() + '.'
         : city(save, win) + ' eliminate ' + city(save, lose) + ' in ' + word(games) + ' games.';
       b = 'The ' + (wSeed ? 'No. ' + wSeed + ' ' : '') + fullName(save, win) + ' beat the ' + (lSeed ? 'No. ' + lSeed + ' ' : '') + fullName(save, lose) + ' ' + sr.wins[win] + '–' + sr.wins[lose] +
-        ' in the ' + confName + ' ' + label.replace(/^Conference /, '').toLowerCase() + (seven ? ', winning Game 7 ' + c.final : ', clinching with a ' + c.final + ' win') + '.' +
-        (conf ? ' They advance to the Finals.' : '');
-      imp = conf || upset || seven ? 3 : 2;
+        ' in the ' + (confName ? confName + ' ' + label.replace(/^Conference /, '').toLowerCase() : label.toLowerCase()) + (seven ? ', winning Game ' + games + ' ' + c.final : ', clinching with a ' + c.final + ' win') + '.' +
+        ' They advance to ' + next + (f.reseed && !last ? ' (matchups set by reseeding once the round is complete)' : '') + '; the ' + fullName(save, lose) + ' are eliminated.';
+      imp = last || upset || seven ? 3 : 2;
     }
     publish(save, 'series:' + sr.id, { category: cat, importance: imp, headline: h, body: b, teamIds: [win, lose], playerIds: [], gameId: c.g.id,
       details: [label + ': ' + city(save, win) + ' ' + sr.wins[win] + ', ' + city(save, lose) + ' ' + sr.wins[lose] + '.'] }, { date: c.g.date, seasonYear: Y });
@@ -472,7 +488,37 @@
     // standings are only today's: a date with later results already in is history (reprocessing adds nothing)
     if (s.games.some(function (g) { return g.status === 'final' && g.date > date; })) return;
     if (played.some(function (g) { return g.phase === 'regular'; }) || save.calendar.phase !== 'regular-season') standingsNews(save, Y, date, played);
+    if (s.postseason) postseasonNews(save, s, date);
     matchups(save, s, date);
+  }
+  /**
+   * The bracket as HDSchedule builds it: the field (first-round byes advance without a game) once
+   * every play-in is decided, and each reseeded round once its matchups exist. Only what has
+   * happened; one story each (stable keys).
+   */
+  function postseasonNews(save, s, date) {
+    var f = PFmt().ofSeason(s), Y = s.seasonYear, at = { date: date, seasonYear: Y }, sd = s.postseason.seeds || {}, Q = placesOf(s);
+    var b = f.split ? f.byes / 2 : f.byes, names = D().Playoffs.roundNames(f.rounds - 1, f.split);
+    Object.keys(sd).forEach(function (pool) {
+      var where = pool === 'league' ? 'the league' : 'the ' + confLabel(save, s, pool);
+      // one story for the pool's byes once the field is set (each team's clinch came earlier)
+      if (b && sd[pool].length === Q && f.rounds > 1) {
+        var ids = sd[pool].slice(0, b);
+        publish(save, 'byes:' + Y + ':' + pool, { category: 'playoffs', importance: isUser(save, ids) ? 2 : 1, teamIds: ids, playerIds: [],
+          headline: 'First-round byes set' + (pool === 'league' ? '' : ' in the ' + confLabel(save, s, pool)) + '.',
+          body: ids.map(function (id, i) { return 'No. ' + (i + 1) + ' ' + fullName(save, id); }).join(', ').replace(/, ([^,]*)$/, ' and $1') +
+            (ids.length > 1 ? ' skip' : ' skips') + ' the first round and advance' + (ids.length > 1 ? '' : 's') + ' to the ' + names[1].toLowerCase() + ', where ' + (ids.length > 1 ? 'they meet first-round winners.' : 'a first-round winner awaits.') }, at);
+      }
+      if (!f.reseed) return;
+      for (var r = 2; r <= f.rounds - 1; r++) {
+        var rs = (s.series || []).filter(function (x) { return x.conference === pool && x.round === r; });
+        if (!rs.length) continue;
+        var pairs = rs.slice().sort(function (x, y) { return x.topSeed - y.topSeed; }).map(function (x) { return 'No. ' + x.topSeed + ' ' + city(save, x.topId) + ' vs. No. ' + x.bottomSeed + ' ' + city(save, x.bottomId); });
+        publish(save, 'reseed:' + Y + ':' + pool + ':' + r, { category: 'playoffs', importance: rs.some(function (x) { return isUser(save, [x.topId, x.bottomId]); }) ? 2 : 1,
+          teamIds: rs.reduce(function (a, x) { return a.concat([x.topId, x.bottomId]); }, []), playerIds: [],
+          headline: (pool === 'league' ? '' : confLabel(save, s, pool) + ' ') + names[r - 1] + ' set after reseeding.', body: 'The highest remaining seed meets the lowest: ' + pairs.join('; ') + '.' }, at);
+      }
+    });
   }
   /**
    * The trade deadline countdown (HDGameSim.advanceDay, every day): a week out, the day before,
@@ -499,28 +545,35 @@
     if (!tbl || tbl.provisional) return;
     var today = {};
     played.forEach(function (g) { if (g.phase === 'regular') { today[g.awayId] = true; today[g.homeId] = true; } });
-    var fmtx = tbl.format;
-    tbl.conferences.forEach(function (cf) {
-      cf.order.forEach(function (id) {
-        var r = tbl.teams[id], f = r.clinched || {}, mine = id === save.userTeamId;
+    var fmtx = tbl.format, lw = fmtx.split === false;
+    // the races are the seeding pool's: each conference, or the whole league when seeding is league-wide
+    var pools = lw ? [{ id: 'league', name: 'league', order: tbl.league.order }] : tbl.conferences;
+    var confOf = {};
+    tbl.conferences.forEach(function (cf) { cf.order.forEach(function (id) { confOf[id] = cf; }); });
+    pools.forEach(function (pl) {
+      var where = lw ? 'the league' : 'the ' + pl.name, whose = lw ? 'the league’s' : 'the ' + pl.name + '’s';
+      pl.order.forEach(function (id) {
+        var r = tbl.teams[id], f = r.clinched || {}, mine = id === save.userTeamId, rank = lw ? r.poolRank : r.confRank;
         var at = { date: date, seasonYear: Y };
         if (f.z) publish(save, 'clinch:' + Y + ':z:' + id, { category: 'playoffs', importance: 3, teamIds: [id], playerIds: [],
-          headline: city(save, id) + ' clinch the ' + cf.name + '’s top seed.', body: 'At ' + r.w + '–' + r.l + ', the ' + fullName(save, id) + ' are assured of the No. 1 seed in the ' + cf.name + ' playoffs.' }, at);
-        if (f.x && !f.z) publish(save, 'clinch:' + Y + ':x:' + id, { category: 'playoffs', importance: mine ? 3 : 2, teamIds: [id], playerIds: [],
-          headline: city(save, id) + ' clinch a playoff berth.', body: 'The ' + fullName(save, id) + ' (' + r.w + '–' + r.l + ') have secured a place in the ' + cf.name + ' playoffs' + (fmtx.playIn ? ' without needing the play-in tournament' : '') + '.' }, at);
+          headline: city(save, id) + ' clinch ' + whose + ' top seed.', body: 'At ' + r.w + '–' + r.l + ', the ' + fullName(save, id) + ' are assured of the No. 1 seed in ' + where + (lw ? '' : ' playoffs') + '.' }, at);
+        if (f.b && !f.z) publish(save, 'clinch:' + Y + ':b:' + id, { category: 'playoffs', importance: mine ? 3 : 2, teamIds: [id], playerIds: [],
+          headline: city(save, id) + ' clinch a first-round bye.', body: 'The ' + fullName(save, id) + ' (' + r.w + '–' + r.l + ') will finish in the top ' + fmtx.byes + ' in ' + where + ' and skip the first round of the playoffs.' }, at);
+        if (f.x && !f.z && !f.b) publish(save, 'clinch:' + Y + ':x:' + id, { category: 'playoffs', importance: mine ? 3 : 2, teamIds: [id], playerIds: [],
+          headline: city(save, id) + ' clinch a playoff berth.', body: 'The ' + fullName(save, id) + ' (' + r.w + '–' + r.l + ') have secured a place in the ' + (lw ? '' : pl.name + ' ') + 'playoffs' + (fmtx.playIn ? ' without needing the play-in tournament' : '') + '.' }, at);
         if (f.y) {
           var dv = tbl.divisions.filter(function (x) { return x.id === r.division; })[0];
           publish(save, 'clinch:' + Y + ':y:' + id, { category: 'playoffs', importance: 2, teamIds: [id], playerIds: [],
             headline: city(save, id) + ' clinch the ' + (dv ? dv.name : 'division') + ' title.', body: 'The ' + fullName(save, id) + ' (' + r.w + '–' + r.l + ') can no longer be caught in the ' + (dv ? dv.name : 'division') + '.' }, at);
         }
         if (fmtx.playIn && f.p && !f.x) publish(save, 'clinch:' + Y + ':p:' + id, { category: 'playoffs', importance: mine ? 2 : 1, teamIds: [id], playerIds: [],
-          headline: city(save, id) + ' clinch at least a play-in spot.', body: 'The ' + fullName(save, id) + ' (' + r.w + '–' + r.l + ') will finish no lower than 10th in the ' + cf.name + '.' }, at);
+          headline: city(save, id) + ' clinch at least a play-in spot.', body: 'The ' + fullName(save, id) + ' (' + r.w + '–' + r.l + ') will finish no lower than ' + ord(fmtx.perConf) + ' in ' + where + '.' }, at);
         if (f.e) publish(save, 'clinch:' + Y + ':e:' + id, { category: 'playoffs', importance: mine ? 2 : 1, teamIds: [id], playerIds: [],
-          headline: city(save, id) + ' eliminated from postseason contention.', body: 'At ' + r.w + '–' + r.l + ', the ' + fullName(save, id) + ' can no longer reach the ' + cf.name + '’s postseason places.' }, at);
+          headline: city(save, id) + ' eliminated from postseason contention.', body: 'At ' + r.w + '–' + r.l + ', the ' + fullName(save, id) + ' can no longer reach ' + whose + ' postseason places.' }, at);
         if (tbl.complete && fmtx.playIn && r.seedStatus === 'play-in') publish(save, 'playin:' + Y + ':' + id, { category: 'playoffs', importance: mine ? 2 : 1, teamIds: [id], playerIds: [],
-          headline: city(save, id) + ' head to the play-in tournament as the ' + ord(r.confRank) + ' seed.', body: 'The ' + fullName(save, id) + ' finished ' + r.w + '–' + r.l + ', ' + ord(r.confRank) + ' in the ' + cf.name + '.' }, at);
-        if (!today[id]) return;
-        teamMilestones(save, Y, date, r, cf);
+          headline: city(save, id) + ' head to the play-in tournament as the ' + ord(rank) + ' seed.', body: 'The ' + fullName(save, id) + ' finished ' + r.w + '–' + r.l + ', ' + ord(rank) + ' in ' + where + '.' }, at);
+        if (!today[id] || !confOf[id]) return;
+        teamMilestones(save, Y, date, r, confOf[id]);
       });
     });
   }
@@ -553,7 +606,7 @@
       var h2h = D().Playoffs.headToHead(save, s.seasonYear, sr.topId, sr.bottomId), user = isUser(save, [sr.topId, sr.bottomId]);
       publish(save, 'matchup:' + sr.id, { category: 'playoffs', importance: user ? 3 : 2, teamIds: [sr.topId, sr.bottomId], playerIds: [],
         headline: 'No. ' + sr.topSeed + ' ' + city(save, sr.topId) + ' to face No. ' + sr.bottomSeed + ' ' + city(save, sr.bottomId) + ' in the first round.',
-        body: 'The ' + fullName(save, sr.topId) + ' open the ' + confLabel(save, s, sr.conference) + ' playoffs against the ' + fullName(save, sr.bottomId) + ' (best of ' + (sr.needed * 2 - 1) + ').' +
+        body: 'The ' + fullName(save, sr.topId) + ' open the ' + (sr.conference === 'league' ? '' : confLabel(save, s, sr.conference) + ' ') + 'playoffs against the ' + fullName(save, sr.bottomId) + (sr.length === 1 ? ' (a single game).' : ' (best of ' + sr.length + ').') +
           (h2h && h2h.w + h2h.l ? ' They went ' + h2h.w + '–' + h2h.l + ' against them in the regular season.' : '') }, { date: date, seasonYear: s.seasonYear });
     });
   }
