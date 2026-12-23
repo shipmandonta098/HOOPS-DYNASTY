@@ -34,8 +34,8 @@
 
    PICKS (pickInfo / teamPicks): HDTrades' pick book (permanent ids
    'pick-<year>-r<round>-<originalTeamId>'): original and current owner, protection
-   (protections aren't supported by the game yet: every pick is Unprotected), swap
-   rights (not supported), status, ownership history. Projection — the current draft
+   (HDTrades.protectionLabel: 'Unprotected', 'Top-5 protected', … and the outcome once
+   resolved), swap rights (not supported), status, ownership history. Projection — the current draft
    only, from HDDraft.order: 'projected' (standings to date), 'final' (lottery
    pending), 'official' (after the lottery) and 'complete'; a future draft is "Too early
    to project". A projected slot is never presented as a lottery result.

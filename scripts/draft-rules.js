@@ -27,6 +27,8 @@
      draftClassCustom    10..400
      draftQuality        'very-weak' | 'weak' | 'normal' | 'strong' | 'very-strong' | 'random'
      pickTrading         'on' | 'off'          off: no pick can be added to a new trade (ownership kept)
+     pickProtections     'on' | 'off'          off: no new protected-pick agreements (existing ones stay until resolved;
+                                               scripts/pick-protections.js)
      stepienRule         'on' | 'off'
      rookieScale         'on' | 'off'          off: draftees sign at their market asking price
      (tradePickYears, the future pick horizon, stays in HDDynasty with its 3–7 range.)
@@ -47,11 +49,11 @@
   'use strict';
 
   var KEYS = ['draftEnabled', 'draftRounds', 'lotteryEnabled', 'lotteryFormat', 'lotteryEligibility', 'lotteryBottom', 'lotteryDraws', 'lotteryOdds',
-    'draftMinAge', 'draftMaxAge', 'draftClassSize', 'draftClassCustom', 'draftQuality', 'pickTrading', 'stepienRule', 'rookieScale'];
+    'draftMinAge', 'draftMaxAge', 'draftClassSize', 'draftClassCustom', 'draftQuality', 'pickTrading', 'pickProtections', 'stepienRule', 'rookieScale'];
   var DEFAULTS = Object.freeze({
     draftEnabled: 'on', draftRounds: 2, lotteryEnabled: 'on', lotteryFormat: 'weighted', lotteryEligibility: 'non-playoff', lotteryBottom: 14,
     lotteryDraws: 4, lotteryOdds: '', draftMinAge: 19, draftMaxAge: 23, draftClassSize: 'auto', draftClassCustom: 90, draftQuality: 'normal',
-    pickTrading: 'on', stepienRule: 'on', rookieScale: 'on'
+    pickTrading: 'on', pickProtections: 'on', stepienRule: 'on', rookieScale: 'on'
   });
   // Structural rules: read when a draft's order is formed (HDDynasty RULE_TIMING 'draft')
   var STRUCTURAL = ['draftEnabled', 'draftRounds', 'lotteryEnabled', 'lotteryFormat', 'lotteryEligibility', 'lotteryBottom', 'lotteryDraws', 'lotteryOdds'];
@@ -84,6 +86,7 @@
       random: { label: 'Randomized', detail: 'Each class draws its own strength, from very weak to very strong.' }
     },
     pickTrading: { on: { label: 'On', detail: 'Draft picks can be traded.' }, off: { label: 'Off', detail: 'No pick can be added to a new trade, by you or a CPU team. Picks already traded keep their owner.' } },
+    pickProtections: { on: { label: 'On', detail: 'A team trading its own pick can protect it (top 1, 3, 5 or 10, a custom range, or lottery protected), with rollover terms if it lands protected.' }, off: { label: 'Off', detail: 'No new protected picks. Protections already agreed stay in force until they resolve.' } },
     stepienRule: { on: { label: 'On', detail: 'No trade may leave a team without a first-round pick in two consecutive future drafts (counting every first it owns, not only its own).' }, off: { label: 'Off', detail: 'Teams may trade away consecutive first-round picks.' } },
     rookieScale: { on: { label: 'On', detail: 'First-round picks sign a four-year scale deal by slot (team options in years 3 and 4); later rounds a two-year minimum, second year non-guaranteed.' }, off: { label: 'Off', detail: 'Every draftee signs at their market asking price (the free-agency demand), any round.' } }
   };
@@ -158,7 +161,7 @@
       v[k] = x;
       if (!Number.isInteger(x) || x < LIMITS[k].min || x > LIMITS[k].max) e[k] = msg;
     }
-    ['draftEnabled', 'lotteryEnabled', 'lotteryFormat', 'lotteryEligibility', 'draftClassSize', 'draftQuality', 'pickTrading', 'stepienRule', 'rookieScale'].forEach(choice);
+    ['draftEnabled', 'lotteryEnabled', 'lotteryFormat', 'lotteryEligibility', 'draftClassSize', 'draftQuality', 'pickTrading', 'pickProtections', 'stepienRule', 'rookieScale'].forEach(choice);
     range('draftRounds', 'Choose 1–' + LIMITS.draftRounds.max + ' rounds.');
     range('lotteryBottom', 'Bottom teams must be ' + LIMITS.lotteryBottom.min + '–' + LIMITS.lotteryBottom.max + '.');
     range('lotteryDraws', 'Randomized picks must be ' + LIMITS.lotteryDraws.min + '–' + LIMITS.lotteryDraws.max + '.');
@@ -347,7 +350,7 @@
     if (on) {
       rows.push({ key: 'trading', label: 'Draft pick trading', value: r.pickTrading === 'on' ? 'On' : 'Off' });
       if (r.pickTrading === 'on') rows.push({ key: 'years', label: 'Future tradable drafts', value: String((rules && rules.tradePickYears) || 7) });
-      rows.push({ key: 'protections', label: 'Pick protections', value: 'Not available yet (every pick is unprotected)' });
+      rows.push({ key: 'protections', label: 'Pick protections', value: r.pickTrading === 'on' ? (r.pickProtections === 'on' ? 'On' : 'Off (existing protections stay)') : '—' });
       rows.push({ key: 'swaps', label: 'Pick swaps', value: 'Not available yet' });
       rows.push({ key: 'stepien', label: 'Stepien Rule', value: r.pickTrading === 'on' ? (r.stepienRule === 'on' ? 'On' : 'Off') : '—' });
       rows.push({ key: 'scale', label: 'Rookie salary scale', value: r.rookieScale === 'on' ? 'On' : 'Off (market contracts)' });

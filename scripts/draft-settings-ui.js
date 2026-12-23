@@ -105,7 +105,7 @@
     ]);
     nodes.custom = custom;
 
-    var protNote = el('p', { class: 'hd-hint ds-unavailable' }, [dom.icon('alert'), el('span', { text: 'Pick protections and pick swaps aren’t available yet: every pick is unprotected, and swaps can’t be negotiated.' })]);
+    var protNote = el('p', { class: 'hd-hint ds-unavailable' }, [dom.icon('alert'), el('span', { text: 'Pick swaps aren’t available yet: they can’t be negotiated.' })]);
 
     var sections = [
       el('section', { class: 'hd-panel gs-panel sch-panel ds-panel', 'aria-labelledby': fid('h-structure') }, [
@@ -138,6 +138,7 @@
         el('h3', { class: 'hd-eyebrow', id: fid('h-trading'), text: 'Draft Pick Trading' }),
         seg('pickTrading', 'Draft Pick Trading', r0.pickTrading),
         field('tradePickYears', 'Future Tradable Drafts', select('tradePickYears', range(O.tradePickYears.min, O.tradePickYears.max, function (x) { return x + ' drafts'; }, Dy.DEFAULT_RULES.tradePickYears), r0.tradePickYears), 'Counted from the next draft still to be held. Picks already traded keep their owner if you shorten it.'),
+        seg('pickProtections', 'Pick Protections', r0.pickProtections),
         seg('stepienRule', 'Stepien Rule', r0.stepienRule),
         protNote
       ]),
@@ -165,7 +166,7 @@
     function values() {
       var v = {};
       ['draftRounds', 'lotteryFormat', 'lotteryEligibility', 'draftMinAge', 'draftMaxAge', 'draftQuality', 'tradePickYears'].forEach(function (k) { v[k] = nodes[k].value; });
-      ['draftEnabled', 'lotteryEnabled', 'draftClassSize', 'pickTrading', 'stepienRule', 'rookieScale'].forEach(function (k) { v[k] = radio(k); });
+      ['draftEnabled', 'lotteryEnabled', 'draftClassSize', 'pickTrading', 'pickProtections', 'stepienRule', 'rookieScale'].forEach(function (k) { v[k] = radio(k); });
       v.lotteryBottom = nodes.lotteryBottom.value;
       v.draftClassCustom = nodes.draftClassCustom.value;
       v.lotteryDraws = nodes.lotteryDraws ? nodes.lotteryDraws.value : r0.lotteryDraws;
@@ -175,7 +176,7 @@
     function set(r) {
       var x = Object.assign({}, Dy.DEFAULT_RULES, r || {});
       ['draftRounds', 'lotteryFormat', 'lotteryEligibility', 'draftMinAge', 'draftMaxAge', 'draftQuality', 'tradePickYears'].forEach(function (k) { nodes[k].value = String(x[k]); });
-      ['draftEnabled', 'lotteryEnabled', 'draftClassSize', 'pickTrading', 'stepienRule', 'rookieScale'].forEach(function (k) { setRadio(k, x[k]); });
+      ['draftEnabled', 'lotteryEnabled', 'draftClassSize', 'pickTrading', 'pickProtections', 'stepienRule', 'rookieScale'].forEach(function (k) { setRadio(k, x[k]); });
       nodes.lotteryBottom.value = String(x.lotteryBottom);
       nodes.draftClassCustom.value = String(x.draftClassCustom);
       storedOdds = x.lotteryOdds || ''; touched = false; odds = null;
@@ -267,7 +268,7 @@
       show(nodes.lotteryFormatField, lot); show(nodes.lotteryEligibilityField, lot); show(nodes.lotteryDrawsField, drawn);
       show(nodes.lotteryBottomField, lot && nodes.lotteryEligibility.value === 'bottom');
       show(nodes.draftClassCustomField, radio('draftClassSize') === 'custom');
-      show(nodes.tradePickYearsField, raw.pickTrading === 'on'); show(nodes.stepienRuleField, raw.pickTrading === 'on'); show(protNote, raw.pickTrading === 'on');
+      show(nodes.tradePickYearsField, raw.pickTrading === 'on'); show(nodes.stepienRuleField, raw.pickTrading === 'on'); show(nodes.pickProtectionsField, raw.pickTrading === 'on'); show(protNote, raw.pickTrading === 'on');
       var L = lotteryTeams(raw);
       if (nodes.lotteryDraws && Number(nodes.lotteryDraws.options[nodes.lotteryDraws.options.length - 1].value) !== Math.max(L, Number(nodes.lotteryDraws.value))) renderDraws(Number(nodes.lotteryDraws.value));
       // hints
