@@ -330,7 +330,7 @@
       { key: 'regular', label: 'Regular Season', date: c.opening },
       k.deadline ? { key: 'deadline', label: 'Trade Deadline', date: k.deadline } : null,
       k.allStarFriday ? { key: 'allStar', label: 'All-Star Weekend', date: k.allStarFriday } : null,
-      { key: 'playoffs', label: 'Playoffs', date: s.config.playoffFormat === 'play-in' ? c.playInStart : c.playoffStart },
+      { key: 'playoffs', label: 'Playoffs', date: (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s).playIn ? c.playInStart : c.playoffStart },
       expansionMilestones(save, Y, 'protection'),
       expansionMilestones(save, Y, 'expansionDraft'),
       lotteryMilestone(save, Y),

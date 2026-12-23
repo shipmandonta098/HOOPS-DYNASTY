@@ -484,7 +484,7 @@ ok(ct.filter(function (c) { return c.status === 'active'; }).every(function (c) 
 // migration 51 -> 52
 var v51 = clone(dy); v51.schemaVersion = 51; delete v51.league.calendars; v51.calendar.startYear = 2025; v51.calendar.seasonYear = 2027;
 var m52 = D.migrate(v51);
-ok(m52.schemaVersion === 52 && [2025, 2026, 2027].every(function (y) { return m52.league.calendars[y] && m52.league.calendars[y].format === 'dual' && m52.league.calendars[y].year === y; }) && Sn.label(2026) === '2026–27',
+ok(m52.schemaVersion >= 52 && [2025, 2026, 2027].every(function (y) { return m52.league.calendars[y] && m52.league.calendars[y].format === 'dual' && m52.league.calendars[y].year === y; }) && Sn.label(2026) === '2026–27',
   'migration 51 → 52: every season so far becomes a dual calendar entry; labels unchanged');
 
 console.log('\n' + checks + ' checks, ' + (fails ? fails + ' FAILED' : 'all passed'));

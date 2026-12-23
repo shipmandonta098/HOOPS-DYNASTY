@@ -773,19 +773,6 @@
         <!-- League Rules: options are filled from HDDynasty.RULE_OPTIONS -->
         <div class="nd-tabpanel" id="nd-panel-rules" role="tabpanel" aria-labelledby="nd-tab-rules" hidden>
           <div class="nd-rules-grid">
-            <section class="hd-panel nd-panel" aria-labelledby="nd-rules-season">
-              <h2 class="hd-eyebrow" id="nd-rules-season">Season</h2>
-              <div class="hd-field">
-                <label class="hd-label" for="nd-playoff-format">Playoff Format</label>
-                <div class="hd-select-wrap"><select class="hd-select" id="nd-playoff-format" data-rule="playoffFormat" aria-describedby="nd-playoff-detail"></select></div>
-                <p class="hd-hint" id="nd-playoff-detail" data-rule-detail="playoffFormat"></p>
-              </div>
-              <fieldset class="hd-field nd-fieldset">
-                <legend class="hd-label">Playoff Series</legend>
-                <div class="hd-segmented nd-seg-full" data-rule-group="seriesLength"></div>
-              </fieldset>
-            </section>
-
             <section class="hd-panel nd-panel" aria-labelledby="nd-rules-competition">
               <h2 class="hd-eyebrow" id="nd-rules-competition">Competition</h2>
               <fieldset class="hd-field nd-fieldset">
@@ -851,6 +838,15 @@
             </div>
             <p class="gss-category-sub">Season length, opponents, the season calendar and the preseason, checked against the league you set up.</p>
             <div class="nd-rules-grid" data-scheduling-rules></div>
+          </div>
+          <!-- Playoffs: built by scripts/playoff-settings-ui.js (shared with Settings › Playoffs) -->
+          <div class="gss-category nd-playoffs" aria-labelledby="nd-playoffs-title">
+            <div class="gss-category-head">
+              <h2 class="gss-category-title" id="nd-playoffs-title">Playoffs</h2>
+              <button class="hd-btn is-quiet" type="button" data-pf-defaults>Restore playoff defaults</button>
+            </div>
+            <p class="gss-category-sub">Rounds, series lengths, byes, the play-in tournament and seeding, checked against the league you set up. They apply from the first season.</p>
+            <div class="nd-rules-grid pf-grid" data-playoff-rules></div>
           </div>
           <div class="nd-rules-foot">
             <p class="hd-hint">These rules apply only to this dynasty.</p>
@@ -1128,6 +1124,7 @@
   <script src="data/colleges.js"></script>
   <script src="scripts/random.js"></script>
   <script src="scripts/season.js"></script>
+  <script src="scripts/playoff-format.js"></script>
   <script src="scripts/injuries.js"></script>
   <script src="scripts/ratings.js"></script>
   <script src="data/rating-config.js"></script>
@@ -1245,6 +1242,7 @@
   <script src="scripts/league-editor.js"></script>
   <script src="scripts/team-management.js"></script>
   <script src="scripts/schedule-settings-ui.js"></script>
+  <script src="scripts/playoff-settings-ui.js"></script>
   <script src="scripts/game-settings.js"></script>
   <script src="scripts/presets.js"></script>
   <script src="scripts/preset-store.js"></script>

@@ -124,13 +124,14 @@
     return out;
   }
 
-  function roundsOf(s) { var f = s.postseason && s.postseason.format || (s.config && s.config.playoffFormat); return f === 'eight' ? 2 : 3; }
+  function formatOf(s) { return (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s); }
+  function roundsOf(s) { return formatOf(s).rounds - 1; }
 
   /** How the franchise's postseason went in season Y. */
   function playoffResult(save, teamId, Y) {
     var s = seasonOf(save, Y);
     if (!s || !s.teams || !s.teams[teamId]) return { key: 'none', label: '—', round: null };
-    var names = deps().Playoffs.roundNames(roundsOf(s));
+    var names = deps().Playoffs.roundNames(roundsOf(s), formatOf(s).split);
     var mine = (s.series || []).filter(function (x) { return x.topId === teamId || x.bottomId === teamId; });
     var po = mine.filter(function (x) { return x.round !== 'play-in'; });
     var fin = po.filter(function (x) { return x.round === 'finals'; })[0];
@@ -148,6 +149,9 @@
       var out = pin.some(function (x) { return x.winnerId && x.winnerId !== teamId && !/-PI78$/.test(x.id); });
       return out ? { key: 'play-in', label: 'Eliminated in Play-In', round: 'play-in' } : { key: 'in-progress', label: 'In Progress', round: 'play-in' };
     }
+    // seeded but not yet playing: a first-round bye (or a series still to be made)
+    var sd = s.postseason && s.postseason.seeds, inSeeds = sd && Object.keys(sd).some(function (p) { return sd[p].indexOf(teamId) !== -1; });
+    if (inSeeds) return { key: 'in-progress', label: 'In Progress', round: null };
     if (s.postseason && s.postseason.generated) return { key: 'missed', label: 'Missed Playoffs', round: null };
     var st = deps().Standings.compute(save, Y), row = st.teams[teamId];
     if (row && (st.complete || (row.clinched && row.clinched.e))) return { key: 'missed', label: 'Missed Playoffs', round: null };

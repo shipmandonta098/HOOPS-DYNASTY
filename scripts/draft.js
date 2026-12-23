@@ -345,25 +345,26 @@
   }
 
   /**
-   * Who is in the playoffs. official: the first round exists in every conference (play-in done);
-   * otherwise a provisional read of the standings (top 8, or 4, per conference).
+   * Who is in the playoffs. official: the postseason exists and every play-in is decided (the seeds
+   * are final; teams with a first-round bye count); otherwise a provisional read of the standings
+   * (each pool's playoff places: conference, or league-wide).
    * -> { official, ids: { teamId: true } }
    */
   function playoffTeams(save) {
     var d = deps(), s = seasonRec(save), out = {}, Y = save.calendar.seasonYear;
     if (!s) return { official: false, ids: out };
-    var fmt = s.config && s.config.playoffFormat, perConf = fmt === 'eight' ? 4 : 8;
-    var confs = {};
-    Object.keys(s.teams || {}).forEach(function (id) { confs[s.teams[id].conference] = true; });
-    var nConf = Object.keys(confs).length;
-    var r1 = (s.series || []).filter(function (x) { return x.round === 1; });
-    if (s.postseason && r1.length >= nConf * perConf / 2) {
-      r1.forEach(function (x) { out[x.topId] = true; out[x.bottomId] = true; });
+    var f = (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s), Q = Math.pow(2, f.split ? f.rounds - 1 : f.rounds) - (f.split ? f.byes / 2 : f.byes);
+    var seeds = s.postseason && s.postseason.seeds;
+    if (seeds && Object.keys(seeds).length && Object.keys(seeds).every(function (p) { return seeds[p].length <= Q; })) {
+      Object.keys(seeds).forEach(function (p) { seeds[p].slice(0, Q).forEach(function (id) { out[id] = true; }); });
       return { official: true, ids: out };
     }
-    Object.keys(confs).forEach(function (c) {
-      var order = d.Standings && d.Standings.conferenceOrder ? d.Standings.conferenceOrder(save, Y, c) : [];
-      order.slice(0, perConf).forEach(function (id) { out[id] = true; });
+    var pools = [];
+    if (!f.split) pools = ['league'];
+    else Object.keys(s.teams || {}).forEach(function (id) { var c = s.teams[id].conference; if (pools.indexOf(c) === -1) pools.push(c); });
+    pools.forEach(function (c) {
+      var order = d.Standings && d.Standings.poolOrder ? d.Standings.poolOrder(save, Y, c) : [];
+      order.slice(0, Q).forEach(function (id) { out[id] = true; });
     });
     return { official: false, ids: out };
   }

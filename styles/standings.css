@@ -64,6 +64,10 @@ thead .sd-col-rk, thead .sd-col-team { z-index: 2; }
 .sd-cut td { height: 22px; padding: 0 12px; text-align: left !important; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); background: var(--surface-raised) !important; }
 .sd-cut td span { position: sticky; left: 12px; }
 .sd-cut-playin td { color: var(--rating-below); }
+.sd-table tbody tr.sd-line-bye > * { border-bottom: 2px dotted var(--trophy); }
+.sd-bye { display: inline-grid; place-items: center; padding: 0 0.3rem; min-height: 1.15rem; border-radius: 3px; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--trophy); box-shadow: inset 0 0 0 1px var(--trophy); white-space: nowrap; }
+.sd-clinch-b { color: var(--trophy); }
 
 .sd-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; font-size: 0.75rem; color: var(--text-soft); }
 .sd-legend li { display: inline-flex; align-items: center; gap: 6px; }
