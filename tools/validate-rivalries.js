@@ -328,7 +328,10 @@ finishSeason(sm, { strength: strength });
 var live = clone(sm.rivalries);
 var old = clone(sm); delete old.rivalries; old.schemaVersion = 49;
 var up = D.migrate(old);
-function strip(R) { var c = clone(R); delete c.since; delete c.backfilled; delete c.txSeq; return JSON.stringify(c); }
+// key order doesn't matter: seen is a set of processed game ids, filled in the order games finish when
+// tracked live but in schedule order when rebuilt; every value, event and array must still match
+function canon(v) { return Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.keys(v).sort().reduce(function (o, k) { o[k] = canon(v[k]); return o; }, {}) : v; }
+function strip(R) { var c = clone(R); delete c.since; delete c.backfilled; delete c.txSeq; return JSON.stringify(canon(c)); }
 ok(up.schemaVersion === D.SCHEMA_VERSION && up.rivalries.backfilled.indexOf(sm.calendar.seasonYear) !== -1, 'an older save upgrades and rebuilds its seasons');
 ok(strip(up.rivalries) === strip(live), 'the rebuilt rivalries equal live tracking of the same results');
 ok(!valid(up), 'the upgraded save validates ' + valid(up));
