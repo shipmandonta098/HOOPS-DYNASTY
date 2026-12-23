@@ -138,9 +138,16 @@
 
   /* --- dates and eligibility ---------------------------------------------------- */
 
+  // The ceremony of class C: in the offseason of the season whose ceremony falls in calendar year C
+  // (HDSeason.dates: CONFIG.ceremony / finalsNominal in a dual calendar year season; single calendar
+  // year: December 15 / November 30). Normally season C − 1; after a change of calendar format a
+  // calendar year can have no class.
+  function seasonOfClass(C) {
+    for (var Y = C - 1; Y >= C - 3; Y--) if (classYearOf(Y) === C) return Y;
+    return C - 1;
+  }
   function ceremonyDate(save, C) {
-    var Sn = deps().Sn, t = settings(save).timing === 'after-finals' ? CONFIG.finalsNominal : CONFIG.ceremony;
-    return Sn.isoDate(C, t.month, t.day);
+    return deps().Sn.dates(seasonOfClass(C))[settings(save).timing === 'after-finals' ? 'hofFinals' : 'hofCeremony'];
   }
   function addYears(iso, n) {
     var d = deps().Sn.parseDate(iso);
@@ -148,8 +155,9 @@
     var day = Math.min(d.day, d.month === 2 && d.day === 29 ? 28 : d.day);
     return deps().Sn.isoDate(d.year + n, d.month, day);
   }
-  // The ceremony of a season's offseason belongs to the calendar year after the season's start
-  function classYearOf(seasonYear) { return seasonYear + 1; }
+  // The ceremony of a season's offseason: its class is the calendar year of the ceremony (season ID + 1
+  // unless a calendar format change moved the season)
+  function classYearOf(seasonYear) { return deps().Sn.parseDate(deps().Sn.dates(seasonYear).hofCeremony).year; }
 
   function firstEligibleClass(save, p) {
     if (!p || !p.retired || !p.retiredDate) return null;

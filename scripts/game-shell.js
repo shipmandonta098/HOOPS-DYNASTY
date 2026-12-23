@@ -858,7 +858,7 @@
       section.render(content, save, {
         go: function (s) { show(s, true); },
         // Settings saved a modified copy: adopt it and refresh the chrome
-        replaceSave: function (next) { save = next; renderChrome(); renderNews(); },
+        replaceSave: function (next) { save = next; if (window.HDSeason && HDSeason.bind) HDSeason.bind(save); renderChrome(); renderNews(); },
         // a team's page: its roster (any team, any season with data)
         openTeam: function (teamId, seasonYear) {
           rosterView = { saveId: save.id, teamId: teamId, seasonYear: seasonYear || save.calendar.seasonYear };
@@ -877,6 +877,7 @@
     function open(nextSave, sectionId) {
       profile.close();
       save = nextSave;          // a fresh copy from storage: never shared between dynasties
+      if (window.HDSeason && HDSeason.bind) HDSeason.bind(save);   // its season calendars (scripts/season.js)
       // Rule changes scheduled for a season that has now begun take effect.
       if (D().applyPendingRules(save).length) {
         window.HDSaves.update(save).catch(function () { /* saved again on exit */ });

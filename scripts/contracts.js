@@ -95,14 +95,10 @@
   function playerById(save, id) { return (save.players || []).filter(function (p) { return p.id === id; })[0] || null; }
 
   // Twelve semi-monthly paydays for the season starting in `startYear`
-  function paydays(startYear) {
-    var out = [];
-    [[startYear, 11], [startYear, 12], [startYear + 1, 1], [startYear + 1, 2], [startYear + 1, 3], [startYear + 1, 4]].forEach(function (ym) {
-      var last = new Date(Date.UTC(ym[0], ym[1], 0)).getUTCDate();
-      out.push(iso(ym[0], ym[1], 15), iso(ym[0], ym[1], last));
-    });
-    return out;
-  }
+  // the 15th and last day of six in-season months (November–April; single calendar year: May–October)
+  function paydays(startYear) { return Season.dates(startYear).paydays.slice(); }
+  // a contract season's option deadline: June 29 before it begins (single calendar year: November 29)
+  function optionDeadlineFor(seasonYear) { return Season.dates(seasonYear - 1).options; }
 
   /* --- store ---------------------------------------------------------------- */
 
@@ -236,7 +232,7 @@
     return salaries.map(function (amt, i) {
       var y = makeYear(opts.startSeason + i, Math.round(amt));
       var o = opts.options && opts.options[i];
-      if (o) { y.option = o; y.optionStatus = 'pending'; y.optionDeadline = iso(y.seasonYear, 6, 29); }
+      if (o) { y.option = o; y.optionStatus = 'pending'; y.optionDeadline = optionDeadlineFor(y.seasonYear); }
       return applyGuarantee(y, opts.guarantee, opts.date);
     });
   }
@@ -324,7 +320,7 @@
       // Rookie scale, signed with the drafting franchise the summer of the draft
       c.type = 'rookie-scale';
       c.startSeason = dr.year;
-      c.signedDate = iso(dr.year, 7, 8);
+      c.signedDate = Season.dates(dr.year - 1).rookieSigned;
       if (dr.teamId && teamById(save, dr.teamId)) { c.signingTeamId = dr.teamId; c.signingTeamName = dr.teamName || teamName(save, dr.teamId); }
       var base = Rules.rookieScale(dr.pick, C), sal = base;
       for (var i = 0; i < Rules.ROOKIE.YEARS; i++) {
@@ -332,17 +328,17 @@
         var y = makeYear(dr.year + i, sal);
         if (Rules.ROOKIE.TEAM_OPTION_YEARS.indexOf(i + 1) !== -1) {
           y.option = 'team'; y.optionStatus = 'pending';
-          y.optionDeadline = iso(y.seasonYear - 1, 10, 31);     // decided a year ahead
+          y.optionDeadline = Season.dates(y.seasonYear - 1).optionDecideAhead;     // decided a year ahead
         }
         c.years.push(y);
       }
     } else if (exp === 0) {
       // Second-round / undrafted rookie: two-year minimum, second year non-guaranteed
       c.type = 'minimum';
-      c.signedDate = iso(S, 7, 15);
+      c.signedDate = Season.addDays(Season.dates(S - 1).freeAgency, 15);
       c.years.push(makeYear(S, Rules.minimumFor(0, C)));
       var y2 = makeYear(S + 1, Rules.minimumFor(1, C));
-      y2.guarantee = 'none'; y2.guaranteeDate = iso(S + 2, 1, 10);
+      y2.guarantee = 'none'; y2.guaranteeDate = Season.dates(S + 1).guarantee;
       c.years.push(y2);
     } else {
       // Veteran deal signed `k` seasons ago (never before the player's career,
@@ -364,19 +360,19 @@
         L = Math.min(L, k + r.int(1, 2));                       // minimum deals are short
       } else c.type = 'veteran';
       c.startSeason = startSeason;
-      c.signedDate = iso(startSeason, 7, r.int(6, 28));
+      c.signedDate = Season.addDays(Season.dates(startSeason - 1).freeAgency, r.int(6, 28));
       for (var n = 0; n < L; n++) {
         var amount = c.type === 'minimum' ? Rules.minimumFor(expAtSign + n, C) : Math.round(first * Math.pow(1 + Rules.RAISE, n));
         c.years.push(makeYear(startSeason + n, amount));
       }
       var last = c.years[c.years.length - 1];
       if (c.years.length >= 2 && c.type !== 'minimum') {
-        if (r.chance(ovrAtSign >= 85 ? 0.35 : 0.12)) { last.option = 'player'; last.optionStatus = 'pending'; last.optionDeadline = iso(last.seasonYear, 6, 29); }
-        else if (r.chance(ovrAtSign < 75 ? 0.12 : 0.04)) { last.option = 'team'; last.optionStatus = 'pending'; last.optionDeadline = iso(last.seasonYear, 6, 29); }
+        if (r.chance(ovrAtSign >= 85 ? 0.35 : 0.12)) { last.option = 'player'; last.optionStatus = 'pending'; last.optionDeadline = optionDeadlineFor(last.seasonYear); }
+        else if (r.chance(ovrAtSign < 75 ? 0.12 : 0.04)) { last.option = 'team'; last.optionStatus = 'pending'; last.optionDeadline = optionDeadlineFor(last.seasonYear); }
         else if (ovrAtSign < 70 && r.chance(0.4)) {
           if (r.chance(0.5)) { last.guarantee = 'partial'; last.guaranteedAmount = Math.round(last.salary * 0.5); }
           else last.guarantee = 'none';
-          last.guaranteeDate = iso(last.seasonYear + 1, 1, 10);
+          last.guaranteeDate = Season.dates(last.seasonYear).guarantee;
         }
       }
       if (ovrAtSign >= 82 && c.type !== 'minimum' && r.chance(0.25)) c.clauses.tradeBonusPct = 15;
@@ -637,7 +633,7 @@
       var y = makeYear(from + i, Math.round(amount));
       y.extension = true;
       var opt = opts.options && opts.options[i];
-      if (opt) { y.option = opt; y.optionStatus = 'pending'; y.optionDeadline = iso(y.seasonYear, 6, 29); }
+      if (opt) { y.option = opt; y.optionStatus = 'pending'; y.optionDeadline = optionDeadlineFor(y.seasonYear); }
       if (opts.guarantee) applyGuarantee(y, opts.guarantee, opts.date || save.calendar.currentDate);
       c.years.push(y);
     });
@@ -734,7 +730,7 @@
       var c = s.contracts[id];
       if (c.status === 'active' && lastLive(c) < seasonYear) {
         c.status = 'expired';
-        record(save, { type: 'expired', key: 'expired:' + c.id, contract: c, from: c.teamId, date: date || iso(seasonYear, 7, 1),
+        record(save, { type: 'expired', key: 'expired:' + c.id, contract: c, from: c.teamId, date: date || Season.dates(seasonYear - 1).offseason,
           meta: { faStatus: Rules.freeAgencyStatus(c) } });
       }
     });

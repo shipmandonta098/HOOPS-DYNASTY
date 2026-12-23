@@ -48,6 +48,16 @@
      date outside opening night–finale is refused by analyze) — and stores it as
      calendar.tradeDeadline (null = no deadline). keyDates reads it; seasons
      generated before the setting derive it (10 days before the All-Star Game).
+     Calendar format (rules.calendarFormat 'dual' | 'single', HDSeason): every date
+     comes from the season's calendar entry (infoFor: the stored entry, else where
+     the season would follow the previous one). Dual is the long-standing calendar.
+     Single calendar year: opening May 15 by default; the automatic window is 123
+     days for 40 games (longer seasons add days at a standard season's pace) and
+     analyze warns when it runs past mid-September; the playoffs must finish
+     before free agency opens (November 30), or the configuration is refused
+     with the ways out (dates, fewer games, shorter series). The All-Star break
+     looks for the third Sunday of July; there are no Christmas games.
+     generateSeason stores config.calendarFormat / calendarYear and calendar.info.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -91,8 +101,20 @@
   /* --- validation of a configuration --------------------------------------------- */
 
   /** Errors for scheduling `teams` (save or setup teams) with `rules` (strings; see analyze). */
-  function validateConfig(teams, rules, Y) {
-    return analyze(teams, rules, Y).errors.map(function (e) { return e.text; });
+  function validateConfig(teams, rules, Y, inf) {
+    return analyze(teams, rules, Y, inf).errors.map(function (e) { return e.text; });
+  }
+
+  /**
+   * The calendar entry (HDSeason: { format, year }) season Y is scheduled in with `rules`: the season's
+   * stored entry when it has one in that format; otherwise where it would go after the bound save's
+   * previous season (HDSeason.infoAfter), or the format's default (a new league).
+   */
+  function infoFor(Y, rules) {
+    var f = rules && rules.calendarFormat === 'single' ? 'single' : 'dual', reg = Season.bound();
+    if (reg && reg[Y] && reg[Y].format === f) return reg[Y];
+    if (reg && reg[Y - 1]) return Season.infoAfter(reg[Y - 1], Y, f);
+    return Season.defaultInfo(Y, f);
   }
 
   /* --- structure, quotas and the schedule summary --------------------------------------- */
@@ -333,10 +355,7 @@
   }
   // The date of a month-day in season Y (July–December: the start year; January–June: the end year).
   // February 29 falls on February 28 in common years.
-  function seasonDate(Y, md) {
-    var y = md.month >= 7 ? Y : Y + 1;
-    return Season.isoDate(y, md.month, Math.min(md.day, Season.daysInMonth(y, md.month)));
-  }
+  function seasonDate(inf, md) { return Season.monthDayIn(inf, md); }
 
   /**
    * The league's one trade deadline for season Y (null when the league has none).
@@ -348,7 +367,7 @@
    */
   function tradeDeadlineFor(rules, cal, Y, regularDates) {
     if (!rules || rules.tradeDeadline === 'off') return null;
-    if (rules.tradeDeadlineMode === 'date') { var md = monthDay(rules.tradeDeadlineDate); return md ? seasonDate(Y, md) : null; }
+    if (rules.tradeDeadlineMode === 'date') { var md = monthDay(rules.tradeDeadlineDate); return md ? seasonDate(cal.info || infoFor(Y, rules), md) : null; }
     var pct = Number(rules.tradeDeadlinePct == null ? 65 : rules.tradeDeadlinePct);
     if (!(pct >= 0 && pct <= 100)) pct = 65;
     if (pct === 0) return Season.addDays(cal.opening, -1);
@@ -368,8 +387,6 @@
     var len = Number(rules.seriesLength) || 7, per = (SERIES_DAYS[len] || len * 2) + 1;   // next round starts 2 days after the last game
     return Season.addDays(cal.playoffStart, rounds * per - 2);
   }
-  function lotteryDay(Y) { var first = Season.isoDate(Y + 1, 5, 1); return Season.addDays(first, mod(1 - Season.weekday(first), 7) + 7); }
-  function draftDay(Y) { var last = Season.isoDate(Y + 1, 6, 30); return Season.addDays(last, -mod(Season.weekday(last) - 4, 7)); }
 
   /**
    * Everything about scheduling `teams` with `rules` in season Y (default 2025),
@@ -378,9 +395,10 @@
    * The counts are exact when every applicable quota is explicit; otherwise they
    * come from a trial matrix (the generator's own method) as a range.
    */
-  function analyze(teams, rules, Y) {
+  function analyze(teams, rules, Y, inf) {
     teams = teams || []; rules = rules || {};
     Y = Y == null ? 2025 : Y;
+    inf = inf || infoFor(Y, rules);
     var errors = [], warnings = [];
     function err(key, text) { errors.push({ key: key, text: text }); }
     var n = teams.length, G = Number(rules.seasonGames);
@@ -395,10 +413,11 @@
     if (rules.endDate != null && rules.endDate !== '' && !monthDay(rules.endDate)) err('endDate', 'Choose a valid ending date.');
     var cal = null, Q = quotasOf(teams, rules);
     if (!errors.length) {
-      cal = buildCalendar(Y, rules, n);
-      var D = Season.daysBetween(cal.opening, cal.finale) + 1;
-      if (D < 1) err('endDate', 'The regular season ends (' + Season.formatDate(cal.finale) + ') before it opens (' + Season.formatDate(cal.opening) + ').');
-      var eveDay = Season.isoDate(Y, 12, 24);
+      cal = buildCalendar(Y, rules, n, inf);
+      var D = Season.daysBetween(cal.opening, cal.finale) + 1, sd = Season.datesFor(inf), single = inf.format === 'single';
+      if (D < 1) err('endDate', 'The regular season ends (' + Season.formatDate(cal.finale) + ') before it opens (' + Season.formatDate(cal.opening) + ').' +
+        (single ? ' In a single-calendar-year season every date falls in ' + inf.year + '.' : ''));
+      var eveDay = Season.isoDate(inf.year, 12, 24);
       if (cal.opening === eveDay) err('openingDate', 'No games are played on Christmas Eve: choose another opening date.');
       if (rules.endDate && cal.finale === eveDay) err('endDate', 'No games are played on Christmas Eve: choose another ending date (December 23, or later).');
       else {
@@ -415,14 +434,20 @@
           err(rules.endDate ? 'endDate' : 'seasonGames', 'A ' + G + '-game season doesn’t fit between ' + Season.formatDate(cal.opening) + ' and ' + Season.formatDate(cal.finale) + ' under the density rules (about ' + maxPerTeam + ' games at most). It needs about ' + need + ' days: ' +
             (rules.endDate ? 'move the ending date to ' + Season.formatDate(Season.addDays(cal.opening, need - 1)) + ' or later, ' : 'choose a longer automatic window or set a later ending date, ') + 'choose relaxed density rules, or play fewer games.');
         }
-        // The lottery and the draft wait for the standings / the Finals (warnings); free agency opens June 30,
-        // when the season's books close (a hard limit)
-        var lot = lotteryDay(Y), dr = draftDay(Y), fa = Season.isoDate(Y + 1, 6, 30), pend = postseasonEnd(cal, rules);
+        // The lottery and the draft wait for the standings / the Finals (warnings); free agency opens June 30
+        // (single calendar year: November 30), when the season's books close (a hard limit)
+        var lot = sd.lottery, dr = sd.draft, fa = sd.freeAgency, pend = postseasonEnd(cal, rules);
         var lastPlayIn = rules.playoffFormat === 'play-in' ? Season.addDays(cal.playInStart, 3) : cal.finale;
-        if (Season.compareDates(pend, fa) >= 0) err('endDate', 'The playoffs could run to ' + Season.formatDate(pend) + ', past June 30, when free agency opens and the season ends. End the regular season by ' +
-          Season.formatDate(Season.addDays(cal.finale, -Season.daysBetween(fa, pend) - 1)) + ', open sooner, or shorten the playoff series.');
+        if (Season.compareDates(pend, fa) >= 0) {
+          var by = Season.addDays(cal.finale, -Season.daysBetween(fa, pend) - 1);
+          err(rules.endDate ? 'endDate' : 'seasonGames', 'The playoffs could run to ' + Season.formatDate(pend) + ', past ' + Season.formatDate(fa, 'long') + ', when free agency opens and the season ends' +
+            (single ? ' (a single-calendar-year season’s playoffs must finish inside ' + inf.year + ')' : '') + '. End the regular season by ' + Season.formatDate(by) + ', open sooner' +
+            (rules.endDate ? '' : ' (or set an earlier ending date)') + ', ' + (single ? 'play fewer games, ' : '') + 'or shorten the playoff series.');
+        }
         else if (Season.compareDates(lastPlayIn, lot) >= 0) warnings.push('The regular season' + (rules.playoffFormat === 'play-in' ? ' and play-in' : '') + ' run past the usual draft lottery date (' + Season.formatDate(lot) + '): the lottery waits for the final standings.');
         else if (Season.compareDates(pend, dr) >= 0) warnings.push('Long playoff series could run past the usual draft date (' + Season.formatDate(dr) + '): the draft waits until the Finals end.');
+        if (!errors.length && single && !rules.endDate && Season.compareDates(cal.finale, Season.monthDayIn(inf, sd.defaultEnd)) > 0)
+          warnings.push('A ' + G + '-game season needs a longer window than a usual single-calendar-year season: the regular season runs to ' + Season.formatDate(cal.finale) + ' (usually about ' + Season.formatDate(Season.monthDayIn(inf, sd.defaultEnd)) + '). Open earlier, set an ending date, or play fewer games for a shorter season.');
         if (!errors.length && G / days > (82 / 160) * 1.15) warnings.push('This schedule is denser than a standard pro season (' + (G / days * 7).toFixed(1) + ' games per team per week): expect more back-to-backs and tired legs.');
       }
     }
@@ -470,7 +495,7 @@
       }
     }
     return { errors: errors, warnings: warnings, calendar: cal, quotas: Q, counts: counts, preseason: pre,
-      leagueGames: Number.isInteger(G) ? n * G / 2 : null, tradeDeadline: deadline };
+      leagueGames: Number.isInteger(G) ? n * G / 2 : null, tradeDeadline: deadline, calendarInfo: inf, label: Season.labelOf(inf) };
   }
 
   /* --- opponent counts ---------------------------------------------------------- */
@@ -734,11 +759,19 @@
      the plain proportion, so the standard calendars are unchanged. */
   var AUTO_BREAK = 9;
   var ALL_STAR_MIN_DAYS = 42;   // a season of six weeks or more keeps its All-Star break (and All-Star selections)
-  function autoDays(rules) {
-    var cal = CAL_DAYS[rules.seasonCalendar] || CAL_DAYS.standard, G = Number(rules.seasonGames) || 82;
+  // single calendar year: the window for a 40-game season (May 15 – mid-September at the standard length)
+  var SINGLE_DAYS = { compressed: 105, standard: 123, extended: 135 }, SINGLE_GAMES = 40;
+  function autoDays(rules, inf) {
+    var G = Number(rules.seasonGames) || 82;
+    if (inf && inf.format === 'single') {
+      var sc = SINGLE_DAYS[rules.seasonCalendar] || SINGLE_DAYS.standard;
+      // longer seasons add days at a standard season's pace (82 games in the calendar's dual length)
+      var per = (CAL_DAYS[rules.seasonCalendar] || CAL_DAYS.standard) / 82;
+      return Math.max(14, Math.round(G >= SINGLE_GAMES ? sc + (G - SINGLE_GAMES) * per : (sc - AUTO_BREAK) * G / SINGLE_GAMES + AUTO_BREAK));
+    }
+    var cal = CAL_DAYS[rules.seasonCalendar] || CAL_DAYS.standard;
     return Math.max(14, Math.round(G >= 82 ? cal * G / 82 : (cal - AUTO_BREAK) * G / 82 + AUTO_BREAK));
   }
-  var DEFAULT_OPENING = { month: 10, day: 21 };
 
   /**
    * Dates for a season from the league rules (any year: no hardcoded weekdays).
@@ -750,16 +783,18 @@
    *             otherwise the Sunday nearest the two-thirds mark; none in seasons under 70 days
    * `n` (teams) only matters for an odd-sized league's extra preseason round.
    */
-  function buildCalendar(Y, rules, n) {
-    var opening = seasonDate(Y, monthDay(rules.openingDate) || DEFAULT_OPENING);
+  function buildCalendar(Y, rules, n, inf) {
+    inf = inf || infoFor(Y, rules);
+    var sd = Season.datesFor(inf), A = inf.year;
+    var opening = seasonDate(inf, monthDay(rules.openingDate) || sd.defaultOpening);
     var md = rules.endDate ? monthDay(rules.endDate) : null;
-    var eve = Season.isoDate(Y, 12, 24);
-    var finale = md ? seasonDate(Y, md) : nearestSunday(Season.addDays(opening, autoDays(rules) - 1));
+    var eve = Season.isoDate(A, 12, 24);
+    var finale = md ? seasonDate(inf, md) : nearestSunday(Season.addDays(opening, autoDays(rules, inf) - 1));
     if (!md && finale === eve) finale = Season.addDays(finale, -1);   // no games on Christmas Eve
     var D = Season.daysBetween(opening, finale) + 1;
     function inside(x) { return Season.compareDates(x, opening) >= 0 && Season.compareDates(x, finale) <= 0; }
     var pre = preseasonCount(rules), rounds = preseasonRounds(n || 2, pre);
-    var phaseStart = Season.phaseStartDate(Y, 'preseason');
+    var phaseStart = sd.preseason;
     var preseasonStart = Season.addDays(opening, -(rounds * 3 + 3)), spacing = 3;
     if (rounds && Season.compareDates(preseasonStart, phaseStart) < 0) {
       preseasonStart = phaseStart;
@@ -767,15 +802,15 @@
     }
     var off = {};
     // holiday off days, except a Thanksgiving opening night or finale (Christmas Eve ones are refused by analyze)
-    [[nthWeekday(Y, 11, 4, 4), 'Thanksgiving'], [eve, 'Christmas Eve']].forEach(function (x) { if (inside(x[0]) && (x[1] !== 'Thanksgiving' || (x[0] !== opening && x[0] !== finale))) off[x[0]] = x[1]; });
+    [[nthWeekday(A, 11, 4, 4), 'Thanksgiving'], [eve, 'Christmas Eve']].forEach(function (x) { if (inside(x[0]) && (x[1] !== 'Thanksgiving' || (x[0] !== opening && x[0] !== finale))) off[x[0]] = x[1]; });
     var allStar = null;
     if (rules.allStarBreak !== 'off' && D >= ALL_STAR_MIN_DAYS) {
-      var asg = nthWeekday(Y + 1, 2, 0, 3), f = Season.daysBetween(opening, asg) / D;     // third Sunday of February
+      var asg = nthWeekday(sd.allStarYear, sd.allStarMonth, 0, 3), f = Season.daysBetween(opening, asg) / D;     // third Sunday of February (single calendar year: of July)
       if (f < 0.4 || f > 0.85) asg = nearestSunday(Season.addDays(opening, Math.round(D * 2 / 3)));
       allStar = { start: Season.addDays(asg, -3), end: Season.addDays(asg, 3), game: asg };
       for (var i = -3; i <= 3; i++) off[Season.addDays(asg, i)] = 'All-Star Break';
     }
-    var xmas = Season.isoDate(Y, 12, 25);
+    var xmas = Season.isoDate(A, 12, 25);
     var christmas = rules.holidayGames !== 'off' && inside(xmas) && Season.compareDates(xmas, opening) > 0 && Season.compareDates(xmas, finale) < 0 ? xmas : null;
     var events = [{ date: opening, type: 'opening-night', label: 'Opening Night' }];
     if (christmas) events.push({ date: christmas, type: 'christmas', label: 'Christmas Day' });
@@ -785,7 +820,8 @@
       preseasonStart: rounds ? preseasonStart : Season.addDays(opening, -3), preseasonSpacing: spacing, preseasonRounds: rounds,
       phaseStart: phaseStart, preseasonLead: rounds ? rounds * 2 + 2 : 0,
       opening: opening, finale: finale, allStar: allStar, christmas: christmas, off: off, events: events,
-      playInStart: Season.addDays(finale, 3), playoffStart: Season.addDays(finale, rules.playoffFormat === 'play-in' ? 7 : 4)
+      playInStart: Season.addDays(finale, 3), playoffStart: Season.addDays(finale, rules.playoffFormat === 'play-in' ? 7 : 4),
+      info: { format: inf.format, year: inf.year }
     };
   }
 
@@ -909,7 +945,7 @@
     /* the per-82-game target, scaled to this season's length and its density against a standard
        season (82 games in 174 days). An automatic window counts as the calendar setting's nominal
        length (exactly the original formula); a set ending date uses the real span. */
-    var span = rules.endDate ? D : (CAL_DAYS[rules.seasonCalendar] || 174) * G / 82;
+    var span = rules.endDate || (cal.info && cal.info.format === 'single') ? D : (CAL_DAYS[rules.seasonCalendar] || 174) * G / 82;
     var b2bTarget = (B2B_TARGET[rules.backToBacks] || 14.5) * (G / 82) * ((G / span) / (82 / 174));
 
     // Each team's own back-to-back plan: a total around the target and random target dates
@@ -1368,12 +1404,15 @@
     var Y = seasonYear == null ? save.calendar.seasonYear : seasonYear;
     if (st.seasons[Y]) return st.seasons[Y];
     var rules = save.league.rules;
-    var errors = validateConfig(save.teams, rules, Y);
+    Season.bind(save);
+    // the season's permanent calendar entry when it has one (HDSeason; written when the season begins)
+    var reg = save.league.calendars, inf = reg && reg[Y] ? reg[Y] : infoFor(Y, rules);
+    var errors = validateConfig(save.teams, rules, Y, inf);
     if (errors.length) { var e = new Error(errors[0]); e.errors = errors; throw e; }
     var t0 = Date.now();
     var teams = save.teams.slice();
     var n = teams.length, G = Number(rules.seasonGames);
-    var cal = buildCalendar(Y, rules, n);
+    var cal = buildCalendar(Y, rules, n, inf);
     var struct = standardStructure(teams, rules), quotas = !struct && usesQuotas(teams, rules);
     var regular = null, attempts = 0, lastErr = null, directed = null;
     for (attempts = 1; attempts <= 8 && !regular; attempts++) {
@@ -1430,6 +1469,7 @@
         travelOptimization: rules.travelOptimization || 'on', structure: struct ? 'standard' : 'custom',
         divisionGames: quotaValue(rules.divisionGames), conferenceGames: quotaValue(rules.conferenceGames),
         openingDate: rules.openingDate || null, endDate: rules.endDate || null,
+        calendarFormat: inf.format, calendarYear: inf.year,
         tradeDeadline: rules.tradeDeadline === 'off' ? 'off' : 'on', tradeDeadlineMode: rules.tradeDeadlineMode === 'date' ? 'date' : 'percent',
         tradeDeadlinePct: rules.tradeDeadlineMode === 'date' ? null : Number(rules.tradeDeadlinePct == null ? 65 : rules.tradeDeadlinePct),
         tradeDeadlineDate: rules.tradeDeadlineMode === 'date' ? rules.tradeDeadlineDate || null : null,
@@ -1556,7 +1596,7 @@
     return m + (-5 - off) * 60;
   }
   // A season runs July 1 – June 30
-  function seasonOfDate(iso) { var p = Season.parseDate(iso); return p.month >= 7 ? p.year : p.year - 1; }
+  function seasonOfDate(iso) { return Season.seasonOfDate(iso); }
   function seasons(save) { return Object.keys((save.schedule && save.schedule.seasons) || {}).map(Number).sort(function (a, b) { return b - a; }); }
   function isFinal(g) { return g.status === 'final'; }
   function counts(g) { return g.status !== 'canceled' && g.status !== 'postponed'; }
@@ -1794,7 +1834,7 @@
       var order = seeding(save, Y, conf);
       s.postseason.seeds[conf] = order.slice(0, fmt === 'play-in' ? 10 : perConf);
       if (fmt === 'play-in') {
-        var start = s.calendar ? s.calendar.playInStart : Season.isoDate(Y + 1, 4, 14);
+        var start = s.calendar ? s.calendar.playInStart : Season.addDays(Season.dates(Y).playoffs, -4);
         createSeries(save, s, { key: conf + '-PI78', round: 'play-in', conference: conf, name: '7 vs 8', topId: order[6], bottomId: order[7], topSeed: 7, bottomSeed: 8, length: 1, start: start });
         createSeries(save, s, { key: conf + '-PI910', round: 'play-in', conference: conf, name: '9 vs 10', topId: order[8], bottomId: order[9], topSeed: 9, bottomSeed: 10, length: 1, start: start });
       } else firstRound(save, s, conf, order.slice(0, perConf));
@@ -1805,7 +1845,7 @@
 
   function firstRound(save, s, conf, seeds) {
     // After the play-in (or straight after the finale), from the season calendar
-    var start = s.calendar ? s.calendar.playoffStart : Season.isoDate(s.seasonYear + 1, 4, 18);
+    var start = s.calendar ? s.calendar.playoffStart : Season.dates(s.seasonYear).playoffs;
     if (s.config.playoffFormat === 'play-in') {
       var lastPlayIn = s.games.filter(function (g) { return g.phase === 'play-in' && g.status !== 'canceled'; }).reduce(function (m, g) { return !m || Season.compareDates(g.date, m) > 0 ? g.date : m; }, null);
       if (lastPlayIn && Season.compareDates(start, Season.addDays(lastPlayIn, 2)) < 0) start = Season.addDays(lastPlayIn, 2);
@@ -1847,7 +1887,7 @@
       var a = find(conf + '-PI78'), b = find(conf + '-PI910');
       if (a && b && a.winnerId && b.winnerId && !find(conf + '-PI8')) {
         createSeries(save, s, { key: conf + '-PI8', round: 'play-in', conference: conf, name: 'For the 8 seed', topId: loser(a), bottomId: b.winnerId,
-          topSeed: 8, bottomSeed: 9, length: 1, start: Season.addDays(s.calendar ? s.calendar.playInStart : Season.isoDate(s.seasonYear + 1, 4, 14), 2) });
+          topSeed: 8, bottomSeed: 9, length: 1, start: Season.addDays(s.calendar ? s.calendar.playInStart : Season.addDays(Season.dates(s.seasonYear).playoffs, -4), 2) });
       }
       var c = find(conf + '-PI8');
       if (c && c.winnerId) {
@@ -1951,7 +1991,7 @@
 
   return {
     VERSION: VERSION, CONFIG: CONFIG, SPREAD: SPREAD, ROUND_NAMES: ROUND_NAMES,
-    validateConfig: validateConfig, analyze: analyze, tradeDeadlineFor: tradeDeadlineFor, refreshTradeDeadline: refreshTradeDeadline, quotaCounts: quotaCounts, fillCounts: fillCounts, quotasOf: quotasOf, structureOf: structureOf, monthDay: monthDay, postseasonEnd: postseasonEnd, generateSeason: generateSeason, ensure: ensure, regenerateSeason: regenerateSeason,
+    validateConfig: validateConfig, analyze: analyze, infoFor: infoFor, autoDays: autoDays, tradeDeadlineFor: tradeDeadlineFor, refreshTradeDeadline: refreshTradeDeadline, quotaCounts: quotaCounts, fillCounts: fillCounts, quotasOf: quotasOf, structureOf: structureOf, monthDay: monthDay, postseasonEnd: postseasonEnd, generateSeason: generateSeason, ensure: ensure, regenerateSeason: regenerateSeason,
     buildCalendar: buildCalendar, standardStructure: standardStructure, standardGames: standardGames, DENSITY: DENSITY, B2B_TARGET: B2B_TARGET, B2B_PLAN: B2B_PLAN, planBackToBacks: planBackToBacks, VARIETY: VARIETY, eventsFor: eventsFor, keyDates: keyDates,
     context: context, overview: overview, absoluteTime: absoluteTime,
     season: season, seasons: seasons, games: games, get: get, teamGames: teamGames, gamesOn: gamesOn, seasonOfDate: seasonOfDate,

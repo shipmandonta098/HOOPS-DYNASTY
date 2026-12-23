@@ -21,6 +21,11 @@
    L  trade deadline: rules, percent / date / off, stored once at generation, validation,
       older seasons, Settings timing, and a season played through it (news, inbox, every
       trade path closed, CPU trades stop, proposals kept, reopening after the Finals)
+   M  calendar formats: the season calendar service (labels, every season-relative date,
+      leap years), dual / single inaugural years, single-calendar-year windows and their
+      warnings / errors, format transitions (no overlap, consecutive IDs, permanent labels),
+      timing (next season only), presets, migration 51 -> 52, and a single-calendar-year
+      dynasty played through a season, the draft, free agency and a change back to dual
    ========================================================================== */
 'use strict';
 var D = require('../scripts/dynasty.js');
@@ -381,6 +386,106 @@ var sawPlayoffsClosed = tdy.calendar.phase === 'playoffs' && !TR.tradeWindow(tdy
 var g5 = 0; while (tdy.calendar.phase !== 'offseason' && g5++ < 200) GS.advanceDay(tdy);
 ok(sawPlayoffsClosed && tdy.calendar.phase === 'offseason' && TR.tradeWindow(tdy).open, 'closed through the playoffs; trading reopens in the offseason after the Finals');
 ok(TR.proposals(tdy, {}).length >= Math.min(props0, 1) || props0 === 0, 'historical proposals are kept (' + props0 + ' before, ' + TR.proposals(tdy, {}).length + ' after)');
+
+section('M  calendar formats');
+var DR = require('../scripts/draft.js'), CS = require('../scripts/career-stats.js'), K = require('../scripts/contracts.js'), TX = require('../scripts/transactions.js');
+Sn.bind(null);
+// the service: labels and dates
+var i26d = Sn.fromInauguralYear(2026, 'dual'), i26s = Sn.fromInauguralYear(2026, 'single');
+ok(i26d.startYear === 2025 && i26d.label === '2025–26' && i26s.startYear === 2025 && i26s.label === '2026', 'inaugural 2026: dual "2025–26", single "2026" (both season ID 2025: the year it ends − 1)');
+var dd = Sn.datesFor(Sn.defaultInfo(2025, 'dual')), ds = Sn.datesFor(Sn.defaultInfo(2025, 'single'));
+ok(dd.preseason === '2025-10-01' && dd.playoffs === '2026-04-18' && dd.offseason === '2026-07-01' && dd.draft === '2026-06-25' && dd.lottery === '2026-05-11' && dd.freeAgency === '2026-06-30',
+  'dual dates are the long-standing ones (preseason Oct 1, playoffs Apr 18, draft last Thursday of June, lottery 2nd Monday of May, free agency June 30)');
+ok(ds.preseason === '2026-04-15' && ds['regular-season'] === '2026-05-15' && ds.playoffs.slice(0, 4) === '2026' && ds.draft.slice(0, 4) === '2026' && ds.freeAgency === '2026-11-30' && ds.offseason === '2026-12-01',
+  'single dates all fall in the season\'s year: preseason Apr 15, opening May 15, playoffs, draft, free agency Nov 30');
+ok(Sn.weekday(ds.draft) === 4 && Sn.weekday(ds.lottery) === 1 && Sn.weekday(dd.draft) === 4, 'draft on a Thursday and lottery on a Monday in both formats');
+ok(Sn.label(2025) === '2025–26' && Sn.phaseStartDate(2025, 'preseason') === '2025-10-01' && Sn.seasonOfDate('2026-03-01') === 2025 && Sn.seasonOfDate('2025-07-01') === 2025,
+  'unbound: every season is dual with the long-standing labels and July–June seasons');
+// leap years: a single-calendar-year season's February 29
+ok(Sn.monthDayIn({ format: 'single', year: 2028 }, '02-29') === '2028-02-29' && Sn.monthDayIn({ format: 'single', year: 2027 }, '02-29') === '2027-02-28' &&
+   Sn.monthDayIn({ format: 'dual', year: 2027 }, '02-29') === '2028-02-29', 'February 29 kept in leap years (single: the season\'s year; dual: its second year), February 28 otherwise');
+// single-calendar-year windows
+var S40 = rules({ calendarFormat: 'single', seasonGames: 40, divisionGames: 'auto', conferenceGames: 'auto', openingDate: '05-15', tradeDeadlineDate: '07-25' });
+var a40 = Sc.analyze(BASE, S40, 2025);
+ok(!a40.errors.length && a40.label === '2026' && a40.calendar.opening === '2026-05-15' && Sn.compareDates(a40.calendar.finale, '2026-09-20') <= 0 && Sn.compareDates(a40.calendar.finale, '2026-09-01') >= 0 && !a40.warnings.some(function (w) { return /longer window/.test(w); }),
+  'single, 40 games: opens May 15, ends mid-September (' + a40.calendar.finale + '), no warning');
+ok(a40.calendar.allStar && a40.calendar.allStar.game.slice(5, 7) === '07' && !a40.calendar.christmas, 'single: the All-Star break in July; no Christmas games');
+var a44s = Sc.analyze(BASE, rules({ calendarFormat: 'single', seasonGames: 44, divisionGames: 'auto', conferenceGames: 'auto', openingDate: '05-15' }), 2025);
+ok(!a44s.errors.length && a44s.warnings.some(function (w) { return /44-game season needs a longer window/.test(w) && /fewer games/.test(w); }) && Sn.compareDates(a44s.calendar.finale, '2026-09-15') > 0,
+  '44 single-calendar-year games: the window is extended (to ' + (a44s.calendar ? a44s.calendar.finale : '—') + ') with a warning to extend dates or reduce games');
+var a82s = Sc.analyze(BASE, rules({ calendarFormat: 'single', openingDate: '05-15' }), 2025);
+ok(a82s.errors.some(function (e) { return /free agency opens/.test(e.text) && /play fewer games/.test(e.text) && /inside 2026/.test(e.text); }),
+  '82 single-calendar-year games: refused with the reason and the ways out (dates, fewer games, shorter series), never compressed or changed silently');
+var a82c = Sc.analyze(BASE, rules({ calendarFormat: 'single', openingDate: '05-15', endDate: '09-15' }), 2025);
+ok(a82c.errors.some(function (e) { return e.key === 'endDate' && /doesn’t fit/.test(e.text); }), '82 games crammed into May 15 – September 15: refused (doesn\'t fit), never compressed');
+var aLate = Sc.analyze(BASE, rules({ calendarFormat: 'single', seasonGames: 40, divisionGames: 'auto', conferenceGames: 'auto', openingDate: '09-01' }), 2025);
+ok(aLate.errors.some(function (e) { return /free agency opens/.test(e.text) && /inside 2026/.test(e.text); }), 'single: playoffs that can\'t finish by free agency (November 30) are refused');
+var aCross = Sc.analyze(BASE, rules({ calendarFormat: 'single', seasonGames: 40, divisionGames: 'auto', conferenceGames: 'auto', openingDate: '05-15', endDate: '02-01' }), 2025);
+ok(aCross.errors.some(function (e) { return e.key === 'endDate' && /every date falls in 2026/.test(e.text); }), 'single: an ending date before opening night is refused (no crossing into the next year)');
+ok(Sc.analyze(BASE, rules({ calendarFormat: 'single', seasonGames: 40, divisionGames: 'auto', conferenceGames: 'auto', openingDate: '05-15', tradeDeadlineMode: 'date', tradeDeadlineDate: '07-25' }), 2025).tradeDeadline === '2026-07-25', 'a fixed single-calendar-year deadline takes the season\'s year (July 25, 2026)');
+var yearsBadS = 0; for (var Ys = 2025; Ys < 2075; Ys++) if (Sc.analyze(BASE, S40, Ys).errors.length) yearsBadS++;
+ok(yearsBadS === 0, 'single, 40 games: valid in every year 2025–2074 (' + yearsBadS + ' failures)');
+// transitions: no overlap, consecutive IDs
+var tDS = Sn.infoAfter({ format: 'dual', year: 2025 }, 2026, 'single'), tSD = Sn.infoAfter({ format: 'single', year: 2026 }, 2026, 'dual'), tSS = Sn.infoAfter({ format: 'single', year: 2026 }, 2026, 'single');
+ok(tDS.year === 2027 && Sn.labelOf(tDS) === '2027' && tSS.year === 2027 && tSD.year === 2027 && Sn.labelOf(tSD) === '2027–28',
+  'transitions: 2025–26 → single "2027"; single "2026" → dual "2027–28" (2026–27 would overlap); single → single "2027"');
+[[{ format: 'dual', year: 2025 }, 'single'], [{ format: 'single', year: 2026 }, 'dual'], [{ format: 'dual', year: 2025 }, 'dual'], [{ format: 'single', year: 2026 }, 'single']].forEach(function (x) {
+  var nx = Sn.infoAfter(x[0], 2026, x[1]);
+  ok(Sn.compareDates(Sn.datesFor(nx).preseason, Sn.datesFor(x[0]).freeAgency) > 0, x[0].format + ' → ' + x[1] + ': the next preseason begins after free agency opens (no overlapping seasons)');
+});
+// rules and timing
+ok(D.validateRules(rules()).values.calendarFormat === 'dual' && D.RULE_TIMING.calendarFormat === 'schedule' && /Choose/.test(D.validateRules(rules({ calendarFormat: 'women' })).errors.calendarFormat || ''), 'calendar format: dual by default, a scheduling rule, unknown values refused');
+var old51 = D.validateRules((function () { var r = rules(); delete r.calendarFormat; return r; })()).values;
+ok(old51.calendarFormat === 'dual', 'rules saved before the setting read as dual');
+// presets keep the format
+var pc = P.leagueConfig({ leagueName: 'X', gmName: 'Y', inauguralYear: '2026' }, S40, {});
+ok(pc.rules && pc.rules.calendarFormat === 'single', 'a league preset keeps the calendar format');
+// a single-calendar-year dynasty
+var sdy = D.createDynasty({ leagueName: 'Summer League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-004', seed: 'single-1', rules: S40 }, F);
+var s0 = Sc.season(sdy);
+ok(sdy.calendar.seasonYear === 2025 && sdy.calendar.seasonLabel === '2026' && sdy.calendar.currentDate === '2026-04-15' && sdy.league.calendars[2025].format === 'single' && sdy.league.calendars[2025].year === 2026,
+  'new single-calendar-year dynasty (2026): season "2026", preseason April 15, 2026, its calendar entry stored');
+ok(s0.calendar.opening === '2026-05-15' && s0.config.calendarFormat === 'single' && s0.games.every(function (g) { return g.date.slice(0, 4) === '2026'; }), 'its schedule: opening May 15, 2026; every game in 2026');
+ok(Sn.label(2025) === '2026' && D.seasonLabel(2025) === '2026' && Sn.openingMonthLabel(2025) === 'April 2026', 'labels across the game come from the service ("2026")');
+ok(CS.seasonAge && sdy.players.every(function (p) { return !p.birthDate || p.age === Sn.ageOn(p.birthDate, '2026-04-15'); }), 'ages measured on the single season\'s opening day (April 15, 2026)');
+ok(K.paydays(2025)[0] === '2026-05-15' && DR.lotteryDate(2026) === ds.lottery && TR.draftDate(2026) === ds.draft && TX.draftDate(2026) === ds.draft, 'paydays, the lottery and the draft follow the format');
+var kd = Sc.keyDates(s0);
+ok(kd.deadline && kd.deadline.slice(0, 4) === '2026' && Sn.compareDates(kd.deadline, s0.calendar.opening) > 0, 'the trade deadline falls in 2026 (' + kd.deadline + ')');
+// save / load / export / import
+var mig = D.migrate(clone(sdy));
+ok(mig.league.calendars[2025].format === 'single' && mig.calendar.seasonLabel === '2026' && D.validateDynasty(mig).valid, 'save/load round trip keeps the season calendar');
+Sn.bind(sdy);
+// changing the format in season waits for next season
+var chg = D.changeRules(sdy, Object.assign({}, sdy.league.rules, { calendarFormat: 'dual', openingDate: '10-21', tradeDeadlineDate: '02-05' }));
+ok(chg.ok && sdy.league.rules.calendarFormat === 'single' && sdy.league.pendingRules && sdy.league.pendingRules.values.calendarFormat === 'dual' && D.ruleLocked(sdy, 'calendarFormat'),
+  'a format change during the season is scheduled for next season (this one stays single)');
+D.changeRules(sdy, Object.assign({}, D.nextSeasonRules(sdy), { calendarFormat: 'single', openingDate: '05-15', tradeDeadlineDate: '07-25' }));
+ok(!sdy.league.pendingRules || !sdy.league.pendingRules.values || sdy.league.pendingRules.values.calendarFormat == null, 'changing it back cancels the scheduled change');
+// play the season through
+var gs = 0; while (sdy.calendar.phase !== 'offseason' && gs++ < 400) GS.advanceDay(sdy);
+var champDate = sdy.calendar.currentDate;
+ok(sdy.calendar.phase === 'offseason' && champDate.slice(0, 4) === '2026' && Sn.compareDates(champDate, '2026-11-30') < 0, 'the single season (regular season, playoffs, Finals) ends inside 2026 (' + champDate + ')');
+// in the offseason the format can change for next season
+var chg2 = D.changeRules(sdy, Object.assign({}, sdy.league.rules, { calendarFormat: 'dual', openingDate: '10-21', tradeDeadlineDate: '02-05' }));
+ok(chg2.ok && sdy.league.rules.calendarFormat === 'dual' && !D.ruleLocked(sdy, 'calendarFormat'), 'offseason: the format change is accepted for the next season');
+ok(Sn.label(2025) === '2026' && sdy.calendar.seasonLabel === '2026', 'the finished season keeps its single-calendar-year label');
+var rolled; try { rolled = GS.startNextSeason(sdy); } catch (e) { rolled = { error: e.message }; }
+ok(!rolled || !rolled.error, 'the next season begins' + (rolled && rolled.error ? ' (' + rolled.error + ')' : ''));
+ok(sdy.calendar.seasonYear === 2026 && sdy.calendar.seasonLabel === '2027–28' && sdy.league.calendars[2026].format === 'dual' && sdy.league.calendars[2026].year === 2027 && sdy.calendar.currentDate === '2027-10-01',
+  'single "2026" → dual: season ID 2026 is "2027–28", preseason October 1, 2027 (no overlap; got ' + sdy.calendar.seasonLabel + ', ' + sdy.calendar.currentDate + ')');
+ok(Sn.label(2025) === '2026' && Sn.label(2026) === '2027–28' && sdy.league.calendars[2025].format === 'single', 'history keeps the season\'s permanent label after the format change');
+var dyr = sdy.draft && sdy.draft.years && sdy.draft.years[2026];
+ok(dyr && (dyr.status === 'complete' || dyr.done || (dyr.picks && dyr.picks.length)), 'the 2026 draft was held');
+ok(Sc.season(sdy).calendar.opening === '2027-10-21' && Sc.season(sdy).seasonYear === 2026, 'the new season\'s schedule opens October 21, 2027');
+ok(sdy.players.every(function (p) { return !p.birthDate || p.age === Sn.ageOn(p.birthDate, '2027-10-01'); }), 'ages after the transition are measured on October 1, 2027');
+ok(D.validateDynasty(sdy).valid, 'the dynasty is still valid after the transition');
+var ct = sdy.contracts && sdy.contracts.contracts ? Object.keys(sdy.contracts.contracts).map(function (k) { return sdy.contracts.contracts[k]; }) : [];
+ok(ct.filter(function (c) { return c.status === 'active'; }).every(function (c) { return c.years.every(function (y, i) { return i === 0 || y.seasonYear === c.years[i - 1].seasonYear + 1; }); }), 'contract years stay consecutive season IDs');
+// migration 51 -> 52
+var v51 = clone(dy); v51.schemaVersion = 51; delete v51.league.calendars; v51.calendar.startYear = 2025; v51.calendar.seasonYear = 2027;
+var m52 = D.migrate(v51);
+ok(m52.schemaVersion === 52 && [2025, 2026, 2027].every(function (y) { return m52.league.calendars[y] && m52.league.calendars[y].format === 'dual' && m52.league.calendars[y].year === y; }) && Sn.label(2026) === '2026–27',
+  'migration 51 → 52: every season so far becomes a dual calendar entry; labels unchanged');
 
 console.log('\n' + checks + ' checks, ' + (fails ? fails + ' FAILED' : 'all passed'));
 process.exit(fails ? 1 : 0);

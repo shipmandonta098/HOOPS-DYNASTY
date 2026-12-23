@@ -205,11 +205,11 @@
     return y == null ? 0 : Math.max(0, Y + 1 - y);         // full seasons unsigned by this season's end
   }
   function injuryLoad(p, Y) {
-    var I = CONFIG.injuries, from = (Y - I.seasons + 1) + '-07-01', serious = 0, endedNow = false;
+    var I = CONFIG.injuries, from = deps().Sn.windowStart(Y - I.seasons + 1), serious = 0, endedNow = false;
     (p.injuryHistory || []).forEach(function (h) {
       if (!h || !h.date || h.date < from) return;
       if (h.seasonEnding || (h.days || 0) >= I.days) serious++;
-      if (h.seasonEnding && h.date >= Y + '-07-01') endedNow = true;
+      if (h.seasonEnding && h.date >= deps().Sn.windowStart(Y)) endedNow = true;
     });
     return { serious: serious, endedNow: endedNow };
   }
@@ -373,7 +373,7 @@
     var st = ensure(save);
     if (st.midseason[Y]) return [];
     st.midseason[Y] = date;
-    var ctx = context(save), out = [], M = CONFIG.midseason, opening = Y + '-10-01';
+    var ctx = context(save), out = [], M = CONFIG.midseason, opening = deps().Sn.dates(Y).ageDay;
     (save.freeAgents || []).slice().forEach(function (p) {
       if (p.prospect || typeof p.age !== 'number' || !p.fa || !p.fa.since || p.fa.since >= opening) return;   // unsigned since before the season
       if (p.fa.waivers) return;
@@ -394,7 +394,7 @@
   function process(save, date) {
     var st = ensure(save), cal = save.calendar, Y = cal.seasonYear;
     if (cal.phase === 'offseason') { if (!st.done[Y]) return runSeasonEnd(save, Y, date); return null; }
-    var M = CONFIG.midseason, when = deps().Sn.isoDate(Y + 1, M.month, M.day);
+    var when = deps().Sn.dates(Y).midseason;   // CONFIG.midseason (single calendar year: July 15)
     if (cal.phase === 'regular-season' && !st.midseason[Y] && deps().Sn.compareDates(date, when) >= 0) return { ran: true, retired: runMidseason(save, Y, date) };
     return null;
   }

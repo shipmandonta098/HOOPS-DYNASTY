@@ -7,7 +7,10 @@
 
    Sections: Regular Season (games per season, division and conference
    quotas, interconference = the rest, automatic opponent format), Season
-   Calendar (opening date, optional ending date, automatic window),
+   Calendar (calendar format: dual or single calendar year, HDSeason; opening
+   date, optional ending date, automatic window — switching the format moves
+   an opening date / fixed trade deadline still at the other format's
+   default to this one's),
    Preseason (toggle, games), Trade Deadline (on/off; a whole percentage of
    the league's regular-season games, slider or number, or a month-day; the
    official date is fixed when the schedule is generated) and Schedule
@@ -18,7 +21,8 @@
      opts.prefix      unique id prefix
      opts.rules       initial rule values (DEFAULT_RULES shape)
      opts.teams()     the league's teams (its real structure)
-     opts.season()    { year: start year the settings apply to, label, confirmed?: HDSchedule season to describe as confirmed }
+     opts.season(v)   { year: season ID the settings apply to, suffix?: text after its label, confirmed?: HDSchedule season to
+                      describe as confirmed, timing? } (v = the validated rule values; the label follows their format)
      opts.lockNote(key)  optional element under a field (Settings: timing / scheduled change)
      opts.onChange()  called after every change
    ========================================================================== */
@@ -130,12 +134,8 @@
       ]),
       el('section', { class: 'hd-panel gs-panel sch-panel', 'aria-labelledby': fid('h-cal') }, [
         el('h2', { class: 'hd-eyebrow', id: fid('h-cal'), text: 'Season Calendar' }),
-        el('div', { class: 'hd-field gss-field sch-field' }, [
-          el('span', { class: 'hd-label', text: 'Calendar Format' }),
-          el('p', { class: 'gss-fixed', text: 'Dual calendar year' }),
-          el('p', { class: 'hd-hint', text: 'Seasons start in the fall and end the next year (for example 2025–26).' })
-        ]),
-        monthDay('openingDate', 'Opening Night', r0.openingDate, false, 'Opening night of the regular season (the preseason begins October 1).'),
+        field('calendarFormat', 'Calendar Format', select('calendarFormat', choices('calendarFormat'), r0.calendarFormat), ''),
+        monthDay('openingDate', 'Opening Night', r0.openingDate, false, ''),
         monthDay('endDate', 'Regular-Season Ending Date', r0.endDate, true, 'Automatic: worked out from the season length and the automatic window.'),
         field('seasonCalendar', 'Automatic Window', select('seasonCalendar', choices('seasonCalendar'), r0.seasonCalendar), '')
       ]),
@@ -171,6 +171,7 @@
         divisionGames: nodes.divisionGamesMode.value === 'auto' ? 'auto' : nodes.divisionGames.value.trim(),
         conferenceGames: nodes.conferenceGamesMode.value === 'auto' ? 'auto' : nodes.conferenceGames.value.trim(),
         scheduleFormat: nodes.scheduleFormat.value,
+        calendarFormat: nodes.calendarFormat.value,
         openingDate: mdValue('openingDate'),
         endDate: nodes.endDateMode.value === 'auto' ? null : mdValue('endDate'),
         seasonCalendar: nodes.seasonCalendar.value,
@@ -192,6 +193,7 @@
         if (!auto) nodes[k].value = String(r[k]);
       });
       nodes.scheduleFormat.value = r.scheduleFormat; nodes.seasonCalendar.value = r.seasonCalendar;
+      nodes.calendarFormat.value = r.calendarFormat === 'single' ? 'single' : 'dual';
       [['openingDate', r.openingDate], ['endDate', r.endDate], ['tradeDeadlineDate', r.tradeDeadlineDate]].forEach(function (x) {
         var md = /^(\d{2})-(\d{2})$/.exec(x[1] || '');
         if (x[0] === 'endDate') nodes.endDateMode.value = md ? 'set' : 'auto';
@@ -205,6 +207,16 @@
       refresh();
     }
 
+    // A format switch: an opening date / fixed trade deadline still at the other format's default moves to this one's
+    function swapDefaults(format) {
+      var C = Sn().CALENDARS, to = C[format === 'single' ? 'single' : 'dual'], from = C[format === 'single' ? 'dual' : 'single'];
+      [['openingDate', 'opening'], ['tradeDeadlineDate', 'tradeDeadline']].forEach(function (x) {
+        if (mdValue(x[0]) !== from[x[1]]) return;
+        var md = to[x[1]].split('-');
+        nodes[x[0] + 'Month'].value = String(Number(md[0])); fillDays(x[0], Number(md[1]));
+      });
+    }
+
     function show(k, on) { sections.forEach(function (sec) { var x = sec.querySelector('[data-sch-field="' + k + '"]'); if (x) x.hidden = !on; }); }
     function setHint(k, text) { sections.forEach(function (sec) { var x = sec.querySelector('[data-sch-hint="' + k + '"]'); if (x) x.textContent = text; }); }
 
@@ -215,7 +227,11 @@
     var lastAnalysis = null;
     function refresh() {
       var raw = values(), check = Dy.validateRules(raw), v = check.values;
-      var teams = opts.teams() || [], st = S().structureOf(teams), season = opts.season ? opts.season() : { year: 2025 };
+      var teams = opts.teams() || [], st = S().structureOf(teams), season = opts.season ? opts.season(v) : { year: 2025 };
+      // the calendar entry these rules would schedule the season in (HDSeason) and its dates
+      var cinf = S().infoFor(season.year, v), cd = Sn().datesFor(cinf), single = cinf.format === 'single', seasonName = Sn().labelOf(cinf);
+      setHint('calendarFormat', (O.calendarFormat[cinf.format] || {}).detail + ' Any league can use either format.');
+      setHint('openingDate', 'Opening night of the regular season (the preseason begins ' + Sn().formatDate(cd.preseason, 'long') + ').');
       // fields that don't apply to this league's structure
       show('divisionGames', st.hasDivisions);
       show('conferenceGames', st.hasConferences);
@@ -228,8 +244,10 @@
       var endAuto = nodes.endDateMode.value === 'auto';
       sections[1].querySelector('[data-sch-date="endDate"]').hidden = endAuto;
       show('seasonCalendar', endAuto);
-      setHint('seasonCalendar', (O.seasonCalendar[v.seasonCalendar] || {}).detail || '');
-      setHint('endDate', endAuto ? 'Automatic: worked out from the season length and the automatic window.' : 'The last day of the regular season (January–June dates fall in the season’s second year). February 29 is February 28 in common years.');
+      setHint('seasonCalendar', single ? 'About ' + S().autoDays({ seasonCalendar: v.seasonCalendar, seasonGames: 40 }, cinf) + ' days for 40 games (longer seasons add days at a standard season’s pace)' + (v.seasonCalendar === 'standard' ? ': mid-May to mid-September.' : '.')
+        : (O.seasonCalendar[v.seasonCalendar] || {}).detail || '');
+      var yearsNote = single ? 'Every date falls in ' + cinf.year + '.' : 'July–December dates fall in ' + cinf.year + ' and January–June dates in ' + (cinf.year + 1) + '.';
+      setHint('endDate', endAuto ? 'Automatic: worked out from the season length and the automatic window' + (single ? ' (a usual single-calendar-year season ends by mid-September).' : '.') : 'The last day of the regular season. ' + yearsNote + ' February 29 is February 28 in common years.');
       show('preseasonGames', v.enablePreseason === 'on');
       var tdOn = radio('tradeDeadline') !== 'off', tdDate = nodes.tradeDeadlineMode.value === 'date';
       show('tradeDeadlineMode', tdOn); show('tradeDeadlinePct', tdOn && !tdDate); show('tradeDeadlineDate', tdOn && tdDate);
@@ -238,7 +256,7 @@
       var pctNum = /^\d+$/.test(nodes.tradeDeadlinePct.value) ? Number(nodes.tradeDeadlinePct.value) : null;
       if (pctNum != null && pctNum <= 100) { nodes.tradeDeadlinePctRange.value = String(pctNum); nodes.tradeDeadlinePctRange.setAttribute('aria-valuetext', pctNum + '%'); }
       setHint('tradeDeadlinePct', 'One league-wide date: the day the league has played this share of its scheduled regular-season games (0% = before opening night, 100% = the last day). It’s fixed when the schedule is generated.');
-      setHint('tradeDeadlineDate', 'The last day trades are allowed. ' + (season.year != null ? 'For ' + Sn().label(season.year) + ', July–December dates fall in ' + season.year + ' and January–June dates in ' + (season.year + 1) + '.' : 'January–June dates fall in the season’s second year.'));
+      setHint('tradeDeadlineDate', 'The last day trades are allowed. For ' + seasonName + ': ' + yearsNote);
       setHint('divisionGames', !st.hasDivisions ? '' : nodes.divisionGamesMode.value === 'auto' ? 'Automatic: no separate division quota.' : 'Games against division opponents, spread as evenly as possible.');
       setHint('conferenceGames', !st.hasConferences ? '' : nodes.conferenceGamesMode.value === 'auto' ? 'Automatic: no separate conference quota.' : (st.hasDivisions ? 'Games against the rest of the conference (not division games).' : 'Games against the other teams in the conference.'));
 
@@ -254,7 +272,7 @@
       lastAnalysis = an;
       showErrors(errs);
       problems.textContent = '';
-      var list = Object.keys(errs).filter(function (k) { return k in { seasonGames: 1, divisionGames: 1, conferenceGames: 1, openingDate: 1, endDate: 1, preseasonGames: 1, teams: 1, scheduleFormat: 1, seasonCalendar: 1, tradeDeadline: 1, tradeDeadlineMode: 1, tradeDeadlinePct: 1, tradeDeadlineDate: 1 }; });
+      var list = Object.keys(errs).filter(function (k) { return k in { calendarFormat: 1, seasonGames: 1, divisionGames: 1, conferenceGames: 1, openingDate: 1, endDate: 1, preseasonGames: 1, teams: 1, scheduleFormat: 1, seasonCalendar: 1, tradeDeadline: 1, tradeDeadlineMode: 1, tradeDeadlinePct: 1, tradeDeadlineDate: 1 }; });
       if (list.length) problems.appendChild(el('p', { class: 'sch-problem is-error', role: 'alert' }, [dom.icon('alert'), el('span', { text: errs[list[0]] })]));
       if (an) an.warnings.forEach(function (w) { problems.appendChild(el('p', { class: 'sch-problem is-warning' }, [dom.icon('alert'), el('span', { text: w })])); });
 
@@ -271,7 +289,7 @@
         row('Preseason games', pre ? pre + ' per team' : 'None'),
         row('Total games per team', Number.isInteger(G) ? String(G + pre) : '—', pre ? 'Regular season + preseason' : null),
         row('League regular-season games', ok && an.leagueGames != null ? an.leagueGames.toLocaleString() : '—'),
-        row('Calendar format', 'Dual calendar year (' + Sn().label(season.year) + ')'),
+        row('Calendar format', (O.calendarFormat[cinf.format] || {}).label + ' (' + seasonName + ')', single ? 'Regular season and playoffs in ' + cinf.year : 'Postseason in ' + (cinf.year + 1)),
         row('Opening night', cal ? fmt(cal.opening) : '—', 'Projected'),
         row('Regular season ends', cal ? fmt(cal.finale) : '—', 'Projected' + (v.endDate ? '' : ' (automatic)')),
         row('Trade deadline', v.tradeDeadline === 'off' ? 'None' : an && an.tradeDeadline && !errs.tradeDeadlineDate ? fmt(an.tradeDeadline) : '—',
@@ -280,7 +298,7 @@
           cal ? (pre ? 'Preseason to finale' : 'Opening night to finale') + '; playoffs can run to ' + fmt(S().postseasonEnd(cal, v)) : null)
       ];
       lines.filter(Boolean).forEach(function (pair) { dl.appendChild(pair); });
-      summaryBox.appendChild(el('p', { class: 'sch-sum-head', text: 'Projected for ' + (season.label || Sn().label(season.year)) }));
+      summaryBox.appendChild(el('p', { class: 'sch-sum-head', text: 'Projected for ' + seasonName + (season.suffix || '') }));
       summaryBox.appendChild(dl);
       if (season.confirmed && season.confirmed.calendar) {
         var cs = season.confirmed, cc = cs.calendar, keys = S().keyDates(cs);
@@ -312,6 +330,7 @@
       sec.addEventListener('change', function (e) {
         var t = e.target;
         if (t.hasAttribute('data-sch-month')) fillDays(t.getAttribute('data-sch-month'));
+        if (t === nodes.calendarFormat) swapDefaults(t.value);
         refresh();
       });
       sec.addEventListener('input', function (e) {
@@ -335,7 +354,26 @@
   }
 
   // The scheduling rule keys this component owns (everything else stays with its screen)
-  var KEYS = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'openingDate', 'endDate', 'seasonCalendar', 'enablePreseason', 'preseasonGames', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate'];
+  var KEYS = ['calendarFormat', 'seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'openingDate', 'endDate', 'seasonCalendar', 'enablePreseason', 'preseasonGames', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate'];
 
-  window.HDScheduleSettingsUI = { build: build, KEYS: KEYS };
+  /* "Standard scheduling" in a calendar format (the format itself is kept): dual = the default rules
+     (82 games, 16 / 36, opening October 21); single calendar year = 40 games with automatic quotas,
+     opening May 15 and a fixed-date deadline default of July 25 (HDSeason.CALENDARS) */
+  function standardRules(format) {
+    var Dy = D(), sd = {};
+    KEYS.forEach(function (k) { sd[k] = Dy.DEFAULT_RULES[k]; });
+    sd.calendarFormat = format === 'single' ? 'single' : 'dual';
+    if (sd.calendarFormat === 'single') {
+      var C = Sn().CALENDARS.single;
+      sd.seasonGames = 40; sd.divisionGames = 'auto'; sd.conferenceGames = 'auto';
+      sd.openingDate = C.opening; sd.tradeDeadlineDate = C.tradeDeadline;
+    }
+    return sd;
+  }
+  function standardText(format) {
+    return format === 'single' ? 'Standard single-calendar-year scheduling filled in (40 games, automatic opponents; no preseason; opening night May 15).'
+      : 'Standard scheduling filled in (82 games: 16 division, 36 conference, 30 interconference; no preseason; opening night October 21).';
+  }
+
+  window.HDScheduleSettingsUI = { build: build, KEYS: KEYS, standardRules: standardRules, standardText: standardText };
 })();

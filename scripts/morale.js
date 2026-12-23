@@ -249,7 +249,7 @@
   // Rolling playing time vs. the expected range -> one "Playing time & role" factor
   function playingTime(save, p, P, ctx) {
     var c = p.condition, log = c && Array.isArray(c.log) ? c.log : [];
-    var season = log.filter(function (x) { return x.d >= Season.isoDate(save.calendar.seasonYear, 7, 1); }).slice(-CONFIG.WINDOW);
+    var season = log.filter(function (x) { return x.d >= Season.windowStart(save.calendar.seasonYear); }).slice(-CONFIG.WINDOW);
     if (season.length < 3) return null;                                     // not enough games: the lineup role decides
     var exp = roleExpectation(save, p), PT = CONFIG.PLAYING_TIME;
     var exempt = 0, sum = 0, starts = 0;
@@ -478,7 +478,7 @@
         var tr = p.traits || {}, outlook = contractOutlook(c.morale, p.personality, p.traits);
         var temperament = (typeof tr.volatility === 'number' && tr.volatility >= 60) || p.personality === 'spotlight' || p.personality === 'volatile';
         if (c.low >= CONFIG.TRADE_REQUEST.games && temperament && ev.expectation.min >= CONFIG.TRADE_REQUEST.minRole && outlook.tradeRequestRisk * (fx.tradeDemand || 1) >= CONFIG.TRADE_REQUEST.risk &&
-          (!c.tradeRequestAt || c.tradeRequestAt < Season.isoDate(save.calendar.seasonYear, 7, 1))) {
+          (!c.tradeRequestAt || c.tradeRequestAt < Season.windowStart(save.calendar.seasonYear))) {
           c.tradeRequestAt = date;
           out.push({ playerId: p.id, teamId: teamId, kind: 'trade-request', text: 'has requested a trade.' });
         }

@@ -280,7 +280,7 @@
   }
   function requestActive(save, p) {
     var c = p.condition || {}, S = deps().Season;
-    return !!(c.tradeRequestAt && c.tradeRequestAt >= S.isoDate(save.calendar.seasonYear, 7, 1));
+    return !!(c.tradeRequestAt && c.tradeRequestAt >= S.windowStart(save.calendar.seasonYear));
   }
   function tradeStatus(save, found, C0) {
     if (!found) return 'unavailable';

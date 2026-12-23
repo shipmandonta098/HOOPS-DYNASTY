@@ -36,7 +36,8 @@
     var next = Dy.nextSeasonRules(save);
     var cur = save.league.rules;
     var pending = (save.league.pendingRules && save.league.pendingRules.values) || {};
-    var nextLabel = Dy.seasonLabel(save.calendar.seasonYear + 1);
+    // next season's label in the calendar format it will be played in (HDSchedule.infoFor -> HDSeason)
+    var nextLabel = window.HDSeason.labelOf((save.league.calendars && save.league.calendars[save.calendar.seasonYear + 1]) || window.HDSchedule.infoFor(save.calendar.seasonYear + 1, next));
 
     container.appendChild(el('header', { class: 'gs-section-head' }, [
       el('p', { class: 'hd-eyebrow', text: save.league.name }),
@@ -64,6 +65,8 @@
         wrap.appendChild(el('span', { class: 'gss-tag is-open', text: 'Changes apply immediately' }));
       } else if (Dy.RULE_TIMING[key] === 'next-game') {
         wrap.appendChild(el('span', { class: 'gss-tag is-open', text: inSeason ? 'Applies from the next game (asks first)' : 'Changes apply immediately' }));
+      } else if (key === 'calendarFormat' && Dy.ruleLocked(save, key)) {
+        wrap.appendChild(el('span', { class: 'gss-tag is-locked' }, [dom.icon('lock'), el('span', { text: 'These scheduling changes will take effect next season.' })]));
       } else if (Dy.ruleLocked ? Dy.ruleLocked(save, key) : inSeason) {
         wrap.appendChild(el('span', { class: 'gss-tag is-locked' }, [dom.icon('lock'), el('span', { text: 'Locked until ' + nextLabel })]));
       }
@@ -221,10 +224,13 @@
     var curSched = window.HDSchedule.season(save, save.calendar.seasonYear);
     var sched = SSU.build({
       prefix: id, rules: next, teams: function () { return save.teams; }, lockNote: lockNote,
-      season: function () {
+      season: function (v) {
+        var nextLabel = window.HDSeason.labelOf((save.league.calendars && save.league.calendars[save.calendar.seasonYear + 1]) || window.HDSchedule.infoFor(save.calendar.seasonYear + 1, v || next));
         var changed = SSU.KEYS.some(function (k) { return String(sched ? sched.values()[k] : '') !== String(next[k] == null ? '' : next[k]); });
-        return { year: schedYear, label: Dy.seasonLabel(schedYear), confirmed: curSched,
-          timing: schedLocked ? (changed ? 'These scheduling changes will take effect next season (' + nextLabel + '). This season’s schedule, results and stats stay as they are.' : 'Changes made now take effect next season (' + nextLabel + ').')
+        // a calendar format change always waits for next season, with the scheduling changes made alongside it
+        var fmtWaits = v && (v.calendarFormat || 'dual') !== (cur.calendarFormat || 'dual') && Dy.ruleLocked(save, 'calendarFormat');
+        return { year: fmtWaits ? save.calendar.seasonYear + 1 : schedYear, confirmed: curSched,
+          timing: schedLocked || fmtWaits ? (changed ? 'These scheduling changes will take effect next season (' + nextLabel + '). This season’s schedule, results and stats stay as they are.' : 'Changes made now take effect next season (' + nextLabel + ').')
             : save.calendar.phase === 'offseason' ? 'These settings shape the ' + nextLabel + ' schedule, made when the next season begins.'
             : 'No games have been played yet: saving a scheduling change rebuilds the ' + save.calendar.seasonLabel + ' schedule.' };
       },
@@ -308,11 +314,12 @@
       if (st && message) { st.textContent = message; st.classList.add('is-visible'); }
     }
 
-    function summary(res) {
+    function summary(res, after) {
       var parts = [];
       res.applied.forEach(function (a) { parts.push(Dy.RULE_LABELS[a.key] + ' is now ' + Dy.ruleValueLabel(a.key, a.to) + '.'); });
       if (res.regenerated) parts.push('The ' + save.calendar.seasonLabel + ' schedule was rebuilt.');
-      res.scheduled.forEach(function (a) { parts.push(Dy.RULE_LABELS[a.key] + ' changes to ' + Dy.ruleValueLabel(a.key, a.to) + ' in ' + nextLabel + '.'); });
+      var sv = after || save, nl = window.HDSeason.labelOf(window.HDSchedule.infoFor(sv.calendar.seasonYear + 1, Dy.nextSeasonRules(sv)));   // next season, in its new format
+      res.scheduled.forEach(function (a) { parts.push(Dy.RULE_LABELS[a.key] + ' changes to ' + Dy.ruleValueLabel(a.key, a.to) + ' in ' + nl + '.'); });
       res.cancelled.forEach(function (a) { parts.push('Scheduled ' + Dy.RULE_LABELS[a.key].toLowerCase() + ' change cancelled.'); });
       if (res.applied.some(function (a) { return a.key === 'quarterMinutes'; }) && save.rotations && Object.keys(save.rotations).length) {
         parts.push('Saved rotations were scaled to the new game length: review them in Rotations.');
@@ -353,9 +360,9 @@
       }
       if (b.hasAttribute('data-discard')) { rerender(save, 'Changes discarded.'); container.querySelector('h1').focus({ preventScroll: true }); return; }
       if (b.hasAttribute('data-sched-defaults')) {
-        var sd = {}; SSU.KEYS.forEach(function (k) { sd[k] = Dy.DEFAULT_RULES[k]; });
-        sched.set(Object.assign({}, values(), sd));
-        status.textContent = 'Standard scheduling filled in (82 games: 16 division, 36 conference, 30 interconference; no preseason; opening night October 21). Save to apply it.';
+        var fmtNow = sched.values().calendarFormat;      // the calendar format is kept
+        sched.set(Object.assign({}, values(), SSU.standardRules(fmtNow)));
+        status.textContent = SSU.standardText(fmtNow) + ' Save to apply it.';
         return;
       }
       if (b.hasAttribute('data-defaults')) {
@@ -426,7 +433,7 @@
         return;
       }
       showErrors({});
-      persist(copy, summary(res));
+      persist(copy, summary(res, copy));
     });
 
     container.querySelector('[data-app-settings]').addEventListener('click', function () { ctx.openAppSettings(); });

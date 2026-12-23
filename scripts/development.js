@@ -72,10 +72,10 @@
   var api = factory(function () {
     return node ? {
       R: require('./random.js'), C: require('../data/rating-config.js'), PR: require('./player-ratings.js'), A: require('./player-attributes.js'),
-      PM: require('./player-mental.js'), Coaches: require('./coaches.js'), TeamOps: require('./team-ops.js'), News: require('./news.js')
+      PM: require('./player-mental.js'), Coaches: require('./coaches.js'), TeamOps: require('./team-ops.js'), News: require('./news.js'), Sn: require('./season.js')
     } : {
       R: root.HDRandom, C: root.HDRatingConfig, PR: root.HDPlayerRatings, A: root.HDPlayerAttributes,
-      PM: root.HDPlayerMental, Coaches: root.HDCoaches, TeamOps: root.HDTeamOps, News: root.HDNews
+      PM: root.HDPlayerMental, Coaches: root.HDCoaches, TeamOps: root.HDTeamOps, News: root.HDNews, Sn: root.HDSeason
     };
   });
   if (node) module.exports = api;
@@ -136,7 +136,7 @@
     return { g: g, mpg: g ? mp / g : 0 };
   }
   function badInjury(p, Y) {
-    var lo = Y + '-07-01', hi = (Y + 1) + '-07-01';
+    var Sn = deps().Sn, lo = Sn.windowStart(Y), hi = Sn.windowStart(Y + 1);
     return (p.injuryHistory || []).some(function (h) {
       if (!h || !h.date || h.date < lo || h.date >= hi) return false;
       return h.seasonEnding || (h.days || 0) >= CONFIG.injuryDays;

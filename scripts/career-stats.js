@@ -57,7 +57,7 @@
   // Age on Feb 1 of the season's final calendar year (Basketball-Reference convention)
   function seasonAge(birthDate, seasonYear) {
     if (!birthDate) return null;
-    return Season.ageOn(birthDate, Season.isoDate(seasonYear + 1, 2, 1));
+    return Season.ageOn(birthDate, Season.dates(seasonYear).statAge);   // February 1 (single calendar year: July 1)
   }
 
   // Validate and complete one player's box score line; returns null if unusable

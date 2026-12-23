@@ -114,7 +114,7 @@
       var team = p.draft.teamId && teamById[p.draft.teamId] && rng.chance(0.8) ? teamById[p.draft.teamId] : rng.pick(teams);
       var opp = rng.pick(teams.filter(function (t) { return t.id !== team.id; }));
       p.debut = {
-        date: Season.isoDate(year, 10, rng.int(19, 30)),
+        date: Season.addDays(Season.phaseStartDate(year, 'regular-season'), rng.int(19, 30) - 21),   // October 19–30 (the season's opening week)
         teamName: team.fullName,
         opponentName: opp.fullName
       };

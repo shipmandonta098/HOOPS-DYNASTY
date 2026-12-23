@@ -82,11 +82,8 @@
   function fullName(p) { return ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || p.name || 'Player'; }
   function teamOf(save, id) { return id ? (save.teams || []).filter(function (t) { return t.id === id; })[0] || null : null; }
 
-  // The season (start year) a date belongs to: a season runs July 1 → June 30
-  function seasonOf(iso) {
-    var d = iso && deps().Sn.parseDate(iso);
-    return d ? (d.month >= 7 ? d.year : d.year - 1) : null;
-  }
+  // The season (ID) a date belongs to: July 1 → June 30, or the season's own calendar (HDSeason.seasonOfDate)
+  function seasonOf(iso) { return iso ? deps().Sn.seasonOfDate(iso) : null; }
 
   function stints(save, pid) {
     return (save.careerStats && save.careerStats.players && save.careerStats.players[pid]) || [];

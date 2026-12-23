@@ -1347,7 +1347,7 @@
     return { type: type, salaries: list, total: total, option: opt, committed: total - optional, optional: optional,
       guaranteed: gtd, secured: secured, unsecured: unsecured, conditional: optional, years: yearsOut,
       guarantee: guaranteeTerms(guarantee), capHit: list[0], guaranteeDeadline: deadline ? deadline.guaranteeDate : null,
-      expires: d.Season.isoDate(lastSeason + 1, 6, 30), expiresIfDeclined: opt ? d.Season.isoDate(lastSeason, 6, 30) : null,
+      expires: d.Season.dates(lastSeason).freeAgency, expiresIfDeclined: opt ? d.Season.dates(lastSeason - 1).freeAgency : null,
       faYear: Y + years, faYearIfDeclined: opt ? Y + years - 1 : null,
       structure: opt ? (years - 1) + '+1 ' + (opt === 'player' ? 'PO' : 'TO') : years + (years === 1 ? ' year' : ' years') };
   }

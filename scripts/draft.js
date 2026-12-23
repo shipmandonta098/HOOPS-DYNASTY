@@ -135,10 +135,8 @@
   function currentYear(save) { return save.calendar.seasonYear + 1; }
   function yearRec(save, D) { return store(save).years[D == null ? currentYear(save) : D] || null; }
   function draftDate(D) { return deps().Trades.draftDate(D); }
-  function lotteryDate(D) {
-    var Sn = deps().Season, first = Sn.isoDate(D, 5, 1);
-    return Sn.addDays(first, ((1 - Sn.weekday(first)) + 7) % 7 + 7);       // 2nd Monday of May (HDGameSim.milestones)
-  }
+  // 2nd Monday of May (single calendar year: of October) — HDSeason.dates, as HDGameSim.milestones
+  function lotteryDate(D) { return deps().Season.dates(D - 1).lottery; }
   /* Expansion years (scripts/expansion.js): the lottery waits for the expansion draft, and the new
      franchises sit outside the lottery, placed by the expansionRookie rule. */
   function X(save) { var x = deps().Expansion; return x && save.expansion ? x : null; }
@@ -711,7 +709,7 @@
       var c = K.sign(save, p.id, list, { teamId: teamId, date: date, startSeason: D, type: 'rookie-scale', options: opts, forceTxType: 'signed-rookie-scale',
         eventKey: 'draft-signing:' + D + ':' + p.id, teamNames: names });
       // rookie-scale options are decided a year ahead (as for rookie deals at the league's creation)
-      if (c) c.years.forEach(function (y) { if (y.option) y.optionDeadline = iso(y.seasonYear - 1, 10, 31); });
+      if (c) c.years.forEach(function (y) { if (y.option) y.optionDeadline = deps().Season.dates(y.seasonYear - 1).optionDecideAhead; });
       return c;
     }
     var c2 = K.sign(save, p.id, [Rules.minimumFor(0, cap), Rules.minimumFor(1, cap)], { teamId: teamId, date: date, startSeason: D, type: 'minimum',
