@@ -35,7 +35,7 @@
    PICKS (pickInfo / teamPicks): HDTrades' pick book (permanent ids
    'pick-<year>-r<round>-<originalTeamId>'): original and current owner, protection
    (HDTrades.protectionLabel: 'Unprotected', 'Top-5 protected', … and the outcome once
-   resolved), swap rights (not supported), status, ownership history. Projection — the current draft
+   resolved), swap rights (HDTrades.swapLabel, 'None' without one), status, ownership history. Projection — the current draft
    only, from HDDraft.order: 'projected' (standings to date), 'final' (lottery
    pending), 'official' (after the lottery) and 'complete'; a future draft is "Too early
    to project". A projected slot is never presented as a lottery result.
@@ -147,7 +147,7 @@
     }
     var name = abbr(save, pk.originalTeamId) + ' ' + pk.year + ' ' + DRl().roundShort(pk.round) + '-round pick' + (pk.ownerId !== pk.originalTeamId ? ' (owned by ' + abbr(save, pk.ownerId) + ')' : '');
     return { id: id, pick: pk, label: name, tradeLabel: T.pickLabel(save, pk), year: pk.year, round: pk.round, originalTeamId: pk.originalTeamId, ownerId: pk.ownerId,
-      acquired: pk.ownerId !== pk.originalTeamId, protection: T.protectionLabel(pk), swap: 'Not supported', status: pk.status,
+      acquired: pk.ownerId !== pk.originalTeamId, protection: T.protectionLabel(pk), swap: (T.swapLabel && T.swapLabel(save, pk)) || 'None', status: pk.status,
       history: (pk.history || []).slice(), projection: proj, orderLabel: pk.year === o.year ? o.label : null };
   }
   /** Picks a team owns (active), soonest first. -> [pickInfo] */

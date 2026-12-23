@@ -18,6 +18,4 @@
 .ds-table th:first-child { text-align: left; }
 .ds-table .ds-team { text-align: left; white-space: normal; min-width: 9rem; }
 .ds-preview-table thead th:nth-child(2) { text-align: left; }
-.ds-unavailable { display: flex; gap: 0.4rem; align-items: flex-start; }
-.ds-unavailable .hd-icon { flex: none; width: 1rem; height: 1rem; margin-top: 0.15rem; }
-.ds-custom[hidden], .ds-preview-wrap[hidden], .ds-field[hidden], .ds-panel[hidden], .ds-unavailable[hidden] { display: none; }
+.ds-custom[hidden], .ds-preview-wrap[hidden], .ds-field[hidden], .ds-panel[hidden] { display: none; }

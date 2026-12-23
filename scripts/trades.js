@@ -32,7 +32,18 @@
        by the draft once the order is official) conveys the pick or returns it
        to its original team and rolls the obligation forward; each pick keeps
        its outcome in pick.resolution. Stepien checks every conveyance
-       scenario. Pick swaps aren't supported.
+       scenario.
+       Pick swaps (rule pickSwaps; deal.swaps = [{ from, to, favored, subject }]):
+       `to` gets the right to exchange the pick it holds (favored) for `from`'s
+       pick of the same draft and round (subject). Stored in save.draftPicks.
+       swaps; the right follows whoever owns the favored pick, the obligation
+       whoever owns the subject pick, both stay tradable. A pick is in one
+       active swap at most, never with protection terms (or a pick a rollover
+       may claim), never once its draft order is official. resolveSwaps (after
+       resolveProtections) exchanges the owners when the subject pick lands
+       earlier ('exercised'), else 'kept'; gone or same-owner picks: 'void'.
+       A swap never changes how many picks a team has, so Stepien counts are
+       unaffected. CPU GMs value swaps (swapValue) but never propose them.
      save.trades = { version, seed,
        block: { players: [id], picks: [id], preference, position },   the user's trading block
        untouchable: [playerId],                                       the user's protected players
@@ -209,7 +220,13 @@
     'protections-off': 'can’t be protected: pick protections are off (League Rules › Draft & Lottery).',
     'protection-owner': 'can only be protected by its original team, when it first trades it (protections can’t be changed later).',
     'protection-invalid': 'has protection terms the game doesn’t support.',
-    'protection-claims': 'can’t carry those rollover terms: a later pick they would claim is already traded or committed.'
+    'protection-claims': 'can’t carry those rollover terms: a later pick they would claim is already traded or committed.',
+    'swaps-off': 'Pick swaps are off (League Rules › Draft & Lottery): no new swap rights can be agreed.',
+    'swap-invalid': 'A pick swap needs two different active picks from the same draft and round, one held by each team after the trade.',
+    'swap-conflict': 'is already part of a pick swap (a pick can be in one swap at a time).',
+    'swap-protected': 'carries (or may be claimed by) protection terms, so it can’t be part of a pick swap.',
+    'swap-settled': 'is from a draft whose order is already official: it’s too late to swap it.',
+    'swap-moving': 'is part of a pick swap; it can be traded on, but not in the same deal that creates the swap.'
   };
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -248,6 +265,7 @@
   function pickStore(save) {
     if (!save.draftPicks || typeof save.draftPicks !== 'object') save.draftPicks = { version: VERSION, picks: {} };
     if (!save.draftPicks.picks) save.draftPicks.picks = {};
+    if (!save.draftPicks.swaps || typeof save.draftPicks.swaps !== 'object') save.draftPicks.swaps = {};
     return save.draftPicks;
   }
   function nextId(save, prefix) {
@@ -695,6 +713,130 @@
     return events;
   }
 
+  /* --- pick swaps ------------------------------------------------------------------------------------- */
+  // Swap = { id, year, round, favored: pickId, subject: pickId, created, tradeId, status: 'active' | 'exercised' |
+  //   'kept' (not better, not used) | 'void', result? }. Whoever owns `favored` holds the right; whoever owns
+  //   `subject` owes it. Both picks stay tradable and the swap follows them. A pick is in one active swap at most.
+
+  function swapBook(save) { return pickStore(save).swaps; }
+  function swapList(save, filter) {
+    var b = swapBook(save);
+    return Object.keys(b).map(function (id) { return b[id]; }).filter(function (x) { return x && (!filter || filter(x)); });
+  }
+  /** The active swap a pick belongs to, or null. */
+  function swapOf(save, id) {
+    var b = swapBook(save);
+    for (var k in b) if (b[k] && b[k].status === 'active' && (b[k].favored === id || b[k].subject === id)) return b[k];
+    return null;
+  }
+  // a swap or any of its sides resolved for that pick (newest first)
+  function swapHistoryOf(save, id) {
+    return swapList(save, function (x) { return x.favored === id || x.subject === id; }).sort(function (a, b) { return cmp(b.created || '', a.created || ''); })[0] || null;
+  }
+  function abbrOf(save, id) { var t = teamById(save, id); return t ? t.abbreviation : '—'; }
+  /** The swap terms on a pick, from that pick's point of view ('' when none). */
+  function swapLabel(save, pick) {
+    var x = pick && (swapOf(save, pick.id) || swapHistoryOf(save, pick.id));
+    if (!x) return '';
+    var book = picks(save), mine = x.favored === pick.id, other = book[mine ? x.subject : x.favored];
+    var ot = other ? abbrOf(save, other.originalTeamId) + '’s pick' : 'another pick';
+    if (x.status === 'active') return mine ? 'Swap right over ' + ot : 'Subject to a swap with ' + ot;
+    if (x.status === 'exercised') return 'Swapped with ' + ot;
+    if (x.status === 'kept') return 'Swap with ' + ot + ' not used';
+    return 'Swap with ' + ot + ' void';
+  }
+  /** Plain words for a swap in a deal: "The Boston Ironsides may swap BOS’s 2027 1st round pick for CHA’s" ("You" when viewer holds it). */
+  function swapPhrase(save, sw, viewer) {
+    var book = picks(save), f = book[sw.favored], j = book[sw.subject];
+    if (!f || !j) return 'A pick swap';
+    return (viewer && viewer === sw.to ? 'You' : 'The ' + cityOf(teamById(save, sw.to))) + ' may swap ' + abbrOf(save, f.originalTeamId) + '’s ' + f.year + ' ' + roundShort(f.round) + ' round pick for ' + abbrOf(save, j.originalTeamId) + '’s';
+  }
+  function roundShort(r) { return deps().DRules.roundShort(r); }
+
+  /** Problems with the swaps a deal would create. -> [{ code, text, teamId?, assetId? }] */
+  function swapErrors(save, deal, C) {
+    var out = [], sws = deal.swaps || [], book = picks(save), P = deps().Prot, teams = deal.teams || [], moving = {}, used = {};
+    if (!sws.length) return out;
+    (deal.assets || []).forEach(function (a) { if (a.kind === 'pick') moving[a.id] = a; });
+    var R = C.draft || draftRules(save);
+    if (R.pickSwaps !== 'on') { out.push({ code: 'swaps-off', text: ISSUES['swaps-off'] }); return out; }
+    var obl = obligations(save, deal.assets || []);
+    sws.forEach(function (sw) {
+      var f = book[sw.favored], j = book[sw.subject];
+      var bad = function (code, k, tid) { out.push({ code: code, text: issueText(save, code, k ? pickLabel(save, k) : null), teamId: tid || sw.from, assetId: k ? k.id : null }); };
+      if (!f || !j || f.id === j.id || f.year !== j.year || f.round !== j.round || teams.indexOf(sw.from) === -1 || teams.indexOf(sw.to) === -1 || sw.from === sw.to) {
+        out.push({ code: 'swap-invalid', text: ISSUES['swap-invalid'] }); return;
+      }
+      // held by the right teams once the deal's own pick moves are applied
+      var ownF = moving[f.id] ? moving[f.id].to : f.ownerId, ownJ = moving[j.id] ? moving[j.id].to : j.ownerId;
+      if (ownF !== sw.to || ownJ !== sw.from) { out.push({ code: 'swap-invalid', text: ISSUES['swap-invalid'] }); return; }
+      [f, j].forEach(function (k) {
+        if (used[k.id] || swapOf(save, k.id)) return bad('swap-conflict', k);
+        used[k.id] = true;
+        if (moving[k.id]) return bad('swap-moving', k);
+        var iss = pickIssue(save, k, k.ownerId, C);
+        if (iss && iss !== 'encumbered') return bad(iss, k, k.ownerId);
+        if (P.normalize(k.protection) || iss === 'encumbered' || claimOn(k, obl)) return bad('swap-protected', k);
+        if (settledYear(save, k.year)) return bad('swap-settled', k);
+      });
+    });
+    return out;
+  }
+  function settledYear(save, Y) {
+    var dr = save.draft && save.draft.years && save.draft.years[Y];
+    return !!(dr && (dr.swapsSettled || dr.status === 'complete' || dr.status === 'in-progress' || dr.order));
+  }
+
+  /** Expected value of a swap right to its holder (the grantor loses the same). */
+  function swapValue(save, sw, tp, C) {
+    var book = picks(save), f = book[sw.favored], j = book[sw.subject];
+    if (!f || !j) return 0;
+    var df = slotDist(save, f, C), dj = slotDist(save, j, C), N = C.lg.N, e = 0;
+    df.weights.forEach(function (wf, a) {
+      if (!wf) return;
+      var vf = slotValue(a + 1, f.round, N);
+      dj.weights.forEach(function (wj, b) { if (wj && b < a) e += wf * wj * (slotValue(b + 1, j.round, N) - vf); });
+    });
+    // two picks can't land in the same slot: independence overstates slightly, fine for a valuation
+    return e * (0.65 * tp.wn + 1.25 * (1 - tp.wn)) * Math.pow(0.95, Math.max(df.k, dj.k));
+  }
+
+  /**
+   * The draft's order is official: each active swap of year D is exercised when the subject pick
+   * lands ahead of the favored one (the two picks exchange owners), else it stays unused. A swap whose
+   * picks are gone or held by the same team is void. Creation order; a pick is in one swap at most,
+   * so no pick can go to two teams. rows: HDDraft.order rows. -> [{ type, swap, holder, grantor, favored, subject }]
+   */
+  function resolveSwaps(save, D, rows, date) {
+    var book = picks(save), at = {}, events = [];
+    date = date || today(save);
+    (rows || []).forEach(function (r) { at[r.pickId] = r.overall; });
+    swapList(save, function (x) { return x.status === 'active' && x.year === D; }).sort(function (a, b) { return cmp(a.created || '', b.created || '') || (a.id < b.id ? -1 : 1); }).forEach(function (x) {
+      var f = book[x.favored], j = book[x.subject];
+      if (!f || !j || f.status !== 'active' || j.status !== 'active' || at[f.id] == null || at[j.id] == null) { x.status = 'void'; x.result = { date: date, reason: 'unavailable' }; events.push({ type: 'void', swap: x }); return; }
+      var holder = f.ownerId, grantor = j.ownerId;
+      if (holder === grantor) { x.status = 'void'; x.result = { date: date, reason: 'same-owner', holder: holder }; events.push({ type: 'void', swap: x }); return; }
+      var res = { date: date, holder: holder, grantor: grantor, favoredOverall: at[f.id], subjectOverall: at[j.id] };
+      if (at[j.id] < at[f.id]) {
+        f.ownerId = grantor; j.ownerId = holder;
+        f.history.push({ date: date, from: holder, to: grantor, reason: 'swap', swapId: x.id });
+        j.history.push({ date: date, from: grantor, to: holder, reason: 'swap', swapId: x.id });
+        x.status = 'exercised';
+      } else x.status = 'kept';
+      x.result = res;
+      events.push({ type: x.status, swap: x, holder: holder, grantor: grantor, favored: f, subject: j });
+    });
+    return events;
+  }
+  /** Swaps whose draft has passed without a resolution, or whose picks lapsed, are void. */
+  function sweepSwaps(save) {
+    var book = picks(save), first = nextDraft(save);
+    swapList(save, function (x) { return x.status === 'active'; }).forEach(function (x) {
+      var f = book[x.favored], j = book[x.subject];
+      if (!f || !j || f.status === 'lapsed' || j.status === 'lapsed' || x.year < first) { x.status = 'void'; x.result = { date: today(save), reason: 'lapsed' }; }
+    });
+  }
+
   function playerIssue(save, p, teamId, C) {
     var d = deps(), K = d.Contracts;
     if (!p || p.teamId !== teamId) return 'not-on-team';
@@ -762,7 +904,7 @@
     if (!W.open) err('window-closed', W.detail);
     if (teams.length !== 2 || teams[0] === teams[1] || !teamById(save, teams[0]) || !teamById(save, teams[1])) { err('teams', ISSUES.teams); return { ok: false, errors: errors, teams: {} }; }
     var assets = (deal.assets || []).filter(function (a) { return a && (a.kind === 'player' || a.kind === 'pick'); });
-    if (!assets.length) err('empty', ISSUES.empty);
+    if (!assets.length && !(deal.swaps && deal.swaps.length)) err('empty', ISSUES.empty);
     var seen = {};
     assets.forEach(function (a) {
       if (seen[a.kind + a.id]) err('duplicate', ISSUES.duplicate);
@@ -777,6 +919,7 @@
       }
     });
     protectionErrors(save, assets, C).forEach(function (e) { err(e.code, issueText(save, e.code, e.subject, e.text), { teamId: e.teamId, assetId: e.assetId }); });
+    swapErrors(save, deal, C).forEach(function (e) { err(e.code, e.text, { teamId: e.teamId, assetId: e.assetId }); });
     var summary = {};
     teams.forEach(function (tid) {
       var out = assets.filter(function (a) { return a.from === tid; }), inn = assets.filter(function (a) { return a.to === tid; });
@@ -808,6 +951,7 @@
       var subject = assetName(save, a, a.from), e = function (code, text) { out.push({ code: code, teamId: a.from, assetId: a.id, subject: subject, text: text }); };
       if ((C.draft || draftRules(save)).pickProtections !== 'on') return e('protections-off');
       if (k.originalTeamId !== a.from || k.ownerId !== a.from || P.normalize(k.protection)) return e('protection-owner');
+      if (swapOf(save, k.id)) return e('swap-protected', subject + ' is part of a pick swap, so it can’t be protected.');
       var bad = P.validate(a.protection, { round: k.round, teams: (save.teams || []).length });
       if (bad) return e('protection-invalid', subject + ': ' + bad);
       var spec = P.normalize(a.protection);
@@ -933,6 +1077,10 @@
         if (a.kind === 'player') { var q = playerById(save, a.id); if (q) r.salaryOut += salaryOf(save, q, C.baseYear); }
       }
     });
+    (deal.swaps || []).forEach(function (sw) {
+      if (sw.to === tid) { var v = swapValue(save, sw, after, C); r.vin += v; r.picksIn += v; ins.push(v); }
+      else if (sw.from === tid) r.vout += swapValue(save, sw, before, C);
+    });
     // A star leaving: the return can't be a pile of lesser pieces. The best incoming asset counts in full;
     // the others weigh floor..1 by their value against `full` × the star's, so premium young players and
     // valuable picks keep their worth while depth pieces add little (roster spots, replacement level).
@@ -1003,14 +1151,17 @@
 
   /* --- package search ---------------------------------------------------------------------------------- */
 
-  function sig(teamId, give, get) {
+  function sig(teamId, give, get, swaps) {
     var ids = function (l) { return l.map(function (a) { return a.kind + ':' + a.id + (a.protection ? ':' + deps().Prot.presetOf(a.protection) + '-' + deps().Prot.carryOf(a.protection) + (a.protection.n ? '-' + a.protection.n : '') : ''); }).sort().join(','); };
-    return teamId + '|' + ids(give) + '|' + ids(get);
+    return teamId + '|' + ids(give) + '|' + ids(get) + (swaps && swaps.length ? '|' + swaps.map(function (x) { return x.favored + '>' + x.subject; }).sort().join(',') : '');
   }
-  function makeDeal(a, b, fromA, fromB) {
+  // swaps: [{ from, to, favored, subject }] (the right goes from -> to)
+  function makeDeal(a, b, fromA, fromB, swaps) {
     var mk = function (x, from, to) { var o = { kind: x.kind, id: x.id, from: from, to: to }; if (x.protection) o.protection = x.protection; return o; };
-    return { teams: [a, b], assets: fromA.map(function (x) { return mk(x, a, b); })
+    var d = { teams: [a, b], assets: fromA.map(function (x) { return mk(x, a, b); })
       .concat(fromB.map(function (x) { return mk(x, b, a); })) };
+    if (swaps && swaps.length) d.swaps = swaps.map(function (x) { return { from: x.from, to: x.to, favored: x.favored, subject: x.subject }; });
+    return d;
   }
   function combos(n, k) {
     var out = [];
@@ -1250,12 +1401,12 @@
     var mine = tradableAssets(save, user, C, inDeal).filter(function (a) { return a.kind === 'pick' || s.untouchable.indexOf(a.id) === -1; });
     var uCtx = teamCtx(save, user, C, roster(save, user));
     mine.forEach(function (a) {
-      var nd = { teams: deal.teams, assets: deal.assets.concat([{ kind: a.kind, id: a.id, from: user, to: cpuId }]) };
+      var nd = { teams: deal.teams, assets: deal.assets.concat([{ kind: a.kind, id: a.id, from: user, to: cpuId }]), swaps: deal.swaps };
       options.push({ deal: nd, add: a, cost: assetValue(save, a, uCtx, C).net });
     });
     var theirs = sends(deal, cpuId);
     if (theirs.length > 1 || (theirs.length && sends(deal, user).length)) theirs.forEach(function (a) {
-      var nd = { teams: deal.teams, assets: deal.assets.filter(function (x) { return !(x.id === a.id && x.from === cpuId); }) };
+      var nd = { teams: deal.teams, assets: deal.assets.filter(function (x) { return !(x.id === a.id && x.from === cpuId); }), swaps: deal.swaps };
       if (nd.assets.length) options.push({ deal: nd, remove: a, cost: assetValue(save, a, uCtx, C).net });
     });
     // cheapest for the user first; the CPU's direction decides ties toward picks or players
@@ -1276,10 +1427,11 @@
     return null;
   }
 
-  function addProposal(save, teamId, give, get, kind, message, days) {
+  function addProposal(save, teamId, give, get, kind, message, days, swaps) {
     var s = store(save), Sn = deps().Season;
     var p = { id: nextId(save, 'tp'), teamId: teamId, gm: gmOf(save, teamId).name, date: today(save), expires: Sn.addDays(today(save), days || CONFIG.proposalDays),
       kind: kind, status: 'pending', give: give, get: get, message: message };
+    if (swaps && swaps.length) p.swaps = swaps.map(function (x) { return { from: x.from, to: x.to, favored: x.favored, subject: x.subject }; });
     s.proposals.push(p);
     return p;
   }
@@ -1310,7 +1462,7 @@
       var give = toAssets(sends(counter.deal, user)), get = toAssets(receives(counter.deal, user));
       // one standing counteroffer per team
       s.proposals.forEach(function (p) { if (p.teamId === cpuId && p.kind === 'counter' && p.status === 'pending') { p.status = 'countered'; p.resolved = today(save); } });
-      out.counter = addProposal(save, cpuId, give, get, 'counter', res.message + ' ' + counter.message, CONFIG.counterDays);
+      out.counter = addProposal(save, cpuId, give, get, 'counter', res.message + ' ' + counter.message, CONFIG.counterDays, counter.deal.swaps);
     }
     if (opts.fromProposalId) {
       var src = s.proposals.filter(function (p) { return p.id === opts.fromProposalId; })[0];
@@ -1319,7 +1471,7 @@
     return out;
   }
 
-  function proposalDeal(save, p) { return makeDeal(save.userTeamId, p.teamId, p.give, p.get); }
+  function proposalDeal(save, p) { return makeDeal(save.userTeamId, p.teamId, p.give, p.get, p.swaps); }
   /** -> { actionable, reason } (expired, already answered, or no longer valid) */
   function proposalState(save, p, C) {
     if (p.status !== 'pending') return { actionable: false, reason: p.status };
@@ -1349,7 +1501,7 @@
     }
     if (action === 'decline') {
       p.status = 'declined'; p.resolved = today(save);
-      s.declined.push({ sig: sig(p.teamId, p.give, p.get), date: today(save) });
+      s.declined.push({ sig: sig(p.teamId, p.give, p.get, p.swaps), date: today(save) });
       s.declined = s.declined.slice(-80);
       return { ok: true, message: 'You declined the offer from the ' + cityOf(teamById(save, p.teamId)) + '.' };
     }
@@ -1386,6 +1538,10 @@
       return { kind: 'pick', id: k.id, year: k.year, round: k.round, originalTeamId: k.originalTeamId, from: a.from, to: a.to,
         protection: terms && a.to !== k.originalTeamId ? deps().Prot.short(terms) : null, terms: a.protection ? deps().Prot.normalize(a.protection) : null };
     });
+    (deal.swaps || []).forEach(function (sw) {
+      var f = pickById(save, sw.favored);
+      assets.push({ kind: 'pick', swap: true, year: f.year, round: f.round, originalTeamId: sw.from, from: sw.from, to: sw.to });
+    });
     var traded = assets.filter(function (a) { return a.kind === 'player'; }).map(function (a) { return { p: playerById(save, a.playerId), to: a.to, from: a.from, c: d.Contracts.activeContract(save, a.playerId) }; });
     var r = d.Dynasty.completeTrade(save, { id: id, assets: assets, date: today(save), source: opts.source || null });
     if (!r.completed) return { completed: false, reason: r.reason, message: 'The trade couldn’t be completed (' + r.reason + ').' };
@@ -1393,6 +1549,11 @@
     assets.forEach(function (a) {
       var k = a.kind === 'pick' && a.terms && pickById(save, a.id);
       if (k && k.ownerId !== k.originalTeamId) k.protection = Object.assign({}, a.terms, { agreed: today(save), tradeId: id });
+    });
+    (deal.swaps || []).forEach(function (sw, i) {
+      var f = pickById(save, sw.favored), sid = 'swap-' + id + '-' + (i + 1);
+      swapBook(save)[sid] = { id: sid, year: f.year, round: f.round, favored: sw.favored, subject: sw.subject, created: today(save), tradeId: id, status: 'active',
+        holder0: sw.to, grantor0: sw.from };
     });
     if (Rep()) { Rep().onTrade(save, deal.teams[0], deal.teams[1]); traded.forEach(function (x) { Rep().onTraded(save, x.from, x.p, x.c); }); }   // relations and agent trust
     // the user's designations follow his roster
@@ -1550,7 +1711,7 @@
     if (!res) return null;
     var get = toAssets(res.pkg), signature = sig(cpu.id, target, get);
     if (s.declined.some(function (x) { return x.sig === signature && Sn.daysBetween(x.date, date) < CONFIG.repeatDays; })) return null;
-    if (s.proposals.some(function (p) { return p.status === 'pending' && sig(p.teamId, p.give, p.get) === signature; })) return null;
+    if (s.proposals.some(function (p) { return p.status === 'pending' && sig(p.teamId, p.give, p.get, p.swaps) === signature; })) return null;
     var t = s.teams[cpu.id] || (s.teams[cpu.id] = {});
     t.userOffer = date;
     return addProposal(save, cpu.id, target, get, 'offer', openingLine(save, cpu.id, target, pickT.block));
@@ -1671,6 +1832,8 @@
     gmOf: gmOf, tradeWindow: tradeWindow, deadlineOf: deadlineOf, context: context, direction: direction,
     picks: picks, pickById: pickById, pickLabel: pickLabel, pickPhrase: pickPhrase, protectionLabel: protectionLabel, protectionTerms: protectionTerms, projection: projection,
     obligations: obligations, claimOn: claimOn, resolveProtections: resolveProtections, pickValue: pickValue,
+    swaps: swapList, swapOf: swapOf, swapLabel: swapLabel, swapPhrase: swapPhrase, swapValue: swapValue, resolveSwaps: resolveSwaps, sweepSwaps: sweepSwaps,
+    swapSettled: settledYear,
     assetsOf: assetsOf, playerIssue: playerIssue, pickIssue: pickIssue, assetName: assetName, tradableFrom: tradableFrom, salaryOf: salaryOf,
     validate: validate, decide: decide, evaluate: evaluate, find: find, elite: elite, retention: retention,
     searchPackage: searchPackage,    submit: submit, respond: respond, execute: execute,   // searchPackage: internal (tools/validate-star-trades.js)

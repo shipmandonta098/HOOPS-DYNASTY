@@ -401,7 +401,7 @@ console.log('K) draft picks');
   var s = clone(base), w = W.ensure(s), book = T.picks(s);
   var mine = Object.keys(book).filter(function (id) { return book[id].ownerId === cpu && book[id].status === 'active' && book[id].round === 1; }).sort();
   var id = mine[0], info = R.pickInfo(s, id);
-  ok(!!info && info.originalTeamId === cpu && info.ownerId === cpu && info.protection === T.protectionLabel(book[id]) && info.swap === 'Not supported', 'pick info: owner, original team, protection, swap rights (' + id + ')');
+  ok(!!info && info.originalTeamId === cpu && info.ownerId === cpu && info.protection === T.protectionLabel(book[id]) && info.swap === 'None', 'pick info: owner, original team, protection, swap rights (' + id + ')');
   ok(W.add(s, 'pick', id).ok && w.picks[id].snap && w.picks[id].snap.projection === info.projection.text && Array.isArray(w.picks[id].history), 'watched by permanent id with a snapshot');
   ok(!W.add(s, 'pick', 'pick-1999-r1-nope').ok && !w.picks['pick-1999-r1-nope'], 'unknown pick refused');
   ok(W.isWatched(s, 'pick', id) && W.overview(s).picks === 1, 'counted in the overview');

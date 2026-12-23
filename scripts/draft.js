@@ -69,7 +69,9 @@
    official (settleProtections: after the lottery; with no lottery, once the
    field is set; at the latest when the draft starts): HDTrades.
    resolveProtections conveys each one or returns it to its original team and
-   rolls the obligation forward, with a news story for each outcome.
+   rolls the obligation forward, with a news story for each outcome. Pick
+   swaps (HDTrades.resolveSwaps) resolve right after, at the same moment: the
+   holder takes the earlier of the two picks; a story either way.
 
    CPU selections: the Big Board, the team's direction (HDTrades), needs by
    position, roster depth under contract, age and upside, plus seeded noise
@@ -523,7 +525,7 @@
       if (!pk) status = 'Unavailable';
       return { overall: i + 1, round: sl.round, pick: n, pickId: sl.pickId, originalTeamId: sl.team, ownerId: pk ? pk.ownerId : sl.team,
         record: record(save, sl.team), lottery: lottery, seed: lottery ? seeds[sl.team] : null, odds: lottery ? odds[sl.team] || null : null,
-        jump: y.lottery && lottery ? seeds[sl.team] - n : null, protection: pk ? d.Trades.protectionLabel(pk) : 'Unprotected', status: status, selection: sel,
+        jump: y.lottery && lottery ? seeds[sl.team] - n : null, protection: pk ? d.Trades.protectionLabel(pk) + (d.Trades.swapLabel(save, pk) ? ' · ' + d.Trades.swapLabel(save, pk) : '') : 'Unprotected', status: status, selection: sel,
         pickStatus: pk ? pk.status : null };
     });
     var label = { projected: 'Projected order (standings to date)', final: lot.key === 'off' ? 'Final standings · playoff field pending' : 'Final standings · lottery pending', official: 'Official order', complete: 'Final draft order' }[mode];
@@ -933,14 +935,34 @@
    */
   function settleProtections(save, D, date) {
     var y = yearRec(save, D);
-    if (!y || y.protectionsSettled || y.status === 'skipped' || y.status === 'complete') return [];
+    if (!y || (y.protectionsSettled && y.swapsSettled) || y.status === 'skipped' || y.status === 'complete') return [];
     var o = order(save, D);
     if (o.mode !== 'official') return [];
     date = date || today(save);
-    var events = deps().Trades.resolveProtections(save, D, o.rows, date);
-    y.protectionsSettled = date;
-    events.forEach(function (ev) { newsProtection(save, D, ev, date); });
-    return events;
+    var events = [];
+    if (!y.protectionsSettled) {
+      events = deps().Trades.resolveProtections(save, D, o.rows, date);
+      y.protectionsSettled = date;
+      events.forEach(function (ev) { newsProtection(save, D, ev, date); });
+    }
+    // swaps after protections (a swapped pick can't carry protection terms; the order of steps keeps owners consistent)
+    var sw = deps().Trades.resolveSwaps(save, D, o.rows, date);
+    y.swapsSettled = date;
+    sw.forEach(function (ev) { newsSwap(save, D, ev, date); });
+    return events.concat(sw);
+  }
+  function newsSwap(save, D, ev, date) {
+    if (ev.type !== 'exercised' && ev.type !== 'kept') return;
+    var rw = deps().DRules.roundWord(ev.favored.round), user = ev.holder === save.userTeamId || ev.grantor === save.userTeamId, x = ev.swap;
+    if (ev.type === 'exercised') {
+      story(save, 'draft-swap:' + x.id, { category: 'draft-pick', importance: user ? 3 : 2, teamIds: [ev.holder, ev.grantor], playerIds: [],
+        headline: city(save, ev.holder) + ' exercise their swap right and move up to No. ' + x.result.subjectOverall + ' in the ' + D + ' draft.',
+        body: 'The swap of ' + D + ' ' + rw + ' picks goes through: ' + city(save, ev.holder) + ' take No. ' + x.result.subjectOverall + ' and ' + city(save, ev.grantor) + ' receive No. ' + x.result.favoredOverall + '.' }, { date: date });
+    } else {
+      story(save, 'draft-swap:' + x.id, { category: 'draft-pick', importance: 1, teamIds: [ev.holder, ev.grantor], playerIds: [],
+        headline: city(save, ev.holder) + ' keep their own ' + rw + ' pick: the swap with ' + city(save, ev.grantor) + ' goes unused.',
+        body: city(save, ev.holder) + ' pick at No. ' + x.result.favoredOverall + ', ahead of ' + city(save, ev.grantor) + ' (No. ' + x.result.subjectOverall + '), so the swap right isn’t exercised.' }, { date: date });
+    }
   }
 
   /** After the season rollover (free agency trimmed CPU rosters back to the maximum): the new class is revealed. */
@@ -965,7 +987,8 @@
     var lday = lotteryOn(save, D);
     var lkey = lotteryStatus(save, D).key;
     if (!y.lottery && lday && !lotteryBlocked(save, D) && cmp(date, lday) > 0 && lkey !== 'disabled' && lkey !== 'off' && lotteryField(save, D).official) runLottery(save, { force: true, date: cmp(deps().Season.addDays(date, -1), lday) > 0 ? deps().Season.addDays(date, -1) : lday });
-    if (!y.protectionsSettled && !y.lottery && (lkey === 'off' || lkey === 'disabled') && y.status === 'scheduled' && save.calendar.phase !== 'regular-season' && save.calendar.phase !== 'preseason') settleProtections(save, D);
+    deps().Trades.sweepSwaps(save);
+    if ((!y.protectionsSettled || !y.swapsSettled) && !y.lottery && (lkey === 'off' || lkey === 'disabled') && y.status === 'scheduled' && save.calendar.phase !== 'regular-season' && save.calendar.phase !== 'preseason') settleProtections(save, D);
     if (save.calendar.phase === 'offseason' && cmp(date, draftDate(D)) > 0 && y.status !== 'complete') completeForRollover(save);
     if (y.status === 'scheduled' && (save.calendar.phase === 'regular-season' || save.calendar.phase === 'playoffs')) newsMock(save, y, date);
   }
