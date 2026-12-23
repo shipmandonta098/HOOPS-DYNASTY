@@ -17,7 +17,7 @@
      id,                         // permanent dynasty ID, never reused
      createdAt, updatedAt, lastPlayedAt,          // ISO timestamps
      league:   { name, foundedYear, conferences[{ id, name, teamIds[] }], teamIds[],
-                 rules: { seasonGames, playoffFormat, seriesLength, difficulty,
+                 rules: { seasonGames, playoffRounds, playoffSeries, playoffByes, playoffPlayIn, playoffSplit, playoffReseed, difficulty,
                           rosterSize, salaryCap, luxuryTax } },   // chosen at creation
      gm:       { name, teamId },
      calendar: { startYear, seasonYear, seasonLabel, phase, currentDate },
@@ -56,7 +56,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 52;
+  var SCHEMA_VERSION = 53;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -83,6 +83,7 @@
       nationalities: dep('HDNationalities', '../data/nationalities.js'),
       playerCareer: dep('HDPlayerCareer', './player-career.js'),
       season: dep('HDSeason', './season.js'),
+      playoffFormat: dep('HDPlayoffFormat', './playoff-format.js'),
       energy: dep('HDEnergy', './energy.js'),
       teams: dep('HDTeams', './teams.js'),
       playerAttributes: dep('HDPlayerAttributes', './player-attributes.js'),
@@ -171,7 +172,13 @@
       'sixteen': { label: '16 teams', detail: 'Top 8 per conference advance directly.', teamsPerConference: 8 },
       'eight':   { label: '8 teams', detail: 'Only the top 4 per conference make the playoffs.', teamsPerConference: 4 }
     },
-    seriesLength: [7, 5, 3],
+    seriesLength: [7, 5, 3],         // pre-settings shortcuts (playoffFormat / seriesLength inputs map to the rules below)
+    // Playoff format (scripts/playoff-format.js): rounds, a series length per round, byes, play-in, conference split, reseeding
+    playoffRoundsRange: { min: 1, max: 6 },
+    playoffSeriesLengths: [1, 3, 5, 7, 9, 11],
+    playoffPlayIn: { 'off': { label: 'Off', detail: 'Every playoff place is decided by the regular-season standings.' }, 'on': { label: 'On', detail: 'The last two playoff places of each bracket are decided by a play-in tournament between the next four teams.' } },
+    playoffSplit: { 'on': { label: 'On', detail: 'Each conference qualifies and seeds its own half of the bracket; the conference champions meet in the League Finals.' }, 'off': { label: 'Off', detail: 'The best teams in the league standings qualify, whatever their conference, and are seeded together.' } },
+    playoffReseed: { 'off': { label: 'Off', detail: 'A fixed bracket: series winners follow their bracket path.' }, 'on': { label: 'On', detail: 'After each round the highest remaining seed meets the lowest, by original seed.' } },
     difficulty: {
       'rookie':       { label: 'Rookie',       detail: 'Forgiving owners and generous CPU trade partners.' },
       'pro':          { label: 'Pro',          detail: 'A balanced, realistic front-office challenge.' },
@@ -280,8 +287,12 @@
     tradeDeadlineMode: 'percent',
     tradeDeadlinePct: 65,
     tradeDeadlineDate: '02-05',
-    playoffFormat: 'sixteen',        // no play-in unless the league turns it on
-    seriesLength: 7,
+    playoffRounds: 4,                // 16-team bracket, four best-of-7 rounds, no byes, no play-in, by conference
+    playoffSeries: '7,7,7,7',
+    playoffByes: 0,
+    playoffPlayIn: 'off',
+    playoffSplit: 'on',
+    playoffReseed: 'off',
     difficulty: 'pro',
     rosterSize: 15,
     hardshipPlayers: 4,
@@ -341,8 +352,6 @@
     }
     var v = {
       seasonGames: input.seasonGames != null ? num(input.seasonGames) : DEFAULT_RULES.seasonGames,
-      playoffFormat: input.playoffFormat || DEFAULT_RULES.playoffFormat,
-      seriesLength: input.seriesLength != null ? num(input.seriesLength) : DEFAULT_RULES.seriesLength,
       difficulty: input.difficulty || DEFAULT_RULES.difficulty,
       playerGender: input.playerGender || DEFAULT_RULES.playerGender,
       rosterSize: input.rosterSize != null ? num(input.rosterSize) : DEFAULT_RULES.rosterSize,
@@ -411,8 +420,28 @@
       if (dq > v.seasonGames) errors.divisionGames = dq + ' division games is more than the ' + v.seasonGames + '-game season.';
       else if (dq + cq > v.seasonGames) errors.conferenceGames = 'Division and conference games (' + (dq + cq) + ') add up to more than the ' + v.seasonGames + '-game season.';
     }
-    if (!Object.prototype.hasOwnProperty.call(o.playoffFormat, v.playoffFormat)) errors.playoffFormat = 'Choose a playoff format.';
-    if (o.seriesLength.indexOf(v.seriesLength) === -1) errors.seriesLength = 'Choose a series length.';
+    // playoff format: the rules, or the pre-settings shortcuts (playoffFormat + seriesLength) from older callers and presets
+    var PF = deps().playoffFormat, pin = input;
+    // (they win over the new rules only where those are absent or still the defaults, e.g. Object.assign({}, DEFAULT_RULES, { playoffFormat }))
+    var PKEYS = ['playoffRounds', 'playoffSeries', 'playoffByes', 'playoffPlayIn', 'playoffSplit', 'playoffReseed'];
+    var newAreDefault = PKEYS.every(function (k) { return input[k] === undefined || String(input[k]) === String(DEFAULT_RULES[k]); });
+    if (newAreDefault && (input.playoffFormat !== undefined || input.seriesLength !== undefined)) {
+      if (input.playoffFormat !== undefined && !Object.prototype.hasOwnProperty.call(o.playoffFormat, input.playoffFormat)) errors.playoffRounds = 'Choose a playoff format.';
+      if (input.seriesLength !== undefined && o.seriesLength.indexOf(num(input.seriesLength)) === -1) errors.playoffSeries = 'Choose a series length.';
+      pin = PF.fromLegacy(input.playoffFormat || 'sixteen', input.seriesLength != null ? num(input.seriesLength) : 7);
+    }
+    var pn = PF.normalize(Object.assign({}, PF.DEFAULTS, pin.playoffRounds !== undefined ? { playoffRounds: num(pin.playoffRounds) } : {},
+      pin.playoffSeries !== undefined ? { playoffSeries: pin.playoffSeries } : {}, pin.playoffByes !== undefined && pin.playoffByes !== '' ? { playoffByes: num(pin.playoffByes) } : {},
+      { playoffPlayIn: pin.playoffPlayIn || DEFAULT_RULES.playoffPlayIn, playoffSplit: pin.playoffSplit || DEFAULT_RULES.playoffSplit, playoffReseed: pin.playoffReseed || DEFAULT_RULES.playoffReseed }));
+    v.playoffRounds = pn.rounds;
+    v.playoffSeries = PF.seriesString(pn.series);
+    v.playoffByes = pn.byes;
+    v.playoffPlayIn = pin.playoffPlayIn || DEFAULT_RULES.playoffPlayIn;
+    v.playoffSplit = pin.playoffSplit || DEFAULT_RULES.playoffSplit;
+    v.playoffReseed = pin.playoffReseed || DEFAULT_RULES.playoffReseed;
+    ['playoffPlayIn', 'playoffSplit', 'playoffReseed'].forEach(function (k) { if (!Object.prototype.hasOwnProperty.call(o[k], v[k])) errors[k] = 'Choose ' + (k === 'playoffPlayIn' ? 'whether to hold a play-in tournament.' : k === 'playoffSplit' ? 'conference or league-wide seeding.' : 'whether to reseed.'); });
+    if (pin.playoffSeries !== undefined && PF.seriesList(pin.playoffSeries).length !== pn.rounds) errors.playoffSeries = 'Choose a series length for each of the ' + pn.rounds + ' rounds.';
+    PF.structure(v, null, { rulesOnly: true }).errors.forEach(function (e) { if (!errors[e.key]) errors[e.key] = e.text; });
     if (!Object.prototype.hasOwnProperty.call(o.difficulty, v.difficulty)) errors.difficulty = 'Choose a difficulty.';
     if (!Object.prototype.hasOwnProperty.call(o.playerGender, v.playerGender)) errors.playerGender = 'Choose who plays in the league.';
     if (!Number.isInteger(v.rosterSize) || v.rosterSize < o.rosterSize.min || v.rosterSize > o.rosterSize.max) {
@@ -443,6 +472,15 @@
     return { quarter: q, overtime: ot, regulation: 4 * q, pool: 20 * q };
   }
 
+  // "16 teams, 4 rounds (best of 7 each)" / "6 teams + play-in, 3 rounds (5-7-7), 2 byes, league-wide, reseeded"
+  function playoffSummaryText(r) {
+    var PF = deps().playoffFormat, x = PF.structure(r, null, { rulesOnly: true }), n = PF.normalize(r);
+    var same = n.series.every(function (l) { return l === n.series[0]; });
+    return x.bracketTeams + ' teams' + (n.playIn ? ' + play-in' : '') + ', ' + n.rounds + (n.rounds === 1 ? ' round' : ' rounds') +
+      ' (' + (same ? (n.series[0] === 1 ? 'single games' : 'best of ' + n.series[0] + (n.rounds > 1 ? ' each' : '')) : 'best of ' + n.series.join('-')) + ')' +
+      (n.byes ? ', ' + n.byes + (n.byes === 1 ? ' bye' : ' byes') : '') + (n.split ? '' : ', league-wide') + (n.reseed ? ', reseeded' : '');
+  }
+
   function rulesSummary(rules) {
     var r = rules || DEFAULT_RULES;
     var gl = gameLength(r);
@@ -451,7 +489,7 @@
       season: r.seasonGames + ' games',
       opponents: r.divisionGames === 'auto' && r.conferenceGames === 'auto' ? 'Automatic opponents'
         : (r.divisionGames === 'auto' ? 'auto' : r.divisionGames) + ' division / ' + (r.conferenceGames === 'auto' ? 'auto' : r.conferenceGames) + ' conference',
-      playoffs: (RULE_OPTIONS.playoffFormat[r.playoffFormat] || {}).label + ', best of ' + r.seriesLength,
+      playoffs: playoffSummaryText(r),
       difficulty: (RULE_OPTIONS.difficulty[r.difficulty] || {}).label,
       roster: r.rosterSize + ' players',
       players: (RULE_OPTIONS.playerGender[r.playerGender || 'male'] || {}).label,
@@ -472,15 +510,16 @@
   // played yet: the schedule is regenerated) or in the offseason (the next schedule isn't made
   // yet); otherwise they take effect next season. See changeRules.
   var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat'];
-  var RULE_KEYS = ['calendarFormat', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'seasonGames', 'playoffFormat', 'seriesLength', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
+  var RULE_KEYS = ['calendarFormat', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'seasonGames', 'playoffRounds', 'playoffSeries', 'playoffByes', 'playoffPlayIn', 'playoffSplit', 'playoffReseed', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES);
   var RULE_TIMING = Object.freeze({
     seasonGames: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
     enablePreseason: 'schedule', preseasonGames: 'schedule', openingDate: 'schedule', endDate: 'schedule', seasonCalendar: 'schedule',
     tradeDeadline: 'schedule', tradeDeadlineMode: 'schedule', tradeDeadlinePct: 'schedule', tradeDeadlineDate: 'schedule', calendarFormat: 'schedule',
-    playoffFormat: 'next-season',   // seeding races depend on it
-    seriesLength: 'next-season',
+    // the playoff format: seeding races depend on it, and a postseason never changes once under way
+    playoffRounds: 'next-season', playoffSeries: 'next-season', playoffByes: 'next-season',
+    playoffPlayIn: 'next-season', playoffSplit: 'next-season', playoffReseed: 'next-season',
     difficulty: 'anytime',
     rosterSize: 'next-season',      // roster limits hold for the whole season
     salaryCap: 'next-season',       // a season's cap and tax line are fixed
@@ -506,10 +545,11 @@
     rivalryAttendance: 'anytime', rivalryNews: 'anytime', rivalryTicker: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
-    seasonGames: 'Season length', playoffFormat: 'Playoff format',
+    seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
+    playoffPlayIn: 'Play-in tournament', playoffSplit: 'Split by conference', playoffReseed: 'Reseed rounds',
     divisionGames: 'Division games', conferenceGames: 'Conference games', scheduleFormat: 'Automatic opponent format', enablePreseason: 'Preseason',
     preseasonGames: 'Preseason games', openingDate: 'Opening date', endDate: 'Regular-season ending date', seasonCalendar: 'Automatic season window',
-    calendarFormat: 'Calendar format', tradeDeadline: 'Trade deadline', tradeDeadlineMode: 'Trade deadline method', tradeDeadlinePct: 'Trade deadline (share of the season)', tradeDeadlineDate: 'Trade deadline date', seriesLength: 'Playoff series',
+    calendarFormat: 'Calendar format', tradeDeadline: 'Trade deadline', tradeDeadlineMode: 'Trade deadline method', tradeDeadlinePct: 'Trade deadline (share of the season)', tradeDeadlineDate: 'Trade deadline date',
     difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax line',
     quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
     hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out',
@@ -560,8 +600,10 @@
       case 'tradeDeadlineDate': return value ? monthDayLabel(value) : '—';
       case 'tradeDeadlinePct': return value + '% of the season';
       case 'scheduleFormat': case 'enablePreseason': case 'seasonCalendar': case 'tradeDeadline': case 'tradeDeadlineMode': case 'calendarFormat': return (o[key][value] || {}).label || String(value);
-      case 'playoffFormat': return (o.playoffFormat[value] || {}).label || String(value);
-      case 'seriesLength': return 'Best of ' + value;
+      case 'playoffRounds': return value + (Number(value) === 1 ? ' round' : ' rounds');
+      case 'playoffSeries': return deps().playoffFormat.seriesList(value).map(function (l) { return l === 1 ? 'Single game' : 'Best of ' + l; }).join(' · ');
+      case 'playoffByes': return Number(value) === 0 ? 'None' : value + (Number(value) === 1 ? ' bye' : ' byes');
+      case 'playoffPlayIn': case 'playoffSplit': case 'playoffReseed': return (o[key][value] || {}).label || String(value);
       case 'difficulty': return (o.difficulty[value] || {}).label || String(value);
       case 'rosterSize': return value + ' players';
       case 'quarterMinutes': return value + '-minute quarters (' + 4 * value + '-minute games)';
@@ -634,13 +676,9 @@
       result.errors = { quarterMinutes: 'Confirm the game length change: it applies to every game from the next one on.' };
       return result;
     }
-    var fmt = RULE_OPTIONS.playoffFormat[want.playoffFormat];
-    var sizes = conferenceSizes(save);
-    var short = Object.keys(sizes).filter(function (c) { return sizes[c] < fmt.teamsPerConference; });
-    if (short.length) {
-      result.errors = { playoffFormat: 'This format needs ' + fmt.teamsPerConference + ' teams per conference; the ' + conferenceName(save, short[0]) + ' has ' + sizes[short[0]] + '.' };
-      return result;
-    }
+    // the playoff format must fit the league: conference halves, play-in places, enough teams
+    var pp = playoffProblem(want, save.teams, save);
+    if (pp) { result.errors = {}; result.errors[pp.key] = pp.text; return result; }
     // every game needs two teams: an odd number of teams can't play an odd season length, now or
     // after an approved expansion (scripts/expansion.js)
     var X = deps().expansion;
@@ -666,15 +704,23 @@
     // can still be rebuilt, else the next): the league's real structure, calendar and quotas
     var Sch = deps().schedule;
     var schedChanged = SCHEDULE_RULES.filter(function (k) { return want[k] !== rules[k] || Object.prototype.hasOwnProperty.call(pending, k); });
+    // the playoff format changes how long the postseason runs: it must still fit the calendar (free agency)
+    var PLAYOFF_RULES = ['playoffRounds', 'playoffSeries', 'playoffByes', 'playoffPlayIn', 'playoffSplit', 'playoffReseed'];
+    var playoffChanged = PLAYOFF_RULES.filter(function (k) { return String(want[k]) !== String(rules[k]); });
     // a calendar format change waits for next season, and the scheduling rules changed with it (its dates) wait too
     var formatWaits = (want.calendarFormat || 'dual') !== (rules.calendarFormat || 'dual') && ruleLocked(save, 'calendarFormat');
     function lockedKey(key) { return ruleLocked(save, key) || (formatWaits && RULE_TIMING[key] === 'schedule'); }
-    if (schedChanged.length && Sch && Sch.analyze && save.teams) {
-      var lockedNow = ruleLocked(save, 'seasonGames') || formatWaits, Yt = lockedNow || save.calendar.phase === 'offseason' ? save.calendar.seasonYear + 1 : save.calendar.seasonYear;
+    if ((schedChanged.length || playoffChanged.length) && Sch && Sch.analyze && save.teams) {
+      var lockedNow = ruleLocked(save, 'seasonGames') || formatWaits || (!schedChanged.length && ruleLocked(save, 'playoffRounds'));
+      var Yt = lockedNow || save.calendar.phase === 'offseason' ? save.calendar.seasonYear + 1 : save.calendar.seasonYear;
       var an = Sch.analyze(save.teams, want, Yt);
       if (an.errors.length) {
         result.errors = {};
-        an.errors.forEach(function (e) { var k = RULE_KEYS.indexOf(e.key) !== -1 ? e.key : 'seasonGames'; if (!result.errors[k]) result.errors[k] = e.text; });
+        an.errors.forEach(function (e) {
+          var k = RULE_KEYS.indexOf(e.key) !== -1 ? e.key : 'seasonGames';
+          if (!schedChanged.length) k = 'playoffSeries';          // only the playoff format changed: it's what doesn't fit
+          if (!result.errors[k]) result.errors[k] = e.text;
+        });
         return result;
       }
     }
@@ -698,6 +744,15 @@
         result.scheduled.push({ key: key, to: to });
       }
     });
+    // before the regular season: this season's postseason follows a playoff format change (its stored
+    // snapshot and the first-round date, which depends on the play-in); once the regular season starts
+    // the season keeps its format and changes wait for the next one
+    var pfApplied = result.applied.filter(function (a) { return PLAYOFF_RULES.indexOf(a.key) !== -1; });
+    var cs = save.schedule && save.schedule.seasons && save.schedule.seasons[save.calendar.seasonYear];
+    if (pfApplied.length && cs && !cs.postseason && cs.config && (save.calendar.phase === 'preseason' || save.calendar.phase === 'offseason')) {
+      cs.config.playoff = deps().playoffFormat.snapshot(rules);
+      if (cs.calendar && cs.calendar.finale) cs.calendar.playoffStart = deps().season.addDays(cs.calendar.finale, cs.config.playoff.playIn ? 7 : 4);
+    }
     // preseason with nothing played: the season's schedule is rebuilt with the new scheduling rules
     var schedApplied = result.applied.filter(function (a) { return RULE_TIMING[a.key] === 'schedule'; });
     var curSeason = save.schedule && save.schedule.seasons && save.schedule.seasons[save.calendar.seasonYear];
@@ -885,8 +940,12 @@
   // League-office news for rule changes (Difficulty is a player setting, not news)
   var RULE_NEWS = {
     seasonGames: function (v) { return 'a ' + v + '-game season'; },
-    playoffFormat: function (v) { return { 'play-in': 'a 20-team playoff with a play-in tournament', 'sixteen': 'a 16-team playoff', 'eight': 'an 8-team playoff' }[v]; },
-    seriesLength: function (v) { return 'best-of-' + v + ' playoff series'; },
+    playoffRounds: function (v) { return Number(v) + '-round playoffs (' + Math.pow(2, Number(v)) + ' bracket places)'; },
+    playoffSeries: function (v) { return 'playoff series of ' + deps().playoffFormat.seriesList(v).map(function (l) { return l === 1 ? 'one game' : 'best of ' + l; }).join(', ') + ' by round'; },
+    playoffByes: function (v) { return Number(v) ? Number(v) + ' first-round ' + (Number(v) === 1 ? 'bye' : 'byes') : 'no first-round byes'; },
+    playoffPlayIn: function (v) { return v === 'on' ? 'a play-in tournament' : 'no play-in tournament'; },
+    playoffSplit: function (v) { return v === 'on' ? 'playoffs seeded by conference' : 'league-wide playoff seeding'; },
+    playoffReseed: function (v) { return v === 'on' ? 'reseeding after every playoff round' : 'a fixed playoff bracket'; },
     rosterSize: function (v) { return v + '-player rosters'; },
     salaryCap: function (v) { return 'a $' + (v / 1e6).toFixed(1) + 'M salary cap'; },
     luxuryTax: function (v) { return 'a $' + (v / 1e6).toFixed(1) + 'M luxury tax line'; },
@@ -1067,6 +1126,8 @@
     // teams), or the default franchises.
     var T = deps().teams;
     var source = Array.isArray(setup.teams) ? setup.teams.map(T.normalize) : T.defaultLeague();
+    var pfProblem = playoffProblem(ruleCheck.values, source);
+    if (pfProblem) throw new Error('Invalid playoff format: ' + pfProblem.text);
     var leagueCheck = T.validateLeague(source, { minPerConference: playoffTeamsPerConference(ruleCheck.values) });
     if (!leagueCheck.valid) throw new Error('Invalid league teams: ' + leagueCheck.errors.join('; '));
 
@@ -1259,10 +1320,18 @@
     return t;
   }
 
-  // Playoff teams each conference needs for the chosen format
+  // Teams each conference needs for the chosen playoff format (conference brackets: its places plus the
+  // play-in; league-wide: none per conference — playoffProblem checks the league's size)
   function playoffTeamsPerConference(rules) {
-    var f = RULE_OPTIONS.playoffFormat[(rules || DEFAULT_RULES).playoffFormat];
-    return f ? f.teamsPerConference : 0;
+    var x = deps().playoffFormat.structure(rules || DEFAULT_RULES, null, { rulesOnly: true });
+    return x.split && x.pools.length ? x.pools[0].need : 0;
+  }
+  /** The playoff format against a league's teams: the first problem { key, text } or null. */
+  function playoffProblem(rules, teams, save) {
+    var names = {};
+    ((save && save.league && save.league.conferences) || []).forEach(function (c) { names[c.id] = c.name; });
+    var x = deps().playoffFormat.structure(rules || DEFAULT_RULES, teams || [], { conferenceNames: names });
+    return x.errors[0] || null;
   }
 
   function divisionsFor(teams) {
@@ -1494,8 +1563,8 @@
       var cfg = s.finances && s.finances.config ? s.finances.config : {};
       s.league.rules = {
         seasonGames: DEFAULT_RULES.seasonGames,
-        playoffFormat: DEFAULT_RULES.playoffFormat,
-        seriesLength: DEFAULT_RULES.seriesLength,
+        playoffFormat: 'sixteen',
+        seriesLength: 7,
         difficulty: DEFAULT_RULES.difficulty,
         rosterSize: DEFAULT_RULES.rosterSize,
         salaryCap: typeof cfg.salaryCap === 'number' ? cfg.salaryCap : DEFAULT_RULES.salaryCap,
@@ -1940,6 +2009,29 @@
         for (var y = Math.min(from, s.calendar.seasonYear); y <= s.calendar.seasonYear; y++) if (!cals[y]) cals[y] = { format: 'dual', year: y };
       }
       s.schemaVersion = 52;
+      return s;
+    },
+    // v52 -> v53: playoff format settings (scripts/playoff-format.js). The one-choice format and single
+    // series length become rounds, a length per round, byes, play-in, conference split and reseeding —
+    // the same postseason. Seasons already generated keep config.playoffFormat (HDPlayoffFormat.ofSeason).
+    52: function (s) {
+      var PF = deps().playoffFormat;
+      function convert(r) {
+        if (!r || r.playoffRounds !== undefined) return;
+        if (r.playoffFormat === undefined && r.seriesLength === undefined) return;
+        Object.assign(r, PF.fromLegacy(r.playoffFormat || 'sixteen', r.seriesLength));
+        delete r.playoffFormat; delete r.seriesLength;
+      }
+      if (s.league && s.league.rules) convert(s.league.rules);
+      if (s.league && s.league.pendingRules && s.league.pendingRules.values) {
+        var pv = s.league.pendingRules.values, cur = s.league.rules || {};
+        if (pv.playoffFormat !== undefined || pv.seriesLength !== undefined) {
+          var legacy = PF.fromLegacy(pv.playoffFormat !== undefined ? pv.playoffFormat : (PF.legacyKey(cur) || 'sixteen'), pv.seriesLength !== undefined ? pv.seriesLength : PF.normalize(cur).series[0]);
+          delete pv.playoffFormat; delete pv.seriesLength;
+          Object.keys(legacy).forEach(function (k) { if (String(legacy[k]) !== String(cur[k])) pv[k] = legacy[k]; });
+        }
+      }
+      s.schemaVersion = 53;
       return s;
     }
   };
@@ -2489,6 +2581,9 @@
     DEFAULT_RULES: DEFAULT_RULES,
     validateRules: validateRules,
     rulesSummary: rulesSummary,
+    playoffSummaryText: playoffSummaryText,
+    playoffTeamsPerConference: playoffTeamsPerConference,
+    playoffProblem: playoffProblem,
     gameLength: gameLength,
     teamOverall: teamOverall,
     editableTeams: editableTeams,

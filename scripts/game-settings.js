@@ -156,11 +156,6 @@
     ]);
 
     form.appendChild(el('div', { class: 'nd-rules-grid gss-grid' }, [
-      el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-season' }, [
-        el('h2', { class: 'hd-eyebrow', id: id + '-h-season', text: 'Season' }),
-        selectField('playoffFormat', 'Playoff Format', Object.keys(O.playoffFormat).map(function (k) { return { value: k, label: O.playoffFormat[k].label }; })),
-        segField('seriesLength', 'Playoff Series', O.seriesLength.map(function (n) { return { value: n, label: 'Best of ' + n }; }))
-      ]),
       el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-comp' }, [
         el('h2', { class: 'hd-eyebrow', id: id + '-h-comp', text: 'Competition' }),
         el('div', { class: 'hd-field gss-field', 'data-field': 'playerGender' }, [
@@ -234,7 +229,7 @@
             : save.calendar.phase === 'offseason' ? 'These settings shape the ' + nextLabel + ' schedule, made when the next season begins.'
             : 'No games have been played yet: saving a scheduling change rebuilds the ' + save.calendar.seasonLabel + ' schedule.' };
       },
-      onChange: function () { if (typeof refresh === 'function' && initial != null) refresh(true); }
+      onChange: function () { if (typeof refresh === 'function' && initial != null) refresh('sched'); }
     });
     form.appendChild(el('div', { class: 'gss-category', 'aria-labelledby': id + '-h-scheduling' }, [
       el('div', { class: 'gss-category-head' }, [
@@ -243,6 +238,39 @@
       ]),
       el('p', { class: 'gss-category-sub', text: 'Season length, opponents, the season calendar and the preseason. The summary updates as you change things; nothing is rebuilt until you save.' }),
       el('div', { class: 'nd-rules-grid gss-grid' }, sched.sections)
+    ]));
+
+    /* --- Playoffs (scripts/playoff-settings-ui.js) --------------------------- */
+    var PSU = window.HDPlayoffSettingsUI;
+    var pfLocked = Dy.ruleLocked(save, 'playoffRounds');
+    var curPost = curSched && curSched.postseason;
+    var pf = PSU.build({
+      prefix: id + '-pf', rules: next, teams: function () { return save.teams; }, lockNote: lockNote,
+      conferenceNames: function () { var o = {}; (save.league.conferences || []).forEach(function (c) { o[c.id] = c.name; }); return o; },
+      calendar: function () {
+        // this season's calendar when the change still applies to it, otherwise next season's projection
+        var an = sched && sched.analysis(), c = !pfLocked && curSched && curSched.calendar && !curPost ? curSched.calendar : an && an.calendar;
+        var inf = !pfLocked && curSched && curSched.calendar && !curPost ? window.HDSchedule.infoFor(save.calendar.seasonYear, cur) : an && an.calendarInfo;
+        if (!c || !inf) return null;
+        var sd = window.HDSeason.datesFor(inf);
+        return { finale: c.finale, freeAgency: sd.freeAgency, draft: sd.draft };
+      },
+      timing: function () {
+        var changed = PSU.KEYS.some(function (k) { return String(pf ? pf.values()[k] : '') !== String(next[k]); });
+        if (pfLocked || curPost) return (changed ? 'These playoff changes will take effect next season (' + nextLabel + '). ' : 'Changes made now take effect next season (' + nextLabel + '). ') +
+          'The ' + save.calendar.seasonLabel + ' postseason keeps the format it started with' + (curPost ? ', and completed series never change.' : '.');
+        if (save.calendar.phase === 'offseason') return 'These settings shape the ' + nextLabel + ' postseason.';
+        return 'The regular season hasn’t started: saving a playoff change applies it to the ' + save.calendar.seasonLabel + ' postseason.';
+      },
+      onChange: function () { if (typeof refresh === 'function' && initial != null) refresh('pf'); }
+    });
+    form.appendChild(el('div', { class: 'gss-category', 'aria-labelledby': id + '-h-playoffs' }, [
+      el('div', { class: 'gss-category-head' }, [
+        el('h2', { class: 'gss-category-title', id: id + '-h-playoffs', text: 'Playoffs' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-pf-defaults': '', text: 'Restore playoff defaults' })
+      ]),
+      el('p', { class: 'gss-category-sub', text: 'Rounds, series lengths, byes, the play-in tournament and seeding. The summary updates as you change things; nothing changes until you save.' }),
+      el('div', { class: 'nd-rules-grid gss-grid pf-grid' }, pf.sections)
     ]));
 
     var status = el('p', { class: 'gss-status', role: 'status', 'aria-live': 'polite' });
@@ -275,16 +303,20 @@
         if (inp.type === 'radio') { if (inp.checked) v[k] = inp.value; }
         else v[k] = inp.value;
       });
-      return Object.assign(v, sched.values());
+      return Object.assign(v, sched.values(), pf.values());
     }
     var initial = null;
     initial = JSON.stringify(Dy.validateRules(values()).values);
 
-    function refresh(fromSched) {
-      if (!fromSched) sched.refresh();
+    // from: 'sched' / 'pf' when that component just refreshed itself (it isn't asked again)
+    var inRefresh = false;
+    function refresh(from) {
+      if (!inRefresh) {
+        inRefresh = true;
+        try { if (from !== 'sched') sched.refresh(); if (from !== 'pf') pf.refresh(); } finally { inRefresh = false; }
+      }
       var check = Dy.validateRules(values());
       var v = check.values;
-      form.querySelector('[data-detail="playoffFormat"]').textContent = (O.playoffFormat[v.playoffFormat] || {}).detail || '';
       form.querySelector('[data-detail="difficulty"]').textContent = (O.difficulty[v.difficulty] || {}).detail || '';
       var gl = Dy.gameLength(v);
       form.querySelector('[data-detail="quarterMinutes"]').textContent = 'Regulation: ' + gl.regulation + '-minute games (4 × ' + gl.quarter + '). Rotations share ' + gl.pool + ' minutes.';
@@ -345,7 +377,7 @@
     }
 
     form.addEventListener('input', function (e) { if (!e.target.closest('.sch-panel')) refresh(); });
-    form.addEventListener('change', function (e) { if (!e.target.closest('.sch-panel')) refresh(); });
+    form.addEventListener('change', function (e) { if (!e.target.closest('.sch-panel')) refresh(); });   // the scheduling and playoff panels refresh themselves
 
     form.addEventListener('click', function (e) {
       var b = e.target.closest('button');
@@ -365,11 +397,15 @@
         status.textContent = SSU.standardText(fmtNow) + ' Save to apply it.';
         return;
       }
+      if (b.hasAttribute('data-pf-defaults')) {
+        pf.set(PSU.defaults());
+        status.textContent = PSU.DEFAULT_TEXT + ' Save to apply it.';
+        return;
+      }
       if (b.hasAttribute('data-defaults')) {
         var d = Dy.DEFAULT_RULES;
         sched.set(d);
-        form.querySelector('[data-rule="playoffFormat"]').value = d.playoffFormat;
-        form.querySelector('[data-rule="seriesLength"][value="' + d.seriesLength + '"]').checked = true;
+        pf.set(d);
         form.querySelector('[data-rule="difficulty"][value="' + d.difficulty + '"]').checked = true;
         rosterInput.value = String(d.rosterSize);
         form.querySelector('[data-rule="salaryCapM"]').value = (d.salaryCap / 1e6).toFixed(1);
@@ -406,9 +442,11 @@
       e.preventDefault();
       if (busy) return;
       var check = refresh();
-      var sr = sched.refresh();
-      if (!check.valid || Object.keys(sr.errors).length) {
+      var sr = sched.refresh(), pr = pf.refresh();
+      if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length) {
         showErrors(Object.assign({}, check.errors, sr.errors));
+        pf.showErrors(pr.errors);
+        if (pf.focusError()) return;
         var first = form.querySelector('[aria-invalid="true"]');
         if (first) first.focus();
         return;
@@ -428,6 +466,8 @@
       if (!res.ok) {
         showErrors(res.errors);
         sched.showErrors(res.errors);
+        pf.showErrors(res.errors);
+        if (pf.focusError()) return;
         var bad = form.querySelector('#' + id + '-' + Object.keys(res.errors)[0]);
         if (bad) bad.focus();
         return;

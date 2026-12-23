@@ -204,7 +204,7 @@
     var c = s.calendar, cfg = s.config || {}, k = D.Schedule.keyDates(s), ms = {};
     D.Sim.milestones(save, Y).forEach(function (m) { ms[m.key] = m.date; });
     var finals = (s.games || []).filter(function (g) { return g.phase === 'finals' && g.status !== 'canceled'; }).map(function (g) { return g.date; }).sort()[0] || null;
-    var pi = cfg.playoffFormat === 'play-in';
+    var pi = (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s).playIn;
     var hasDraft = !!(save.draft);
     var list = [
       cfg.preseasonGames > 0 ? { key: 'preseason', label: 'Preseason opens', date: c.preseasonStart } : null,

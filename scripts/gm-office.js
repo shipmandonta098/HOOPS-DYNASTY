@@ -171,7 +171,7 @@
     var row = st && st.teams[teamId];
     var raw = save.standings && save.standings[teamId] || { wins: 0, losses: 0 };
     return { w: row ? row.w : raw.wins, l: row ? row.l : raw.losses, remaining: row ? row.remaining : 0, confRank: row ? row.confRank : null,
-      seedStatus: row ? row.seedStatus : null, complete: !!(st && st.complete), perConf: st ? st.format.perConf : 8, conference: row ? row.conference : null, standings: st };
+      seedStatus: row ? row.seedStatus : null, poolRank: row ? row.poolRank : null, complete: !!(st && st.complete), perConf: st ? st.format.perConf : 8, conference: row ? row.conference : null, standings: st };
   }
   function confPosition(st, teamId) {
     if (!st || !st.standings) return null;
@@ -208,16 +208,25 @@
     var s = seasonRec(save);
     return !!(s && (s.series || []).some(function (x) { return x.round === round && x.winnerId === teamId; }));
   }
+  // The playoff field once it's set (every play-in decided): its seeds, first-round byes included
+  function playoffField(save) {
+    var s = seasonRec(save), sd = s && s.postseason && s.postseason.seeds;
+    if (!sd || !Object.keys(sd).length) return null;
+    var f = (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s), Q = Math.pow(2, f.split ? f.rounds - 1 : f.rounds) - (f.split ? f.byes / 2 : f.byes), ids = {};
+    if (Object.keys(sd).some(function (p) { return sd[p].length > Q; })) return null;
+    Object.keys(sd).forEach(function (p) { sd[p].slice(0, Q).forEach(function (id) { ids[id] = true; }); });
+    return ids;
+  }
   function inPlayoffs(save, teamId) {
-    var s = seasonRec(save);
-    return !!(s && (s.series || []).some(function (x) { return x.round === 1 && (x.topId === teamId || x.bottomId === teamId); }));
+    var ids = playoffField(save);
+    return !!(ids && ids[teamId]);
   }
   function eliminated(save, teamId) {
     var s = seasonRec(save);
     if (!s) return false;
     if (s.postseason && s.postseason.champion) return true;
     var lost = (s.series || []).some(function (x) { return x.round !== 'play-in' && x.winnerId && x.winnerId !== teamId && (x.topId === teamId || x.bottomId === teamId); });
-    var r1 = (s.series || []).some(function (x) { return x.round === 1; });
+    var r1 = !!playoffField(save);          // the field is set (byes included)
     return lost || (r1 && !inPlayoffs(save, teamId));
   }
   function extraFirsts(save) {
@@ -295,11 +304,13 @@
         return { status: !g ? 'pending' : pos && pos <= mt.max ? 'on-track' : 'at-risk', detail: pos ? ordinal(pos) + ' in the conference now (goal: top ' + mt.max + ').' : 'No games yet.' };
       }
       case 'playoffs': {
-        var s = seasonRec(save), r1 = s && (s.series || []).some(function (x) { return x.round === 1; });
+        var r1 = !!playoffField(save);
         if (r1) return { status: inPlayoffs(save, uid) ? 'met' : 'failed', detail: inPlayoffs(save, uid) ? 'In the playoffs.' : 'Missed the playoffs.' };
         if (final) return { status: 'failed', detail: 'Missed the playoffs.' };
-        var p2 = row.confRank || confPosition(row, uid);
-        return { status: !g ? 'pending' : p2 && p2 <= row.perConf ? 'on-track' : 'at-risk', detail: p2 ? ordinal(p2) + ' in the conference now (top ' + row.perConf + ' make it).' : 'No games yet.' };
+        // the playoff race is the pool's: the conference, or the league when seeding is league-wide
+        var lw = row.standings && row.standings.format.split === false;
+        var p2 = (lw ? row.poolRank : row.confRank) || confPosition(row, uid);
+        return { status: !g ? 'pending' : p2 && p2 <= row.perConf ? 'on-track' : 'at-risk', detail: p2 ? ordinal(p2) + ' in the ' + (lw ? 'league' : 'conference') + ' now (top ' + row.perConf + ' make' + (row.standings && row.standings.format.playIn ? ' the postseason' : ' it') + ').' : 'No games yet.' };
       }
       case 'playoff-round': {
         var reach = mt.reach === 'finals' ? reachedFinals(save, uid) : wonRound(save, uid, 1);

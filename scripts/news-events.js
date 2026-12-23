@@ -411,8 +411,8 @@
   function roundLabel(s, sr) {
     if (sr.round === 'play-in') return 'play-in';
     if (sr.round === 'finals') return 'Finals';
-    var rounds = (s.config && s.config.playoffFormat) === 'eight' ? 2 : 3;
-    return D().Playoffs.roundNames(rounds)[sr.round - 1];
+    var f = (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s);
+    return D().Playoffs.roundNames(f.rounds - 1, f.split)[sr.round - 1];
   }
   function series(save, c) {
     var s = seasonRec(save, c.g.seasonYear);

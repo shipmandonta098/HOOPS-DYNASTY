@@ -65,7 +65,7 @@
   function seasonTypes(save, year) {
     var have = LS().types(save, year);
     var s = save.schedule && save.schedule.seasons && save.schedule.seasons[year];
-    var playIn = (s && s.config && s.config.playoffFormat === 'play-in') || have.indexOf('play-in') !== -1;
+    var playIn = (s && (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s).playIn) || have.indexOf('play-in') !== -1;
     var pre = (s && s.games.some(function (g) { return g.phase === 'preseason'; })) || have.indexOf('preseason') !== -1;
     return LS().TYPES.filter(function (t) { return t === 'regular' || t === 'playoffs' || (t === 'play-in' && playIn) || (t === 'preseason' && pre); });
   }

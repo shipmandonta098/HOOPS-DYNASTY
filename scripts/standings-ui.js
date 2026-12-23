@@ -41,7 +41,9 @@
 
   // View state survives navigation (reset per dynasty)
   var state = null;
-  function fresh(save) { return { saveId: save.id, tab: 'conference', season: save.calendar.seasonYear, sort: {} }; }
+  function fresh(save) { return { saveId: save.id, tab: null, season: save.calendar.seasonYear, sort: {} }; }
+  // the table playoff places are drawn from: conference standings, or the league's when seeding is league-wide
+  function poolKind(st) { return st.format.split === false ? 'league' : 'conference'; }
 
   function seasons(save) {
     var all = save.schedule && save.schedule.seasons ? Object.keys(save.schedule.seasons).map(Number) : [];
@@ -61,7 +63,7 @@
         return group.order.indexOf(a) - group.order.indexOf(b);
       });
     }
-    var showCuts = official && kind === 'conference' && !st.provisional;
+    var showCuts = official && kind === poolKind(st) && !st.provisional;
     var head = el('tr', null, COLS.map(function (c) {
       var sorted = sortKey && sortKey.key === c.key;
       var th = el('th', { scope: 'col', class: 'sd-col-' + c.key + (c.sort ? ' is-sortable' : ''), 'aria-sort': sorted ? (sortKey.dir === 'desc' ? 'descending' : 'ascending') : (c.key === 'rk' && official ? 'ascending' : null) });
@@ -73,7 +75,8 @@
     var body = el('tbody');
     ids.forEach(function (id, i) {
       var r = rows[id];
-      var rank = kind === 'conference' ? r.confRank : r.divRank;
+      var rank = kind === 'conference' ? r.confRank : kind === 'league' ? r.leagueRank : r.divRank;
+      if (showCuts && fmt.byes && rank === fmt.byes + 1) body.appendChild(cutRow('sd-cut-bye', 'First round · seeds ' + (fmt.byes + 1) + '–' + fmt.auto));
       if (showCuts && fmt.playIn && rank === fmt.auto + 1) body.appendChild(cutRow('sd-cut-playin', 'Play-In Tournament · seeds ' + (fmt.auto + 1) + '–' + fmt.perConf));
       if (showCuts && rank === fmt.perConf + 1) body.appendChild(cutRow('sd-cut-out', 'Outside postseason'));
       var mine = id === save.userTeamId;
@@ -84,7 +87,8 @@
             el('img', { src: badge(save, st.seasonYear, id, r), alt: '', width: 24, height: 24, decoding: 'async' }),
             r.clinch && !st.provisional ? el('span', { class: 'sd-clinch sd-clinch-' + r.clinch, title: ST().LEGEND[r.clinch], text: r.clinch }) : null,
             el('span', { class: 'sd-name', text: r.name }),
-            el('span', { class: 'sd-abbr', text: r.abbr })
+            el('span', { class: 'sd-abbr', text: r.abbr }),
+            showCuts && r.bye ? el('span', { class: 'sd-bye', title: 'In a first-round bye position', text: 'Bye' }) : null
           ]))
         ]),
         el('td', { text: rec(r) }),
@@ -97,6 +101,7 @@
         el('td', { text: r.gp ? rec(r.home) : '—' }),
         el('td', { text: r.gp ? rec(r.away) : '—' })
       ]);
+      if (showCuts && fmt.byes && rank === fmt.byes) tr.classList.add('sd-line-bye');
       if (showCuts && fmt.playIn && rank === fmt.auto) tr.classList.add('sd-line-auto');
       if (showCuts && rank === fmt.perConf) tr.classList.add(fmt.playIn ? 'sd-line-playin' : 'sd-line-playoff');
       body.appendChild(tr);
@@ -115,7 +120,8 @@
 
   function legend(st, kind) {
     var fmt = st.format, items = [];
-    if (kind === 'conference' && !st.provisional) {
+    if (kind === poolKind(st) && !st.provisional) {
+      if (fmt.byes) items.push(el('li', null, [el('span', { class: 'sd-bye', text: 'Bye' }), 'Seeds 1–' + fmt.byes + (fmt.split === false ? '' : ' in each conference') + ': first-round bye positions']));
       if (fmt.playIn) {
         items.push(el('li', null, [el('span', { class: 'sd-key sd-key-auto' }), 'Seeds 1–' + fmt.auto + ': automatic playoff positions']));
         items.push(el('li', null, [el('span', { class: 'sd-key sd-key-playin' }), 'Seeds ' + (fmt.auto + 1) + '–' + fmt.perConf + ': play-in positions']));
@@ -124,7 +130,7 @@
     }
     var used = {};
     Object.keys(st.teams).forEach(function (id) { if (st.teams[id].clinch) used[st.teams[id].clinch] = true; });
-    ['z', 'y', 'x', 'p', 'e'].forEach(function (k) {
+    ['z', 'b', 'y', 'x', 'p', 'e'].forEach(function (k) {
       if (used[k] && (k !== 'p' || fmt.playIn)) items.push(el('li', null, [el('span', { class: 'sd-clinch sd-clinch-' + k, text: k }), ST().LEGEND[k]]));
     });
     if (!items.length) return null;
@@ -141,10 +147,10 @@
       root.textContent = '';
       var st = ST() && ST().compute(save, state.season);
       if (!st) { root.appendChild(el('p', { class: 'sc-empty', text: 'No standings exist for this season.' })); return; }
-      var hasDiv = st.divisions.length > 0;
-      if (!hasDiv) state.tab = 'conference';
+      var hasDiv = st.divisions.length > 0, hasConf = st.conferences.length > 1 || (st.conferences[0] && st.conferences[0].id);
+      if (!state.tab || (state.tab === 'division' && !hasDiv)) state.tab = poolKind(st);
       root.appendChild(el('div', { class: 'sd-bar' }, [
-        el('div', { class: 'sc-tabs sd-tabs', role: 'tablist', 'aria-label': 'Standings' }, [['conference', 'Conference']].concat(hasDiv ? [['division', 'Division']] : []).map(function (t) {
+        el('div', { class: 'sc-tabs sd-tabs', role: 'tablist', 'aria-label': 'Standings' }, (hasConf ? [['conference', 'Conference']] : []).concat(hasDiv ? [['division', 'Division']] : []).concat([['league', 'League']]).map(function (t) {
           return el('button', { class: 'sc-tab', type: 'button', role: 'tab', 'aria-selected': String(state.tab === t[0]), 'data-sd-tab': t[0], text: t[1] });
         })),
         el('label', { class: 'sc-field sd-season' }, [el('span', { class: 'sc-field-label', text: 'Season' }),
@@ -158,14 +164,16 @@
       var s = save.schedule.seasons[state.season];
       var champ = s && s.postseason && s.postseason.champion && s.teams[s.postseason.champion];
       if (note || champ) root.appendChild(el('p', { class: 'sc-note sd-note', text: [note, champ ? 'Champion: ' + champ.fullName + '.' : null].filter(Boolean).join(' ') }));
-      var groups = state.tab === 'division' ? st.divisions : st.conferences;
+      var groups = state.tab === 'division' ? st.divisions : state.tab === 'league' ? [{ id: 'league', name: 'League Standings', order: st.league.order }] : st.conferences;
       root.appendChild(el('div', { class: 'sd-groups' + (state.tab === 'division' ? ' is-division' : '') }, groups.map(function (g) { return table(save, st, g, state.tab); })));
       var lg = legend(st, state.tab);
       if (lg) root.appendChild(lg);
-      if (state.tab === 'division') root.appendChild(el('p', { class: 'sc-note', text: 'Division rank doesn’t decide playoff places: seeds come from the conference standings.' }));
+      var poolText = poolKind(st) === 'league' ? 'the league standings (seeding is league-wide this season)' : 'the conference standings';
+      if (state.tab === 'division') root.appendChild(el('p', { class: 'sc-note', text: 'Division rank doesn’t decide playoff places: seeds come from ' + poolText + '.' }));
+      else if (state.tab !== poolKind(st) && !st.provisional) root.appendChild(el('p', { class: 'sc-note', text: 'Playoff places and lines are shown on the ' + (poolKind(st) === 'league' ? 'League' : 'Conference') + ' tab: seeds come from ' + poolText + '.' }));
       root.appendChild(el('details', { class: 'sd-rules' }, [el('summary', { text: 'How standings are ranked' }),
         el('p', { text: 'By winning percentage. Two tied teams: head-to-head, division leader, division record (same division), conference record, record vs. postseason teams in the conference, then the other conference, point differential. Three or more: division leader, combined head-to-head, division record (one division), conference record, record vs. postseason teams in the conference, point differential — a tie that splits starts over for the teams still level. Still tied: a fixed drawing of lots. The same ranking seeds the playoffs.' }),
-        el('p', { text: 'Clinch letters appear only when mathematically certain: z first seed, y division, x playoff berth, p at least the play-in (play-in leagues), e eliminated.' })]));
+        el('p', { text: 'Clinch letters appear only when mathematically certain: z first seed, b first-round bye (formats with byes), y division, x playoff berth, p at least the play-in (play-in formats), e eliminated.' })]));
     }
     root.addEventListener('click', function (e) {
       var t;

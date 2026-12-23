@@ -6,13 +6,18 @@
    are cached per season and invalidated by a fingerprint of the results.
 
      HDStandings.compute(save, seasonYear) -> {
-       seasonYear, played, provisional, complete, format: { key, perConf, auto, playIn },
-       teams: { id: row }, conferences: [{ id, name, order: [ids] }], divisions: [{ id, name, conference, order }]
+       seasonYear, played, provisional, complete,
+       format: { key, perConf, auto, playIn, byes, split },   per qualification pool (HDPlayoffFormat): perConf =
+                                                              places incl. play-in, auto = direct places, byes
+       teams: { id: row }, conferences: [{ id, name, order: [ids] }], divisions: [{ id, name, conference, order }],
+       league: { order: [ids] }                               every team, the same rules (league-wide seeding)
      }
      row = { id, name, abbr, logo, colors, conference, division, w, l, gp, pct, pf, pa, ppg, diff,
              l10: {w,l}, streak: {type,count}, vs500: {w,l}, conf: {w,l}, div: {w,l}, home: {w,l}, away: {w,l},
-             remaining, confRank, divRank, seedStatus: 'auto'|'play-in'|'out', divLeader, clinch: 'z'|'y'|'x'|'p'|'e'|null,
-             clinched: { z, y, x, p, e } }   each condition on its own (clinch shows the strongest one)
+             remaining, confRank, leagueRank, poolRank, divRank, seedStatus: 'auto'|'play-in'|'out', bye, divLeader,
+             clinch: 'z'|'b'|'y'|'x'|'p'|'e'|null, clinched: { z, b, y, x, p, e } }   each condition on its own (clinch
+             shows the strongest one). poolRank = confRank when the playoffs split by conference, leagueRank otherwise;
+             seedStatus and bye follow it.
 
    Conference and division names, assignments and the playoff format are
    the season's own (its schedule snapshot), so history never changes when
@@ -37,12 +42,15 @@
      Unresolved after everything: a fixed drawing of lots (seeded by the
      dynasty, season and team), the same every time.
      Division rankings use the same rules without "division leader".
-     Postseason-eligible = the conference's postseason places (direct +
-     play-in) from a first ranking pass without criteria 5–6.
+     Postseason-eligible = the pool's postseason places (direct + play-in;
+     the conference's, or the league's when seeding is league-wide) from a
+     first ranking pass without criteria 5–6. League rankings use the
+     conference rules without "division leader".
 
    CLINCHING — only when mathematically certain (ties counted against):
-     z first seed, y division, x direct playoff place, p at least the play-in
-     (play-in leagues), e eliminated from the postseason.
+     z first seed, b first-round bye (formats with byes), y division, x direct
+     playoff place, p at least the play-in (play-in formats), e eliminated from
+     the postseason — within the team's pool (conference, or the league).
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -52,11 +60,18 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  // the pre-settings formats (kept for callers that still name one)
   var FORMATS = {
     'play-in': { perConf: 10, auto: 6, playIn: 4 },
     'sixteen': { perConf: 8, auto: 8, playIn: 0 },
     'eight': { perConf: 4, auto: 4, playIn: 0 }
   };
+  var PF = function () { return typeof self !== 'undefined' && self.HDPlayoffFormat ? self.HDPlayoffFormat : typeof require === 'function' ? require('./playoff-format.js') : null; };
+  // a season's qualification rules per pool
+  function poolFormat(s) {
+    var f = PF().ofSeason(s), P = Math.pow(2, f.split ? f.rounds - 1 : f.rounds), b = f.split ? f.byes / 2 : f.byes, Q = P - b;
+    return { key: f.legacy || 'custom', perConf: Q + (f.playIn ? 2 : 0), auto: f.playIn ? Q - 2 : Q, playIn: f.playIn ? 4 : 0, byes: b, split: f.split };
+  }
   var CONF_NAMES = { east: 'Eastern Conference', west: 'Western Conference' };
   var DIV_NAMES = { atlantic: 'Atlantic Division', central: 'Central Division', southeast: 'Southeast Division', northwest: 'Northwest Division', pacific: 'Pacific Division', southwest: 'Southwest Division' };
 
@@ -83,8 +98,7 @@
 
   function build(save, s, regular, done) {
     var Y = s.seasonYear, ids = Object.keys(s.teams);
-    var format = FORMATS[s.config && s.config.playoffFormat] || FORMATS.sixteen;
-    var key = (s.config && s.config.playoffFormat) || 'sixteen';
+    var format = poolFormat(s);
     var rows = {};
     ids.forEach(function (id) {
       var t = s.teams[id];
@@ -142,7 +156,8 @@
     var pre = {};
     confIds.forEach(function (c) { pre[c] = rank(confMembers(c), ctx, 'conference'); });
     ctx.eligible = {};
-    confIds.forEach(function (c) { pre[c].slice(0, format.perConf).forEach(function (id) { ctx.eligible[id] = true; }); });
+    if (format.split) confIds.forEach(function (c) { pre[c].slice(0, format.perConf).forEach(function (id) { ctx.eligible[id] = true; }); });
+    else rank(ids, ctx, 'league').slice(0, format.perConf).forEach(function (id) { ctx.eligible[id] = true; });
     // pass 2: full criteria
     ctx.leaders = {};
     var divisions = divIds.map(function (d) {
@@ -158,16 +173,28 @@
         var r = rows[id];
         r.confRank = provisional ? null : i + 1;
         r.divLeader = !provisional && !!ctx.leaders[id];
-        r.seedStatus = provisional ? null : i < format.auto ? 'auto' : i < format.perConf ? 'play-in' : 'out';
       });
       var meta = (save.league && save.league.conferences || []).filter(function (x) { return x.id === c; })[0];
       return { id: c, name: (meta && meta.name) || CONF_NAMES[c] || c, order: provisional ? alpha(o, rows) : o };
     });
+    var lo = rank(ids, ctx, 'league');
+    lo.forEach(function (id, i) { rows[id].leagueRank = provisional ? null : i + 1; });
+    var league = { order: provisional ? alpha(lo, rows) : lo };
+    // qualification by pool: each conference, or the whole league
+    var pools = format.split ? conferences : [league];
+    pools.forEach(function (pl) {
+      pl.order.forEach(function (id, i) {
+        var r = rows[id];
+        r.poolRank = provisional ? null : i + 1;
+        r.seedStatus = provisional ? null : i < format.auto ? 'auto' : i < format.perConf ? 'play-in' : 'out';
+        r.bye = !provisional && i < format.byes;
+      });
+    });
     var complete = regular.length > 0 && regular.every(function (g) { return g.status === 'final' || g.status === 'canceled'; });
-    clinch(rows, conferences, divisions, format, complete, provisional);
+    clinch(rows, pools, divisions, format, complete, provisional);
     ids.forEach(function (id) { delete rows[id].results; });
-    return { seasonYear: Y, played: played, provisional: provisional, complete: complete, format: { key: key, perConf: format.perConf, auto: format.auto, playIn: format.playIn },
-      teams: rows, conferences: conferences, divisions: divisions };
+    return { seasonYear: Y, played: played, provisional: provisional, complete: complete, format: format,
+      teams: rows, conferences: conferences, divisions: divisions, league: league };
   }
   function alpha(list, rows) { return list.slice().sort(function (a, b) { return rows[a].name.localeCompare(rows[b].name); }); }
 
@@ -253,29 +280,31 @@
 
   /* --- clinching ------------------------------------------------------------------- */
 
-  function clinch(rows, conferences, divisions, format, complete, provisional) {
-    Object.keys(rows).forEach(function (id) { rows[id].clinch = null; rows[id].clinched = { z: false, y: false, x: false, p: false, e: false }; });
+  function clinch(rows, pools, divisions, format, complete, provisional) {
+    Object.keys(rows).forEach(function (id) { rows[id].clinch = null; rows[id].clinched = { z: false, b: false, y: false, x: false, p: false, e: false }; });
     if (provisional) return;
     function maxW(r) { return r.w + r.remaining; }
     // clinched a top-N place: fewer than N rivals can reach this team's current wins
     function clinchedTop(r, members, n) {
-      if (complete) return r.confRank <= n;
+      if (complete) return r.poolRank <= n;
       return members.filter(function (o) { return o !== r.id && maxW(rows[o]) >= r.w; }).length < n;
     }
     // eliminated: N rivals already have more wins than this team can reach
     function eliminatedTop(r, members, n) {
-      if (complete) return r.confRank > n;
+      if (complete) return r.poolRank > n;
       return members.filter(function (o) { return o !== r.id && rows[o].w > maxW(r); }).length >= n;
     }
-    conferences.forEach(function (c) {
+    pools.forEach(function (c) {
       c.order.forEach(function (id) {
         var r = rows[id], f = r.clinched;
         f.z = clinchedTop(r, c.order, 1);
         f.e = !f.z && eliminatedTop(r, c.order, format.perConf);
+        f.b = format.byes > 0 && !f.e && clinchedTop(r, c.order, format.byes);
         f.y = !f.e && !!r.division && divisionClinched(r, divisions);
         f.x = f.z || (!f.e && clinchedTop(r, c.order, format.auto));
         f.p = !!format.playIn && (f.x || (!f.e && clinchedTop(r, c.order, format.perConf)));
         if (f.z) r.clinch = 'z';
+        else if (f.b) r.clinch = 'b';
         // a division title doesn't guarantee a playoff place: elimination shows first
         else if (eliminatedTop(r, c.order, format.perConf)) r.clinch = 'e';
         else if (r.division && divisionClinched(r, divisions)) r.clinch = 'y';
@@ -291,7 +320,7 @@
     }
   }
 
-  var LEGEND = { z: 'Clinched first seed', y: 'Clinched division', x: 'Clinched a playoff berth', p: 'Clinched at least a play-in berth', e: 'Eliminated from postseason contention' };
+  var LEGEND = { z: 'Clinched first seed', b: 'Clinched a first-round bye', y: 'Clinched division', x: 'Clinched a playoff berth', p: 'Clinched at least a play-in berth', e: 'Eliminated from postseason contention' };
 
   /** Conference order (seeds) for postseason seeding — the same ranking the table shows. */
   function conferenceOrder(save, seasonYear, conf) {
@@ -299,6 +328,14 @@
     var c = st && st.conferences.filter(function (x) { return x.id === conf; })[0];
     return c ? c.order.slice() : [];
   }
+
+  /** League-wide order (every team, the same tiebreakers): league-wide seeding. */
+  function leagueOrder(save, seasonYear) {
+    var st = compute(save, seasonYear);
+    return st ? st.league.order.slice() : [];
+  }
+  /** A qualification pool's order: a conference id, or 'league'. */
+  function poolOrder(save, seasonYear, pool) { return pool === 'league' ? leagueOrder(save, seasonYear) : conferenceOrder(save, seasonYear, pool); }
 
   /** Keep save.standings (dashboard, morale, …) in step: conference ranks. */
   function syncLegacy(save) {
@@ -310,5 +347,5 @@
   function fmtRec(r) { return r.w + '–' + r.l; }
   function fmtPct(p) { return p == null ? '—' : p >= 1 ? '1.000' : p.toFixed(3).replace(/^0/, ''); }
 
-  return { FORMATS: FORMATS, LEGEND: LEGEND, compute: compute, invalidate: invalidate, conferenceOrder: conferenceOrder, syncLegacy: syncLegacy, rank: rank, cmpPct: cmpPct, fmtRec: fmtRec, fmtPct: fmtPct };
+  return { FORMATS: FORMATS, LEGEND: LEGEND, compute: compute, invalidate: invalidate, conferenceOrder: conferenceOrder, leagueOrder: leagueOrder, poolOrder: poolOrder, poolFormat: poolFormat, syncLegacy: syncLegacy, rank: rank, cmpPct: cmpPct, fmtRec: fmtRec, fmtPct: fmtPct };
 });

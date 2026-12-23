@@ -181,6 +181,12 @@
         r.divisionGames = 'auto'; r.conferenceGames = 'auto';
       }
       if (r.preseasonGames != null && !(Number(r.preseasonGames) >= 1)) r.preseasonGames = def.preseasonGames;
+      // presets saved before the playoff settings: their one-choice format becomes the same rounds / series / play-in
+      if (r.playoffRounds === undefined && (r.playoffFormat !== undefined || r.seriesLength !== undefined)) {
+        var PFm = typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js');
+        Object.assign(r, PFm.fromLegacy(r.playoffFormat || 'sixteen', r.seriesLength));
+      }
+      delete r.playoffFormat; delete r.seriesLength;
       Object.keys(def).forEach(function (k) { if (r[k] === undefined) r[k] = def[k]; });
       if (!Array.isArray(x.config.excluded)) x.config.excluded = SETUP_FIELDS.filter(function (f) { return !x.config.setup || x.config.setup[f] === undefined; });
     }

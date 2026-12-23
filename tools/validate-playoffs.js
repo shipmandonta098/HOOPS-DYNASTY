@@ -58,7 +58,7 @@ function run(fmt, seriesLength) {
   P.CONF_SIDES.forEach(function (c) {
     var order = ST.conferenceOrder(save, Y, c), C = b.conferences[c];
     var r1 = C.rounds[0];
-    var want = perBracket === 8 ? [[1, 8], [4, 5], [3, 6], [2, 7]] : [[1, 4], [2, 3]];
+    var want = perBracket === 8 ? [[1, 8], [4, 5], [2, 7], [3, 6]] : [[1, 4], [2, 3]];
     ok(json(r1.map(pairSeeds).map(function (p, i) { return FMT.playIn && want[i][1] > FMT.auto ? [p[0], want[i][1]] : p; })) === json(want), c + ': first-round pairings ' + json(r1.map(pairSeeds)));
     r1.forEach(function (sl) {
       ok(sl.top && sl.top.teamId === order[sl.top.seed - 1], c + ': seed ' + sl.top.seed + ' from the standings');

@@ -935,8 +935,8 @@
   function planOf(save, S) { var a = store(save).realign[S]; return a && !a.applied ? a.divisions : null; }
   // Teams per conference the playoff format(s) in force need
   function playoffNeed(save, S) {
-    var O = deps().Dynasty.RULE_OPTIONS.playoffFormat, a = O[save.league.rules.playoffFormat], b = O[rulesFor(save, S).playoffFormat];
-    return Math.max(a ? a.teamsPerConference : 0, b ? b.teamsPerConference : 0, deps().Teams.LIMITS.minPerConference);
+    var Dy = deps().Dynasty;
+    return Math.max(Dy.playoffTeamsPerConference(save.league.rules), Dy.playoffTeamsPerConference(rulesFor(save, S)), deps().Teams.LIMITS.minPerConference);
   }
 
   /**

@@ -146,3 +146,9 @@ button.po-match:focus-visible { outline: 2px solid var(--focus); outline-offset:
 @media (max-width: 60rem) {
   .po-grid { grid-template-columns: repeat(var(--po-side-cols), minmax(9.25rem, 1fr)) minmax(10.5rem, 1.15fr) repeat(var(--po-side-cols), minmax(9.25rem, 1fr)); }
 }
+
+/* First-round byes (no series, no game, no win) and one-round formats */
+.po-match.is-bye { background: transparent; border-style: dashed; }
+.po-bye-row .po-bye-text { grid-column: 2 / -1; font-size: 0.75rem; font-weight: 700; color: var(--text-muted); letter-spacing: 0.02em; }
+.po-grid.is-finals-only { grid-template-columns: minmax(10rem, 22rem); justify-content: center; }
+.po-cell.is-finals.is-alone::before, .po-cell.is-finals.is-alone::after { display: none; }

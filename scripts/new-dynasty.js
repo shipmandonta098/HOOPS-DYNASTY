@@ -178,14 +178,10 @@
     /* --- League Rules -------------------------------------------------- */
     var O = D.RULE_OPTIONS;
     var ruleEls = {
-      playoffFormat: $('[data-rule="playoffFormat"]'),
       rosterSize: $('[data-rule="rosterSize"]'),
       salaryCapM: $('[data-rule="salaryCapM"]'),
       luxuryTaxM: $('[data-rule="luxuryTaxM"]')
     };
-    Object.keys(O.playoffFormat).forEach(function (k) {
-      ruleEls.playoffFormat.appendChild(el('option', { value: k, text: O.playoffFormat[k].label }));
-    });
     function segmented(group, name, items) {
       var box = $('[data-rule-group="' + group + '"]');
       items.forEach(function (it) {
@@ -195,7 +191,6 @@
         ]));
       });
     }
-    segmented('seriesLength', 'nd-series', O.seriesLength.map(function (n) { return { value: String(n), label: 'Best of ' + n }; }));
     segmented('difficulty', 'nd-difficulty', Object.keys(O.difficulty).map(function (k) { return { value: k, label: O.difficulty[k].label }; }));
     segmented('playerGender', 'nd-gender', Object.keys(O.playerGender).map(function (k) { return { value: k, label: O.playerGender[k].label }; }));
     // Schedule rules (preseason games, opponent format, back-to-backs, calendar, events, travel, density)
@@ -233,6 +228,24 @@
       }
     });
     sched.sections.forEach(function (sec) { $('[data-scheduling-rules]').appendChild(sec); });
+    // Playoffs (scripts/playoff-settings-ui.js): checked against the league being set up; immediate in a new dynasty
+    var pfui = window.HDPlayoffSettingsUI.build({
+      prefix: 'nd-pf', rules: D.DEFAULT_RULES,
+      teams: function () { return typeof league !== 'undefined' && league ? league : window.HDTeams.defaultLeague(); },
+      conferenceNames: function () { var o = {}; (window.HDFranchises && window.HDFranchises.CONFERENCES || []).forEach(function (c) { o[c.id] = c.name; }); return o; },
+      calendar: function () {
+        var an = sched.analysis();
+        if (!an || !an.calendar || !an.calendarInfo) return null;
+        var sd = window.HDSeason.datesFor(an.calendarInfo);
+        return { finale: an.calendar.finale, freeAgency: sd.freeAgency, draft: sd.draft };
+      },
+      onChange: function () { if (typeof updateRuleDetails === 'function' && ruleEls.densityRules) updateRuleDetails('pf'); }
+    });
+    pfui.sections.forEach(function (sec) { $('[data-playoff-rules]').appendChild(sec); });
+    $('[data-pf-defaults]').addEventListener('click', function () {
+      pfui.set(window.HDPlayoffSettingsUI.defaults());
+      if (leaguePresets) leaguePresets.refresh();
+    });
     $('[data-sched-defaults]').addEventListener('click', function () {
       sched.set(window.HDScheduleSettingsUI.standardRules(sched.values().calendarFormat));   // keeps the calendar format
       if (leaguePresets) leaguePresets.refresh();
@@ -245,8 +258,6 @@
     }
     function rulesValues() {
       return Object.assign({
-        playoffFormat: ruleEls.playoffFormat.value,
-        seriesLength: checked('nd-series'),
         difficulty: checked('nd-difficulty'),
         playerGender: checked('nd-gender'),
         rosterSize: ruleEls.rosterSize.value,
@@ -256,12 +267,11 @@
         backToBacks: ruleEls.backToBacks.value,
         allStarBreak: ruleEls.allStarBreak.value, holidayGames: ruleEls.holidayGames.value,
         travelOptimization: ruleEls.travelOptimization.value, densityRules: ruleEls.densityRules.value
-      }, sched.values());
+      }, sched.values(), pfui.values());
     }
     function setRules(r) {
       sched.set(r);
-      ruleEls.playoffFormat.value = r.playoffFormat;
-      root.querySelector('input[name="nd-series"][value="' + r.seriesLength + '"]').checked = true;
+      pfui.set(r);
       root.querySelector('input[name="nd-difficulty"][value="' + r.difficulty + '"]').checked = true;
       root.querySelector('input[name="nd-gender"][value="' + (r.playerGender || 'male') + '"]').checked = true;
       ruleEls.rosterSize.value = String(r.rosterSize);
@@ -281,8 +291,8 @@
     }
     function updateRuleDetails(fromSched) {
       if (!fromSched) sched.refresh();
+      if (fromSched !== 'pf' && typeof pfui !== 'undefined' && pfui) pfui.refresh();     // the playoff panel follows the league and the calendar
       var v = rulesValues();
-      $('[data-rule-detail="playoffFormat"]').textContent = (O.playoffFormat[v.playoffFormat] || {}).detail || '';
       $('[data-rule-detail="difficulty"]').textContent = (O.difficulty[v.difficulty] || {}).detail || '';
       SCHED.forEach(function (x) {
         var GAME_DETAIL = {
@@ -411,12 +421,12 @@
         inputs[firstBad].focus();
         return;
       }
-      var schedCheck = sched.refresh();
-      if (!rules.valid || Object.keys(schedCheck.errors).length) {
+      var schedCheck = sched.refresh(), pfCheck = pfui.refresh();
+      if (!rules.valid || Object.keys(schedCheck.errors).length || Object.keys(pfCheck.errors).length) {
         selectTab('rules');
         var badKey = Object.keys(RULE_ERROR_INPUT).filter(function (k) { return rules.errors[k]; })[0];
         if (badKey) ruleEls[RULE_ERROR_INPUT[badKey]].focus();
-        else sched.focusError();
+        else if (!sched.focusError()) pfui.focusError();
         return;
       }
       options.navigate(2);
@@ -438,14 +448,16 @@
     var league = T.defaultLeague();
     function teamById(id) { return league.filter(function (t) { return t.id === id; })[0] || null; }
     function playoffNeed() {
-      var f = D.RULE_OPTIONS.playoffFormat[rulesValues().playoffFormat];
-      return f ? f.teamsPerConference : 0;
+      return D.playoffTeamsPerConference(D.validateRules(rulesValues()).values);
     }
     function leagueProblems() {
       var errs = T.validateLeague(league, { minPerConference: playoffNeed() }).errors;
       // The schedule must be possible with these teams and this season length
       var rv = D.validateRules(rulesValues());
       if (!errs.length && rv.valid && window.HDSchedule) errs = errs.concat(window.HDSchedule.validateConfig(league, rv.values, (D.parseYear(inputs.inauguralYear.value) || new Date().getFullYear()) - 1));
+      // the playoff format must fit the league as customized (conference halves, enough teams)
+      var pp = !errs.length && rv.valid ? D.playoffProblem(rv.values, league) : null;
+      if (pp) errs.push(pp.text + ' (League Rules › Playoffs)');
       return errs;
     }
 

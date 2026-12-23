@@ -383,9 +383,9 @@
   function postseason(save, teamId, Y) {
     var s = seasonOf(save, Y), D = deps();
     if (!s) return { seed: null, playIn: [], series: [] };
-    var rounds = (s.postseason && s.postseason.format || (s.config && s.config.playoffFormat)) === 'eight' ? 2 : 3;
-    var names = D.Playoffs.roundNames(rounds), seed = null;
-    var conf = s.teams[teamId] && s.teams[teamId].conference;
+    var pf = (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s);
+    var names = D.Playoffs.roundNames(pf.rounds - 1, pf.split), seed = null;
+    var conf = pf.split ? s.teams[teamId] && s.teams[teamId].conference : 'league';
     if (s.postseason && s.postseason.seeds && conf && s.postseason.seeds[conf]) { var i = s.postseason.seeds[conf].indexOf(teamId); seed = i === -1 ? null : i + 1; }
     var games = {}; (s.games || []).forEach(function (g) { if (g.seriesId) (games[g.seriesId] = games[g.seriesId] || []).push(g); });
     var all = (s.series || []).filter(function (x) { return x.topId === teamId || x.bottomId === teamId; }).map(function (x) {

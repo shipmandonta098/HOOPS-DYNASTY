@@ -300,9 +300,10 @@
     if (s.gp < CONFIG.outlookGp) { out.early = true; return out; }
     var net = ctx.adv[tid] && typeof ctx.adv[tid].netRtg === 'number' ? ctx.adv[tid].netRtg : null;
     var id;
+    var pr = s.poolRank || s.confRank;      // the playoff race: the conference, or the league when seeding is league-wide
     if (s.confRank <= 4 && net != null && net >= 3) id = 'contender';
-    else if (s.confRank <= f.auto) id = 'playoff';
-    else if (s.confRank <= (f.playIn ? f.perConf : f.auto + 2)) id = 'fringe';
+    else if (pr <= f.auto) id = 'playoff';
+    else if (pr <= (f.playIn ? f.perConf : f.auto + 2)) id = 'fringe';
     else id = 'lottery';
     out.projection = { id: id, label: PROJECTION[id], detail: s.w + '-' + s.l + ', ' + ordinal(s.confRank) + ' in the conference' + (net == null ? '' : ', net rating ' + (net > 0 ? '+' : '') + net.toFixed(1)) + '.' };
     if (tid === save.userTeamId) return out;

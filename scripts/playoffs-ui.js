@@ -3,9 +3,13 @@
    The bracket from HDPlayoffs (scripts/playoffs.js): projected from the
    standings during the regular season ("If the regular season ended today"),
    the official bracket once the postseason exists, and every past season's
-   bracket, read-only. Western Conference on the left, Eastern on the right,
-   the League Finals and the trophy in the middle; a compact play-in bracket
-   below when the season had one. Clicking a matchup opens its series:
+   bracket, read-only, in the season's own format (HDPlayoffFormat): conference
+   brackets left and right (Western on the left in the standard league), or a
+   league-wide bracket split into its top and bottom halves; the League Finals
+   and the trophy in the middle; a compact play-in bracket below when the
+   season had one. A first-round bye shows as "First-Round Bye — Advances to
+   Round 2", never as a game or a win; reseeded rounds say they're subject to
+   reseeding. Clicking a matchup opens its series:
    records, home court, the season series, every game with its result or
    spread, and links to box scores / play-by-play / Watch Live through the
    Schedule's own actions (HDScheduleUI.gameAction / openGame).
@@ -55,6 +59,13 @@
     return sl.name + ': ' + t(sl.top, sl.placeholders.top) + ' versus ' + t(sl.bottom, sl.placeholders.bottom) + (footText(sl) ? '. ' + footText(sl) : '') + '. Series details';
   }
   function matchBox(sl, extra) {
+    if (sl.bye) {
+      // a first-round bye: the seed waits for the next round (no series, no game, no win)
+      return el('div', { class: 'po-match is-bye' + (sl.projected ? ' is-projected' : '') + (extra ? ' ' + extra : ''), 'aria-label': (sl.top ? '(' + sl.top.seed + ') ' + sl.top.fullName + ': ' : '') + sl.summary }, [
+        teamRow(sl.top, 'TBD', null), el('div', { class: 'po-team is-tbd po-bye-row' }, [el('span', { class: 'po-seed' }), el('span', { class: 'po-bye-text', text: 'First-Round Bye' })]),
+        el('span', { class: 'po-foot', text: sl.short })
+      ]);
+    }
     var known = sl.top || sl.bottom;
     var bottomSeed = !sl.bottom && sl.round === 1 && sl.placeholders.bottom !== 'TBD' ? lowSeedOf(sl) : null;
     var second = /-PI78$/.test(sl.key);          // the 7 vs 8 loser still plays for the 8 seed
@@ -65,7 +76,7 @@
     return el('button', { class: cls, type: 'button', 'data-po-slot': sl.key, 'aria-label': ariaFor(sl) }, kids);
   }
   // the seed a play-in place will get (bracket position of the first-round series)
-  function lowSeedOf(sl) { var top = sl.top && sl.top.seed; return top ? state.b.format.teams + 1 - top : null; }
+  function lowSeedOf(sl) { var top = sl.top && sl.top.seed; return top ? state.b.format.positions + 1 - top : null; }
 
   /* --- the bracket ---------------------------------------------------------------------- */
 
@@ -92,27 +103,39 @@
     ]);
   }
 
+  // the two halves drawn left and right: the conferences, or a league-wide bracket's top and bottom halves
+  function halves(b) {
+    if (b.format.split) return b.sides.map(function (c) { return { label: b.conferences[c].name, rounds: b.conferences[c].rounds }; });
+    var C = b.conferences[b.sides[0]];
+    return [{ label: 'Top half', rounds: C.rounds.map(function (r) { return r.slice(0, r.length / 2); }) },
+      { label: 'Bottom half', rounds: C.rounds.map(function (r) { return r.slice(r.length / 2); }) }];
+  }
   function bracketView(b) {
-    var R = b.format.rounds, west = b.conferences.west, east = b.conferences.east;
+    var R = b.format.rounds, H = halves(b), west = H[0], east = H[1];
+    var finalsCell = el('div', { class: 'po-col po-center' }, [el('div', { class: 'po-cell is-finals' + (R ? '' : ' is-alone') }, [
+      el('div', { class: 'po-finals-wrap' }, [trophy(b), matchBox(b.finals, 'is-finals-box')])
+    ])]);
+    if (!R) {
+      // one round: the League Finals alone
+      return el('div', { class: 'po-scroll', tabindex: '0', role: 'region', 'aria-label': 'Playoff bracket' }, [
+        el('div', { class: 'po-grid is-finals-only' }, [el('p', { class: 'po-round-label is-center', text: 'League Finals' }), finalsCell])]);
+    }
     var cols = [], heads = [];
     for (var r = 1; r <= R; r++) { heads.push(b.roundNames[r - 1]); cols.push(el('div', { class: 'po-side is-west' }, [column(west.rounds[r - 1], r, 'west', R)])); }
     heads.push('League Finals');
-    var finalsCell = el('div', { class: 'po-col po-center' }, [el('div', { class: 'po-cell is-finals' }, [
-      el('div', { class: 'po-finals-wrap' }, [trophy(b), matchBox(b.finals, 'is-finals-box')])
-    ])]);
     cols.push(finalsCell);
     for (var e = R; e >= 1; e--) { heads.push(b.roundNames[e - 1]); cols.push(el('div', { class: 'po-side is-east' }, [column(east.rounds[e - 1], e, 'east', R)])); }
     var n = cols.length;
     var grid = el('div', { class: 'po-grid', style: { '--po-cols': String(n), '--po-side-cols': String(R) } }, [
-      el('p', { class: 'po-conf-label is-west', text: west.name }),
-      el('p', { class: 'po-conf-label is-east', text: east.name })
+      el('p', { class: 'po-conf-label is-west', text: west.label }),
+      el('p', { class: 'po-conf-label is-east', text: east.label })
     ].concat(heads.map(function (h, i) { return el('p', { class: 'po-round-label' + (i === R ? ' is-center' : ''), text: h }); })).concat(cols));
     return el('div', { class: 'po-scroll', tabindex: '0', role: 'region', 'aria-label': 'Playoff bracket' }, [grid]);
   }
 
   function playInView(b) {
-    var w = b.conferences.west.playIn, e = b.conferences.east.playIn;
-    if (!w && !e) return null;
+    if (!b.sides.some(function (c) { return b.conferences[c].playIn; })) return null;
+    var Q = b.format.teams;
     function mini(C) {
       if (!C.playIn) return null;
       var p = C.playIn;
@@ -128,8 +151,8 @@
     }
     return el('section', { class: 'po-playin', 'aria-label': 'Play-In Tournament' }, [
       el('h2', { class: 'po-h2', text: 'Play-In Tournament' }),
-      el('p', { class: 'sc-note', text: 'Seeds 7–10. The 7 vs 8 winner is the 7 seed; the 9 vs 10 loser is out; the 7 vs 8 loser meets the 9 vs 10 winner for the 8 seed.' }),
-      el('div', { class: 'po-pi-confs' }, [mini(b.conferences.west), mini(b.conferences.east)])
+      el('p', { class: 'sc-note', text: 'Seeds ' + (Q - 1) + '–' + (Q + 2) + (b.format.split ? ' in each conference' : '') + '. The ' + (Q - 1) + ' vs ' + Q + ' winner is the ' + (Q - 1) + ' seed; the ' + (Q + 1) + ' vs ' + (Q + 2) + ' loser is out; the ' + (Q - 1) + ' vs ' + Q + ' loser meets the ' + (Q + 1) + ' vs ' + (Q + 2) + ' winner for the ' + Q + ' seed. The play-in is separate from the playoffs: its games count toward neither regular-season nor playoff stats.' }),
+      el('div', { class: 'po-pi-confs' }, b.sides.map(function (c) { return mini(b.conferences[c]); }))
     ]);
   }
 
@@ -139,10 +162,10 @@
   function resultText(sl, x) {
     if (sl.round === 'finals') return x.result === 'won' ? 'League Champion' : 'Runner-up';
     if (sl.round === 'play-in') {
-      var k = sl.key.split('-').pop();
-      if (k === 'PI78') return x.result === 'won' ? 'Clinched the 7 seed' : 'Plays for the 8 seed';
-      if (k === 'PI910') return x.result === 'won' ? 'Plays for the 8 seed' : 'Eliminated';
-      return x.result === 'won' ? 'Clinched the 8 seed' : 'Eliminated';
+      var k = sl.key.split('-').pop(), Q = state.b.format.teams;
+      if (k === 'PI78') return x.result === 'won' ? 'Clinched the ' + (Q - 1) + ' seed' : 'Plays for the ' + Q + ' seed';
+      if (k === 'PI910') return x.result === 'won' ? 'Plays for the ' + Q + ' seed' : 'Eliminated';
+      return x.result === 'won' ? 'Clinched the ' + Q + ' seed' : 'Eliminated';
     }
     return x.result === 'won' ? 'Advances' : 'Eliminated';
   }
@@ -162,12 +185,15 @@
       ]);
     }
     var rows = [];
-    var title = sl.round === 'finals' ? 'League Finals' : sl.round === 'play-in' ? 'Play-In Tournament · ' + sl.name : (b.conferences[sl.conference].name + ' · ' + sl.name);
+    var title = sl.round === 'finals' ? 'League Finals' : sl.round === 'play-in' ? 'Play-In Tournament · ' + sl.name : (b.format.split ? b.conferences[sl.conference].name + ' · ' : '') + sl.name;
     var status = sl.state === 'projected' ? 'Projected matchup: if the regular season ended today.'
       : sl.state === 'pending' ? 'Both teams are set. The series is scheduled once the round is complete.'
-      : sl.summary || (sl.top && sl.bottom ? '' : 'Waiting for the earlier round.');
+      : sl.summary || (sl.top && sl.bottom ? '' : sl.reseeded ? 'Subject to reseeding: the matchup is set once the round before is complete.' : 'Waiting for the earlier round.');
     if (sl.round === 'play-in') rows.push(['Format', 'Single game' + (sl.note ? ' · ' + sl.note : '')]);
-    else rows.push(['Format', 'Best of ' + (sr ? sr.length : b.format.seriesLength) + ' (first to ' + (sr ? sr.needed : Math.floor(b.format.seriesLength / 2) + 1) + ' wins)']);
+    else {
+      var len = sr ? sr.length : b.format.series[sl.round === 'finals' ? b.format.series.length - 1 : sl.round - 1];
+      rows.push(['Format', len === 1 ? 'Single game' : 'Best of ' + len + ' (first to ' + (Math.floor(len / 2) + 1) + ' wins)']);
+    }
     var homeId = sr ? sr.topId : null;
     if (!sr && sl.top && sl.bottom && sl.round !== 'finals' && sl.top.seed && sl.bottom.seed) homeId = sl.top.seed < sl.bottom.seed ? sl.top.teamId : sl.bottom.teamId;
     if (homeId) {
@@ -248,12 +274,13 @@
       ]));
       if (b.mode === 'none' || b.mode === 'empty' || b.mode === 'unplayed') {
         root.appendChild(el('div', { class: 'po-empty' }, [dom.icon('trophy', 'po-trophy'), el('p', { text: b.status }),
-          b.mode === 'empty' ? el('p', { class: 'sc-note', text: 'The projected bracket appears here after the first regular-season games, seeded from the conference standings.' }) : null]));
+          b.mode === 'empty' ? el('p', { class: 'sc-note', text: 'The projected bracket appears here after the first regular-season games, seeded from the ' + (b.format && !b.format.split ? 'league' : 'conference') + ' standings.' }) : null]));
         return;
       }
       if (b.mode === 'projected') root.appendChild(el('div', { class: 'po-proj' }, [
         el('h2', { class: 'po-h2', text: 'If the regular season ended today.' }),
-        el('p', { class: 'sc-note', text: 'Seeds come from the current conference standings (the Standings tab’s ranking and tiebreakers). Later rounds stay TBD until they’re decided on the court.' })
+        el('p', { class: 'sc-note', text: 'Projected, not official: seeds come from the current ' + (b.format.split ? 'conference' : 'league') + ' standings (the Standings tab’s ranking and tiebreakers)' +
+          (b.format.byes ? ', including who would have a first-round bye' : '') + (b.format.playIn ? '; play-in places stay open (no winners are picked)' : '') + '. Later rounds stay TBD until they’re decided on the court' + (b.format.reseed ? ', and are subject to reseeding' : '') + '.' })
       ]));
       root.appendChild(bracketView(b));
       var pi = playInView(b);
@@ -262,7 +289,8 @@
         el('li', null, [el('span', { class: 'po-key is-won' }), 'Advancing']),
         el('li', null, [el('span', { class: 'po-key is-lost' }), 'Eliminated']),
         el('li', null, [el('span', { class: 'po-key is-user' }), 'Your team']),
-        el('li', null, [document.createTextNode('Seeds by conference; the higher seed has home court' + (b.format.playIn ? '. Play-in places stay open until the play-in decides them' : '') + '. Brackets don’t reseed.')])
+        el('li', null, [document.createTextNode('Seeds ' + (b.format.split ? 'by conference' : 'league-wide') + '; the higher seed has home court' + (b.format.byes ? '. Byes skip the first round' : '') + (b.format.playIn ? '. Play-in places stay open until the play-in decides them' : '') +
+          (b.format.reseed ? '. Future matchups are subject to reseeding: after each round the highest remaining seed meets the lowest.' : '. Fixed bracket: winners follow their bracket path.'))])
       ]));
     }
 

@@ -47,3 +47,11 @@
 
 .gss-dirty { align-self: center; font-size: 0.875rem; font-weight: 700; color: var(--accent-text); }
 .gss-dirty[hidden] { display: none; }
+
+/* Playoffs category (scripts/playoff-settings-ui.js) */
+.pf-summary-panel { grid-column: 1 / -1; }
+.pf-series { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: 0.75rem 1rem; }
+.pf-series-row { min-width: 0; margin: 0; }
+.pf-leaguewide { margin-top: 0.5rem; }
+.pf-leaguewide[hidden] { display: none; }
+.pf-rules { margin: 0.5rem 0 0; }

@@ -352,7 +352,7 @@
     if (Math.min(a[0] + a[1], h[0] + h[1]) < CONFIG.lateSeason * len) return false;
     var ta = s.teams && s.teams[g.awayId], th = s.teams && s.teams[g.homeId];
     if (!ta || !th || ta.conference !== th.conference) return false;
-    var spots = ({ 'play-in': 10, sixteen: 8, eight: 4 })[cfg.playoffFormat] || 8;
+    var pf = (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s), spots = Math.pow(2, pf.split ? pf.rounds - 1 : pf.rounds) - (pf.split ? pf.byes / 2 : pf.byes) + (pf.playIn ? 2 : 0);
     var conf = Object.keys(s.teams).filter(function (id) { return s.teams[id].conference === ta.conference; }).map(function (id) {
       var x = wl[id] || [0, 0]; return { id: id, pct: x[0] + x[1] ? x[0] / (x[0] + x[1]) : 0, w: x[0], l: x[1] };
     }).sort(function (p, q) { return q.pct - p.pct || (p.id < q.id ? -1 : 1); });

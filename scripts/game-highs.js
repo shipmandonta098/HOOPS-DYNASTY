@@ -222,7 +222,7 @@
     var has = function (c) { return Object.keys(store).some(function (k) { return k.split('|')[1] === c; }); };
     var rules = save.league && save.league.rules || {};
     return COMPS.filter(function (c) {
-      if (c === 'playin') return rules.playoffFormat === 'play-in' || has(c);
+      if (c === 'playin') return rules.playoffPlayIn === 'on' || has(c);
       if (c === 'preseason') return rules.enablePreseason === 'on' || has(c);
       return true;
     });

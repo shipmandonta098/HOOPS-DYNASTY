@@ -67,11 +67,12 @@
     node ? require('./season.js') : root.HDSeason,
     function () { return node ? require('./coaches.js') : root.HDCoaches; },
     node ? require('../data/geo.js') : root.HDGeo,
-    function () { return node ? require('./standings.js') : root.HDStandings; }
+    function () { return node ? require('./standings.js') : root.HDStandings; },
+    node ? require('./playoff-format.js') : root.HDPlayoffFormat
   );
   if (node) module.exports = api;
   else root.HDSchedule = api;
-})(typeof self !== 'undefined' ? self : this, function (R, Season, Coaches, Geo, Standings) {
+})(typeof self !== 'undefined' ? self : this, function (R, Season, Coaches, Geo, Standings, PF) {
   'use strict';
 
   var VERSION = 1;
@@ -381,11 +382,20 @@
   }
 
   // Projected last possible day of the Finals (every series going the distance)
-  var SERIES_DAYS = { 1: 1, 3: 5, 5: 10, 7: 14 };
+  // Game days within a series: one day of rest between games, two before the series changes venue (2-2-1-1-1…)
+  var OFFSETS = { 1: [0], 3: [0, 2, 4], 5: [0, 2, 5, 7, 9], 7: [0, 2, 5, 7, 9, 11, 13] };
+  function seriesOffsets(len) {
+    if (OFFSETS[len]) return OFFSETS[len];
+    var o = [0];
+    for (var i = 1; i < len; i++) o.push(o[i - 1] + (i === 2 ? 3 : 2));
+    return o;
+  }
+  var SERIES_DAYS = { 1: 1, 3: 5, 5: 10, 7: 14, 9: 18, 11: 22 };
   function postseasonEnd(cal, rules) {
-    var fmt = rules.playoffFormat || 'sixteen', rounds = fmt === 'eight' ? 3 : 4;
-    var len = Number(rules.seriesLength) || 7, per = (SERIES_DAYS[len] || len * 2) + 1;   // next round starts 2 days after the last game
-    return Season.addDays(cal.playoffStart, rounds * per - 2);
+    var n = PF.normalize(rules), days = 0;
+    // every round going the distance; the next round starts 2 days after the last game (the Finals 3)
+    n.series.forEach(function (len) { days += (SERIES_DAYS[len] || seriesOffsets(len)[len - 1] + 1) + 1; });
+    return Season.addDays(cal.playoffStart, days - 1);
   }
 
   /**
@@ -437,14 +447,14 @@
         // The lottery and the draft wait for the standings / the Finals (warnings); free agency opens June 30
         // (single calendar year: November 30), when the season's books close (a hard limit)
         var lot = sd.lottery, dr = sd.draft, fa = sd.freeAgency, pend = postseasonEnd(cal, rules);
-        var lastPlayIn = rules.playoffFormat === 'play-in' ? Season.addDays(cal.playInStart, 3) : cal.finale;
+        var lastPlayIn = PF.normalize(rules).playIn ? Season.addDays(cal.playInStart, 3) : cal.finale;
         if (Season.compareDates(pend, fa) >= 0) {
           var by = Season.addDays(cal.finale, -Season.daysBetween(fa, pend) - 1);
           err(rules.endDate ? 'endDate' : 'seasonGames', 'The playoffs could run to ' + Season.formatDate(pend) + ', past ' + Season.formatDate(fa, 'long') + ', when free agency opens and the season ends' +
             (single ? ' (a single-calendar-year season’s playoffs must finish inside ' + inf.year + ')' : '') + '. End the regular season by ' + Season.formatDate(by) + ', open sooner' +
             (rules.endDate ? '' : ' (or set an earlier ending date)') + ', ' + (single ? 'play fewer games, ' : '') + 'or shorten the playoff series.');
         }
-        else if (Season.compareDates(lastPlayIn, lot) >= 0) warnings.push('The regular season' + (rules.playoffFormat === 'play-in' ? ' and play-in' : '') + ' run past the usual draft lottery date (' + Season.formatDate(lot) + '): the lottery waits for the final standings.');
+        else if (Season.compareDates(lastPlayIn, lot) >= 0) warnings.push('The regular season' + (PF.normalize(rules).playIn ? ' and play-in' : '') + ' run past the usual draft lottery date (' + Season.formatDate(lot) + '): the lottery waits for the final standings.');
         else if (Season.compareDates(pend, dr) >= 0) warnings.push('Long playoff series could run past the usual draft date (' + Season.formatDate(dr) + '): the draft waits until the Finals end.');
         if (!errors.length && single && !rules.endDate && Season.compareDates(cal.finale, Season.monthDayIn(inf, sd.defaultEnd)) > 0)
           warnings.push('A ' + G + '-game season needs a longer window than a usual single-calendar-year season: the regular season runs to ' + Season.formatDate(cal.finale) + ' (usually about ' + Season.formatDate(Season.monthDayIn(inf, sd.defaultEnd)) + '). Open earlier, set an ending date, or play fewer games for a shorter season.');
@@ -820,7 +830,7 @@
       preseasonStart: rounds ? preseasonStart : Season.addDays(opening, -3), preseasonSpacing: spacing, preseasonRounds: rounds,
       phaseStart: phaseStart, preseasonLead: rounds ? rounds * 2 + 2 : 0,
       opening: opening, finale: finale, allStar: allStar, christmas: christmas, off: off, events: events,
-      playInStart: Season.addDays(finale, 3), playoffStart: Season.addDays(finale, rules.playoffFormat === 'play-in' ? 7 : 4),
+      playInStart: Season.addDays(finale, 3), playoffStart: Season.addDays(finale, PF.normalize(rules).playIn ? 7 : 4),
       info: { format: inf.format, year: inf.year }
     };
   }
@@ -1463,7 +1473,7 @@
     teams.forEach(function (t) { snap[t.id] = teamSnapshot(t); });
     st.seasons[Y] = {
       seasonYear: Y, dynastyId: save.id, generatedAt: save.calendar.currentDate,
-      config: { seasonGames: G, playoffFormat: rules.playoffFormat, seriesLength: rules.seriesLength, teams: n,
+      config: { seasonGames: G, playoff: PF.snapshot(rules), teams: n,
         preseasonGames: preseasonCount(rules), scheduleFormat: rules.scheduleFormat || 'nba',
         backToBacks: rules.backToBacks || 'standard', seasonCalendar: rules.seasonCalendar || 'standard', densityRules: rules.densityRules || 'modern',
         travelOptimization: rules.travelOptimization || 'on', structure: struct ? 'standard' : 'custom',
@@ -1761,15 +1771,39 @@
 
   var ROUND_NAMES = { 'play-in': 'Play-In Tournament', 1: 'First Round', 2: 'Conference Semifinals', 3: 'Conference Finals', finals: 'Finals' };
 
+  /*
+   * The postseason follows the season's own playoff format (HDPlayoffFormat.ofSeason: the rules
+   * snapshot stored when the season was generated, or the format of a season generated before).
+   * Qualification pools: each conference (split) or the league ('league'). Series keys:
+   *   <pool>-PI78 / -PI910 / -PI8   the play-in: seeds Q−1 v Q, Q+1 v Q+2, then the last place
+   *                                 (the keys keep their 16-team names whatever Q is)
+   *   <pool>-R<r>-<n>               pool round r. Fixed bracket: n = the best seed that can reach
+   *                                 the slot (round 1: the top seed). Reseeded rounds (r > 1): n =
+   *                                 the higher seed of the matchup.
+   *   FINALS                        the League Finals (conference champions, or the league's last two)
+   * A round is created once every series before it in the pool is decided (two days' rest after
+   * its last game; three before the Finals); a first-round bye is no series at all.
+   */
+  function poolIds(s, f) {
+    if (!f.split) return ['league'];
+    var confs = {};
+    Object.keys(s.teams).forEach(function (id) { if (s.teams[id].conference) confs[s.teams[id].conference] = true; });
+    return Object.keys(confs).sort();
+  }
+  function poolSize(f) {
+    var P = Math.pow(2, f.split ? f.rounds - 1 : f.rounds), b = f.split ? f.byes / 2 : f.byes;
+    return { P: P, b: b, Q: P - b, R: f.rounds - 1 };
+  }
+
   // Seeds come from the standings service: the same ranking and tiebreakers
   // the Standings tab shows (scripts/standings.js)
-  function seeding(save, seasonYear, conf) {
+  function seeding(save, seasonYear, pool) {
     if (Standings && Standings()) {
-      var o = Standings().conferenceOrder(save, seasonYear, conf).filter(function (id) { return teamById(save, id); });
+      var o = (pool === 'league' ? Standings().leagueOrder(save, seasonYear) : Standings().conferenceOrder(save, seasonYear, pool)).filter(function (id) { return teamById(save, id); });
       if (o.length) return o;
     }
     var s = season(save, seasonYear);
-    var ids = Object.keys(s.teams).filter(function (id) { return s.teams[id].conference === conf && teamById(save, id); });
+    var ids = Object.keys(s.teams).filter(function (id) { return (pool === 'league' || s.teams[id].conference === pool) && teamById(save, id); });
     var tb = R.rng('seeding:' + R.seedOf(save) + ':' + seasonYear);
     var rows = ids.map(function (id) { var r = record(save, seasonYear, id, 'regular'); return { id: id, pct: r.w + r.l ? r.w / (r.w + r.l) : 0, diff: r.pf - r.pa, coin: tb.next() }; });
     rows.sort(function (a, b) { return b.pct - a.pct || b.diff - a.diff || a.coin - b.coin; });
@@ -1778,10 +1812,9 @@
 
   function seriesGames(series) { return series.games; }
 
-  // Home pattern by games in the series (higher seed = "top")
-  function homePattern(len) {
-    return { 1: [1], 3: [1, 1, 0], 5: [1, 1, 0, 0, 1], 7: [1, 1, 0, 0, 1, 0, 1] }[len] || Array.apply(null, Array(len)).map(function (_, i) { return i % 2 === 0 ? 1 : 0; });
-  }
+  // Home pattern by games in the series (higher seed = "top"): H-H-A-A-H-A-H…, best of 3 H-A-H
+  // (seasons generated before the playoff settings keep H-H-A)
+  function homePattern(len, legacy) { return PF.homePattern(len, legacy); }
 
   function createSeries(save, s, o) {
     var len = o.length, needed = Math.floor(len / 2) + 1;
@@ -1790,13 +1823,12 @@
     var series = { id: id, round: o.round, conference: o.conference || null, name: o.name, topId: o.topId, bottomId: o.bottomId,
       topSeed: o.topSeed || null, bottomSeed: o.bottomSeed || null, length: len, needed: needed, wins: {}, winnerId: null, games: [] };
     series.wins[o.topId] = 0; series.wins[o.bottomId] = 0;
-    var pattern = homePattern(len);
+    var pattern = homePattern(len, !!PF.ofSeason(s).legacy);
     var phase = o.round === 'finals' ? 'finals' : o.round === 'play-in' ? 'play-in' : 'playoffs';
     var r = R.rng('series:' + R.seedOf(save) + ':' + id);
-    // One day of rest between games, two before the series changes venue (2-2-1-1-1)
-    var OFFSETS = { 1: [0], 3: [0, 2, 4], 5: [0, 2, 5, 7, 9], 7: [0, 2, 5, 7, 9, 11, 13] };
+    var offsets = seriesOffsets(len);
     for (var i = 0; i < len; i++) {
-      var date = Season.addDays(o.start, OFFSETS[len] ? OFFSETS[len][i] : i * 2);
+      var date = Season.addDays(o.start, offsets[i]);
       var homeTop = pattern[i] === 1;
       var home = homeTop ? o.topId : o.bottomId;
       var g = { id: 'g' + s.seasonYear + '-' + o.key + '-G' + (i + 1), seasonYear: s.seasonYear, dynastyId: save.id, date: date,
@@ -1817,8 +1849,8 @@
 
   /**
    * After the regular season: seeds from the actual standings and creates
-   * the play-in (if enabled) or the first round. Later rounds are created
-   * as series finish (advanceSeries). -> { generated, reason? }
+   * the play-in (if the format has one) or the first round. Later rounds are
+   * created as series finish (advanceSeries). -> { generated, reason? }
    */
   function generatePostseason(save, seasonYear) {
     var Y = seasonYear == null ? save.calendar.seasonYear : seasonYear;
@@ -1826,35 +1858,24 @@
     if (!s) return { generated: false, reason: 'no-season' };
     if (s.postseason) return { generated: false, reason: 'already-generated' };
     if (!regularSeasonDone(save, Y)) return { generated: false, reason: 'regular-season-in-progress' };
-    var fmt = s.config.playoffFormat, perConf = fmt === 'eight' ? 4 : 8;
-    var confs = {};
-    Object.keys(s.teams).forEach(function (id) { confs[s.teams[id].conference] = true; });
-    s.postseason = { generated: true, format: fmt, seeds: {}, champion: null };
-    Object.keys(confs).sort().forEach(function (conf) {
-      var order = seeding(save, Y, conf);
-      s.postseason.seeds[conf] = order.slice(0, fmt === 'play-in' ? 10 : perConf);
-      if (fmt === 'play-in') {
-        var start = s.calendar ? s.calendar.playInStart : Season.addDays(Season.dates(Y).playoffs, -4);
-        createSeries(save, s, { key: conf + '-PI78', round: 'play-in', conference: conf, name: '7 vs 8', topId: order[6], bottomId: order[7], topSeed: 7, bottomSeed: 8, length: 1, start: start });
-        createSeries(save, s, { key: conf + '-PI910', round: 'play-in', conference: conf, name: '9 vs 10', topId: order[8], bottomId: order[9], topSeed: 9, bottomSeed: 10, length: 1, start: start });
-      } else firstRound(save, s, conf, order.slice(0, perConf));
+    var f = PF.ofSeason(s), z = poolSize(f), pools = poolIds(s, f), need = z.Q + (f.playIn ? 2 : 0);
+    var orders = {};
+    pools.forEach(function (p) { orders[p] = seeding(save, Y, p); });
+    // the format was checked against the league when it was chosen; a pool that still can't fill
+    // its places gets no postseason rather than phantom teams
+    if ((f.split && pools.length !== 2) || pools.some(function (p) { return orders[p].length < need; })) return { generated: false, reason: 'format-does-not-fit' };
+    s.postseason = { generated: true, format: f.legacy || null, seeds: {}, champion: null };
+    pools.forEach(function (p) {
+      var order = orders[p];
+      s.postseason.seeds[p] = order.slice(0, need);
+      if (f.playIn) {
+        var start = s.calendar ? s.calendar.playInStart : Season.addDays(Season.dates(Y).playoffs, -4), Q = z.Q;
+        createSeries(save, s, { key: p + '-PI78', round: 'play-in', conference: p, name: (Q - 1) + ' vs ' + Q, topId: order[Q - 2], bottomId: order[Q - 1], topSeed: Q - 1, bottomSeed: Q, length: 1, start: start });
+        createSeries(save, s, { key: p + '-PI910', round: 'play-in', conference: p, name: (Q + 1) + ' vs ' + (Q + 2), topId: order[Q], bottomId: order[Q + 1], topSeed: Q + 1, bottomSeed: Q + 2, length: 1, start: start });
+      }
     });
-    s.games.sort(function (a, b) { return Season.compareDates(a.date, b.date) || a.time.localeCompare(b.time); });
+    progress(save, s);
     return { generated: true };
-  }
-
-  function firstRound(save, s, conf, seeds) {
-    // After the play-in (or straight after the finale), from the season calendar
-    var start = s.calendar ? s.calendar.playoffStart : Season.dates(s.seasonYear).playoffs;
-    if (s.config.playoffFormat === 'play-in') {
-      var lastPlayIn = s.games.filter(function (g) { return g.phase === 'play-in' && g.status !== 'canceled'; }).reduce(function (m, g) { return !m || Season.compareDates(g.date, m) > 0 ? g.date : m; }, null);
-      if (lastPlayIn && Season.compareDates(start, Season.addDays(lastPlayIn, 2)) < 0) start = Season.addDays(lastPlayIn, 2);
-    }
-    var n = seeds.length;
-    for (var i = 0; i < n / 2; i++) {
-      createSeries(save, s, { key: conf + '-R1-' + (i + 1), round: 1, conference: conf, name: (i + 1) + ' vs ' + (n - i),
-        topId: seeds[i], bottomId: seeds[n - 1 - i], topSeed: i + 1, bottomSeed: n - i, length: s.config.seriesLength, start: start });
-    }
   }
 
   function seriesById(s, id) { return s.series.filter(function (x) { return x.id === id; })[0] || null; }
@@ -1875,62 +1896,124 @@
       var finals = played.filter(isFinal).length;
       played.forEach(function (x, i) { if (x.status === 'if-necessary' && i < finals + gamesLeftNeeded) x.status = 'scheduled'; });
     }
-    if (sr.winnerId) nextRound(save, s, sr);
+    if (sr.winnerId) progress(save, s);
   }
 
-  function nextRound(save, s, done) {
-    var fmt = s.config.playoffFormat;
-    var conf = done.conference;
+  /** Fixed bracket slots of a pool with P positions: rounds[r - 1] = [{ n, kids }] (round 1 kids: [top seed, low seed]). */
+  function bracketTree(P) {
+    var order = PF.seedOrder(P), out = [], cur = [];
+    for (var i = 0; i < order.length; i += 2) cur.push({ n: Math.min(order[i], order[i + 1]), kids: [Math.min(order[i], order[i + 1]), Math.max(order[i], order[i + 1])] });
+    while (cur.length >= 1) {
+      out.push(cur);
+      if (cur.length === 1) break;
+      var next = [];
+      for (var j = 0; j < cur.length; j += 2) next.push({ n: Math.min(cur[j].n, cur[j + 1].n), kids: [cur[j], cur[j + 1]] });
+      cur = next;
+    }
+    return out;
+  }
+
+  /**
+   * Create every series whose teams are now known (idempotent): the last play-in game, each pool
+   * round once the round before it is decided, the League Finals, and the champion.
+   */
+  function progress(save, s) {
+    var f = PF.ofSeason(s), z = poolSize(f), pools = poolIds(s, f), ps = s.postseason;
     function find(key) { return seriesById(s, 's' + s.seasonYear + '-' + key); }
     function loser(sr) { return sr.winnerId === sr.topId ? sr.bottomId : sr.topId; }
-    if (done.round === 'play-in') {
-      var a = find(conf + '-PI78'), b = find(conf + '-PI910');
-      if (a && b && a.winnerId && b.winnerId && !find(conf + '-PI8')) {
-        createSeries(save, s, { key: conf + '-PI8', round: 'play-in', conference: conf, name: 'For the 8 seed', topId: loser(a), bottomId: b.winnerId,
-          topSeed: 8, bottomSeed: 9, length: 1, start: Season.addDays(s.calendar ? s.calendar.playInStart : Season.addDays(Season.dates(s.seasonYear).playoffs, -4), 2) });
+    function seedIn(sr, id) { return sr.topId === id ? sr.topSeed : sr.bottomSeed; }
+    var names = PF.roundNames(f.rounds, f.split), tree = z.P >= 2 ? bracketTree(z.P) : [];
+    var out = {}, lastRound = [];
+    pools.forEach(function (p) {
+      var Q = z.Q, roundStart = s.calendar ? s.calendar.playoffStart : Season.dates(s.seasonYear).playoffs;
+      if (f.playIn) {
+        var a = find(p + '-PI78'), b = find(p + '-PI910');
+        if (!a || !b || !a.winnerId || !b.winnerId) return;
+        var c = find(p + '-PI8');
+        if (!c) c = createSeries(save, s, { key: p + '-PI8', round: 'play-in', conference: p, name: 'For the ' + Q + ' seed', topId: loser(a), bottomId: b.winnerId,
+          topSeed: f.legacy ? 8 : seedIn(a, loser(a)), bottomSeed: f.legacy ? 9 : seedIn(b, b.winnerId), length: 1,
+          start: Season.addDays(s.calendar ? s.calendar.playInStart : Season.addDays(Season.dates(s.seasonYear).playoffs, -4), 2) });
+        if (!c.winnerId) return;
+        // the play-in winners become seeds Q − 1 and Q
+        if (ps.seeds[p].length > Q) ps.seeds[p] = ps.seeds[p].slice(0, Q - 2).concat([a.winnerId, c.winnerId]);
+        var lastPlayIn = s.games.filter(function (g) { return g.phase === 'play-in' && g.status !== 'canceled'; }).reduce(function (m, g) { return !m || Season.compareDates(g.date, m) > 0 ? g.date : m; }, null);
+        if (lastPlayIn && Season.compareDates(roundStart, Season.addDays(lastPlayIn, 2)) < 0) roundStart = Season.addDays(lastPlayIn, 2);
       }
-      var c = find(conf + '-PI8');
-      if (c && c.winnerId) {
-        var seeds = s.postseason.seeds[conf].slice(0, 6).concat([a.winnerId, c.winnerId]);
-        s.postseason.seeds[conf] = seeds;
-        firstRound(save, s, conf, seeds);
-      }
-    } else if (done.round !== 'finals') {
-      var round = done.round;
-      var list = s.series.filter(function (x) { return x.round === round && x.conference === conf; });
-      if (round === 3 || (round === 2 && fmt === 'eight')) {
-        // Conference champion decided: Finals once both conferences are done
-        var champs = s.series.filter(function (x) { return x.round === round && x.winnerId; });
-        var confsDone = {};
-        champs.forEach(function (x) { confsDone[x.conference] = x.winnerId; });
-        var cids = Object.keys(s.postseason.seeds);
-        if (cids.every(function (k) { return confsDone[k]; }) && !find('FINALS')) {
-          var A = confsDone[cids[0]], B = confsDone[cids[1]];
-          var ra = record(save, s.seasonYear, A, 'regular'), rb = record(save, s.seasonYear, B, 'regular');
-          var aTop = ra.w - ra.l > rb.w - rb.l || (ra.w - ra.l === rb.w - rb.l && (ra.pf - ra.pa) >= (rb.pf - rb.pa));
-          var last = lastPlayed(s, s.series.filter(function (x) { return x.round === round; }));
-          createSeries(save, s, { key: 'FINALS', round: 'finals', name: 'Finals', topId: aTop ? A : B, bottomId: aTop ? B : A,
-            length: s.config.seriesLength, start: Season.addDays(last, 3) });
+      var seeds = ps.seeds[p];
+      function seedOf(id) { return seeds.indexOf(id) + 1; }
+      // round 1 from the fixed bracket: a slot whose low seed didn't qualify is a bye
+      var alive = [];          // after each round: [{ id, n }] in bracket order
+      if (!z.R) alive = seeds.slice(0, f.split ? 1 : 2).map(function (id, i) { return { id: id, n: i + 1 }; });   // one round: straight to the Finals
+      else tree[0].forEach(function (sl) { alive.push({ slot: sl }); });
+      for (var r = 1; r <= z.R; r++) {
+        var matchups = [];
+        if (r === 1) {
+          alive = alive.map(function (x) {
+            var hi = x.slot.kids[0], lo = x.slot.kids[1];
+            if (lo > Q) return { id: seeds[hi - 1], n: x.slot.n, bye: true };
+            matchups.push({ key: p + '-R1-' + x.slot.n, top: seeds[hi - 1], bot: seeds[lo - 1] });
+            return { key: p + '-R1-' + x.slot.n, n: x.slot.n };
+          });
+        } else if (f.reseed) {
+          var ids = alive.map(function (x) { return x.id; }).sort(function (u, v) { return seedOf(u) - seedOf(v); });
+          var m = ids.length;
+          alive = [];
+          for (var i = 0; i < m / 2; i++) {
+            var key = p + '-R' + r + '-' + seedOf(ids[i]);
+            matchups.push({ key: key, top: ids[i], bot: ids[m - 1 - i] });
+            alive.push({ key: key, n: seedOf(ids[i]) });
+          }
+        } else {
+          var nx = [];
+          for (var k = 0; k < alive.length; k += 2) {
+            var u = alive[k], v = alive[k + 1], n = Math.min(u.n, v.n);
+            var t1 = seedOf(u.id) <= seedOf(v.id) ? u.id : v.id;
+            matchups.push({ key: p + '-R' + r + '-' + n, top: t1, bot: t1 === u.id ? v.id : u.id });
+            nx.push({ key: p + '-R' + r + '-' + n, n: n });
+          }
+          alive = nx;
         }
-      } else if (list.every(function (x) { return x.winnerId; })) {
-        // Bracket: winners of (1v8, 4v5) and (2v7, 3v6)…, by bracket position
-        var ordered = list.slice().sort(function (x, y) { return Number(x.id.split('-').pop()) - Number(y.id.split('-').pop()); });
-        var pairs = [];
-        var m = ordered.length;
-        for (var i = 0; i < m / 2; i++) pairs.push([ordered[i], ordered[m - 1 - i]]);
-        var start = Season.addDays(lastPlayed(s, list), 2);       // two days' rest after the round's last game
-        pairs.forEach(function (p, idx) {
-          var w1 = p[0].winnerId, w2 = p[1].winnerId;
-          var seed = function (id) { return s.postseason.seeds[conf].indexOf(id); };
-          var top = seed(w1) <= seed(w2) ? w1 : w2, bot = top === w1 ? w2 : w1;
-          createSeries(save, s, { key: conf + '-R' + (round + 1) + '-' + (idx + 1), round: round + 1, conference: conf,
-            name: ROUND_NAMES[round + 1], topId: top, bottomId: bot, topSeed: seed(top) + 1, bottomSeed: seed(bot) + 1,
-            length: s.config.seriesLength, start: start });
+        // start: the first round after the regular season / play-in; later rounds two days after this pool's previous round
+        var start = r === 1 ? roundStart : Season.addDays(lastPlayed(s, lastRound), 2);
+        var round = [];
+        matchups.forEach(function (mu) {
+          var sr = find(mu.key) || createSeries(save, s, { key: mu.key, round: r, conference: p,
+            name: r === 1 ? seedOf(mu.top) + ' vs ' + seedOf(mu.bot) : names[r - 1], topId: mu.top, bottomId: mu.bot,
+            topSeed: seedOf(mu.top), bottomSeed: seedOf(mu.bot), length: f.series[r - 1], start: start });
+          round.push(sr);
         });
+        lastRound = round;
+        if (round.some(function (sr) { return !sr.winnerId; })) return;
+        alive = alive.map(function (x) { return x.key ? { id: find(x.key).winnerId, n: x.n } : x; });
       }
-    } else {
-      s.postseason.champion = done.winnerId;
+      out[p] = { teams: alive.map(function (x) { return x.id; }), last: lastRound, start: roundStart };
+    });
+    if (pools.every(function (p) { return out[p]; }) && !find('FINALS')) {
+      var A, B, last = [];
+      pools.forEach(function (p) { last = last.concat(out[p].last); });
+      if (f.split) {
+        A = out[pools[0]].teams[0]; B = out[pools[1]].teams[0];
+        var aTop;
+        if (f.legacy) {
+          var ra = record(save, s.seasonYear, A, 'regular'), rb = record(save, s.seasonYear, B, 'regular');
+          aTop = ra.w - ra.l > rb.w - rb.l || (ra.w - ra.l === rb.w - rb.l && (ra.pf - ra.pa) >= (rb.pf - rb.pa));
+        } else {
+          // home court: the better regular-season record, by the league-wide standings and tiebreakers
+          var lo = seeding(save, s.seasonYear, 'league');
+          aTop = lo.indexOf(A) !== -1 && (lo.indexOf(B) === -1 || lo.indexOf(A) < lo.indexOf(B));
+        }
+        if (!aTop) { var t = A; A = B; B = t; }
+      } else {
+        var two = out.league.teams, sd = ps.seeds.league;
+        A = sd.indexOf(two[0]) <= sd.indexOf(two[1]) ? two[0] : two[1]; B = A === two[0] ? two[1] : two[0];
+      }
+      var fs = last.length ? Season.addDays(lastPlayed(s, last), 3) : pools.reduce(function (m, p) { return Season.compareDates(out[p].start, m) > 0 ? out[p].start : m; }, out[pools[0]].start);
+      createSeries(save, s, { key: 'FINALS', round: 'finals', name: 'Finals', topId: A, bottomId: B,
+        topSeed: f.split ? null : ps.seeds.league.indexOf(A) + 1, bottomSeed: f.split ? null : ps.seeds.league.indexOf(B) + 1,
+        length: f.series[f.rounds - 1], start: fs });
     }
+    var fin = find('FINALS');
+    if (fin && fin.winnerId) ps.champion = fin.winnerId;
     s.games.sort(function (a, b) { return Season.compareDates(a.date, b.date) || a.time.localeCompare(b.time); });
   }
   // Date of the last game played in these series (a new round follows them,
@@ -1963,8 +2046,11 @@
     var sr = s && seriesById(s, g.seriesId);
     if (g.phase === 'play-in') return 'Play-In Tournament' + (sr ? ' · ' + sr.name : '');
     if (g.phase === 'finals') return 'Finals' + (g.gameNumber ? ' — Game ' + g.gameNumber : '');
-    var conf = sr && sr.conference ? (sr.conference === 'east' ? 'Eastern' : 'Western') + ' Conference ' : '';
-    var rn = g.round === 1 ? 'First Round' : g.round === 2 ? 'Semifinals' : g.round === 3 ? 'Finals' : 'Playoffs';
+    var f = PF.ofSeason(s), rn = PF.roundNames(f.rounds, f.split)[g.round - 1] || 'Playoffs';
+    var c = sr && sr.conference && sr.conference !== 'league' ? sr.conference : null;
+    // "Eastern Conference First Round", "Western Conference Semifinals", "Quarterfinals" (league-wide)
+    var conf = c ? (({ east: 'Eastern', west: 'Western' })[c] || c.charAt(0).toUpperCase() + c.slice(1)) + ' ' : '';
+    if (conf && !/^Conference /.test(rn)) conf += 'Conference ';
     return conf + rn + (g.gameNumber ? ' — Game ' + g.gameNumber : '');
   }
 
@@ -1997,7 +2083,7 @@
     season: season, seasons: seasons, games: games, get: get, teamGames: teamGames, gamesOn: gamesOn, seasonOfDate: seasonOfDate,
     identity: identity, record: record, isFinal: isFinal, statusLabel: statusLabel,
     strength: strength, projection: projection, spreadFor: spreadFor, formatSpread: formatSpread, favoriteLine: favoriteLine, lockSpread: lockSpread,
-    recordResult: recordResult, generatePostseason: generatePostseason, seriesSummary: seriesSummary, roundName: roundName,
+    recordResult: recordResult, generatePostseason: generatePostseason, seriesOffsets: seriesOffsets, bracketTree: bracketTree, seriesSummary: seriesSummary, roundName: roundName,
     seriesById: function (save, y, id) { var s = season(save, y); return s ? seriesById(s, id) : null; },
     isValid: isValid
   };
