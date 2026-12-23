@@ -333,8 +333,8 @@
       { key: 'playoffs', label: 'Playoffs', date: (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s).playIn ? c.playInStart : c.playoffStart },
       expansionMilestones(save, Y, 'protection'),
       expansionMilestones(save, Y, 'expansionDraft'),
-      lotteryMilestone(save, Y),
-      { key: 'draft', label: 'Draft', date: d.season.dates(Y).draft },
+      draftRule(save, 'lottery') ? lotteryMilestone(save, Y) : null,
+      draftRule(save, 'draft') ? { key: 'draft', label: 'Draft', date: d.season.dates(Y).draft } : null,
       { key: 'freeAgency', label: 'Free Agency', date: d.season.dates(Y).freeAgency }
     ].filter(Boolean);
     return list;
@@ -348,6 +348,12 @@
     var t = X.timeline(save, Y + 1);
     if (key === 'protection') return t.protectionOpens ? { key: 'protection', label: 'Expansion Protection', date: t.protectionOpens } : null;
     return t.expansionDraft ? { key: 'expansionDraft', label: 'Expansion Draft', date: t.expansionDraft } : null;
+  }
+  // League Rules › Draft & Lottery: no lottery milestone without a lottery, no draft milestone without a draft
+  function draftRule(save, what) {
+    var DR = typeof module === 'object' && module.exports ? require('./draft-rules.js') : self.HDDraftRules, r = save.league && save.league.rules;
+    if (!DR) return true;
+    return what === 'lottery' ? DR.lotteryOn(r) : DR.read(r).draftEnabled === 'on';
   }
   function lotteryMilestone(save, Y) {
     var X = deps().expansion;

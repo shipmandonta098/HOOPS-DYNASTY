@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="styles/game-settings.css">
   <link rel="stylesheet" href="styles/schedule-settings.css">
   <link rel="stylesheet" href="styles/personnel-settings.css">
+  <link rel="stylesheet" href="styles/draft-settings.css">
   <link rel="stylesheet" href="styles/load-dynasty.css">
   <link rel="stylesheet" href="styles/owner-welcome.css">
   <link rel="stylesheet" href="styles/game.css">
@@ -852,6 +853,15 @@
             <p class="gss-category-sub">Who is generated as players, coaches and owners, set separately for each. The preview shows the initial league at its size. Gender sets names, portraits and (players) height, never ability, potential, contracts, wealth or traits.</p>
             <div class="nd-rules-grid gss-grid ps-grid" data-personnel-rules></div>
           </div>
+          <!-- Draft & Lottery: built by scripts/draft-settings-ui.js (shared with Settings › Draft & Lottery) -->
+          <div class="gss-category nd-draft" aria-labelledby="nd-draft-title">
+            <div class="gss-category-head">
+              <h2 class="gss-category-title" id="nd-draft-title">Draft &amp; Lottery</h2>
+              <button class="hd-btn is-quiet" type="button" data-ds-defaults>Restore draft defaults</button>
+            </div>
+            <p class="gss-category-sub">The rookie draft, the lottery, prospect generation, draft-pick trading and rookie contracts, checked against the league you set up. The first class is generated with these settings.</p>
+            <div class="nd-rules-grid gss-grid ds-grid" data-draft-rules></div>
+          </div>
           <div class="nd-rules-foot">
             <p class="hd-hint">These rules apply only to this dynasty.</p>
             <button class="hd-btn is-quiet" type="button" data-rules-reset>Reset to Defaults</button>
@@ -1130,6 +1140,7 @@
   <script src="scripts/season.js"></script>
   <script src="scripts/playoff-format.js"></script>
   <script src="scripts/personnel.js"></script>
+  <script src="scripts/draft-rules.js"></script>
   <script src="scripts/injuries.js"></script>
   <script src="scripts/ratings.js"></script>
   <script src="data/rating-config.js"></script>
@@ -1249,6 +1260,7 @@
   <script src="scripts/schedule-settings-ui.js"></script>
   <script src="scripts/playoff-settings-ui.js"></script>
   <script src="scripts/personnel-settings-ui.js"></script>
+  <script src="scripts/draft-settings-ui.js"></script>
   <script src="scripts/game-settings.js"></script>
   <script src="scripts/presets.js"></script>
   <script src="scripts/preset-store.js"></script>

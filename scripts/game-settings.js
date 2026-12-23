@@ -178,11 +178,6 @@
         selectField('hardshipGames', 'Consecutive Games Missed (each)', range(O.hardshipGames).map(function (n) { return { value: n, label: n + (n === 1 ? ' game' : ' games') + (n === Dy.DEFAULT_RULES.hardshipGames ? ' (standard)' : '') }; })),
         selectField('hardshipDays', 'Still Expected Out (each)', range(O.hardshipDays).filter(function (n) { return n % 7 === 0 || n === O.hardshipDays.min || n === Dy.DEFAULT_RULES.hardshipDays || n === next.hardshipDays; }).map(function (n) { return { value: n, label: n + ' days' + (n === Dy.DEFAULT_RULES.hardshipDays ? ' (standard)' : '') }; }))
       ]),
-      el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-trades' }, [
-        el('h2', { class: 'hd-eyebrow', id: id + '-h-trades', text: 'Trades' }),
-        el('p', { class: 'hd-hint', text: 'How many future drafts’ picks teams can trade. Picks already traded keep their owner if you shorten it.' }),
-        selectField('tradePickYears', 'Tradable Future Drafts', range(O.tradePickYears).map(function (n) { return { value: n, label: n + ' drafts' + (n === Dy.DEFAULT_RULES.tradePickYears ? ' (standard)' : '') }; }))
-      ]),
       el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-hof' }, [
         el('h2', { class: 'hd-eyebrow', id: id + '-h-hof', text: 'Hall of Fame' }),
         el('p', { class: 'hd-hint', text: 'Retired players become eligible after a waiting period and are inducted once a year when their careers meet the standard. Changes apply from the next ceremony.' }),
@@ -284,6 +279,32 @@
       el('div', { class: 'nd-rules-grid gss-grid ps-grid' }, ps.sections)
     ]));
 
+    /* --- Draft & Lottery (scripts/draft-settings-ui.js) ----------------------------- */
+    var DSU = window.HDDraftSettingsUI;
+    var dsLocked = Dy.ruleLocked(save, 'draftRounds');
+    var ds = DSU.build({
+      prefix: id + '-ds', rules: next, save: save, teams: function () { return save.teams; }, lockNote: lockNote,
+      allRules: function () { return pf ? pf.values() : {}; },
+      timing: function () {
+        var D0 = save.calendar.seasonYear + 1, y = save.draft && save.draft.years && save.draft.years[D0];
+        var structure = dsLocked
+          ? 'Draft structure (the draft, rounds and the lottery) is set for the ' + D0 + ' draft' + (seasonPhaseNow() ? '' : ' (its order is being decided)') + ': changes take effect with the ' + (D0 + 1) + ' draft, next season (' + nextLabel + ').'
+          : 'Draft structure changes apply to the ' + D0 + ' draft.';
+        var gen = y ? 'Prospect generation changes apply to the next class, revealed when the ' + nextLabel + ' season starts (the ' + D0 + ' class is already set).' : 'Prospect generation changes apply to the next class generated.';
+        return structure + ' ' + gen + ' Pick trading, the Stepien Rule and the rookie scale apply immediately. Traded picks, signed contracts and draft history never change.';
+      },
+      onChange: function () { if (typeof refresh === 'function' && initial != null) refresh('ds'); }
+    });
+    function seasonPhaseNow() { return Dy.seasonInProgress(save); }
+    form.appendChild(el('div', { class: 'gss-category', 'aria-labelledby': id + '-h-draft' }, [
+      el('div', { class: 'gss-category-head' }, [
+        el('h2', { class: 'gss-category-title', id: id + '-h-draft', text: 'Draft & Lottery' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-ds-defaults': '', text: 'Restore draft defaults' })
+      ]),
+      el('p', { class: 'gss-category-sub', text: 'The rookie draft, the lottery, prospect generation, draft-pick trading and rookie contracts. The preview and summary update as you change things; nothing changes until you save.' }),
+      el('div', { class: 'nd-rules-grid gss-grid ds-grid' }, ds.sections)
+    ]));
+
     var status = el('p', { class: 'gss-status', role: 'status', 'aria-live': 'polite' });
     var dirtyNote = el('span', { class: 'gss-dirty', hidden: true, text: 'Unsaved changes' });
     var saveBtn = el('button', { class: 'hd-btn is-primary', type: 'submit', disabled: true, text: 'Save changes' });
@@ -310,11 +331,11 @@
       var v = {};
       form.querySelectorAll('[data-rule]').forEach(function (inp) {
         var k = inp.getAttribute('data-rule');
-        if (SSU.KEYS.indexOf(k) !== -1) return;
+        if (SSU.KEYS.indexOf(k) !== -1 || DSU.KEYS.indexOf(k) !== -1) return;
         if (inp.type === 'radio') { if (inp.checked) v[k] = inp.value; }
         else v[k] = inp.value;
       });
-      return Object.assign(v, sched.values(), pf.values(), ps.values());
+      return Object.assign(v, sched.values(), pf.values(), ps.values(), ds.values());
     }
     var initial = null;
     initial = JSON.stringify(Dy.validateRules(values()).values);
@@ -324,7 +345,7 @@
     function refresh(from) {
       if (!inRefresh) {
         inRefresh = true;
-        try { if (from !== 'sched') sched.refresh(); if (from !== 'pf') pf.refresh(); } finally { inRefresh = false; }
+        try { if (from !== 'sched') sched.refresh(); if (from !== 'pf') pf.refresh(); if (from !== 'ds') ds.refresh(); } finally { inRefresh = false; }
       }
       var check = Dy.validateRules(values());
       var v = check.values;
@@ -387,7 +408,7 @@
       });
     }
 
-    form.addEventListener('input', function (e) { if (!e.target.closest('.sch-panel')) refresh(); });
+    form.addEventListener('input', function (e) { if (!e.target.closest('.sch-panel')) refresh(); });   // (the draft panels are .sch-panel too)
     form.addEventListener('change', function (e) { if (!e.target.closest('.sch-panel')) refresh(); });   // the scheduling and playoff panels refresh themselves
 
     form.addEventListener('click', function (e) {
@@ -408,6 +429,11 @@
         status.textContent = SSU.standardText(fmtNow) + ' Save to apply it.';
         return;
       }
+      if (b.hasAttribute('data-ds-defaults')) {
+        ds.set(Dy.DEFAULT_RULES);
+        status.textContent = DSU.DEFAULT_TEXT + ' Save to apply them.';
+        return;
+      }
       if (b.hasAttribute('data-pf-defaults')) {
         pf.set(PSU.defaults());
         status.textContent = PSU.DEFAULT_TEXT + ' Save to apply it.';
@@ -418,13 +444,14 @@
         sched.set(d);
         pf.set(d);
         ps.set(d);
+        ds.set(d);
         form.querySelector('[data-rule="difficulty"][value="' + d.difficulty + '"]').checked = true;
         rosterInput.value = String(d.rosterSize);
         form.querySelector('[data-rule="salaryCapM"]').value = (d.salaryCap / 1e6).toFixed(1);
         form.querySelector('[data-rule="luxuryTaxM"]').value = (d.luxuryTax / 1e6).toFixed(1);
         form.querySelector('[data-rule="quarterMinutes"]').value = String(d.quarterMinutes);
         form.querySelector('[data-rule="overtimeMinutes"]').value = String(d.overtimeMinutes);
-        ['hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears', 'hofWait', 'hofStandard', 'hofTiming'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"]').value = String(d[k]); });
+        ['hardshipPlayers', 'hardshipGames', 'hardshipDays', 'hofWait', 'hofStandard', 'hofTiming'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"]').value = String(d[k]); });
         form.querySelector('[data-rule="hofEnabled"][value="' + d.hofEnabled + '"]').checked = true;
         ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay', 'rivalryAttendance', 'rivalryNews', 'rivalryTicker'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"][value="' + d[k] + '"]').checked = true; });
         showErrors({});
@@ -454,12 +481,13 @@
       e.preventDefault();
       if (busy) return;
       var check = refresh();
-      var sr = sched.refresh(), pr = pf.refresh();
-      if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length) {
+      var sr = sched.refresh(), pr = pf.refresh(), dr = ds.refresh();
+      if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length || Object.keys(dr.errors).length) {
         showErrors(Object.assign({}, check.errors, sr.errors));
         pf.showErrors(pr.errors);
         ps.showErrors(check.errors);
-        if (pf.focusError()) return;
+        ds.showErrors(Object.assign({}, check.errors, dr.errors));
+        if (pf.focusError() || ds.focusError()) return;
         var first = form.querySelector('[aria-invalid="true"]');
         if (first) first.focus();
         return;
@@ -481,13 +509,15 @@
         sched.showErrors(res.errors);
         pf.showErrors(res.errors);
         ps.showErrors(res.errors);
-        if (pf.focusError()) return;
+        ds.showErrors(res.errors);
+        if (pf.focusError() || ds.focusError()) return;
         var bad = form.querySelector('#' + id + '-' + Object.keys(res.errors)[0]);
         if (bad) bad.focus();
         return;
       }
       showErrors({});
       ps.showErrors({});
+      ds.showErrors({});
       persist(copy, summary(res, copy));
     });
 

@@ -617,7 +617,7 @@
         }))]),
         el('tbody', null, infos.map(function (k) {
           return el('tr', { class: k.ownerId === s.userTeamId ? 'is-user' : null }, (withStars ? [el('td', { class: 'wt-col-star' }, [star('pick', k.id, k.label)])] : []).concat([
-            el('th', { scope: 'row', class: 'st-col-text st-col-id', text: k.year + ' ' + (k.round === 1 ? '1st round' : '2nd round') }),
+            el('th', { scope: 'row', class: 'st-col-text st-col-id', text: k.year + ' ' + window.HDDraftRules.roundShort(k.round) + ' round' }),
             teamCell(s, k.originalTeamId), teamCell(s, k.ownerId),
             el('td', { class: 'st-col-text', text: k.protection }), el('td', { class: 'st-col-text st-muted', text: k.swap }),
             el('td', { class: 'st-col-text' + (k.projection.official ? '' : ' wt-proj'), text: k.projection.text })
@@ -645,7 +645,7 @@
           var then = e.snap ? e.snap.projection : null, moved = then != null && then !== k.projection.text;
           return el('tr', { class: (i % 2 ? 'is-alt' : '') + (k.ownerId === s.userTeamId ? ' is-user' : '') + (state.selected === 'pick:' + r.id ? ' is-selected' : '') }, [
             el('td', { class: 'wt-col-star' }, [star('pick', r.id, lbl)]),
-            el('th', { scope: 'row', class: 'st-col-id wt-col-name' }, [el('span', { class: 'wt-id-text' }, [el('span', { class: 'st-name', text: k.year + ' ' + (k.round === 1 ? '1st-round pick' : '2nd-round pick') }),
+            el('th', { scope: 'row', class: 'st-col-id wt-col-name' }, [el('span', { class: 'wt-id-text' }, [el('span', { class: 'st-name', text: k.year + ' ' + window.HDDraftRules.roundShort(k.round) + '-round pick' }),
               el('span', { class: 'wt-sub', text: (k.status !== 'active' ? (k.status === 'used' ? 'Used' : 'Lapsed') : k.acquired ? 'Acquired' : 'Own pick') + (e.muted ? ' · muted' : '') })])]),
             teamCell(s, k.originalTeamId), teamCell(s, k.ownerId),
             el('td', { class: 'st-col-text', text: k.protection }), el('td', { class: 'st-col-text st-muted', text: k.swap }),

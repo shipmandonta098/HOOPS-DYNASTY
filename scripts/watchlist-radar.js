@@ -98,6 +98,7 @@
     { id: 'young-pot', name: 'Young players with high potential', filters: { ageMax: 23, potMin: 75 } }
   ];
 
+  function DRl() { return typeof module === 'object' && module.exports ? require('./draft-rules.js') : self.HDDraftRules; }   // round labels (scripts/draft-rules.js)
   function today(save) { return save.calendar.currentDate; }
   function teamById(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
   function abbr(save, id) { var t = teamById(save, id); return t ? t.abbreviation : '—'; }
@@ -144,7 +145,7 @@
         text: (official ? 'Pick ' : 'Projected pick ') + r.overall + (pk.round === 1 && r.lottery ? (official ? ' (lottery result)' : ' · lottery') : '') +
           (o.mode === 'final' && r.lottery ? ' · lottery pending' : '') };
     }
-    var name = abbr(save, pk.originalTeamId) + ' ' + pk.year + ' ' + (pk.round === 1 ? '1st' : '2nd') + '-round pick' + (pk.ownerId !== pk.originalTeamId ? ' (owned by ' + abbr(save, pk.ownerId) + ')' : '');
+    var name = abbr(save, pk.originalTeamId) + ' ' + pk.year + ' ' + DRl().roundShort(pk.round) + '-round pick' + (pk.ownerId !== pk.originalTeamId ? ' (owned by ' + abbr(save, pk.ownerId) + ')' : '');
     return { id: id, pick: pk, label: name, tradeLabel: T.pickLabel(save, pk), year: pk.year, round: pk.round, originalTeamId: pk.originalTeamId, ownerId: pk.ownerId,
       acquired: pk.ownerId !== pk.originalTeamId, protection: T.protectionLabel(pk), swap: 'Not supported', status: pk.status,
       history: (pk.history || []).slice(), projection: proj, orderLabel: pk.year === o.year ? o.label : null };
@@ -160,7 +161,7 @@
   }
   /** One line for a pick, e.g. "Houston’s acquired 2027 first-round pick (from ATL) is projected 4th · lottery." */
   function pickSentence(save, info) {
-    var owner = city(save, info.ownerId), round = info.round === 1 ? 'first-round' : 'second-round';
+    var owner = city(save, info.ownerId), round = DRl().roundWord(info.round);
     var s = owner + (info.acquired ? '’s acquired ' : '’s own ') + info.year + ' ' + round + ' pick' + (info.acquired ? ' (originally ' + abbr(save, info.originalTeamId) + ')' : '');
     var p = info.projection;
     if (p.mode === 'future') return s + ' — too early to project.';

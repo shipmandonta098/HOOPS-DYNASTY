@@ -12,8 +12,13 @@
        Pick = { id: 'pick-<year>-r<round>-<originalTeamId>' (permanent), year (draft year),
                 round, originalTeamId, ownerId, protection: null, status: 'active' | 'lapsed' | 'used',
                 history: [ { date, from, to, tradeId } ] }
-       Every team gets its first- and second-round picks for the next
-       `tradePickYears` drafts (league rule, default 7). The current season's
+       Every team gets a pick in each of the league's draftRounds rounds for
+       the next `tradePickYears` drafts (league rules, default 2 rounds × 7);
+       none while the draft is off, and picks are never removed. With
+       pickTrading off no pick can be traded (issue 'picks-off'); a pending
+       change that turns the draft off or drops a round makes the affected
+       picks untradable ('draft-off' / 'round-off'). The Stepien Rule check
+       follows the stepienRule rule. The current season's
        draft is held in late June (HDGameSim.milestones). The draft
        (scripts/draft.js) reads ownerId pick by pick and sets 'used'; a draft's
        picks stay tradable until it's held. A draft that was never held (a save
@@ -114,12 +119,12 @@
       R: require('./random.js'), Season: require('./season.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
       FA: require('./free-agency.js'), Schedule: require('./schedule.js'), Roster: require('./roster.js'), Rotations: require('./rotations.js'),
       Morale: require('./morale.js'), Finance: require('./finance.js'), Injuries: require('./injuries.js'), Dynasty: require('./dynasty.js'),
-      Draft: require('./draft.js'),
+      Draft: require('./draft.js'), DRules: require('./draft-rules.js'),
       GMO: require('./gm-office.js')
     } : {
       R: root.HDRandom, Season: root.HDSeason, Contracts: root.HDContracts, Rules: root.HDContractRules, FA: root.HDFreeAgency,
       Schedule: root.HDSchedule, Roster: root.HDRoster, Rotations: root.HDRotations, Morale: root.HDMorale, Finance: root.HDFinance,
-      Injuries: root.HDInjuries, Dynasty: root.HDDynasty, Draft: root.HDDraft, GMO: root.HDGMOffice
+      Injuries: root.HDInjuries, Dynasty: root.HDDynasty, Draft: root.HDDraft, DRules: root.HDDraftRules, GMO: root.HDGMOffice
     };
   });
   if (node) module.exports = api;
@@ -132,7 +137,6 @@
   var VERSION = 1;
   var CONFIG = {
     pickYears: { min: 3, max: 7, standard: 7 },   // league rule tradePickYears: future drafts whose picks can be traded
-    rounds: 2,
     protections: ['unprotected'],                  // the only kind the game can resolve (no draft system yet)
     rosterFloor: 8,
     cpuRosterFloor: 13,                            // CPU teams don't trade themselves (or you) below this
@@ -189,7 +193,10 @@
     'roster-full': 'would go over the roster maximum.',
     'roster-min': 'would drop below the roster minimum.',
     'salary-match': 'is over the cap after the trade and would take back more than 125% of the salary it sends out (plus $100K).',
-    'stepien': 'would be left without a first-round pick in two consecutive future drafts.'
+    'stepien': 'would be left without a first-round pick in two consecutive future drafts.',
+    'picks-off': 'can’t be traded: draft pick trading is off (League Rules › Draft & Lottery).',
+    'draft-off': 'can’t be traded: the rookie draft is off (League Rules › Draft & Lottery).',
+    'round-off': 'can’t be traded: the draft no longer has that round (League Rules › Draft & Lottery).'
   };
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -236,6 +243,14 @@
     return prefix + '-' + deps().R.hash(s.seed + ':' + prefix + ':' + s.seq + ':' + today(save)).toString(36) + '-' + s.seq;
   }
 
+  // League Rules › Draft & Lottery (scripts/draft-rules.js); next season's when a change is scheduled,
+  // so a pick the new rules would drop can't be traded meanwhile
+  function draftRules(save) {
+    var D = deps().DRules, now = D.read(save.league && save.league.rules), p = save.league && save.league.pendingRules && save.league.pendingRules.values;
+    if (!p) return now;
+    var nx = D.read(Object.assign({}, save.league.rules, p));
+    return Object.assign({}, now, { draftEnabled: now.draftEnabled === 'off' || nx.draftEnabled === 'off' ? 'off' : 'on', draftRounds: Math.min(now.draftRounds, nx.draftRounds) });
+  }
   // Future drafts whose picks can be traded (league rule)
   function pickYears(save) {
     var v = save.league && save.league.rules && save.league.rules.tradePickYears;
@@ -258,16 +273,18 @@
   }
   function pickId(year, round, teamId) { return 'pick-' + year + '-r' + round + '-' + teamId; }
 
-  // Creates missing picks for the horizon and lapses picks of drafts that have passed. Idempotent.
+  // Creates missing picks for the horizon (every round of the rules; none while the draft is off) and
+  // lapses picks of drafts that have passed. Idempotent; existing picks are never removed.
   function ensurePicks(save) {
-    var ps = pickStore(save), first = nextDraft(save);
+    var ps = pickStore(save), first = nextDraft(save), R = deps().DRules.read(save.league && save.league.rules);
     Object.keys(ps.picks).forEach(function (id) {
       var p = ps.picks[id];
       if (p.status === 'active' && p.year < first) p.status = 'lapsed';
     });
+    if (R.draftEnabled !== 'on') return ps;
     draftYears(save).forEach(function (y) {
       (save.teams || []).forEach(function (t) {
-        for (var r = 1; r <= CONFIG.rounds; r++) {
+        for (var r = 1; r <= R.draftRounds; r++) {
           var id = pickId(y, r, t.id);
           if (!ps.picks[id]) ps.picks[id] = { id: id, year: y, round: r, originalTeamId: t.id, ownerId: t.id, protection: null, status: 'active', history: [] };
         }
@@ -339,7 +356,7 @@
       prog = reg.length ? reg.filter(function (g) { return g.status === 'final'; }).length / reg.length : 0;
     }
     var C = { save: save, cap: cap(save), tax: taxLine(save), baseYear: ph === 'offseason' ? Y + 1 : Y, offseason: ph === 'offseason',
-      f0: f0, daysLeft: daysLeft, prog: prog, nextDraft: nextDraft(save), years: pickYears(save), rosterMax: save.league.rules.rosterSize,
+      f0: f0, daysLeft: daysLeft, prog: prog, nextDraft: nextDraft(save), years: pickYears(save), draft: draftRules(save), rosterMax: save.league.rules.rosterSize,
       difficulty: save.league.rules.difficulty || 'pro', lines: {}, vals: {} };
     C.finCfg = Object.assign({}, d.Finance.DEFAULT_CONFIG || {}, save.finances && save.finances.config || {}, { salaryCap: C.cap, luxuryTax: C.tax });
     if (!C.finCfg.taxRates) C.finCfg.taxRates = [1.5, 1.75, 2.5, 3.25];
@@ -568,10 +585,10 @@
 
   function picks(save) { return pickStore(save).picks; }
   function pickById(save, id) { return picks(save)[id] || null; }
-  function roundWord(r) { return r === 1 ? 'first-round' : 'second-round'; }
+  function roundWord(r) { return deps().DRules.roundWord(r); }
   function pickLabel(save, pick, opts) {
     var t = teamById(save, pick.originalTeamId), own = opts && opts.ownerId ? opts.ownerId === pick.originalTeamId : pick.ownerId === pick.originalTeamId;
-    return pick.year + ' ' + (pick.round === 1 ? '1st' : '2nd') + ' round' + (own ? '' : ' (' + (t ? t.abbreviation : 'former team') + ')');
+    return pick.year + ' ' + deps().DRules.roundShort(pick.round) + ' round' + (own ? '' : ' (' + (t ? t.abbreviation : 'former team') + ')');
   }
   function pickPhrase(save, pick, from) {
     var t = teamById(save, pick.originalTeamId);
@@ -595,9 +612,14 @@
     var c = deps().Contracts.activeContract(save, p.id);
     return c && c.signedDate ? deps().Season.addDays(c.signedDate, CONFIG.signedWaitDays) : null;
   }
+  // Every trade path (builder, Trade Finder, CPU offers, CPU-to-CPU, execution) reads picks through here
   function pickIssue(save, pick, teamId, C) {
     if (!pick || pick.ownerId !== teamId) return 'not-owned';
     if (pick.status !== 'active' || pick.year < C.nextDraft) return 'lapsed';
+    var R = C.draft || draftRules(save);
+    if (R.draftEnabled !== 'on') return 'draft-off';
+    if (R.pickTrading !== 'on') return 'picks-off';
+    if (pick.round > R.draftRounds) return 'round-off';
     if (pick.year > C.nextDraft + C.years - 1) return 'beyond-horizon';
     return null;
   }
@@ -689,6 +711,7 @@
   }
   // Only a trade that creates (or adds to) the gap is blocked
   function stepien(save, tid, assets, C) {
+    if ((C.draft || draftRules(save)).stepienRule === 'off') return false;      // League Rules › Draft & Lottery
     if (!assets.some(function (a) { return a.kind === 'pick' && a.from === tid; })) return false;
     var after = firstsByYear(save, tid, assets, C);
     if (!stepienBad(after)) return false;
@@ -1459,7 +1482,7 @@
     }
     if (k !== undefined) {
       if (!k || typeof k !== 'object' || !k.picks || typeof k.picks !== 'object') return false;
-      if (!Object.keys(k.picks).every(function (id) { var p = k.picks[id]; return p && p.id === id && Number.isInteger(p.year) && (p.round === 1 || p.round === 2) && typeof p.originalTeamId === 'string' && typeof p.ownerId === 'string' && Array.isArray(p.history); })) return false;
+      if (!Object.keys(k.picks).every(function (id) { var p = k.picks[id]; return p && p.id === id && Number.isInteger(p.year) && Number.isInteger(p.round) && p.round >= 1 && typeof p.originalTeamId === 'string' && typeof p.ownerId === 'string' && Array.isArray(p.history); })) return false;
     }
     return true;
   }
