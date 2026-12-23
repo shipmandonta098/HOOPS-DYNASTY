@@ -294,9 +294,12 @@
     var D = C.DRAFT;
     var rng = R.rng('draft-class:' + seed);
     var size = opts.size || D.SIZE;
-    var quality = rng.normal() * D.QUALITY_SD;
+    // opts.quality (scripts/draft-rules.js QUALITY): { shift, ready, gen, growth }; the standard class when omitted
+    var Q = opts.quality || { shift: 0, ready: 1, gen: 1, growth: 0 };
+    var quality = rng.normal() * D.QUALITY_SD + Q.shift;      // every class still varies around its level
     var mode = opts.gender != null ? opts.gender : 'male';     // a women's share 0..1, or 'male' | 'female' | 'mixed'
-    var ages = Object.keys(D.AGE_WEIGHTS).map(function (a) { return [Number(a), D.AGE_WEIGHTS[a]]; });
+    // opts.ages: [[age, weight]] (League Rules › draft ages); the standard 19–23 table when omitted
+    var ages = opts.ages || Object.keys(D.AGE_WEIGHTS).map(function (a) { return [Number(a), D.AGE_WEIGHTS[a]]; });
     var out = [];
     for (var i = 0; i < size; i++) {
       var position = POSITIONS[i % POSITIONS.length];
@@ -304,11 +307,11 @@
       var heights = C.GENDER[gender].HEIGHTS;
       var age = weightedPick(rng, ages);
       var target = D.OVERALL_MEAN + quality + rng.normal() * D.OVERALL_SD + (age - 20) * 1.2;
-      if (rng.chance(D.NBA_READY_CHANCE)) target = rng.int(72, 80);
+      if (rng.chance(D.NBA_READY_CHANCE * Q.ready)) target = rng.int(72, 80);
       target = Math.round(clamp(target, 35, 82));
       var heightIn = rng.int(heights[position][0], heights[position][1]);
       var pl = generatePlayer(rng, { position: position, age: age, heightIn: heightIn, targetOverall: target, gender: gender },
-        { potential: { growthMean: Math.max(4, D.POTENTIAL_GROWTH_MEAN - (age - 19) * 2.5), generationalChance: D.GENERATIONAL_CHANCE } });
+        { potential: { growthMean: Math.max(4, D.POTENTIAL_GROWTH_MEAN - (age - 19) * 2.5 + Q.growth), generationalChance: D.GENERATIONAL_CHANCE * Q.gen } });
       pl.position = position; pl.age = age; pl.heightIn = heightIn; pl.gender = gender;
       out.push(pl);
     }

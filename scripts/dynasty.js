@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 54;
+  var SCHEMA_VERSION = 55;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -86,6 +86,7 @@
       season: dep('HDSeason', './season.js'),
       playoffFormat: dep('HDPlayoffFormat', './playoff-format.js'),
       personnel: dep('HDPersonnel', './personnel.js'),
+      draftRules: dep('HDDraftRules', './draft-rules.js'),
       energy: dep('HDEnergy', './energy.js'),
       teams: dep('HDTeams', './teams.js'),
       playerAttributes: dep('HDPlayerAttributes', './player-attributes.js'),
@@ -195,6 +196,9 @@
     hardshipDays: { min: 3, max: 42 },       // days each is still expected to be out
     // Trades (scripts/trades.js): how many future drafts' picks can be traded
     tradePickYears: { min: 3, max: 7 },
+    // Draft & Lottery (scripts/draft-rules.js holds the option texts and the lottery arithmetic)
+    draftRounds: { min: 1, max: 7 }, lotteryBottom: { min: 2, max: 60 }, lotteryDraws: { min: 1, max: 40 },
+    draftMinAge: { min: 17, max: 22 }, draftMaxAge: { min: 17, max: 26 }, draftClassCustom: { min: 10, max: 400 },
     // Expansion (scripts/expansion.js: the same ranges as HDExpansion.OPTIONS)
     expansionProtect: { min: 4, max: 13 },
     expansionMaxLoss: { min: 1, max: 3 },
@@ -314,6 +318,22 @@
     hardshipGames: 3,
     hardshipDays: 14,
     tradePickYears: 7,
+    draftEnabled: 'on',
+    draftRounds: 2,
+    lotteryEnabled: 'on',
+    lotteryFormat: 'weighted',
+    lotteryEligibility: 'non-playoff',
+    lotteryBottom: 14,
+    lotteryDraws: 4,
+    lotteryOdds: '',
+    draftMinAge: 19,
+    draftMaxAge: 23,
+    draftClassSize: 'auto',
+    draftClassCustom: 90,
+    draftQuality: 'normal',
+    pickTrading: 'on',
+    stepienRule: 'on',
+    rookieScale: 'on',
     expansionProtect: 8,
     expansionMaxLoss: 1,
     expansionPicks: 12,
@@ -413,6 +433,10 @@
     });
     v.tradePickYears = input.tradePickYears != null && input.tradePickYears !== '' ? num(input.tradePickYears) : DEFAULT_RULES.tradePickYears;
     if (!Number.isInteger(v.tradePickYears) || v.tradePickYears < o.tradePickYears.min || v.tradePickYears > o.tradePickYears.max) errors.tradePickYears = 'Tradable future drafts must be ' + o.tradePickYears.min + '–' + o.tradePickYears.max + '.';
+    // Draft & Lottery (HDDraftRules.validate; the lottery against the league: changeRules / createDynasty)
+    var dr = deps().draftRules.validate(input);
+    Object.keys(dr.values).forEach(function (k) { v[k] = dr.values[k]; });
+    Object.keys(dr.errors).forEach(function (k) { errors[k] = dr.errors[k]; });
     var EXP_LABEL = { expansionProtect: 'Protected players per team', expansionMaxLoss: 'Players a team can lose', expansionPicks: 'Expansion-draft selections per new team', expansionPerYear: 'New franchises per offseason' };
     Object.keys(EXP_LABEL).forEach(function (k) {
       v[k] = input[k] != null && input[k] !== '' ? num(input[k]) : DEFAULT_RULES[k];
@@ -540,10 +564,14 @@
   // played yet: the schedule is regenerated) or in the offseason (the next schedule isn't made
   // yet); otherwise they take effect next season. See changeRules.
   var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat'];
+  // Draft & Lottery rules (scripts/draft-rules.js)
+  var DRAFT_RULES = ['draftEnabled', 'draftRounds', 'lotteryEnabled', 'lotteryFormat', 'lotteryEligibility', 'lotteryBottom', 'lotteryDraws', 'lotteryOdds',
+    'draftMinAge', 'draftMaxAge', 'draftClassSize', 'draftClassCustom', 'draftQuality', 'pickTrading', 'stepienRule', 'rookieScale'];
   var RULE_KEYS = ['calendarFormat', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'seasonGames', 'playoffRounds', 'playoffSeries', 'playoffByes', 'playoffPlayIn', 'playoffSplit', 'playoffReseed', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES)
-    .concat(['playerGender', 'playerFemalePct', 'coachGender', 'coachFemalePct', 'ownerGender', 'ownerFemalePct']);
+    .concat(['playerGender', 'playerFemalePct', 'coachGender', 'coachFemalePct', 'ownerGender', 'ownerFemalePct'])
+    .concat(DRAFT_RULES);
   var RULE_TIMING = Object.freeze({
     seasonGames: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
     enablePreseason: 'schedule', preseasonGames: 'schedule', openingDate: 'schedule', endDate: 'schedule', seasonCalendar: 'schedule',
@@ -575,7 +603,15 @@
     rivalries: 'anytime', rivalryTeams: 'anytime', rivalryPlayers: 'anytime', rivalryGeo: 'anytime', rivalryGrowth: 'anytime', rivalryDecay: 'anytime',
     rivalryAttendance: 'anytime', rivalryNews: 'anytime', rivalryTicker: 'anytime',
     // personnel generation: read whenever someone is generated (existing personnel never changes)
-    playerGender: 'anytime', playerFemalePct: 'anytime', coachGender: 'anytime', coachFemalePct: 'anytime', ownerGender: 'anytime', ownerFemalePct: 'anytime'
+    playerGender: 'anytime', playerFemalePct: 'anytime', coachGender: 'anytime', coachFemalePct: 'anytime', ownerGender: 'anytime', ownerFemalePct: 'anytime',
+    // the draft's structure is read when its order is formed: changes apply to a draft whose season
+    // hasn't started (preseason, or the offseason once that year's draft is over); otherwise to the next
+    draftEnabled: 'draft', draftRounds: 'draft', lotteryEnabled: 'draft', lotteryFormat: 'draft', lotteryEligibility: 'draft',
+    lotteryBottom: 'draft', lotteryDraws: 'draft', lotteryOdds: 'draft',
+    // prospect generation: read when the next class is generated (a class already revealed never changes)
+    draftMinAge: 'anytime', draftMaxAge: 'anytime', draftClassSize: 'anytime', draftClassCustom: 'anytime', draftQuality: 'anytime',
+    // pick trading and the Stepien rule are checked trade by trade; the rookie scale at each signing
+    pickTrading: 'anytime', stepienRule: 'anytime', rookieScale: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
@@ -594,7 +630,11 @@
     rivalries: 'Rivalries', rivalryTeams: 'Franchise rivalries', rivalryPlayers: 'Player rivalries', rivalryGeo: 'Geographic rivalries',
     rivalryGrowth: 'Rivalry growth', rivalryDecay: 'Rivalry decay', rivalryAttendance: 'Rivalry attendance and fan hype', rivalryNews: 'Rivalry news', rivalryTicker: 'Rivalry ticker',
     playerGender: 'Player generation', playerFemalePct: 'Players: women’s share', coachGender: 'Coach generation', coachFemalePct: 'Coaches: women’s share',
-    ownerGender: 'Owner generation', ownerFemalePct: 'Owners: women’s share'
+    ownerGender: 'Owner generation', ownerFemalePct: 'Owners: women’s share',
+    draftEnabled: 'Rookie draft', draftRounds: 'Draft rounds', lotteryEnabled: 'Draft lottery', lotteryFormat: 'Lottery format',
+    lotteryEligibility: 'Lottery eligibility', lotteryBottom: 'Lottery: bottom teams', lotteryDraws: 'Lottery picks drawn', lotteryOdds: 'Custom lottery odds',
+    draftMinAge: 'Minimum draft age', draftMaxAge: 'Maximum prospect age', draftClassSize: 'Draft class size', draftClassCustom: 'Draft class size (custom)',
+    draftQuality: 'Draft class quality', pickTrading: 'Draft pick trading', stepienRule: 'Stepien Rule', rookieScale: 'Rookie salary scale'
   });
 
   // True while the regular season or playoffs are under way
@@ -606,8 +646,16 @@
   function ruleLocked(save, key) {
     // the calendar format changes between seasons: in the offseason it shapes the next season; otherwise it waits
     if (key === 'calendarFormat') return save.calendar.phase !== 'offseason';
+    if (RULE_TIMING[key] === 'draft') return seasonInProgress(save) || draftPending(save);
     if (RULE_TIMING[key] === 'schedule') return seasonInProgress(save) || (save.calendar.phase === 'preseason' && currentSeasonStarted(save));
     return seasonInProgress(save) && RULE_TIMING[key] !== 'anytime' && RULE_TIMING[key] !== 'next-game';
+  }
+
+  // The offseason before this year's draft is held (its lottery is over: the order is being set)
+  function draftPending(save) {
+    if (save.calendar.phase !== 'offseason') return false;
+    var y = save.draft && save.draft.years && save.draft.years[save.calendar.seasonYear + 1];
+    return !!(y && (y.status === 'scheduled' || y.status === 'in-progress'));
   }
 
   // Rules added after a league was created read as their defaults (no change is reported)
@@ -655,6 +703,9 @@
       case 'hofWait': return value + (value === 1 ? ' year' : ' years');
       case 'playerGender': case 'coachGender': case 'ownerGender': return (o[key][value] || {}).label || String(value);
       case 'playerFemalePct': case 'coachFemalePct': case 'ownerFemalePct': return value + '%';
+      case 'draftEnabled': case 'draftRounds': case 'lotteryEnabled': case 'lotteryFormat': case 'lotteryEligibility': case 'lotteryBottom': case 'lotteryDraws': case 'lotteryOdds':
+      case 'draftMinAge': case 'draftMaxAge': case 'draftClassSize': case 'draftClassCustom': case 'draftQuality': case 'pickTrading': case 'stepienRule': case 'rookieScale':
+        return deps().draftRules.valueLabel(key, value);
       default: return '$' + (value / 1e6).toFixed(1) + 'M';
     }
   }
@@ -679,6 +730,9 @@
     }
     // the draft-pick book follows the horizon (picks already traded keep their owner)
     if (key === 'tradePickYears' && x.trades && save.teams) x.trades.ensure(save);
+    // the rookie draft turned on or off for a draft not yet under way (scripts/draft.js), and the pick book
+    if ((key === 'draftEnabled' || key === 'draftRounds') && save.draft && x.draft && x.draft.onRulesChanged) x.draft.onRulesChanged(save);
+    if ((key === 'draftEnabled' || key === 'draftRounds') && x.trades && save.teams) x.trades.ensure(save);
     if (key === 'seasonGames' && Array.isArray(save.owners) && x.ownership.rescaleWinTargets) {
       save.owners.forEach(function (o) { x.ownership.rescaleWinTargets(o, value); });
     }
@@ -716,6 +770,9 @@
     // the playoff format must fit the league: conference halves, play-in places, enough teams
     var pp = playoffProblem(want, save.teams, save);
     if (pp) { result.errors = {}; result.errors[pp.key] = pp.text; return result; }
+    // the lottery must fit the league, and outstanding traded picks block removing their draft or round
+    var dp = deps().draftRules.problem(want, save.teams) || draftObligation(save, want);
+    if (dp) { result.errors = {}; result.errors[dp.key] = dp.text; return result; }
     // every game needs two teams: an odd number of teams can't play an odd season length, now or
     // after an approved expansion (scripts/expansion.js)
     var X = deps().expansion;
@@ -1165,6 +1222,8 @@
     var source = Array.isArray(setup.teams) ? setup.teams.map(T.normalize) : T.defaultLeague();
     var pfProblem = playoffProblem(ruleCheck.values, source);
     if (pfProblem) throw new Error('Invalid playoff format: ' + pfProblem.text);
+    var drProblem = deps().draftRules.problem(ruleCheck.values, source);
+    if (drProblem) throw new Error('Invalid draft lottery: ' + drProblem.text);
     var leagueCheck = T.validateLeague(source, { minPerConference: playoffTeamsPerConference(ruleCheck.values) });
     if (!leagueCheck.valid) throw new Error('Invalid league teams: ' + leagueCheck.errors.join('; '));
 
@@ -1399,6 +1458,25 @@
     var x = deps().playoffFormat.structure(rules || DEFAULT_RULES, null, { rulesOnly: true });
     return x.split && x.pools.length ? x.pools[0].need : 0;
   }
+  /**
+   * Traded draft picks the new draft rules would orphan: turning the draft off, or dropping rounds
+   * that traded picks belong to. -> { key, text } | null (the change waits until they're resolved)
+   */
+  function draftObligation(save, want) {
+    var book = save.draftPicks && save.draftPicks.picks, cur = deps().draftRules.read(nextSeasonRules(save));
+    if (!book) return null;
+    var off = want.draftEnabled === 'off' && cur.draftEnabled !== 'off', fewer = want.draftRounds < cur.draftRounds;
+    if (!off && !fewer) return null;
+    var owed = Object.keys(book).map(function (id) { return book[id]; }).filter(function (k) {
+      return k.status === 'active' && k.ownerId !== k.originalTeamId && (off || k.round > want.draftRounds);
+    });
+    if (!owed.length) return null;
+    var DR = deps().draftRules;
+    return off
+      ? { key: 'draftEnabled', text: owed.length + ' traded draft pick' + (owed.length === 1 ? ' is' : 's are') + ' still owed to other teams. The draft can’t be turned off until ' + (owed.length === 1 ? 'it has' : 'they have') + ' been used: picks already traded keep their owners.' }
+      : { key: 'draftRounds', text: owed.length + ' traded ' + DR.roundWord(want.draftRounds + 1).replace('-round', '') + '-round-or-later pick' + (owed.length === 1 ? ' is' : 's are') + ' still owed to other teams, so the draft can’t drop below ' + cur.draftRounds + ' rounds until ' + (owed.length === 1 ? 'it has' : 'they have') + ' been used.' };
+  }
+
   /** The playoff format against a league's teams: the first problem { key, text } or null. */
   function playoffProblem(rules, teams, save) {
     var names = {};
@@ -2132,6 +2210,15 @@
         o.gender = c && c.name === o.name ? c.gender : null;
       });
       s.schemaVersion = 54;
+      return s;
+    },
+    // v54 -> v55: Draft & Lottery settings (scripts/draft-rules.js). Every rule takes the default,
+    // which is how the draft already worked (two rounds, a weighted four-pick lottery for the
+    // non-playoff teams, about 1.5 prospects a pick, ages 19–23, the rookie scale, the Stepien rule).
+    54: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) DRAFT_RULES.forEach(function (k) { if (r[k] === undefined) r[k] = DEFAULT_RULES[k]; });
+      s.schemaVersion = 55;
       return s;
     }
   };

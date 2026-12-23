@@ -205,7 +205,8 @@
     D.Sim.milestones(save, Y).forEach(function (m) { ms[m.key] = m.date; });
     var finals = (s.games || []).filter(function (g) { return g.phase === 'finals' && g.status !== 'canceled'; }).map(function (g) { return g.date; }).sort()[0] || null;
     var pi = (typeof HDPlayoffFormat !== 'undefined' ? HDPlayoffFormat : require('./playoff-format.js')).ofSeason(s).playIn;
-    var hasDraft = !!(save.draft);
+    var DRl = typeof HDDraftRules !== 'undefined' ? HDDraftRules : require('./draft-rules.js'), lr = save.league && save.league.rules;   // eslint-disable-line no-undef
+    var hasDraft = !!(save.draft) && DRl.read(lr).draftEnabled === 'on', hasLottery = hasDraft && DRl.lotteryOn(lr), noDraft = !!(save.draft) && !hasDraft;
     var list = [
       cfg.preseasonGames > 0 ? { key: 'preseason', label: 'Preseason opens', date: c.preseasonStart } : null,
       { key: 'opening', label: 'Regular season opens', date: c.opening, major: true },
@@ -220,8 +221,9 @@
       { key: 'finals', label: 'League Finals', date: finals, major: true, note: finals ? null : 'Set when the conference finals end' },
       'protection' in ms ? { key: 'protection', label: 'Expansion protection period opens', date: ms.protection, major: true } : null,
       'expansionDraft' in ms ? { key: 'expansionDraft', label: 'Expansion draft', date: ms.expansionDraft, major: true } : null,
-      hasDraft ? { key: 'lottery', label: 'Draft lottery', date: ms.lottery || null, note: ms.lottery ? null : 'After the expansion draft' } : null,
+      hasLottery ? { key: 'lottery', label: 'Draft lottery', date: ms.lottery || null, note: ms.lottery ? null : 'After the expansion draft' } : null,
       hasDraft ? { key: 'draft', label: 'Draft', date: ms.draft, major: true } : null,
+      noDraft ? { key: 'draft', label: 'No draft: incoming players enter free agency', date: D.Season.dates(Y).draft } : null,
       { key: 'options', label: 'Player and team option deadline', date: D.Season.dates(Y).options },
       { key: 'freeAgency', label: 'Free agency opens · the next season can begin', date: ms.freeAgency || D.Season.dates(Y).freeAgency, major: true }
     ].filter(Boolean);

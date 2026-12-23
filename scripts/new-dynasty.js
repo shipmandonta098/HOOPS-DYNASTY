@@ -256,6 +256,18 @@
       onChange: function () { if (typeof updateRuleDetails === 'function' && ruleEls.densityRules) updateRuleDetails('ps'); if (leaguePresets) leaguePresets.refresh(); }
     });
     psui.sections.forEach(function (sec) { $('[data-personnel-rules]').appendChild(sec); });
+    // Draft & Lottery (scripts/draft-settings-ui.js): the lottery is checked against the league being set up
+    var dsui = window.HDDraftSettingsUI.build({
+      prefix: 'nd-ds', rules: D.DEFAULT_RULES,
+      teams: function () { return typeof league !== 'undefined' && league ? league : window.HDTeams.defaultLeague(); },
+      allRules: function () { return typeof pfui !== 'undefined' && pfui ? pfui.values() : {}; },
+      onChange: function () { if (typeof updateRuleDetails === 'function' && ruleEls.densityRules) updateRuleDetails('ds'); if (leaguePresets) leaguePresets.refresh(); }
+    });
+    dsui.sections.forEach(function (sec) { $('[data-draft-rules]').appendChild(sec); });
+    $('[data-ds-defaults]').addEventListener('click', function () {
+      dsui.set(D.DEFAULT_RULES);
+      if (leaguePresets) leaguePresets.refresh();
+    });
     $('[data-sched-defaults]').addEventListener('click', function () {
       sched.set(window.HDScheduleSettingsUI.standardRules(sched.values().calendarFormat));   // keeps the calendar format
       if (leaguePresets) leaguePresets.refresh();
@@ -276,12 +288,13 @@
         backToBacks: ruleEls.backToBacks.value,
         allStarBreak: ruleEls.allStarBreak.value, holidayGames: ruleEls.holidayGames.value,
         travelOptimization: ruleEls.travelOptimization.value, densityRules: ruleEls.densityRules.value
-      }, sched.values(), pfui.values(), psui.values());
+      }, sched.values(), pfui.values(), psui.values(), dsui.values());
     }
     function setRules(r) {
       sched.set(r);
       pfui.set(r);
       psui.set(r);
+      dsui.set(r);
       root.querySelector('input[name="nd-difficulty"][value="' + r.difficulty + '"]').checked = true;
       ruleEls.rosterSize.value = String(r.rosterSize);
       ruleEls.salaryCapM.value = (r.salaryCap / 1e6).toFixed(1);
@@ -293,16 +306,24 @@
     var RULE_ERROR_INPUT = { rosterSize: 'rosterSize', salaryCap: 'salaryCapM', luxuryTax: 'luxuryTaxM' };
     function showRuleErrors(errors) {
       if (typeof psui !== 'undefined' && psui) psui.showErrors(errors);
+      if (typeof dsui !== 'undefined' && dsui) dsui.showErrors(errors);
       Object.keys(RULE_ERROR_INPUT).forEach(function (k) {
         var msg = errors[k] || '';
         $('[data-rule-error="' + k + '"]').textContent = msg;
         ruleEls[RULE_ERROR_INPUT[k]].setAttribute('aria-invalid', msg ? 'true' : 'false');
       });
     }
+    var inDetails = false;     // a panel refreshing the others calls back here: refresh each panel once
     function updateRuleDetails(fromSched) {
-      if (!fromSched) sched.refresh();
-      if (fromSched !== 'pf' && typeof pfui !== 'undefined' && pfui) pfui.refresh();     // the playoff panel follows the league and the calendar
-      if (fromSched !== 'ps' && typeof psui !== 'undefined' && psui) psui.refresh();     // estimates follow the league size and roster size
+      if (!inDetails) {
+        inDetails = true;
+        try {
+          if (!fromSched) sched.refresh();
+          if (fromSched !== 'pf' && typeof pfui !== 'undefined' && pfui) pfui.refresh();     // the playoff panel follows the league and the calendar
+          if (fromSched !== 'ps' && typeof psui !== 'undefined' && psui) psui.refresh();     // estimates follow the league size and roster size
+          if (fromSched !== 'ds' && typeof dsui !== 'undefined' && dsui) dsui.refresh();     // lottery teams follow the league and the playoff format
+        } finally { inDetails = false; }
+      }
       var v = rulesValues();
       $('[data-rule-detail="difficulty"]').textContent = (O.difficulty[v.difficulty] || {}).detail || '';
       SCHED.forEach(function (x) {
@@ -431,12 +452,13 @@
         inputs[firstBad].focus();
         return;
       }
-      var schedCheck = sched.refresh(), pfCheck = pfui.refresh();
-      if (!rules.valid || Object.keys(schedCheck.errors).length || Object.keys(pfCheck.errors).length) {
+      var schedCheck = sched.refresh(), pfCheck = pfui.refresh(), dsCheck = dsui.refresh();
+      if (!rules.valid || Object.keys(schedCheck.errors).length || Object.keys(pfCheck.errors).length || Object.keys(dsCheck.errors).length) {
         selectTab('rules');
+        dsui.showErrors(Object.assign({}, rules.errors, dsCheck.errors));
         var badKey = Object.keys(RULE_ERROR_INPUT).filter(function (k) { return rules.errors[k]; })[0];
         if (badKey) ruleEls[RULE_ERROR_INPUT[badKey]].focus();
-        else if (!sched.focusError() && !pfui.focusError()) { var pb = root.querySelector('.ps-panel [aria-invalid="true"]'); if (pb) pb.focus(); }
+        else if (!sched.focusError() && !pfui.focusError() && !dsui.focusError()) { var pb = root.querySelector('.ps-panel [aria-invalid="true"]'); if (pb) pb.focus(); }
         return;
       }
       options.navigate(2);
@@ -468,6 +490,9 @@
       // the playoff format must fit the league as customized (conference halves, enough teams)
       var pp = !errs.length && rv.valid ? D.playoffProblem(rv.values, league) : null;
       if (pp) errs.push(pp.text + ' (League Rules › Playoffs)');
+      // the lottery must fit the league as customized (League Rules › Draft & Lottery)
+      var dp = !errs.length && rv.valid ? window.HDDraftRules.problem(rv.values, league) : null;
+      if (dp) errs.push(dp.text + ' (League Rules › Draft & Lottery)');
       return errs;
     }
 

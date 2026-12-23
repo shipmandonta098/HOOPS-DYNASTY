@@ -146,6 +146,8 @@
         return r;
       }).catch(function () { say('The change couldn’t be saved.'); return null; });
     }
+    // ['1', '1st round'], … for every round of the rules
+    function roundOpts(n) { var o = []; for (var r = 1; r <= n; r++) o.push([String(r), window.HDDraftRules.roundShort(r) + ' round']); return o; }
     function say(text) { if (msgHost) msgHost.textContent = text || ''; }
 
     function draw() {
@@ -223,7 +225,7 @@
     }
     function projText(pr) {
       if (!pr) return 'Undrafted';
-      return (pr.round === 1 ? '1st' : '2nd') + ' rd · No. ' + pr.overall;
+      return window.HDDraftRules.roundShort(pr.round) + ' rd · No. ' + pr.overall;
     }
 
     var COLS = [
@@ -262,7 +264,7 @@
         select('dr-nat', 'Nationality', state.nat, [['', 'All'], ['US', 'United States'], ['intl', 'International']].concat(Object.keys(nats).filter(function (c) { return c !== 'US'; }).sort().map(function (c) { return [c, window.HDNationalities.countryName(c)]; })), 'data-dr-nat'),
         select('dr-ovr', 'OVR', state.ovr, [['', 'Any'], ['50', '50+'], ['55', '55+'], ['60', '60+'], ['65', '65+'], ['70', '70+']], 'data-dr-ovr'),
         select('dr-pot', 'POT', state.pot, [['', 'Any'], ['60', '60+'], ['70', '70+'], ['80', '80+'], ['90', '90+']], 'data-dr-potf'),
-        roomCur ? null : select('dr-round', 'Projected', state.round, [['', 'All'], ['1', '1st round'], ['2', '2nd round'], ['u', 'Undrafted']], 'data-dr-round')
+        roomCur ? null : select('dr-round', 'Projected', state.round, [['', 'All']].concat(roundOpts(DR().overview(save).rounds)).concat([['u', 'Undrafted']]), 'data-dr-round')
       ]));
       var q = state.q.trim().toLowerCase();
       var list = rows.filter(function (r) {

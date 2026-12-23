@@ -697,7 +697,7 @@
           var mineP = pk.filter(function (a) { return a.to === to; });
           var k0 = mineP[0];
           who = mineP.length > 1 ? word(mineP.length) + ' draft picks'
-            : (k0.originalTeamId && k0.originalTeamId !== from ? poss(city(save, k0.originalTeamId)) + ' ' : '') + k0.year + ' ' + (k0.round === 1 ? 'first' : 'second') + '-round pick';
+            : (k0.originalTeamId && k0.originalTeamId !== from ? poss(city(save, k0.originalTeamId)) + ' ' : '') + k0.year + ' ' + (typeof HDDraftRules !== 'undefined' ? HDDraftRules : require('./draft-rules.js')).roundWord(k0.round) + ' pick';
           return out(user ? 2 : 1, 'trade', city(save, to) + ' acquire ' + who + ' from ' + city(save, from) + (three ? three : '') + '.');
         }
         var hd = to && from && !three ? city(save, to) + ' acquire ' + who + ' from ' + city(save, from) + '.' : city(save, to || teams[0]) + ' acquire ' + who + (three || ' in trade') + '.';

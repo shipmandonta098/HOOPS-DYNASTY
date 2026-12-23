@@ -39,8 +39,10 @@
 
    Generation: HDPlayerRatings.generateDraftClass (the existing prospect
    distribution: class strength varies, most prospects far below starters,
-   rare day-one players and rare elite ceilings) at CONFIG.classPerPick
-   prospects per pick, then the same identity, bio, portrait, personality,
+   rare day-one players and rare elite ceilings) at HDDraftRules.classSize
+   prospects (league rules draftClassSize / draftClassCustom), shifted by the
+   draftQuality rule (seeded per class for Randomized; Normal leaves the
+   distribution untouched) and aged draftMinAge..draftMaxAge, then the same identity, bio, portrait, personality,
    mental and tendency pipeline as every generated player. Ids are permanent
    ('pl-dr<D>-NNN'); the class is generated once and stored.
 
@@ -50,15 +52,20 @@
    prospect's rank only moves when an evaluation actually changes; a new
    class shows NEW for CONFIG.newDays.
 
-   Draft order: round 1 = lottery teams (non-playoff teams; play-in losers
-   included) then playoff teams, round 2 = every team, both by record, worst
-   first (ties: a seeded coin). During the season the order is a projection
-   (record so far, weighed with roster strength early on). The lottery draws
-   CONFIG.draws picks with NBA-style weights (scaled to the number of
-   lottery teams); it can't be skipped and is never shown before it's held.
-   Owners and protections come from the pick book (save.draftPicks): a pick
-   traded on draft night is used by its new owner. Protections aren't
-   supported by the pick book, so every pick is Unprotected.
+   Draft order (rules: scripts/draft-rules.js): round 1 = lottery teams
+   (lotteryEligibility: non-playoff teams with play-in losers, the bottom N
+   records, or every team) then the rest, rounds 2..draftRounds = every team,
+   all by record, worst first (ties: a seeded coin). During the season the
+   order is a projection (record so far, weighed with roster strength early
+   on). The lottery draws lotteryDraws picks with the lotteryFormat weights
+   (Weighted: NBA-style, scaled to the number of lottery teams; Equal; Custom
+   odds; Inverse / lottery off: no draw, worst record first); it can't be
+   skipped and is never shown before it's held. With draftEnabled off the
+   class still generates and enters free agency on draft night (release).
+   Structural rules change only between drafts (HDDynasty RULE_TIMING
+   'draft'). Owners come from the pick book (save.draftPicks): a pick traded
+   on draft night is used by its new owner. Protections aren't supported by
+   the pick book yet, so every pick is Unprotected.
 
    CPU selections: the Big Board, the team's direction (HDTrades), needs by
    position, roster depth under contract, age and upside, plus seeded noise
@@ -81,12 +88,13 @@
       Tendencies: require('./player-tendencies.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
       Tx: require('./transactions.js'), FA: require('./free-agency.js'), Trades: require('./trades.js'), Schedule: require('./schedule.js'),
       Standings: require('./standings.js'), News: require('./news.js'), CareerStats: require('./career-stats.js'), Roster: require('./roster.js'),
-      Expansion: require('./expansion.js')
+      Expansion: require('./expansion.js'), DRules: require('./draft-rules.js')
     } : {
       R: root.HDRandom, Season: root.HDSeason, Ratings: root.HDPlayerRatings, Personnel: root.HDPersonnel, Portraits: root.HDPortraits, Identity: root.HDPlayerIdentity,
       Bio: root.HDPlayerBio, Morale: root.HDMorale, Mental: root.HDPlayerMental, Tendencies: root.HDTendencies, Contracts: root.HDContracts,
       Rules: root.HDContractRules, Tx: root.HDTransactions, FA: root.HDFreeAgency, Trades: root.HDTrades, Schedule: root.HDSchedule,
-      Standings: root.HDStandings, News: root.HDNews, CareerStats: root.HDCareerStats, Roster: root.HDRoster, Expansion: root.HDExpansion
+      Standings: root.HDStandings, News: root.HDNews, CareerStats: root.HDCareerStats, Roster: root.HDRoster, Expansion: root.HDExpansion,
+      DRules: root.HDDraftRules
     };
   });
   if (node) module.exports = api;
@@ -96,11 +104,7 @@
 
   var VERSION = 1;
   var CONFIG = {
-    rounds: 2,
-    classPerPick: 1.5,            // prospects per pick (90 for 30 teams × 2 rounds)
-    classExtra: 10,               // never fewer than picks + this
-    draws: 4,                     // lottery picks drawn
-    lotteryWeights: [140, 140, 140, 125, 105, 90, 75, 60, 45, 30, 20, 15, 10, 5],   // per 1000, worst record first (14 teams)
+    // rounds, class size, lottery format / eligibility / draws: League Rules › Draft & Lottery (scripts/draft-rules.js)
     newDays: 14,                  // NEW on the Big Board this long after the class is revealed
     prior: 12,                    // projected order: games of roster-strength prior blended with the record
     cpuNoise: 2.4,                // official draft: sd of a CPU team's read on each prospect (board points)
@@ -119,6 +123,12 @@
   function roster(save, teamId) { return (save.players || []).filter(function (p) { return p.teamId === teamId; }); }
   function fullName(p) { return deps().Identity.fullName(p); }
   function nTeams(save) { return (save.teams || []).length; }
+  // League Rules › Draft & Lottery (every key present: old saves read as the defaults)
+  function rules(save) { return deps().DRules.read(save.league && save.league.rules); }
+  function roundsOf(save) { return rules(save).draftRounds; }
+  function draftOn(save) { return rules(save).draftEnabled === 'on'; }
+  // A year with no draft (the rule is off): its class enters free agency on draft night
+  function noDraft(y) { return !!(y && y.noDraft); }
 
   /* --- store ------------------------------------------------------------------------------------ */
 
@@ -177,10 +187,7 @@
 
   /* --- generation -------------------------------------------------------------------------------- */
 
-  function classSize(save) {
-    var picks = nTeams(save) * CONFIG.rounds;
-    return Math.max(picks + CONFIG.classExtra, Math.round(picks * CONFIG.classPerPick));
-  }
+  function classSize(save) { return deps().DRules.classSize(save.league && save.league.rules, nTeams(save)); }
   function usedIds(save) {
     var ids = {};
     (save.players || []).concat(save.freeAgents || [], save.retiredPlayers || [], prospects(save)).forEach(function (p) { ids[p.id] = true; });
@@ -190,7 +197,12 @@
   function generateClass(save, D) {
     var d = deps(), s = store(save), seed = s.seed, size = classSize(save);
     var share = d.Personnel.share(save.league && save.league.rules, 'players');     // the Players setting (scripts/personnel.js)
-    var rated = d.Ratings.generateDraftClass(seed + ':' + D, { size: size, gender: share });
+    var DRl = d.DRules, lr = save.league && save.league.rules, AW = (typeof HDRatingConfig !== 'undefined' ? HDRatingConfig : require('../data/rating-config.js')).DRAFT.AGE_WEIGHTS;   // eslint-disable-line no-undef
+    // class quality (a 'random' level is drawn on its own stream) and ages: the standard class passes neither
+    var level = DRl.qualityLevel(lr, d.R.rng('draft-quality:' + seed + ':' + D).next()), gen = { size: size, gender: share };
+    if (level !== 'normal') gen.quality = DRl.QUALITY[level];
+    if (!DRl.agesStandard(lr)) gen.ages = DRl.ageWeights(lr, AW);
+    var rated = d.Ratings.generateDraftClass(seed + ':' + D, gen);
     var ids = usedIds(save), used = {}, list = [];
     (save.players || []).concat(save.freeAgents || [], save.retiredPlayers || [], prospects(save)).forEach(function (p) { if (p.firstName) used[d.Identity.fold(fullName(p))] = true; });
     var jr = d.R.rng('draft-jersey:' + seed + ':' + D);
@@ -221,7 +233,9 @@
     // a new class replaces the previous one (that draft is complete: its players moved on)
     s.prospects = s.prospects.filter(function (p) { return p.prospect && p.prospect.year === D; }).concat(list);
     var y = s.years[D] = { year: D, status: 'scheduled', revealed: today(save), size: list.length, ids: list.map(function (p) { return p.id; }),
-      board: null, mock: null, lottery: null, order: null, selections: [], undrafted: [] };
+      board: null, mock: null, lottery: null, order: null, selections: [], undrafted: [], quality: level };
+    // the rookie draft is off: the class is the year's incoming players, free agents on draft night
+    if (!draftOn(save)) { y.status = 'skipped'; y.noDraft = true; }
     refreshBoard(save, D);
     newsClass(save, y);
     return y;
@@ -369,51 +383,53 @@
     return { official: false, ids: out };
   }
 
-  function lotteryWeights(L) {
-    var base = CONFIG.lotteryWeights, out = [];
-    for (var i = 0; i < L; i++) out.push(L === 1 ? base[0] : base[Math.round(i * (base.length - 1) / (L - 1))]);
-    return out;
-  }
-  var ODDS_CACHE = {};
-  // P(team i gets pick k) for k = 1..draws, drawing without replacement by weight
+  // Drawing weights for L lottery teams (the rules' format: weighted, equal or custom odds)
+  function lotteryWeights(L, save) { return deps().DRules.weights(save ? save.league.rules : null, L); }
+  // P(team i gets pick k) for k = 1..draws, drawing without replacement by weight (HDDraftRules.oddsTable)
   function lotteryOdds(weights, draws) {
-    var key = weights.join(',') + '|' + draws;
-    if (ODDS_CACHE[key]) return ODDS_CACHE[key];
-    var L = weights.length, out = weights.map(function () { var a = []; for (var k = 0; k < draws; k++) a.push(0); return a; });
-    (function walk(depth, taken, prob, left) {
-      if (depth === draws || prob < 1e-9) return;
-      for (var i = 0; i < L; i++) {
-        if (taken[i]) continue;
-        var p = prob * weights[i] / left;
-        out[i][depth] += p;
-        taken[i] = true; walk(depth + 1, taken, p, left - weights[i]); taken[i] = false;
-      }
-    })(0, {}, 1, weights.reduce(function (s, w) { return s + w; }, 0));
-    ODDS_CACHE[key] = out;
-    return out;
+    var t = deps().DRules.oddsTable(weights, draws);
+    return t.slots.map(function (row) { return row.slice(0, draws); });
   }
+  function drawsFor(save, field) { return deps().DRules.draws(save.league.rules, field.teams.length, field.weights); }
 
   /** The lottery's state. -> { key: 'upcoming'|'awaiting'|'completed'|'disabled', label, date, detail } */
   function lotteryStatus(save, D) {
     D = D == null ? currentYear(save) : D;
     var y = yearRec(save, D), date = lotteryOn(save, D);
     if (y && y.lottery) return { key: 'completed', label: 'Completed', date: y.lottery.date, detail: 'Held ' + deps().Season.formatDate(y.lottery.date, 'medium') + '.' };
-    if (y && (y.status === 'skipped' || y.status === 'complete')) return { key: 'disabled', label: 'Not held', date: null, detail: 'No lottery was held for this draft.' };
+    if (y && (y.status === 'skipped' || y.status === 'complete')) return { key: 'disabled', label: 'Not held', date: null, detail: noDraft(y) ? 'The rookie draft is off this year (League Rules › Draft & Lottery).' : 'No lottery was held for this draft.' };
+    // no lottery by rule: the order follows the standings (League Rules › Draft & Lottery)
+    if (!deps().DRules.lotteryOn(save.league.rules)) return { key: 'off', label: 'No lottery', date: null, detail: 'No lottery: the draft order follows the regular-season standings, worst record first.' };
     if (lotteryBlocked(save, D)) return { key: 'upcoming', label: 'Upcoming', date: date, detail: 'Held after the expansion draft' + (date ? ' (' + deps().Season.formatDate(date, 'medium') + ')' : ', once the Finals end') + '.' };
-    var newIds = joining(save, D), po = playoffTeams(save), lot = (save.teams || []).filter(function (t) { return !po.ids[t.id] && newIds.indexOf(t.id) === -1; });
-    if (po.official && lot.length < 2) return { key: 'disabled', label: 'Disabled', date: null, detail: 'Every team but one made the playoffs: the order follows the standings.' };
-    var ready = po.official;
+    var fld = lotteryField(save, D);
+    if (fld.official && fld.teams.length < 2) return { key: 'disabled', label: 'Disabled', date: null, detail: 'Fewer than two teams are eligible for the lottery: the order follows the standings.' };
+    var ready = fld.official;
     if (cmp(today(save), date) >= 0 && ready) return { key: 'awaiting', label: 'Awaiting Results', date: date, detail: 'The lottery is held today.' };
     if (cmp(today(save), date) >= 0) return { key: 'upcoming', label: 'Upcoming', date: date, detail: 'Held once the regular season and play-in are complete.' };
     return { key: 'upcoming', label: 'Upcoming', date: date, detail: 'Scheduled for ' + deps().Season.formatDate(date, 'medium') + '.' };
   }
 
   /** Lottery teams in pre-lottery order with their weights (official once the playoff field is set). */
+  /**
+   * Lottery teams in pre-lottery order, the rest of round 1 (playoff), and the drawing weights.
+   * Eligibility (League Rules): non-playoff teams (official once the playoff field is set), the
+   * bottom N records or every franchise (official once the regular season is over). New franchises
+   * in an expansion year stay out. Without a lottery the same field orders round 1 by record.
+   */
   function lotteryField(save, D) {
-    var po = playoffTeams(save), newIds = joining(save, D), ids = (save.teams || []).map(function (t) { return t.id; }).filter(function (id) { return newIds.indexOf(id) === -1; });
-    var lot = byRecord(save, D, ids.filter(function (id) { return !po.ids[id]; }), !po.official && !regularDone(save));
-    return { official: po.official, teams: lot, playoff: byRecord(save, D, ids.filter(function (id) { return po.ids[id]; }), !po.official && !regularDone(save)),
-      weights: lotteryWeights(lot.length) };
+    var r = rules(save), newIds = joining(save, D), done = regularDone(save);
+    var ids = (save.teams || []).map(function (t) { return t.id; }).filter(function (id) { return newIds.indexOf(id) === -1; });
+    var lot, rest, official;
+    if (r.lotteryEligibility === 'non-playoff') {
+      var po = playoffTeams(save), proj = !po.official && !done;
+      lot = byRecord(save, D, ids.filter(function (id) { return !po.ids[id]; }), proj);
+      rest = byRecord(save, D, ids.filter(function (id) { return po.ids[id]; }), proj);
+      official = po.official;
+    } else {
+      var all = byRecord(save, D, ids, !done), n = r.lotteryEligibility === 'all' ? all.length : Math.min(r.lotteryBottom, all.length);
+      lot = all.slice(0, n); rest = all.slice(n); official = done;
+    }
+    return { official: official, teams: lot, playoff: rest, weights: lotteryWeights(lot.length, save) };
   }
   function regularDone(save) {
     var s = seasonRec(save);
@@ -428,15 +444,16 @@
     if (y.lottery) return { ran: false, reason: 'done', lottery: y.lottery };
     if (lotteryBlocked(save, D)) return { ran: false, reason: 'expansion' };
     var st = lotteryStatus(save, D);
-    if (st.key === 'disabled') return { ran: false, reason: 'disabled' };
+    if (st.key === 'disabled' || st.key === 'off') return { ran: false, reason: st.key };
     if (!opts.force && st.key !== 'awaiting') return { ran: false, reason: 'not-yet' };
     var f = lotteryField(save, D);
     if (!f.official) return { ran: false, reason: 'field-not-set' };
     var r = deps().R.rng('draft-lottery:' + store(save).seed + ':' + D);
-    var draws = Math.min(CONFIG.draws, f.teams.length), left = f.teams.map(function (id, i) { return { id: id, w: f.weights[i] }; }), drawn = [];
+    var draws = drawsFor(save, f), left = f.teams.map(function (id, i) { return { id: id, w: f.weights[i] }; }), drawn = [];
     for (var k = 0; k < draws; k++) {
       var total = left.reduce(function (s, x) { return s + x.w; }, 0), x = r.next() * total, i = 0;
-      for (; i < left.length - 1; i++) { x -= left[i].w; if (x <= 0) break; }
+      for (; i < left.length - 1; i++) { x -= left[i].w; if (x <= 0 && left[i].w > 0) break; }
+      while (!(left[i].w > 0) && i > 0) i--;              // a 0% team is never drawn (custom odds)
       drawn.push(left[i].id); left.splice(i, 1);
     }
     var order = drawn.concat(f.teams.filter(function (id) { return drawn.indexOf(id) === -1; }));
@@ -466,18 +483,21 @@
       mode = y.status === 'complete' ? 'complete' : 'official';
     } else if (y.lottery) mode = 'official';
     else if (lot.key === 'disabled') mode = 'official';
+    else if (lot.key === 'off') mode = field.official ? 'official' : done ? 'final' : 'projected';     // no lottery: set once the field is
     else mode = field.official || done ? 'final' : 'projected';
     var seeds = {}, odds = {};
     field.teams.forEach(function (id, i) { seeds[id] = i + 1; });
-    var oddsTable = lotteryOdds(field.weights, Math.min(CONFIG.draws, field.teams.length));
-    field.teams.forEach(function (id, i) { odds[id] = oddsTable[i]; });
+    var nDraw = lot.key === 'off' ? 0 : drawsFor(save, field), oddsTable = nDraw ? lotteryOdds(field.weights, nDraw) : null;
+    if (oddsTable) field.teams.forEach(function (id, i) { odds[id] = oddsTable[i]; });
+    if (lot.key === 'off') seeds = {};                    // no lottery positions
     if (y.lottery) {
       seeds = {}; odds = y.lottery.odds;
       y.lottery.teams.forEach(function (id, i) { seeds[id] = i + 1; });
       r1 = y.lottery.order.concat(byRecord(save, D, ids.filter(function (id) { return y.lottery.order.indexOf(id) === -1; }), false));
     } else r1 = field.teams.concat(field.playoff);
+    // later rounds: every team by record, worst first
     r2 = byRecord(save, D, ids, mode === 'projected');
-    var drawnN = y.lottery ? y.lottery.drawn.length : Math.min(CONFIG.draws, field.teams.length);
+    var drawnN = y.lottery ? y.lottery.drawn.length : nDraw;
     r1 = placeExpansion(save, D, r1, field.teams.length, drawnN);
     r2 = placeExpansion(save, D, r2, field.teams.length, drawnN);
     var slots = [];
@@ -485,14 +505,14 @@
       slots = y.order.map(function (pid) { var pk = book[pid]; return pk ? { pickId: pid, round: pk.round, team: pk.originalTeamId } : null; }).filter(Boolean);
     } else {
       r1.forEach(function (id) { slots.push({ pickId: d.Trades.pickId(D, 1, id), round: 1, team: id }); });
-      r2.forEach(function (id) { slots.push({ pickId: d.Trades.pickId(D, 2, id), round: 2, team: id }); });
+      for (var rd = 2; rd <= roundsOf(save); rd++) r2.forEach(function (id) { slots.push({ pickId: d.Trades.pickId(D, rd, id), round: rd, team: id }); });
     }
     var bySel = {};
     (y.selections || []).forEach(function (s) { bySel[s.pickId] = s; });
     var onClock = y.status === 'in-progress' ? (y.selections || []).length : -1;
-    var counts = { 1: 0, 2: 0 };
+    var counts = {};
     var rows = slots.map(function (sl, i) {
-      var pk = book[sl.pickId], n = ++counts[sl.round], lottery = sl.round === 1 && seeds[sl.team] != null;
+      var pk = book[sl.pickId], n = counts[sl.round] = (counts[sl.round] || 0) + 1, lottery = sl.round === 1 && seeds[sl.team] != null;
       var sel = bySel[sl.pickId] || null;
       var status = sel ? 'Selected' : i === onClock ? 'On the clock' : mode === 'projected' ? 'Projected' : mode === 'final' ? (lottery ? 'Lottery pending' : 'Set') : 'Official';
       if (!pk) status = 'Unavailable';
@@ -501,7 +521,7 @@
         jump: y.lottery && lottery ? seeds[sl.team] - n : null, protection: pk ? d.Trades.protectionLabel(pk) : 'Unprotected', status: status, selection: sel,
         pickStatus: pk ? pk.status : null };
     });
-    var label = { projected: 'Projected order (standings to date)', final: 'Final standings · lottery pending', official: 'Official order', complete: 'Final draft order' }[mode];
+    var label = { projected: 'Projected order (standings to date)', final: lot.key === 'off' ? 'Final standings · playoff field pending' : 'Final standings · lottery pending', official: 'Official order', complete: 'Final draft order' }[mode];
     return { year: D, mode: mode, label: label, rows: rows };
   }
 
@@ -516,14 +536,15 @@
     if (!c || c.key !== key) {
       var map = {};
       if (y.order) {
-        var n = { 1: 0, 2: 0 };
-        y.order.forEach(function (id) { var m = /-r(\d)-/.exec(id); if (m) map[id] = ++n[m[1]]; });
+        var n = {};
+        y.order.forEach(function (id) { var m = /-r(\d+)-/.exec(id); if (m) map[id] = n[m[1]] = (n[m[1]] || 0) + 1; });
       } else {
         var newIds = joining(save, D), ids = (save.teams || []).map(function (t) { return t.id; }).filter(function (id) { return newIds.indexOf(id) === -1; });
         var r1 = y.lottery.order.concat(byRecord(save, D, ids.filter(function (id) { return y.lottery.order.indexOf(id) === -1; }), false));
         r1 = placeExpansion(save, D, r1, y.lottery.teams.length, y.lottery.drawn.length);
         r1.forEach(function (id, i) { map[deps().Trades.pickId(D, 1, id)] = i + 1; });
-        placeExpansion(save, D, byRecord(save, D, ids, false), y.lottery.teams.length, y.lottery.drawn.length).forEach(function (id, i) { map[deps().Trades.pickId(D, 2, id)] = i + 1; });
+        var later = placeExpansion(save, D, byRecord(save, D, ids, false), y.lottery.teams.length, y.lottery.drawn.length);
+        for (var rd = 2; rd <= roundsOf(save); rd++) later.forEach(function (id, i) { map[deps().Trades.pickId(D, rd, id)] = i + 1; });
       }
       c = { key: key, map: map };
       if (SLOTS) SLOTS.set(save, c);
@@ -646,16 +667,16 @@
     D = D == null ? currentYear(save) : D;
     var y = yearRec(save, D), S = deps().Season, ph = save.calendar.phase, dd = draftDate(D);
     if (!y) return { canStart: false, key: 'none', message: 'No draft class yet.' };
-    if (y.status === 'skipped') return { canStart: false, key: 'skipped', message: 'No draft was held this year: the save started after draft night.' };
+    if (y.status === 'skipped') return { canStart: false, key: 'skipped', message: noDraft(y) ? 'The rookie draft is off (League Rules › Draft & Lottery): this year’s ' + (y.ids || []).length + ' incoming players ' + (y.released ? 'entered free agency on ' + S.formatDate(y.released, 'medium') + '.' : 'enter free agency on draft night, ' + S.formatDate(dd, 'medium') + '.') : 'No draft was held this year: the save started after draft night.' };
     if (y.status === 'complete') return { canStart: false, key: 'complete', message: 'The ' + D + ' draft is complete.' };
     if (y.status === 'in-progress') return { canStart: false, key: 'in-progress', message: 'The draft is under way.' };
     if (ph === 'preseason' || ph === 'regular-season') return { canStart: false, key: 'season', message: 'Draft unavailable during the regular season. The draft opens on ' + S.formatDate(dd, 'medium') + ', after the lottery and the Finals.' };
     var lot = lotteryStatus(save, D);
     if (ph === 'playoffs') {
-      if (lot.key !== 'completed' && lot.key !== 'disabled') return { canStart: false, key: 'lottery', message: 'Waiting for the draft lottery (' + (lot.date ? S.formatDate(lot.date, 'medium') : 'after the play-in') + ') and the Finals.' };
+      if (lot.key !== 'completed' && lot.key !== 'disabled' && lot.key !== 'off') return { canStart: false, key: 'lottery', message: 'Waiting for the draft lottery (' + (lot.date ? S.formatDate(lot.date, 'medium') : 'after the play-in') + ') and the Finals.' };
       return { canStart: false, key: 'playoffs', message: 'Waiting for the Finals to finish. Draft night is ' + S.formatDate(dd, 'medium') + '.' };
     }
-    if (lot.key !== 'completed' && lot.key !== 'disabled') return { canStart: false, key: 'lottery', message: lotteryBlocked(save, D) ? 'Waiting for the expansion draft, then the draft lottery.' : 'Waiting for the draft lottery.' };
+    if (lot.key !== 'completed' && lot.key !== 'disabled' && lot.key !== 'off') return { canStart: false, key: 'lottery', message: lotteryBlocked(save, D) ? 'Waiting for the expansion draft, then the draft lottery.' : 'Waiting for the draft lottery.' };
     if (cmp(today(save), dd) < 0) return { canStart: false, key: 'before-date', message: 'Draft night is ' + S.formatDate(dd, 'medium') + '. Advance to the Draft to begin.' };
     return { canStart: true, key: 'ready', message: 'Draft night: the ' + D + ' draft is ready to begin.' };
   }
@@ -698,12 +719,25 @@
   }
   function iso(y, m, d) { return deps().Season.isoDate(y, m, d); }
 
-  // Rookie contract by round (data/contract-rules.js), signed on draft night
+  /*
+   * Rookie contract, signed on draft night (data/contract-rules.js). Rookie scale on: round 1 →
+   * the four-year scale by slot (scaled to the league's size: the last first-round pick earns the
+   * last scale share in any league), team options in years 3 and 4; later rounds → a two-year
+   * minimum, the second year non-guaranteed. Rookie scale off: the market asking price
+   * (HDFreeAgency.demand), any round, with the usual annual raise.
+   */
   function signRookie(save, p, teamId, round, slot, D, date) {
     var d = deps(), K = d.Contracts, Rules = d.Rules, cap = (save.finances && save.finances.config && save.finances.config.salaryCap) || save.league.rules.salaryCap;
     var names = {}; var t = teamById(save, teamId); if (t) names[teamId] = t.fullName;
+    if (rules(save).rookieScale === 'off') {
+      var dm = d.FA.demand(save, p, null), yrs = [], amt = dm.salary;
+      for (var k = 0; k < dm.years; k++) { yrs.push(Math.min(dm.maximum, amt)); amt = Math.round(amt * (1 + Rules.RAISE)); }
+      return K.sign(save, p.id, yrs, { teamId: teamId, date: date, startSeason: D, type: dm.isMinimum ? 'minimum' : 'veteran',
+        eventKey: 'draft-signing:' + D + ':' + p.id, teamNames: names });
+    }
     if (round === 1) {
-      var base = Rules.rookieScale(slot, cap), sal = base, list = [];
+      var N = Math.max(2, nTeams(save)), scaled = N === 30 ? slot : 1 + (slot - 1) * 29 / (N - 1);
+      var base = Rules.rookieScale(scaled, cap), sal = base, list = [];
       for (var i = 0; i < Rules.ROOKIE.YEARS; i++) { sal = i === 0 ? base : Math.round(sal * Rules.ROOKIE.RAISES[i]); list.push(sal); }
       var opts = {};
       Rules.ROOKIE.TEAM_OPTION_YEARS.forEach(function (n) { opts[n - 1] = 'team'; });
@@ -809,6 +843,9 @@
     y.undrafted = left.map(function (p) { return p.id; });
     store(save).prospects = prospects(save).filter(function (p) { return !(p.prospect && p.prospect.year === D) && left.indexOf(p) === -1; });
     d.FA.ensure(save);                                   // agents and desired roles for the new free agents
+    // picks the class couldn't fill (more selections than prospects) lapse with the draft
+    var book = save.draftPicks && save.draftPicks.picks;
+    if (book) (y.order || []).forEach(function (id) { if (book[id] && book[id].status === 'active') book[id].status = 'lapsed'; });
     y.status = 'complete';
     y.completed = date;
     y.mock = null;                                       // projections are over; the selections are the record
@@ -822,11 +859,13 @@
    */
   function completeForRollover(save) {
     var D = currentYear(save), y = yearRec(save, D);
+    if (noDraft(y) && !y.released) { release(save, D); return { ran: false, made: 0, released: true }; }
     if (!y || y.status === 'complete' || y.status === 'skipped') return { ran: false, made: 0 };
     if (X(save)) X(save).completeForRollover(save);                  // an expansion draft comes first
     y.heldOn = draftDate(D);
     var lday = lotteryOn(save, D) || today(save);
-    if (!y.lottery && lotteryStatus(save, D).key !== 'disabled') runLottery(save, { force: true, date: cmp(today(save), lday) > 0 ? lday : today(save) });
+    var lk = lotteryStatus(save, D).key;
+    if (!y.lottery && lk !== 'disabled' && lk !== 'off') runLottery(save, { force: true, date: cmp(today(save), lday) > 0 ? lday : today(save) });
     if (y.status === 'scheduled') {
       y.order = order(save, D).rows.filter(function (r) { return r.pickStatus === 'active'; }).map(function (r) { return r.pickId; });
       y.status = 'in-progress'; y.selections = []; y.started = today(save);
@@ -835,6 +874,50 @@
     if (y.status !== 'complete') finish(save);
     delete y.heldOn;
     return { ran: true, made: r.made };
+  }
+
+  /**
+   * No draft this year (League Rules › Draft & Lottery): the class enters free agency on draft night
+   * as newly eligible players (p.draft = { year, undrafted: true, noDraft: true }), signed by
+   * negotiation like any free agent.
+   */
+  function release(save, D) {
+    var d = deps(), y = yearRec(save, D);
+    if (!noDraft(y) || y.released) return { ok: false };
+    var date = cmp(today(save), draftDate(D)) >= 0 ? (save.calendar.phase === 'offseason' ? draftDate(D) : today(save)) : today(save);
+    if (cmp(date, today(save)) > 0) date = today(save);
+    var rank = {}; (y.board ? y.board.rows : []).forEach(function (r) { rank[r.id] = r.rank; });
+    var left = prospects(save).filter(function (p) { return p.prospect && p.prospect.year === D; });
+    d.FA.ensure(save);
+    left.forEach(function (p) {
+      delete p.prospect;
+      p.teamId = null;
+      p.draft = { year: D, undrafted: true, noDraft: true, boardRank: rank[p.id] || null };
+      p.fa = { since: date, fromTeamId: null, fromTeamName: null, source: 'undrafted' };
+      save.freeAgents.push(p);
+    });
+    y.undrafted = left.map(function (p) { return p.id; });
+    store(save).prospects = prospects(save).filter(function (p) { return left.indexOf(p) === -1; });
+    d.FA.ensure(save);
+    y.released = date;
+    y.mock = null;
+    if (left.length) story(save, 'draft-none:' + D, { category: 'draft-prospect', importance: 2, teamIds: [], playerIds: lead(save, y, 3).map(function (p) { return p.id; }),
+      headline: left.length + ' newly eligible players enter free agency.',
+      body: 'There is no rookie draft this year: the ' + D + ' class is free to sign with any team.' }, { date: date });
+    return { ok: true, released: left.length };
+  }
+
+  /**
+   * After a draft rule took effect (HDDynasty.applyRuleEffects): a year whose draft hasn't started
+   * follows it. Turning the draft off keeps the revealed class (it enters free agency on draft
+   * night instead); turning it back on before draft night restores the draft. Started, complete
+   * and released drafts never change.
+   */
+  function onRulesChanged(save) {
+    var D = currentYear(save), y = yearRec(save, D);
+    if (!y || y.lottery || y.order) return;
+    if (!draftOn(save) && y.status === 'scheduled') { y.status = 'skipped'; y.noDraft = true; y.mock = null; }
+    else if (draftOn(save) && noDraft(y) && !y.released) { y.status = 'scheduled'; delete y.noDraft; }
   }
 
   /** After the season rollover (free agency trimmed CPU rosters back to the maximum): the new class is revealed. */
@@ -850,13 +933,15 @@
   function process(save, date) {
     var D = currentYear(save), y = yearRec(save, D);
     if (!y) { ensure(save); return; }
+    if (noDraft(y) && !y.released && save.calendar.phase === 'offseason' && cmp(date, draftDate(D)) >= 0) { release(save, D); return; }
     if (y.status === 'skipped' || y.status === 'complete') return;
     if (y.board && y.board.rows.some(function (r) { return r.prev == null; }) && y.revealed && deps().Season.daysBetween(y.revealed, date) >= CONFIG.newDays) {
       y.board.rows.forEach(function (r) { if (r.prev == null) r.prev = r.rank; });
     }
     // the lottery is held at the end of its day (or the first day after the play-in, if later)
     var lday = lotteryOn(save, D);
-    if (!y.lottery && lday && !lotteryBlocked(save, D) && cmp(date, lday) > 0 && lotteryStatus(save, D).key !== 'disabled' && playoffTeams(save).official) runLottery(save, { force: true, date: cmp(deps().Season.addDays(date, -1), lday) > 0 ? deps().Season.addDays(date, -1) : lday });
+    var lkey = lotteryStatus(save, D).key;
+    if (!y.lottery && lday && !lotteryBlocked(save, D) && cmp(date, lday) > 0 && lkey !== 'disabled' && lkey !== 'off' && lotteryField(save, D).official) runLottery(save, { force: true, date: cmp(deps().Season.addDays(date, -1), lday) > 0 ? deps().Season.addDays(date, -1) : lday });
     if (save.calendar.phase === 'offseason' && cmp(date, draftDate(D)) > 0 && y.status !== 'complete') completeForRollover(save);
     if (y.status === 'scheduled' && (save.calendar.phase === 'regular-season' || save.calendar.phase === 'playoffs')) newsMock(save, y, date);
   }
@@ -918,8 +1003,9 @@
     var D = currentYear(save), y = yearRec(save, D), lot = lotteryStatus(save, D), st = status(save, D);
     var mine = upcomingFor(save, save.userTeamId);
     return { year: D, lotteryDate: lotteryOn(save, D), draftDate: draftDate(D), prospects: y && y.status !== 'skipped' ? available(save, D).length : 0,
-      classSize: y ? (y.ids || []).length : 0, rounds: CONFIG.rounds, myPicks: mine, lottery: lot, status: st, yearStatus: y ? y.status : 'none',
-      made: y && y.selections ? y.selections.length : 0, total: y && y.order ? y.order.length : nTeams(save) * CONFIG.rounds };
+      classSize: y ? (y.ids || []).length : 0, rounds: roundsOf(save), myPicks: mine, lottery: lot, status: st, yearStatus: y ? y.status : 'none',
+      noDraft: noDraft(y), quality: y && y.quality || null,
+      made: y && y.selections ? y.selections.length : 0, total: y && y.order ? y.order.length : nTeams(save) * roundsOf(save) };
   }
 
   /* --- news ----------------------------------------------------------------------------------------------- */
@@ -938,10 +1024,32 @@
     var top = lead(save, y, 3);
     if (!top.length || !save.news) return;
     var intl = prospects(save).filter(function (p) { return p.prospect && p.prospect.year === y.year && p.nationality && p.nationality !== 'US'; }).length;
+    var none = noDraft(y);
     story(save, 'draft-class:' + y.year, { category: 'draft-prospect', importance: 2, teamIds: [], playerIds: top.map(function (p) { return p.id; }),
-      headline: 'The ' + y.year + ' draft class takes shape, led by ' + fullName(top[0]) + '.',
-      body: y.size + ' prospects are eligible for the ' + y.year + ' draft (' + intl + ' from outside the United States). The early board: ' +
+      headline: none ? 'The ' + y.year + ' incoming class takes shape, led by ' + fullName(top[0]) + '.' : 'The ' + y.year + ' draft class takes shape, led by ' + fullName(top[0]) + '.',
+      body: y.size + (none ? ' newly eligible players arrive in ' + y.year + ' (no draft: they enter free agency on draft night; ' : ' prospects are eligible for the ' + y.year + ' draft (') + intl + ' from outside the United States). The early board: ' +
         top.map(function (p, i) { return (i + 1) + '. ' + fullName(p) + ' (' + p.position + ', ' + background(p) + ')'; }).join('; ') + '.' });
+    newsStrength(save, y);
+  }
+  /*
+   * The class against this league's earlier classes (scouted POT of its top ten, as on the Big
+   * Board), once there are at least three to compare: a story only for the deepest or thinnest
+   * on record. Hidden development outcomes are never part of it.
+   */
+  function classStrength(save, y) {
+    var pots = (y.board ? y.board.rows : []).slice(0, 10).map(function (r) { var p = anyPlayer(save, r.id); return p ? view(save, save.userTeamId, p).potential : null; }).filter(function (x) { return x != null; });
+    return pots.length ? Math.round(pots.reduce(function (a, b) { return a + b; }, 0) / pots.length * 10) / 10 : null;
+  }
+  function newsStrength(save, y) {
+    y.strength = classStrength(save, y);
+    if (y.strength == null) return;
+    var prev = Object.keys(store(save).years).map(function (k) { return store(save).years[k]; }).filter(function (o) { return o.year < y.year && o.strength != null; });
+    if (prev.length < 3) return;
+    var best = prev.every(function (o) { return y.strength > o.strength; }), worst = prev.every(function (o) { return y.strength < o.strength; });
+    if (!best && !worst) return;
+    story(save, 'draft-strength:' + y.year, { category: 'draft-prospect', importance: 2, teamIds: [], playerIds: lead(save, y, 3).map(function (p) { return p.id; }),
+      headline: best ? 'Scouts call the ' + y.year + ' class the deepest in league history.' : 'Scouts see a thin ' + y.year + ' class.',
+      body: 'The top ten prospects average ' + y.strength + ' potential on the scouting reports, ' + (best ? 'the highest' : 'the lowest') + ' of the league’s ' + (prev.length + 1) + ' classes so far. Prospects still develop at their own pace.' });
   }
   function newsRisers(save, y, rows) {
     var old = {}; y.board.rows.forEach(function (r) { old[r.id] = r.rank; });
@@ -990,7 +1098,7 @@
     story(save, 'draft-pick:' + y.year + ':' + sel.overall, { category: 'draft-pick', importance: sel.overall === 1 ? (user ? 4 : 3) : 2, teamIds: [sel.teamId], playerIds: [sel.playerId],
       headline: sel.overall === 1 ? city(save, sel.teamId) + ' take ' + sel.name + ' first overall in the ' + y.year + ' draft.'
         : city(save, sel.teamId) + ' select ' + sel.name + ' with the ' + ord(sel.overall) + ' pick.',
-      body: sel.name + ' (' + sel.position + ', ' + sel.background + ', age ' + sel.age + ') — ' + (sel.round === 1 ? 'first' : 'second') + ' round, ' + ord(sel.pick) + ' pick' +
+      body: sel.name + ' (' + sel.position + ', ' + sel.background + ', age ' + sel.age + ') — ' + deps().DRules.roundWord(sel.round).replace('-round', '') + ' round, ' + ord(sel.pick) + ' pick' +
         (sel.originalTeamId !== sel.teamId ? ' (from ' + city(save, sel.originalTeamId) + ')' : '') + (sel.rank ? '. Big Board No. ' + sel.rank : '') + (sel.auto ? '. Picked automatically' : '') + '.' }, { date: sel.date });
   }
   function newsFinish(save, y) {
@@ -1029,6 +1137,6 @@
     order: order, slotOf: slotOf, teamNeeds: teamNeeds, choose: choose, mock: mock,
     status: status, start: start, current: current, upcomingFor: upcomingFor, select: select, autoChoice: autoChoice,
     simNext: simNext, simUntilUser: simUntilUser, simRemaining: simRemaining, finish: finish, completeForRollover: completeForRollover,
-    onNewSeason: onNewSeason, process: process, historyYears: historyYears, history: history, overview: overview, isValid: isValid
+    onNewSeason: onNewSeason, onRulesChanged: onRulesChanged, release: release, process: process, historyYears: historyYears, history: history, overview: overview, isValid: isValid
   };
 });

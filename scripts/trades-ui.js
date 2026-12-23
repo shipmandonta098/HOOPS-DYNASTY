@@ -136,7 +136,7 @@
     if (!pk) return el('li', { class: 'tr-asset', text: 'A pick no longer available' });
     var proj = T().projection(save, pk, C);
     return el('li', { class: 'tr-asset' }, [
-      el('span', { class: 'tr-pick-icon', 'aria-hidden': 'true', text: pk.round === 1 ? '1st' : '2nd' }),
+      el('span', { class: 'tr-pick-icon', 'aria-hidden': 'true', text: window.HDDraftRules.roundShort(pk.round) }),
       el('span', { class: 'tr-asset-text' }, [
         el('span', { class: 'tr-asset-name', text: T().pickLabel(save, pk, { ownerId: from }) }),
         el('span', { class: 'fa-sub', text: T().protectionLabel(pk) + (proj.range ? ' · Projected ' + proj.text.replace('Picks ', '') : '') + (pk.originalTeamId !== from ? ' · Originally ' + (teamOf(save, pk.originalTeamId) || {}).abbreviation : '') })
@@ -479,7 +479,7 @@
           var k = row.pick;
           return el('tr', { class: i % 2 ? 'is-alt' : null }, [
             el('td', { class: 'st-col-text', text: String(k.year) }),
-            el('td', { class: 'st-col-text', text: k.round === 1 ? '1st' : '2nd' }),
+            el('td', { class: 'st-col-text', text: window.HDDraftRules.roundShort(k.round) }),
             el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, k.originalTeamId))]),
             showOwner ? el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, k.ownerId))]) : null,
             el('td', { class: 'st-col-text', text: T().protectionLabel(k) }),
