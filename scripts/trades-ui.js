@@ -20,7 +20,8 @@
        Trading Block: what you've made available and the return you prefer;
          add players and picks from your roster.
        Draft Picks: your picks (own and acquired) and the picks you owe, within
-         the league's horizon (Game Settings → Trades).
+         the league's horizon (Settings › Draft & Lottery). Your own picks can be
+         protected when you trade them (HDPickProtections; Build a Trade).
        Untouchables: players you won't move (CPU offers and the finder leave
          them out; not a no-trade clause).
    - Build a Trade: both rosters and pick lists, the legality check with every
@@ -119,6 +120,11 @@
 
   /* --- shared pieces: asset lists, money summary, GM quote ------------------------------------------ */
 
+  // a pick's protection (its own, or the terms being attached in this deal)
+  function pickTermsText(pk, a) {
+    var spec = a && a.protection;
+    return spec ? T().protectionTerms({ protection: spec }) : pk.protection ? T().protectionTerms(pk) : T().protectionLabel(pk);
+  }
   function assetItem(save, a, from, C) {
     if (a.kind === 'player') {
       var p = playerOf(save, a.id);
@@ -139,7 +145,7 @@
       el('span', { class: 'tr-pick-icon', 'aria-hidden': 'true', text: window.HDDraftRules.roundShort(pk.round) }),
       el('span', { class: 'tr-asset-text' }, [
         el('span', { class: 'tr-asset-name', text: T().pickLabel(save, pk, { ownerId: from }) }),
-        el('span', { class: 'fa-sub', text: T().protectionLabel(pk) + (proj.range ? ' · Projected ' + proj.text.replace('Picks ', '') : '') + (pk.originalTeamId !== from ? ' · Originally ' + (teamOf(save, pk.originalTeamId) || {}).abbreviation : '') })
+        el('span', { class: 'fa-sub', text: pickTermsText(pk, a) + (proj.range ? ' · Projected ' + proj.text.replace('Picks ', '') : '') + (pk.originalTeamId !== from ? ' · Originally ' + (teamOf(save, pk.originalTeamId) || {}).abbreviation : '') })
       ])
     ]);
   }
@@ -415,7 +421,7 @@
         check.ok ? el('p', { class: 'tr-ok', text: 'This trade meets every league rule the game enforces.' }) : errorsList(check.errors),
         moneyRows(save, check, user, teamId),
         el('div', { class: 'tr-whys' }, [whyBlock(save, T().why(save, deal, user, C, check), 'For you'), whyBlock(save, T().why(save, deal, teamId, C, check), 'For the ' + (t ? t.name : 'other team'))]),
-        el('p', { class: 'fa-hint', text: 'All picks are unprotected (protections and swaps aren’t supported).' }),
+        el('p', { class: 'fa-hint', text: window.HDDraftRules.read(save.league.rules).pickProtections === 'on' ? 'Protect your own picks when you trade them, in Build a Trade. Pick swaps aren’t supported.' : 'Pick protections are off (League Rules › Draft & Lottery); protections already agreed stay in force. Pick swaps aren’t supported.' }),
         el('div', { class: 'hd-dialog-actions' }, [el('button', { class: 'hd-btn', value: 'close', text: 'Close', autofocus: true })])
       ]);
       var d = el('dialog', { class: 'hd-dialog tr-dialog tr-dialog-wide', 'aria-label': 'Review trade' }, [form]);
@@ -531,7 +537,7 @@
 
     function drawPicks(host) {
       var book = T().pickBook(save);
-      host.appendChild(el('p', { class: 'st-count', text: 'Tradable future drafts: ' + book.horizon + ' (' + book.nextDraft + '–' + (book.nextDraft + book.horizon - 1) + '; change it in Game Settings → Trades). Every pick is unprotected: protections and swaps aren’t supported. Projections appear once the next draft’s order takes shape. There’s no draft yet, so picks lapse when their draft date passes.' }));
+      host.appendChild(el('p', { class: 'st-count', text: 'Tradable future drafts: ' + book.horizon + ' (' + book.nextDraft + '–' + (book.nextDraft + book.horizon - 1) + '; change it in Settings › Draft & Lottery). ' + (window.HDDraftRules.read(save.league.rules).pickProtections === 'on' ? 'A team can protect its own pick when it trades it; protected picks resolve once the draft order is official. ' : 'Pick protections are off: no new ones can be agreed, and existing ones stay in force until they resolve. ') + 'Pick swaps aren’t supported. Projections appear once the next draft’s order takes shape. Picks a draft doesn’t use lapse.' }));
       host.appendChild(el('h3', { class: 'tr-h3', text: 'Your picks (' + book.owned.length + ')' }));
       host.appendChild(book.owned.length ? pickTable('Your picks', book.owned, null, false) : el('p', { class: 'st-muted', text: 'You don’t own any picks.' }));
       host.appendChild(el('h3', { class: 'tr-h3', text: 'Picks you owe (' + book.outgoing.length + ')' }));
@@ -541,15 +547,45 @@
     /* --- Build a Trade ---------------------------------------------------------------------------------- */
 
     function openBuilder(teamId, give, get, fromProposalId) {
-      var b = { teamId: teamId || '', mine: {}, theirs: {}, fromProposalId: fromProposalId || null, reply: null };
-      (give || []).forEach(function (a) { b.mine[a.id] = a.kind; });
+      var b = { teamId: teamId || '', mine: {}, theirs: {}, prot: {}, fromProposalId: fromProposalId || null, reply: null };
+      (give || []).forEach(function (a) { b.mine[a.id] = a.kind; if (a.protection) b.prot[a.id] = a.protection; });
       (get || []).forEach(function (a) { b.theirs[a.id] = a.kind; });
       if (!b.teamId) { var t = (save.teams || []).filter(function (x) { return x.id !== user; })[0]; b.teamId = t ? t.id : ''; }
       state.builder = b; say(''); draw();
     }
     function builderDeal() {
-      var b = state.builder, f = function (m) { return Object.keys(m).map(function (id) { return { kind: m[id], id: id }; }); };
-      return T().makeDeal(user, b.teamId, f(b.mine), f(b.theirs));
+      var b = state.builder, f = function (m, prot) {
+        return Object.keys(m).map(function (id) { var a = { kind: m[id], id: id }; if (prot && prot[id] && canProtect(id)) a.protection = prot[id]; return a; });
+      };
+      return T().makeDeal(user, b.teamId, f(b.mine, b.prot), f(b.theirs));
+    }
+    // your own unprotected pick, with League Rules › Pick Protections on
+    function canProtect(id) {
+      var k = T().pickById(save, id), r = save.league && save.league.rules;
+      return !!k && k.originalTeamId === user && k.ownerId === user && !k.protection && window.HDDraftRules.read(r).pickProtections === 'on';
+    }
+    // Protection terms for a pick you're sending: preset, custom range, rollover
+    function protEditor(k) {
+      var P = window.HDPickProtections, spec = (state.builder.prot || {})[k.id] || null, N = (save.teams || []).length;
+      var lotto = k.round === 1 && window.HDDraftRules.lotteryOn(save.league.rules);
+      var pre = spec ? (spec.custom ? 'custom' : P.presetOf(spec)) : 'none';
+      var opts = P.PRESETS.filter(function (x) { return (!x.spec || x.spec.kind !== 'top' || x.spec.n <= N - 1) && (x.id !== 'lottery' || lotto); });
+      var idb = 'tr-prot-' + k.id;
+      var kids = [
+        el('div', { class: 'hd-field tr-prot-field' }, [
+          el('label', { class: 'hd-label', for: idb, text: 'Protection' }),
+          el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: idb, 'data-tr-prot': k.id }, opts.map(function (o) { return el('option', { value: o.id, text: o.label, selected: o.id === pre }); }))])
+        ])
+      ];
+      if (pre === 'custom') kids.push(el('div', { class: 'hd-field tr-prot-field' }, [
+        el('label', { class: 'hd-label', for: idb + '-n', text: 'Protected picks (top 1–' + (N - 1) + ')' }),
+        el('input', { class: 'hd-input tr-prot-n', id: idb + '-n', type: 'number', min: '1', max: String(N - 1), step: '1', inputmode: 'numeric', value: String(spec && spec.n || 1), 'data-tr-protn': k.id })
+      ]));
+      if (spec) kids.push(el('div', { class: 'hd-field tr-prot-field' }, [
+        el('label', { class: 'hd-label', for: idb + '-c', text: 'If it lands protected' }),
+        el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: idb + '-c', 'data-tr-protc': k.id }, P.CARRY.map(function (o) { return el('option', { value: o.id, text: o.label, selected: o.id === P.carryOf(spec) }); }))])
+      ]));
+      return el('div', { class: 'tr-prot' }, kids);
     }
     function sidePicker(teamId, which, sel) {
       var A = T().assetsOf(save, teamId, C), mineSide = which === 'mine';
@@ -570,8 +606,9 @@
         return el('li', { class: 'tr-opt' + (why ? ' is-off' : '') + (sel[k.id] ? ' is-on' : '') }, [
           el('label', { title: why }, [
             el('input', { type: 'checkbox', 'data-tr-b': which + ':pick:' + k.id, checked: !!sel[k.id], disabled: !!why && !sel[k.id] }),
-            el('span', { class: 'tr-opt-main' }, [el('span', { class: 'tr-opt-name', text: T().pickLabel(save, k, { ownerId: teamId }) }), el('span', { class: 'fa-sub', text: why || (T().protectionLabel(k) + ' · ' + T().projection(save, k, C).text) })])
-          ])
+            el('span', { class: 'tr-opt-main' }, [el('span', { class: 'tr-opt-name', text: T().pickLabel(save, k, { ownerId: teamId }) }), el('span', { class: 'fa-sub', text: why || (pickTermsText(k) + ' · ' + T().projection(save, k, C).text) })])
+          ]),
+          mineSide && sel[k.id] && canProtect(k.id) ? protEditor(k) : null
         ]);
       });
       return [el('h5', { class: 'tr-why-title', text: 'Players' }), el('ul', { class: 'tr-optlist' }, pl), el('h5', { class: 'tr-why-title', text: 'Draft picks' }), pk.length ? el('ul', { class: 'tr-optlist' }, pk) : el('p', { class: 'st-muted', text: 'No tradable picks.' })];
@@ -674,7 +711,7 @@
         return;
       }
       if (t.hasAttribute('data-tr-back')) { state.builder = null; say(''); draw(); return; }
-      if (t.hasAttribute('data-tr-bclear')) { state.builder.mine = {}; state.builder.theirs = {}; state.builder.reply = null; draw(); return; }
+      if (t.hasAttribute('data-tr-bclear')) { state.builder.mine = {}; state.builder.theirs = {}; state.builder.prot = {}; state.builder.reply = null; draw(); return; }
       if (t.hasAttribute('data-tr-bsubmit')) { submitBuilder(); return; }
       if (t.hasAttribute('data-tr-bcomplete')) { var bd = builderDeal(), tid = state.builder.teamId; completeDeal(bd, tid, function () { state.builder = null; }); return; }
     });
@@ -692,10 +729,28 @@
         return;
       }
       if (t.hasAttribute('data-tr-bteam')) { state.builder.teamId = t.value; state.builder.theirs = {}; state.builder.reply = null; draw(); return; }
+      if ((v = t.getAttribute('data-tr-prot')) || (v = t.getAttribute('data-tr-protc')) || (v = t.getAttribute('data-tr-protn'))) {
+        var P = window.HDPickProtections, pr = state.builder.prot = state.builder.prot || {}, cur = pr[v] || null, attr = t.hasAttribute('data-tr-prot') ? 'data-tr-prot' : t.hasAttribute('data-tr-protc') ? 'data-tr-protc' : 'data-tr-protn';
+        state.focus = [attr, v];
+        var rest = cur ? { carry: cur.carry || 0, final: cur.final || 'void' } : { carry: 0, final: 'void' };
+        if (attr === 'data-tr-prot') {
+          var preset = P.PRESETS.filter(function (x) { return x.id === t.value; })[0];
+          if (!preset || preset.id === 'none') delete pr[v];
+          else if (preset.id === 'custom') pr[v] = Object.assign({ kind: 'top', n: cur && cur.kind === 'top' ? cur.n : 1, custom: true }, rest);
+          else pr[v] = Object.assign({}, preset.spec, rest);
+        } else if (attr === 'data-tr-protc' && cur) {
+          var c = P.CARRY.filter(function (x) { return x.id === t.value; })[0];
+          if (c) pr[v] = Object.assign({}, cur, { carry: c.carry, final: c.final });
+        } else if (attr === 'data-tr-protn' && cur) {
+          var n = Math.round(Number(t.value));
+          if (Number.isFinite(n)) pr[v] = Object.assign({}, cur, { n: n });
+        }
+        state.builder.reply = null; draw(); return;
+      }
       if ((v = t.getAttribute('data-tr-b'))) {
         state.focus = ['data-tr-b', v];
         var x = v.split(':'), m = x[0] === 'mine' ? state.builder.mine : state.builder.theirs;
-        if (t.checked) m[x[2]] = x[1]; else delete m[x[2]];
+        if (t.checked) m[x[2]] = x[1]; else { delete m[x[2]]; if (state.builder.prot) delete state.builder.prot[x[2]]; }
         state.builder.reply = null; draw();
       }
     });

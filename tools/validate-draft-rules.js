@@ -105,7 +105,7 @@ console.log('A) rules');
   var rows = R.summary(rules(), { teams: league, n: 30 });
   var lab = rows.map(function (r) { return r.label; });
   ok(['Draft rounds', 'Lottery format', 'Lottery-eligible teams', 'Randomized selections', 'Generated prospects', 'Draft class quality', 'Future tradable drafts', 'Stepien Rule', 'Rookie salary scale'].every(function (l) { return lab.indexOf(l) !== -1; }), 'summary covers structure, lottery, generation, trading and contracts');
-  ok(rows.some(function (r) { return r.label === 'Pick protections' && /Not available/.test(r.value); }), 'summary says pick protections aren’t available (no fake toggle)');
+  ok(rows.some(function (r) { return r.label === 'Pick protections' && r.value === 'On'; }) && rows.some(function (r) { return r.label === 'Pick swaps' && /Not available/.test(r.value); }), 'summary: pick protections On (the default), swaps not available yet');
   var off = R.summary(rules({ draftEnabled: 'off' }), { teams: league, n: 30 }).map(function (r) { return r.label; });
   ok(off.indexOf('Lottery format') === -1 && off.indexOf('Stepien Rule') === -1, 'draft off: lottery and trading rows dropped');
 })();

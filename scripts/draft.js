@@ -64,8 +64,12 @@
    class still generates and enters free agency on draft night (release).
    Structural rules change only between drafts (HDDynasty RULE_TIMING
    'draft'). Owners come from the pick book (save.draftPicks): a pick traded
-   on draft night is used by its new owner. Protections aren't supported by
-   the pick book yet, so every pick is Unprotected.
+   on draft night is used by its new owner. Protected picks
+   (scripts/pick-protections.js) resolve once per draft when the order turns
+   official (settleProtections: after the lottery; with no lottery, once the
+   field is set; at the latest when the draft starts): HDTrades.
+   resolveProtections conveys each one or returns it to its original team and
+   rolls the obligation forward, with a news story for each outcome.
 
    CPU selections: the Big Board, the team's direction (HDTrades), needs by
    position, roster depth under contract, age and upside, plus seeded noise
@@ -88,13 +92,13 @@
       Tendencies: require('./player-tendencies.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
       Tx: require('./transactions.js'), FA: require('./free-agency.js'), Trades: require('./trades.js'), Schedule: require('./schedule.js'),
       Standings: require('./standings.js'), News: require('./news.js'), CareerStats: require('./career-stats.js'), Roster: require('./roster.js'),
-      Expansion: require('./expansion.js'), DRules: require('./draft-rules.js')
+      Expansion: require('./expansion.js'), DRules: require('./draft-rules.js'), Prot: require('./pick-protections.js')
     } : {
       R: root.HDRandom, Season: root.HDSeason, Ratings: root.HDPlayerRatings, Personnel: root.HDPersonnel, Portraits: root.HDPortraits, Identity: root.HDPlayerIdentity,
       Bio: root.HDPlayerBio, Morale: root.HDMorale, Mental: root.HDPlayerMental, Tendencies: root.HDTendencies, Contracts: root.HDContracts,
       Rules: root.HDContractRules, Tx: root.HDTransactions, FA: root.HDFreeAgency, Trades: root.HDTrades, Schedule: root.HDSchedule,
       Standings: root.HDStandings, News: root.HDNews, CareerStats: root.HDCareerStats, Roster: root.HDRoster, Expansion: root.HDExpansion,
-      DRules: root.HDDraftRules
+      DRules: root.HDDraftRules, Prot: root.HDPickProtections
     };
   });
   if (node) module.exports = api;
@@ -461,6 +465,7 @@
     f.teams.forEach(function (id, i) { odds[id] = table[i].map(function (p) { return Math.round(p * 10000) / 10000; }); });
     y.lottery = { date: opts.date || today(save), teams: f.teams.slice(), weights: f.weights.slice(), drawn: drawn, order: order, odds: odds };
     newsLottery(save, y);
+    settleProtections(save, D, y.lottery.date);
     return { ran: true, lottery: y.lottery };
   }
 
@@ -685,6 +690,7 @@
   function start(save) {
     var D = currentYear(save), y = yearRec(save, D), st = status(save, D);
     if (!st.canStart) return { ok: false, reason: st.key, message: st.message };
+    settleProtections(save, D);
     var ord = order(save, D);
     y.order = ord.rows.filter(function (r) { return r.pickStatus === 'active'; }).map(function (r) { return r.pickId; });
     y.status = 'in-progress';
@@ -866,6 +872,7 @@
     var lday = lotteryOn(save, D) || today(save);
     var lk = lotteryStatus(save, D).key;
     if (!y.lottery && lk !== 'disabled' && lk !== 'off') runLottery(save, { force: true, date: cmp(today(save), lday) > 0 ? lday : today(save) });
+    settleProtections(save, D);
     if (y.status === 'scheduled') {
       y.order = order(save, D).rows.filter(function (r) { return r.pickStatus === 'active'; }).map(function (r) { return r.pickId; });
       y.status = 'in-progress'; y.selections = []; y.started = today(save);
@@ -920,6 +927,22 @@
     else if (draftOn(save) && noDraft(y) && !y.released) { y.status = 'scheduled'; delete y.noDraft; }
   }
 
+  /**
+   * Pick protections (scripts/pick-protections.js) resolve once this draft's order is official: after
+   * the lottery, or when the standings set it (no lottery). Once per draft; news for each outcome.
+   */
+  function settleProtections(save, D, date) {
+    var y = yearRec(save, D);
+    if (!y || y.protectionsSettled || y.status === 'skipped' || y.status === 'complete') return [];
+    var o = order(save, D);
+    if (o.mode !== 'official') return [];
+    date = date || today(save);
+    var events = deps().Trades.resolveProtections(save, D, o.rows, date);
+    y.protectionsSettled = date;
+    events.forEach(function (ev) { newsProtection(save, D, ev, date); });
+    return events;
+  }
+
   /** After the season rollover (free agency trimmed CPU rosters back to the maximum): the new class is revealed. */
   function onNewSeason(save) {
     ensure(save);
@@ -942,6 +965,7 @@
     var lday = lotteryOn(save, D);
     var lkey = lotteryStatus(save, D).key;
     if (!y.lottery && lday && !lotteryBlocked(save, D) && cmp(date, lday) > 0 && lkey !== 'disabled' && lkey !== 'off' && lotteryField(save, D).official) runLottery(save, { force: true, date: cmp(deps().Season.addDays(date, -1), lday) > 0 ? deps().Season.addDays(date, -1) : lday });
+    if (!y.protectionsSettled && !y.lottery && (lkey === 'off' || lkey === 'disabled') && y.status === 'scheduled' && save.calendar.phase !== 'regular-season' && save.calendar.phase !== 'preseason') settleProtections(save, D);
     if (save.calendar.phase === 'offseason' && cmp(date, draftDate(D)) > 0 && y.status !== 'complete') completeForRollover(save);
     if (y.status === 'scheduled' && (save.calendar.phase === 'regular-season' || save.calendar.phase === 'playoffs')) newsMock(save, y, date);
   }
@@ -1077,6 +1101,23 @@
     story(save, 'draft-mock:' + y.year + ':' + date, { category: 'draft-prospect', importance: 1, teamIds: [top.teamId], playerIds: [p.id],
       headline: 'Mock draft update: ' + fullName(p) + ' now projected to go first to ' + city(save, top.teamId) + '.',
       body: 'A projection, not the lottery: ' + city(save, top.teamId) + ' hold the worst record-based spot as the standings stand on ' + deps().Season.formatDate(date, 'medium') + '.' }, { date: date });
+  }
+  function newsProtection(save, D, ev, date) {
+    var P = deps().Prot, k = ev.pick, terms = P.short(ev.terms).toLowerCase(), orig = k.originalTeamId, rw = deps().DRules.roundWord(k.round);
+    var user = orig === save.userTeamId || ev.holder === save.userTeamId;
+    var who = city(save, orig) + '’s ' + terms + ' ' + rw + ' pick';
+    if (ev.type === 'conveyed') {
+      story(save, 'draft-protection:' + k.id, { category: 'draft-pick', importance: user ? 3 : 2, teamIds: [orig, ev.holder], playerIds: [],
+        headline: who + ' will convey to ' + city(save, ev.holder) + '.',
+        body: 'The pick landed at No. ' + ev.slot + (k.round > 1 ? ' of the ' + rw.replace('-round', ' round') : '') + ' (' + ev.overall + ' overall), outside its protection, so ' + city(save, ev.holder) + ' will make the selection in the ' + D + ' draft.' }, { date: date });
+      return;
+    }
+    var then = ev.nextTerms === 'rolled' ? ' The obligation rolls to ' + city(save, orig) + '’s ' + (D + 1) + ' ' + rw + ' pick, ' + P.label(ev.next.protection).replace(/^./, function (c) { return c.toLowerCase(); }) + '.'
+      : ev.nextTerms === 'unprotected' ? ' ' + city(save, ev.holder) + ' receive ' + city(save, orig) + '’s ' + (D + 1) + ' ' + rw + ' pick unprotected instead.'
+      : ' The obligation ends: ' + city(save, ev.holder) + ' receive nothing further.';
+    story(save, 'draft-protection:' + k.id, { category: 'draft-pick', importance: user ? 3 : 2, teamIds: [orig, ev.holder], playerIds: [],
+      headline: city(save, orig) + ' keep their ' + terms + ' ' + rw + ' pick at No. ' + ev.overall + '.',
+      body: 'The pick landed inside its protection (No. ' + ev.slot + (k.round > 1 ? ' of the round' : '') + '), so it stays with ' + city(save, orig) + ' instead of going to ' + city(save, ev.holder) + '.' + then }, { date: date });
   }
   function newsLottery(save, y) {
     var L = y.lottery, win = L.order[0], seed = L.teams.indexOf(win) + 1, user = win === save.userTeamId;

@@ -24,9 +24,15 @@
        picks stay tradable until it's held. A draft that was never held (a save
        that began after draft night) leaves its picks 'lapsed'. Once the
        lottery sets the order, a current pick is valued at its official slot.
-       Protections aren't supported yet: every pick is Unprotected and none
-       can be created (CONFIG.protections).
-       Pick swaps aren't supported.
+       Protections (scripts/pick-protections.js; rule pickProtections): a
+       team trading its own unprotected pick can attach protection terms
+       (Asset.protection); they travel with the pick and are cleared if the
+       original team gets it back. An open obligation encumbers the later picks
+       its rollover may claim (issue 'encumbered'). resolveProtections (called
+       by the draft once the order is official) conveys the pick or returns it
+       to its original team and rolls the obligation forward; each pick keeps
+       its outcome in pick.resolution. Stepien checks every conveyance
+       scenario. Pick swaps aren't supported.
      save.trades = { version, seed,
        block: { players: [id], picks: [id], preference, position },   the user's trading block
        untouchable: [playerId],                                       the user's protected players
@@ -37,7 +43,7 @@
        Proposal = { id, teamId, gm, date, expires, kind: 'offer' | 'counter', status: 'pending' |
          'accepted' | 'declined' | 'expired' | 'invalid' | 'countered', give: [Asset], get: [Asset],
          message, resolved?, note? }      give = what the user sends, get = what the user receives
-       Asset = { kind: 'player' | 'pick', id }
+       Asset = { kind: 'player' | 'pick', id, protection? }   (protection: terms the original team attaches)
      Completed trades are transaction records (type 'trade', key 'trade:<id>').
 
    Trade window (window): open in the preseason, the regular season through the
@@ -58,11 +64,14 @@
      · contracts: no-trade clauses; 10-day contracts can't be traded; a player
        signed as a free agent can't be traded for CONFIG.signedWaitDays (90) days;
        after the Finals, deals ending that season can't be traded
-     · picks: owned, not lapsed, within the horizon; no team may be left without a
-       first-round pick in two consecutive future drafts (Stepien rule)
+     · picks: owned, not lapsed, within the horizon, not claimed by an open
+       protection; new protections only by the original team, valid terms, and
+       every later pick a rollover may claim still the original team's; no team
+       may be left without a first-round pick in two consecutive future drafts
+       in any conveyance scenario (Stepien rule)
      · the trade window
    Not implemented (no game mechanic): aprons and hard caps, trade exceptions,
-   aggregation limits, cash in trades, sign-and-trades, pick protections and swaps.
+   aggregation limits, cash in trades, sign-and-trades, pick swaps.
 
    Valuation (hidden; never shown): value is measured in shares of the salary cap
    per season. A player's value to a team, for each season he's under contract (up
@@ -119,12 +128,12 @@
       R: require('./random.js'), Season: require('./season.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
       FA: require('./free-agency.js'), Schedule: require('./schedule.js'), Roster: require('./roster.js'), Rotations: require('./rotations.js'),
       Morale: require('./morale.js'), Finance: require('./finance.js'), Injuries: require('./injuries.js'), Dynasty: require('./dynasty.js'),
-      Draft: require('./draft.js'), DRules: require('./draft-rules.js'),
+      Draft: require('./draft.js'), DRules: require('./draft-rules.js'), Prot: require('./pick-protections.js'),
       GMO: require('./gm-office.js')
     } : {
       R: root.HDRandom, Season: root.HDSeason, Contracts: root.HDContracts, Rules: root.HDContractRules, FA: root.HDFreeAgency,
       Schedule: root.HDSchedule, Roster: root.HDRoster, Rotations: root.HDRotations, Morale: root.HDMorale, Finance: root.HDFinance,
-      Injuries: root.HDInjuries, Dynasty: root.HDDynasty, Draft: root.HDDraft, DRules: root.HDDraftRules, GMO: root.HDGMOffice
+      Injuries: root.HDInjuries, Dynasty: root.HDDynasty, Draft: root.HDDraft, DRules: root.HDDraftRules, Prot: root.HDPickProtections, GMO: root.HDGMOffice
     };
   });
   if (node) module.exports = api;
@@ -137,7 +146,6 @@
   var VERSION = 1;
   var CONFIG = {
     pickYears: { min: 3, max: 7, standard: 7 },   // league rule tradePickYears: future drafts whose picks can be traded
-    protections: ['unprotected'],                  // the only kind the game can resolve (no draft system yet)
     rosterFloor: 8,
     cpuRosterFloor: 13,                            // CPU teams don't trade themselves (or you) below this
     match: { pct: 1.25, padShare: 0.0007 },
@@ -196,7 +204,12 @@
     'stepien': 'would be left without a first-round pick in two consecutive future drafts.',
     'picks-off': 'can’t be traded: draft pick trading is off (League Rules › Draft & Lottery).',
     'draft-off': 'can’t be traded: the rookie draft is off (League Rules › Draft & Lottery).',
-    'round-off': 'can’t be traded: the draft no longer has that round (League Rules › Draft & Lottery).'
+    'round-off': 'can’t be traded: the draft no longer has that round (League Rules › Draft & Lottery).',
+    'encumbered': 'can’t be traded: a protected pick’s rollover may still claim it.',
+    'protections-off': 'can’t be protected: pick protections are off (League Rules › Draft & Lottery).',
+    'protection-owner': 'can only be protected by its original team, when it first trades it (protections can’t be changed later).',
+    'protection-invalid': 'has protection terms the game doesn’t support.',
+    'protection-claims': 'can’t carry those rollover terms: a later pick they would claim is already traded or committed.'
   };
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -564,10 +577,22 @@
     for (var s = 1; s <= N; s++) { var z = (s - center) / sd, v = Math.exp(-0.5 * z * z); w.push(v); sum += v; }
     return { center: center, sd: sd, k: k, slot: slot, weights: w.map(function (v) { return v / sum; }) };
   }
-  function pickValue(save, pick, tp, C) {
-    var dist = slotDist(save, pick, C), N = C.lg.N, e = 0;
-    dist.weights.forEach(function (w, i) { e += w * slotValue(i + 1, pick.round, N); });
-    return e * (0.65 * tp.wn + 1.25 * (1 - tp.wn)) * Math.pow(0.95, dist.k);
+  function lotteryTeamsN(save, C) {
+    if (C.lotteryN == null) C.lotteryN = deps().DRules.lotteryOn(save.league.rules) ? deps().DRules.eligibleCount(save.league.rules, save.teams) : 0;
+    return C.lotteryN;
+  }
+  // spec: protection terms (the pick's own, or ones being attached); a protected slot isn't conveyed,
+  // and its rollover is worth the next draft's pick on the remaining terms
+  function pickValue(save, pick, tp, C, spec) {
+    var P = deps().Prot, terms = P.normalize(spec !== undefined ? spec : pick.protection);
+    var dist = slotDist(save, pick, C), N = C.lg.N, e = 0, kept = 0, lim = terms ? (terms.kind === 'lottery' ? (pick.round === 1 ? lotteryTeamsN(save, C) : 0) : terms.n) : 0;
+    dist.weights.forEach(function (w, i) { if (i < lim) kept += w; else e += w * slotValue(i + 1, pick.round, N); });
+    var v = e * (0.65 * tp.wn + 1.25 * (1 - tp.wn)) * Math.pow(0.95, dist.k);
+    if (terms && kept > 0 && (terms.carry > 0 || terms.final === 'unprotected')) {
+      var next = { year: pick.year + 1, round: pick.round, originalTeamId: pick.originalTeamId, protection: null };
+      v += kept * pickValue(save, next, tp, C, terms.carry > 0 ? Object.assign({}, terms, { carry: terms.carry - 1 }) : null);
+    }
+    return v;
   }
   /** Display projection: the next draft only. -> { range: [lo, hi] | null, text } */
   function projection(save, pick, C) {
@@ -594,7 +619,81 @@
     var t = teamById(save, pick.originalTeamId);
     return (pick.originalTeamId === from ? 'a ' : 'the ' + (t ? t.city : 'former team') + ' ') + pick.year + ' ' + roundWord(pick.round) + ' pick';
   }
-  function protectionLabel(pick) { return pick.protection ? pick.protection : 'Unprotected'; }
+  /** "Top-5 protected" (short; lists) / the full terms with the rollover. */
+  function protectionLabel(pick) {
+    var P = deps().Prot, r = pick && pick.resolution;
+    if (r && r.terms) return P.short(r.terms) + (r.result === 'conveyed' ? ' · conveyed' : ' · kept by the original team');
+    return P.short(pick && pick.protection);
+  }
+  function protectionTerms(pick) { return deps().Prot.label(pick && pick.protection); }
+
+  /* --- protections: open obligations, claims and resolution ------------------------------------------- */
+
+  /**
+   * Open protection obligations (a protected pick held by another team), with a deal's changes applied:
+   * -> [{ pickId, year, round, orig, holder, spec, claims: [year] }]
+   */
+  function obligations(save, assets, C) {
+    var P = deps().Prot, book = picks(save), over = {};
+    if (!assets && C && C.obl) return C.obl;
+    (assets || []).forEach(function (a) { if (a.kind === 'pick') over[a.id] = a; });
+    var out = [];
+    Object.keys(book).forEach(function (id) {
+      var k = book[id];
+      if (k.status !== 'active') return;
+      var owner = over[id] ? over[id].to : k.ownerId, spec = P.normalize(over[id] && over[id].protection ? over[id].protection : k.protection);
+      if (!spec || owner === k.originalTeamId) return;
+      out.push({ pickId: id, year: k.year, round: k.round, orig: k.originalTeamId, holder: owner, spec: spec, claims: P.claimYears(k.year, spec) });
+    });
+    if (!assets && C) C.obl = out;
+    return out;
+  }
+  /** The obligation that may claim this pick (one of its original team's later picks), or null. */
+  function claimOn(pick, obl) {
+    for (var i = 0; i < obl.length; i++) {
+      var o = obl[i];
+      if (o.orig === pick.originalTeamId && o.round === pick.round && o.pickId !== pick.id && o.claims.indexOf(pick.year) !== -1) return o;
+    }
+    return null;
+  }
+
+  /**
+   * The draft's order is official (scripts/draft.js): every protected pick of year D held by another
+   * team conveys, or returns to its original team with the obligation rolled forward.
+   * rows: HDDraft.order rows ({ pickId, round, pick (slot within the round), overall, lottery }).
+   * -> [{ type: 'conveyed' | 'kept' , pick, holder, slot, overall, next?: pick, nextTerms?: 'rolled' | 'unprotected' | 'ended' | 'unavailable' }]
+   */
+  function resolveProtections(save, D, rows, date) {
+    var P = deps().Prot, book = picks(save), events = [];
+    date = date || today(save);
+    (rows || []).forEach(function (row) {
+      var k = book[row.pickId];
+      if (!k || k.year !== D || k.status !== 'active' || k.resolution || !P.normalize(k.protection) || k.ownerId === k.originalTeamId) return;
+      var spec = P.normalize(k.protection), holder = k.ownerId;
+      if (!P.covers(spec, row.pick, row.lottery)) {
+        k.resolution = { result: 'conveyed', slot: row.pick, overall: row.overall, date: date, holder: holder, terms: spec };
+        k.protection = null;                         // settled: the pick trades on (draft night) as an ordinary pick
+        events.push({ type: 'conveyed', pick: k, terms: spec, holder: holder, slot: row.pick, overall: row.overall });
+        return;
+      }
+      k.ownerId = k.originalTeamId;
+      k.history.push({ date: date, from: holder, to: k.originalTeamId, reason: 'protected' });
+      var ev = { type: 'kept', pick: k, terms: spec, holder: holder, slot: row.pick, overall: row.overall, nextTerms: 'ended' };
+      if (spec.carry > 0 || spec.final === 'unprotected') {
+        var next = book[pickId(D + 1, k.round, k.originalTeamId)];
+        if (next && next.status === 'active' && next.ownerId === k.originalTeamId) {
+          next.ownerId = holder;
+          next.protection = spec.carry > 0 ? { kind: spec.kind, n: spec.n, carry: spec.carry - 1, final: spec.final, rolledFrom: k.id } : null;
+          next.history.push({ date: date, from: k.originalTeamId, to: holder, reason: spec.carry > 0 ? 'protection-rollover' : 'protection-conveys-unprotected' });
+          ev.next = next; ev.nextTerms = spec.carry > 0 ? 'rolled' : 'unprotected';
+        } else ev.nextTerms = 'unavailable';       // no later pick to claim (the draft is off): the obligation ends
+      }
+      k.resolution = { result: 'kept', slot: row.pick, overall: row.overall, date: date, holder: holder, terms: spec, next: ev.next ? ev.next.id : null, nextTerms: ev.nextTerms };
+      k.protection = null;
+      events.push(ev);
+    });
+    return events;
+  }
 
   function playerIssue(save, p, teamId, C) {
     var d = deps(), K = d.Contracts;
@@ -621,6 +720,7 @@
     if (R.pickTrading !== 'on') return 'picks-off';
     if (pick.round > R.draftRounds) return 'round-off';
     if (pick.year > C.nextDraft + C.years - 1) return 'beyond-horizon';
+    if (pick.ownerId === pick.originalTeamId && claimOn(pick, obligations(save, null, C))) return 'encumbered';
     return null;
   }
   function assetIssue(save, a, teamId, C) {
@@ -644,7 +744,8 @@
 
   /* --- legality ------------------------------------------------------------------------------------- */
 
-  function issueText(save, code, subject) {
+  function issueText(save, code, subject, text) {
+    if (text) return text;
     var base = ISSUES[code] || 'This trade isn’t allowed.';
     return subject ? subject + ' ' + base : base;
   }
@@ -675,6 +776,7 @@
         err(code, text, { teamId: a.from, assetId: a.id });
       }
     });
+    protectionErrors(save, assets, C).forEach(function (e) { err(e.code, issueText(save, e.code, e.subject, e.text), { teamId: e.teamId, assetId: e.assetId }); });
     var summary = {};
     teams.forEach(function (tid) {
       var out = assets.filter(function (a) { return a.from === tid; }), inn = assets.filter(function (a) { return a.to === tid; });
@@ -692,17 +794,82 @@
     });
     return { ok: !errors.length, errors: errors, teams: summary };
   }
-  function firstsByYear(save, tid, assets, C) {
-    var years = {};
-    for (var i = 0; i < C.years; i++) years[C.nextDraft + i] = 0;
-    Object.keys(picks(save)).forEach(function (id) {
-      var k = picks(save)[id];
-      if (k.round !== 1 || k.status !== 'active' || !(k.year in years)) return;
-      var owner = k.ownerId;
-      (assets || []).forEach(function (a) { if (a.kind === 'pick' && a.id === id) owner = a.to; });
-      if (owner === tid) years[k.year]++;
+  // New protection terms in a deal: who may attach them, valid terms, and the later picks a rollover
+  // could claim (still the original team's, uncommitted, not moving in this deal). Also: a pick this
+  // deal's new terms would claim can't be traded in the same deal. -> [{ code, teamId, assetId, subject, text? }]
+  function protectionErrors(save, assets, C) {
+    var P = deps().Prot, out = [], book = picks(save), moving = {};
+    assets.forEach(function (a) { if (a.kind === 'pick') moving[a.id] = a; });
+    var current = obligations(save, null, C);
+    assets.forEach(function (a) {
+      if (a.kind !== 'pick' || a.protection == null) return;
+      var k = book[a.id];
+      if (!k) return;
+      var subject = assetName(save, a, a.from), e = function (code, text) { out.push({ code: code, teamId: a.from, assetId: a.id, subject: subject, text: text }); };
+      if ((C.draft || draftRules(save)).pickProtections !== 'on') return e('protections-off');
+      if (k.originalTeamId !== a.from || k.ownerId !== a.from || P.normalize(k.protection)) return e('protection-owner');
+      var bad = P.validate(a.protection, { round: k.round, teams: (save.teams || []).length });
+      if (bad) return e('protection-invalid', subject + ': ' + bad);
+      var spec = P.normalize(a.protection);
+      if (spec.kind === 'lottery' && !deps().DRules.lotteryOn(save.league.rules)) return e('protection-invalid', subject + ': lottery protection needs a draft lottery (League Rules › Draft & Lottery).');
+      var blocked = P.claimYears(k.year, spec).some(function (y) {
+        var kk = book[pickId(y, k.round, k.originalTeamId)];
+        return kk && (kk.status !== 'active' || kk.ownerId !== k.originalTeamId || moving[kk.id] || claimOn(kk, current));
+      });
+      if (blocked) e('protection-claims');
     });
-    return years;
+    var after = obligations(save, assets);
+    assets.forEach(function (a) {
+      var k = a.kind === 'pick' && book[a.id];
+      if (!k || a.from !== k.originalTeamId || claimOn(k, current)) return;      // already reported by pickIssue
+      if (claimOn(k, after)) out.push({ code: 'encumbered', teamId: a.from, assetId: a.id, subject: assetName(save, a, a.from) });
+    });
+    return out;
+  }
+
+  /**
+   * First-round picks per future draft for a team, in every conveyance scenario of the protections that
+   * involve it (an open obligation conveys in its own draft, in one of its rollover drafts, or not at all).
+   * -> [{ year: count }] (one map per scenario; a single map when no protection is involved)
+   */
+  function firstsByYear(save, tid, assets, C) {
+    var P = deps().Prot, book = picks(save), years = {}, over = {};
+    for (var i = 0; i < C.years; i++) years[C.nextDraft + i] = 0;
+    (assets || []).forEach(function (a) { if (a.kind === 'pick') over[a.id] = a; });
+    var obl = obligations(save, assets || []).filter(function (o) { return o.round === 1; }), inObl = {};
+    obl.forEach(function (o) { inObl[o.pickId] = true; o.claims.forEach(function (y) { inObl[pickId(y, 1, o.orig)] = true; }); });
+    Object.keys(book).forEach(function (id) {
+      var k = book[id];
+      if (k.round !== 1 || k.status !== 'active' || !(k.year in years) || inObl[id]) return;
+      if ((over[id] ? over[id].to : k.ownerId) === tid) years[k.year]++;
+    });
+    var mine = obl.filter(function (o) { return o.orig === tid || o.holder === tid; });
+    // obligations of other teams that touch none of tid's picks don't change its count
+    var combos = mine.reduce(function (n, o) { return n * P.outcomes(o.year, o.spec).length; }, 1), out = [];
+    if (combos > 512) {           // too many to list: the worst case (tid keeps none of the conditional picks)
+      var w = Object.assign({}, years);
+      return [w];
+    }
+    (function rec(idx, acc) {
+      if (idx === mine.length) { out.push(acc); return; }
+      var o = mine[idx];
+      P.outcomes(o.year, o.spec).forEach(function (c) {
+        var y2 = Object.assign({}, acc);
+        [o.year].concat(o.claims).forEach(function (y) {
+          if (!(y in y2)) return;
+          var owner = y === c ? o.holder : o.orig;
+          if (y !== o.year && !book[pickId(y, 1, o.orig)]) return;           // a later pick that doesn't exist (yet)
+          if (owner === tid) y2[y]++;
+        });
+        rec(idx + 1, y2);
+      });
+    })(0, years);
+    return out;
+  }
+  function worstCase(maps) {
+    var w = {};
+    maps.forEach(function (m) { Object.keys(m).forEach(function (y) { w[y] = w[y] == null ? m[y] : Math.min(w[y], m[y]); }); });
+    return w;
   }
   function stepienBad(years) {
     var ys = Object.keys(years).map(Number).sort(function (a, b) { return a - b; });
@@ -710,13 +877,16 @@
     return false;
   }
   // Only a trade that creates (or adds to) the gap is blocked
+  // Bad if any conveyance scenario leaves a gap; only a trade that creates (or widens) it is blocked
   function stepien(save, tid, assets, C) {
     if ((C.draft || draftRules(save)).stepienRule === 'off') return false;      // League Rules › Draft & Lottery
     if (!assets.some(function (a) { return a.kind === 'pick' && a.from === tid; })) return false;
     var after = firstsByYear(save, tid, assets, C);
-    if (!stepienBad(after)) return false;
+    if (!after.some(stepienBad)) return false;
     var before = firstsByYear(save, tid, [], C);
-    return !stepienBad(before) || Object.keys(after).some(function (y) { return after[y] < before[y]; });
+    if (!before.some(stepienBad)) return true;
+    var wa = worstCase(after), wb = worstCase(before);
+    return Object.keys(wa).some(function (y) { return wa[y] < wb[y]; });
   }
 
   /* --- evaluation (CPU side) ---------------------------------------------------------------------------- */
@@ -728,7 +898,7 @@
   }
   function assetValue(save, a, tp, C) {
     if (a.kind === 'player') { var p = playerById(save, a.id); return p ? playerValue(save, p, tp, C) : { net: 0, now: 0, future: 0, cost: 0 }; }
-    var k = pickById(save, a.id), v = k ? pickValue(save, k, tp, C) : 0;
+    var k = pickById(save, a.id), v = k ? pickValue(save, k, tp, C, a.protection ? a.protection : undefined) : 0;
     return { net: v, now: 0, future: v, cost: 0, pick: v };
   }
 
@@ -834,12 +1004,13 @@
   /* --- package search ---------------------------------------------------------------------------------- */
 
   function sig(teamId, give, get) {
-    var ids = function (l) { return l.map(function (a) { return a.kind + ':' + a.id; }).sort().join(','); };
+    var ids = function (l) { return l.map(function (a) { return a.kind + ':' + a.id + (a.protection ? ':' + deps().Prot.presetOf(a.protection) + '-' + deps().Prot.carryOf(a.protection) + (a.protection.n ? '-' + a.protection.n : '') : ''); }).sort().join(','); };
     return teamId + '|' + ids(give) + '|' + ids(get);
   }
   function makeDeal(a, b, fromA, fromB) {
-    return { teams: [a, b], assets: fromA.map(function (x) { return { kind: x.kind, id: x.id, from: a, to: b }; })
-      .concat(fromB.map(function (x) { return { kind: x.kind, id: x.id, from: b, to: a }; })) };
+    var mk = function (x, from, to) { var o = { kind: x.kind, id: x.id, from: from, to: to }; if (x.protection) o.protection = x.protection; return o; };
+    return { teams: [a, b], assets: fromA.map(function (x) { return mk(x, a, b); })
+      .concat(fromB.map(function (x) { return mk(x, b, a); })) };
   }
   function combos(n, k) {
     var out = [];
@@ -1112,7 +1283,7 @@
     s.proposals.push(p);
     return p;
   }
-  function toAssets(list) { return list.map(function (a) { return { kind: a.kind, id: a.id }; }); }
+  function toAssets(list) { return list.map(function (a) { var x = { kind: a.kind, id: a.id }; if (a.protection) x.protection = deps().Prot.normalize(a.protection); return x; }); }
 
   /**
    * The user proposes a deal (Trade Finder, manual construction or a counteroffer).
@@ -1211,11 +1382,18 @@
     }).map(function (a) {
       if (a.kind === 'player') return { kind: 'player', playerId: a.id, from: a.from, to: a.to };
       var k = pickById(save, a.id);
-      return { kind: 'pick', id: k.id, year: k.year, round: k.round, originalTeamId: k.originalTeamId, from: a.from, to: a.to, protection: null };
+      var terms = deps().Prot.normalize(a.protection || k.protection);
+      return { kind: 'pick', id: k.id, year: k.year, round: k.round, originalTeamId: k.originalTeamId, from: a.from, to: a.to,
+        protection: terms && a.to !== k.originalTeamId ? deps().Prot.short(terms) : null, terms: a.protection ? deps().Prot.normalize(a.protection) : null };
     });
     var traded = assets.filter(function (a) { return a.kind === 'player'; }).map(function (a) { return { p: playerById(save, a.playerId), to: a.to, from: a.from, c: d.Contracts.activeContract(save, a.playerId) }; });
     var r = d.Dynasty.completeTrade(save, { id: id, assets: assets, date: today(save), source: opts.source || null });
     if (!r.completed) return { completed: false, reason: r.reason, message: 'The trade couldn’t be completed (' + r.reason + ').' };
+    // newly agreed protection terms go on the picks (they travel with them from now on)
+    assets.forEach(function (a) {
+      var k = a.kind === 'pick' && a.terms && pickById(save, a.id);
+      if (k && k.ownerId !== k.originalTeamId) k.protection = Object.assign({}, a.terms, { agreed: today(save), tradeId: id });
+    });
     if (Rep()) { Rep().onTrade(save, deal.teams[0], deal.teams[1]); traded.forEach(function (x) { Rep().onTraded(save, x.from, x.p, x.c); }); }   // relations and agent trust
     // the user's designations follow his roster
     var s = store(save), user = save.userTeamId;
@@ -1491,7 +1669,8 @@
     VERSION: VERSION, CONFIG: CONFIG, PREFERENCES: PREFERENCES, FINDER_PREFS: FINDER_PREFS, POSITIONS: POSITIONS, POS_WORD: POS_WORD, ISSUES: ISSUES,
     ensure: ensure, ensurePicks: ensurePicks, pickYears: pickYears, draftDate: draftDate, nextDraft: nextDraft, draftYears: draftYears, pickId: pickId,
     gmOf: gmOf, tradeWindow: tradeWindow, deadlineOf: deadlineOf, context: context, direction: direction,
-    picks: picks, pickById: pickById, pickLabel: pickLabel, pickPhrase: pickPhrase, protectionLabel: protectionLabel, projection: projection,
+    picks: picks, pickById: pickById, pickLabel: pickLabel, pickPhrase: pickPhrase, protectionLabel: protectionLabel, protectionTerms: protectionTerms, projection: projection,
+    obligations: obligations, claimOn: claimOn, resolveProtections: resolveProtections, pickValue: pickValue,
     assetsOf: assetsOf, playerIssue: playerIssue, pickIssue: pickIssue, assetName: assetName, tradableFrom: tradableFrom, salaryOf: salaryOf,
     validate: validate, decide: decide, evaluate: evaluate, find: find, elite: elite, retention: retention,
     searchPackage: searchPackage,    submit: submit, respond: respond, execute: execute,   // searchPackage: internal (tools/validate-star-trades.js)
