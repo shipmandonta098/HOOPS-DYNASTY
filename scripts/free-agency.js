@@ -411,7 +411,7 @@
     var want = desiredRole(save, p), D = ROLE_LADDER.indexOf(want), O = ROLE_LADDER.indexOf(offered);
     if (O === -1) O = D;
     var gap = D - O, sev = gap > 0 ? gap * roleFlex(save, p) : 0;
-    var starterish = want === 'starter' || want === 'franchise', he = p.gender === 'F' ? 'she' : 'he';
+    var starterish = want === 'starter' || want === 'franchise';
     var out = { desired: want, offered: ROLE_LADDER[O], gap: gap, severity: sev };
     if (gap <= 0) return Object.assign(out, { level: 'meets', label: 'Meets expectations', premium: -0.025 * Math.min(2, -gap),
       text: gap < 0 ? 'A bigger role than I expected. I like that.' : 'This role meets my expectations.' });
@@ -566,7 +566,7 @@
   var ROLE_ASK = {
     franchise: ['the chance to be the face of a franchise', 'a franchise-player role'],
     starter: ['an opportunity to start', 'a place in the starting lineup'],
-    sixth: ['a featured role off the bench', 'a sixth-man role with real minutes'],
+    sixth: ['a featured role off the bench', 'a first-off-the-bench role with real minutes'],
     rotation: ['a consistent rotation role', 'steady minutes in the rotation'],
     prospect: ['real development minutes', 'an environment where {he} can develop'],
     reserve: ['a spot on a competitive roster', 'a chance to contribute where needed']
@@ -576,11 +576,11 @@
       'The number isn’t there yet. My client expects to be paid in line with the market.',
       'Respectfully, that salary doesn’t reflect what {name} brings to a roster.'],
     'years-short': ['My client is looking for greater long-term security.',
-      'We need more term on this deal. {He} wants to know where {he} stands for the next few years.',
+      'We need more term on this deal. {He} want{s} to know where {he} stand{s} for the next few years.',
       'The length is the sticking point. My client isn’t looking for a short-term arrangement.'],
     'years-long': ['My client would prefer a shorter commitment and the flexibility to revisit the market.',
       'That’s more term than we’re looking for at this stage.'],
-    'role-starter': ['My client believes {he} deserves a starting role. {RoleOffered} isn’t something we’re prepared to accept.',
+    'role-starter': ['My client believes {he} deserve{s} a starting role. {RoleOffered} isn’t something we’re prepared to accept.',
       'We’re looking for a starting role. That’s a priority for my client.'],
     'role-minutes': ['My client is looking for more consistent playing time than this role offers.',
       'We don’t see enough minutes in this role for my client.'],
@@ -600,8 +600,8 @@
       'We’re a long way apart. My client isn’t walking away from that much guaranteed money.'],
     'buyout-close': ['We’re close. My client is open to moving on, but not at that figure.',
       'My client would like a fresh start, but that number is a little light.'],
-    'sheet-signed': ['My client has signed the offer sheet. Now it’s up to his team whether they match.',
-      'We have an agreement on the sheet. We’ll see whether his current team wants to keep him at this price.'],
+    'sheet-signed': ['My client has signed the offer sheet. Now it’s up to {his} team whether they match.',
+      'We have an agreement on the sheet. We’ll see whether {his} current team wants to keep {him} at this price.'],
     'buyout-accepted': ['We have an agreement. My client appreciates the organization letting {him} move on.',
       'That works for us. Thank you for handling this professionally.'],
     'guarantee': ['We’re comfortable with the salary, but we’d like a larger portion of the contract guaranteed.',
@@ -618,9 +618,8 @@
     return list[deps().R.rng('fa-line:' + seed(save) + ':' + p.id + ':' + kind + ':' + (salt || '')).int(0, list.length - 1)];
   }
   function voice(p, text, extra) {
-    var f = p.gender === 'F';
-    return text.replace(/\{name\}/g, p.firstName + ' ' + p.lastName).replace(/\{He\}/g, f ? 'She' : 'He').replace(/\{he\}/g, f ? 'she' : 'he')
-      .replace(/\{him\}/g, f ? 'her' : 'him').replace(/\{his\}/g, f ? 'her' : 'his').replace(/\{RoleOffered\}/g, extra && extra.roleOffered || 'This role');
+    // the player's own pronouns (scripts/personnel.js: they/them when none is on record)
+    return deps().Personnel.fill(text.replace(/\{name\}/g, p.firstName + ' ' + p.lastName).replace(/\{RoleOffered\}/g, extra && extra.roleOffered || 'This role'), p);
   }
   /** The agent's opening position: years and role. */
   function agentOpening(save, p) {
@@ -632,19 +631,19 @@
   }
   /** What the agent says about the offered role (live, while the offer is drafted). */
   function agentRoleLine(save, p, rr) {
-    var f = p.gender === 'F', he = f ? 'she' : 'he';
+    var Pn = deps().Personnel;
     if (rr.level === 'meets') return rr.gap < 0 ? 'That’s a bigger role than we expected. My client will appreciate the opportunity.' : 'That role works for my client.';
-    if (rr.text.indexOf('this stage of my career') !== -1) return 'At this stage of ' + (f ? 'her' : 'his') + ' career, my client is comfortable with a smaller role.';
+    if (rr.text.indexOf('this stage of my career') !== -1) return 'At this stage of ' + Pn.pronoun(p, 'possessive') + ' career, my client is comfortable with a smaller role.';
     if (rr.level === 'open') return 'My client would prefer ' + (rr.desired === 'franchise' ? 'to be the focal point' : 'a ' + roleLabel(rr.desired).toLowerCase() + ' role') + ', but we’re open to discussing it.';
     var starterish = rr.desired === 'starter' || rr.desired === 'franchise';
-    if (rr.level === 'reluctant') return starterish ? 'My client sees ' + (f ? 'herself' : 'himself') + ' as a starter. We’d need to be convinced.' : rr.desired === 'prospect' ? 'My client needs real minutes to develop.' : 'My client is looking for more consistent playing time.';
+    if (rr.level === 'reluctant') return starterish ? 'My client sees ' + Pn.pronoun(p, 'reflexive') + ' as a starter. We’d need to be convinced.' : rr.desired === 'prospect' ? 'My client needs real minutes to develop.' : 'My client is looking for more consistent playing time.';
     return voice(p, starterish ? LINES['role-starter'][0] : 'A ' + roleLabel(rr.offered).toLowerCase() + ' role isn’t something we’re prepared to accept.', { roleOffered: 'A ' + roleLabel(rr.offered).toLowerCase() + ' position' });
   }
   /** What the agent says about the option (live). */
   function agentOptionLine(save, p, orx) {
-    var f = p.gender === 'F', his = f ? 'her' : 'his';
+    var Pn = deps().Personnel;
     if (!orx || !orx.option) return null;
-    if (orx.option === 'player') return 'The player option is appealing to my client. Having control over ' + his + ' future is important to ' + (f ? 'her' : 'him') + '.';
+    if (orx.option === 'player') return 'The player option is appealing to my client. Having control over ' + Pn.pronoun(p, 'possessive') + ' future is important to ' + Pn.pronoun(p, 'object') + '.';
     if (orx.refuse) return voice(p, LINES['team-option-refuse'][0]);
     if (orx.level === 'tolerates') return 'We can work with a team option if the rest of the terms are right.';
     if (orx.level === 'hesitant') return LINES['team-option'][0];
@@ -1901,7 +1900,7 @@
       var p = roster(save, c.teamId).filter(function (q) { return q.id === c.playerId; })[0];
       if (!over) {
         if (p && d.Season.daysBetween(date, c.term.end) <= 1)
-          notice(save, c.teamId, 'ten-day-ending:' + c.id, pname(p) + '’s ' + (c.term.kind === 'hardship' ? 'hardship ' : '') + '10-day contract ends ' + d.Season.formatDate(c.term.end, 'medium') + '. Offer a standard contract from Free Agents → Re-sign to keep ' + (p.gender === 'F' ? 'her' : 'him') + '.', p.id, date);
+          notice(save, c.teamId, 'ten-day-ending:' + c.id, pname(p) + '’s ' + (c.term.kind === 'hardship' ? 'hardship ' : '') + '10-day contract ends ' + d.Season.formatDate(c.term.end, 'medium') + '. Offer a standard contract from Free Agents → Re-sign to keep ' + deps().Personnel.pronoun(p, 'object') + '.', p.id, date);
         return;
       }
       d.Contracts.endTerm(save, c.id, date, 'expired');
@@ -1910,9 +1909,9 @@
       toPool(save, p, '10-day', date);
       p.fa.tenDay = { teamId: tid, kind: c.term.kind, number: c.term.number || null };
       out.expired.push({ playerId: p.id, teamId: tid });
-      if (c.term.kind === 'hardship') notice(save, tid, 'ten-day-over:' + c.id, pname(p) + '’s hardship 10-day contract has ended; ' + (p.gender === 'F' ? 'she' : 'he') + ' is a free agent.', p.id, date);
-      else if ((c.term.number || 1) < T.maxPerTeam) notice(save, tid, 'ten-day-over:' + c.id, pname(p) + '’s 10-day contract has ended. ' + (p.gender === 'F' ? 'She' : 'He') + ' is eligible for a second 10-day contract or a standard contract.', p.id, date);
-      else notice(save, tid, 'ten-day-over:' + c.id, pname(p) + ' has played the maximum of ' + T.maxPerTeam + ' 10-day contracts with your team. Only a standard contract can keep ' + (p.gender === 'F' ? 'her' : 'him') + '.', p.id, date);
+      if (c.term.kind === 'hardship') notice(save, tid, 'ten-day-over:' + c.id, pname(p) + '’s hardship 10-day contract has ended; ' + deps().Personnel.pronoun(p, 'subject') + ' ' + deps().Personnel.verb(p, 'is', 'are') + ' a free agent.', p.id, date);
+      else if ((c.term.number || 1) < T.maxPerTeam) notice(save, tid, 'ten-day-over:' + c.id, pname(p) + '’s 10-day contract has ended. ' + deps().Personnel.pronoun(p, 'subject', { cap: true }) + ' ' + deps().Personnel.verb(p, 'is', 'are') + ' eligible for a second 10-day contract or a standard contract.', p.id, date);
+      else notice(save, tid, 'ten-day-over:' + c.id, pname(p) + ' has played the maximum of ' + T.maxPerTeam + ' 10-day contracts with your team. Only a standard contract can keep ' + deps().Personnel.pronoun(p, 'object') + '.', p.id, date);
       if (tid !== save.userTeamId && !force && save.calendar.phase === 'regular-season') cpuAfterTenDay(save, tid, p, c, date, out);
     });
     // CPU hardship use: only with a real qualifying injury situation (you are told when you qualify)
@@ -1941,7 +1940,7 @@
         if (left < 0 || left > 7) return;
         var p = (save.players || []).filter(function (q) { return q.id === c.playerId; })[0];
         notice(save, c.teamId, 'gtd-soon:' + c.id + ':' + y.seasonYear, pname(p) + '’s ' + d.Season.label(y.seasonYear) + ' salary (' + (y.guarantee === 'partial' ? 'partially guaranteed' : 'non-guaranteed') +
-          ') becomes fully guaranteed on ' + d.Season.formatDate(y.guaranteeDate, 'medium') + '. Release ' + (p && p.gender === 'F' ? 'her' : 'him') + ' before then to avoid the rest of it.', c.playerId, date);
+          ') becomes fully guaranteed on ' + d.Season.formatDate(y.guaranteeDate, 'medium') + '. Release ' + deps().Personnel.pronoun(p, 'object') + ' before then to avoid the rest of it.', c.playerId, date);
       });
     });
     if ((out.expired.length || out.signed.length) && save.morale) d.Morale.ensure(save);

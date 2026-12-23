@@ -28,6 +28,8 @@
                               small groups (one draft class, one hire) aren't forced to it.
    Pronouns (pronouns(person)): from the person's stored gender: 'F' she/her,
    'M' he/him, anything else (no gender on record) they/them. Never guessed from a name.
+   fill(text, person) fills '{He} want{s} {his} …' templates (text about one person);
+   text about nobody in particular is written neutrally (the player, they).
    Demographics (demographics(save)): actual counts of active players, head coaches
    and owners by gender, separate from the configured shares.
    ========================================================================== */
@@ -128,6 +130,22 @@
   /** A verb agreeing with the pronoun: verb(p, 'is', 'are') -> 'is' for she/he, 'are' for they. */
   function verb(p, singular, plural) { return pronouns(p).plural ? plural : singular; }
 
+  /**
+   * Fills pronoun tokens with the person's pronouns: {he} {him} {his} {hers} {himself}, verb agreement
+   * {is} {was} {has} {does} {s} {es} ('{He} want{s}' -> 'She wants' / 'They want'). A capital first letter
+   * capitalizes ({He}, {His}). Unknown tokens are left as they are.
+   */
+  var VERBS = { is: ['is', 'are'], was: ['was', 'were'], has: ['has', 'have'], does: ['does', 'do'], s: ['s', ''], es: ['es', ''] };
+  var FORMS = { he: 'subject', him: 'object', his: 'possessive', hers: 'possessivePronoun', himself: 'reflexive' };
+  function fill(text, p) {
+    var pr = pronouns(p);
+    return String(text == null ? '' : text).replace(/\{([A-Za-z]+)\}/g, function (m, tok) {
+      var low = tok.toLowerCase(), w = FORMS[low] ? pr[FORMS[low]] : VERBS[low] ? VERBS[low][pr.plural ? 1 : 0] : null;
+      if (w == null) return m;
+      return tok.charAt(0) !== low.charAt(0) ? cap(w) : w;
+    });
+  }
+
   /* --- demographics ---------------------------------------------------------------------------- */
 
   function count(list) {
@@ -146,6 +164,6 @@
   return {
     CATEGORIES: CATEGORIES, KEYS: KEYS, LABELS: LABELS, MODES: MODES, DEFAULTS: DEFAULTS, NOTICE: NOTICE,
     defaultRules: defaultRules, setting: setting, share: share, genderFor: genderFor, assign: assign, estimate: estimate,
-    validate: validate, pronouns: pronouns, pronoun: pronoun, verb: verb, demographics: demographics
+    validate: validate, pronouns: pronouns, pronoun: pronoun, verb: verb, fill: fill, demographics: demographics
   };
 });

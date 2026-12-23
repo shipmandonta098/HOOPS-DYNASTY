@@ -38,6 +38,8 @@
   else root.HDMorale = api;
 })(typeof self !== 'undefined' ? self : this, function (R, Season, Coaches, Staff) {
   'use strict';
+  // the person's own pronouns (scripts/personnel.js; they/them when no gender is on record)
+  function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
 
   var CONFIG = Object.freeze({
     BASE: 67,
@@ -189,7 +191,7 @@
     { id: 'franchise', label: 'Franchise Player', min: 34, max: 38, starter: true },
     { id: 'star', label: 'Star', min: 31, max: 36, starter: true },
     { id: 'starter', label: 'Starter', min: 26, max: 33, starter: true },
-    { id: 'sixth', label: 'Sixth Man', min: 22, max: 28 },
+    { id: 'sixth', label: 'Sixth Player', min: 22, max: 28 },
     { id: 'key', label: 'Key Rotation Player', min: 18, max: 25 },
     { id: 'rotation', label: 'Rotation Player', min: 12, max: 20 },
     { id: 'prospect', label: 'Developmental Prospect', min: 4, max: 14 },
@@ -266,11 +268,11 @@
       impact = -Math.min(PT.maxPenalty, (exp.min - mpg) / Math.max(exp.min, 6) * PT.short * P.role * accept);
       if (exp.starter && starts / season.length < 0.5) impact -= PT.notStarting * P.role;   // same issue (a demotion): folded into one factor
       if (exp.promised) impact *= CONFIG.PROMISE_BROKEN;                    // a broken promise stings more than a missed hope
-      detail = (exp.promised ? 'Promised a ' + exp.label.toLowerCase() + ' role when ' + (p.gender === 'F' ? 'she' : 'he') + ' signed. ' : '') + 'Expects ' + exp.min + '–' + exp.max + ' MPG as a ' + exp.label.toLowerCase() + '; averaging ' + mpg.toFixed(1) + ' over the last ' + season.length + ' games.';
+      detail = (exp.promised ? 'Promised a ' + exp.label.toLowerCase() + ' role when ' + Pers().pronoun(p, 'subject') + ' signed. ' : '') + 'Expects ' + exp.min + '–' + exp.max + ' MPG as a ' + exp.label.toLowerCase() + '; averaging ' + mpg.toFixed(1) + ' over the last ' + season.length + ' games.';
     } else if (mpg > exp.max) {
       impact = Math.min(PT.overMax, (mpg - exp.max) / Math.max(exp.max, 6) * PT.over);
       detail = 'An expanded role: ' + mpg.toFixed(1) + ' MPG (expected ' + exp.min + '–' + exp.max + ').';
-    } else { impact = PT.met; detail = 'Playing time matches ' + (p.gender === 'F' ? 'her' : 'his') + ' role (' + mpg.toFixed(1) + ' MPG; expected ' + exp.min + '–' + exp.max + ').'; }
+    } else { impact = PT.met; detail = 'Playing time matches ' + Pers().pronoun(p, 'possessive') + ' role (' + mpg.toFixed(1) + ' MPG; expected ' + exp.min + '–' + exp.max + ').'; }
     if (exempt) detail += ' ' + exempt + ' game' + (exempt > 1 ? 's' : '') + ' with reduced minutes for rest, fouls or a blowout aren’t held against the coach.';
     return { impact: Math.max(-PT.maxPenalty * (exp.promised ? CONFIG.PROMISE_BROKEN : 1), impact), detail: detail, mpg: mpg, games: season.length, starts: starts, expect: exp };
   }

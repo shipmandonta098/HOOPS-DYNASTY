@@ -49,7 +49,7 @@
     { key: 'pace', group: 'tactics', kind: 'style', label: 'Pace / Tempo', desc: '1 = grind-it-out; 100 = seven seconds or less.' },
     { key: 'adjustments', group: 'tactics', kind: 'skill', label: 'In-Game Adjustments', desc: 'Second halves and out of timeouts; can erase an opponent’s momentum.' },
     { key: 'clutch', group: 'tactics', kind: 'skill', label: 'Clutch / ATO', desc: 'Execution in the final two minutes of close games and after timeouts.' },
-    { key: 'rotation', group: 'tactics', kind: 'style', label: 'Rotation Flexibility', desc: 'Low: a tight 8-man rotation. High: deep 11-man lineups.' },
+    { key: 'rotation', group: 'tactics', kind: 'style', label: 'Rotation Flexibility', desc: 'Low: a tight 8-player rotation. High: deep 11-player lineups.' },
     { key: 'youth', group: 'development', kind: 'skill', label: 'Youth Development', desc: 'Progression multiplier for players under 24.' },
     { key: 'skills', group: 'development', kind: 'skill', label: 'Skills Specialty', desc: 'Targeted boost for one kind of player (see specialty).' },
     { key: 'talentEval', group: 'development', kind: 'skill', label: 'Talent Evaluation', desc: 'Accuracy of scouting reports on prospects and trade targets.' },
@@ -66,7 +66,7 @@
   ]);
   var SPECIALTIES = Object.freeze({
     'shooting': 'Shooting — turns poor shooters into floor-spacers',
-    'post': 'Big men — post play and rebounding',
+    'post': 'Bigs — post play and rebounding',
     'playmaking': 'Playmaking — ball handling and passing',
     'defense': 'Perimeter defense — on-ball and steals',
     'athleticism': 'Athleticism — strength and conditioning'
@@ -158,8 +158,8 @@
       return p.lastName === coach.lastName && p.nationality === coach.nationality && age - p.age >= 20 && age - p.age <= 40;
     })[0];
     if (match && r.chance(0.6)) {
-      var parent = coach.gender === 'F' ? 'Mother' : 'Father';
-      var child = match.gender === 'F' ? 'Daughter' : 'Son';
+      var parent = coach.gender === 'F' ? 'Mother' : coach.gender === 'M' ? 'Father' : 'Parent';
+      var child = match.gender === 'F' ? 'Daughter' : match.gender === 'M' ? 'Son' : 'Child';
       coach.relatives.push({ relation: parent, name: fullName(match), playerId: match.id });
       if (!(match.relatives || []).some(function (x) { return x.coachId === coach.id; })) {
         (match.relatives = match.relatives || []).push({ relation: child, name: fullName(coach), coachId: coach.id, note: 'head coach' });
@@ -324,8 +324,8 @@
     return { early: early, label: garbageLabel(early) };
   }
   function garbageLabel(v) {
-    return v >= 70 ? 'Empties the bench early' : v >= 55 ? 'Gets the reserves in a little early' : v > 45 ? 'Pulls his starters when it’s out of reach'
-      : v > 30 ? 'Keeps his starters in a little longer' : 'Rides his starters';
+    return v >= 70 ? 'Empties the bench early' : v >= 55 ? 'Gets the reserves in a little early' : v > 45 ? 'Pulls the starters when it’s out of reach'
+      : v > 30 ? 'Keeps the starters in a little longer' : 'Rides the starters';
   }
 
   /**
@@ -485,10 +485,10 @@
 
   function styleLabel(key, v) {
     if (key === 'pace') return v >= 75 ? 'Run-and-gun' : v >= 58 ? 'Up-tempo' : v >= 42 ? 'Balanced' : v >= 25 ? 'Deliberate' : 'Grind-it-out';
-    if (key === 'rotation') return rotationSize({ attributes: { rotation: v } }) + '-man rotation';
+    if (key === 'rotation') return rotationSize({ attributes: { rotation: v } }) + '-player rotation';
     if (key === 'discipline') return v >= 78 ? 'Strict' : v >= 55 ? 'Structured' : v >= 35 ? 'Relaxed' : 'Hands-off';
     if (key === 'veteranBias') return v >= 70 ? 'Trusts veterans' : v >= 45 ? 'Balanced' : 'Plays the kids';
-    if (key === 'frontOffice') return v >= 75 ? 'Lobbies loudly' : v >= 55 ? 'Makes requests' : 'Stays in his lane';
+    if (key === 'frontOffice') return v >= 75 ? 'Lobbies loudly' : v >= 55 ? 'Makes requests' : 'Stays in their lane';
     return '';
   }
   // One-line identity for the roster tab
@@ -496,7 +496,7 @@
     var a = c.attributes;
     var parts = [styleLabel('pace', a.pace)];
     if (a.defense - a.offense >= 8) parts.push('defense-first'); else if (a.offense - a.defense >= 8) parts.push('offense-first');
-    parts.push(rotationSize(c) + '-man rotation');
+    parts.push(rotationSize(c) + '-player rotation');
     return parts.join(' · ');
   }
 

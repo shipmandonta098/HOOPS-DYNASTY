@@ -278,7 +278,7 @@
       host.appendChild(el('p', { class: 'st-count', text: 'Choose what you’re willing to move and what you want back. Teams answer with deals they’d actually make; nothing happens until you accept and confirm.' }));
       var rows = mine.players.map(function (x) {
         var p = x.player, k = contractOf(save, p, C), st = T().statusOf(save, { kind: 'player', id: p.id }), locked = st === 'untouchable';
-        var why = locked ? 'Untouchable: remove his protection to offer him.' : x.issue ? T().ISSUES[x.issue] : null;
+        var why = locked ? 'Untouchable: remove the protection to offer this player.' : x.issue ? T().ISSUES[x.issue] : null;
         return el('tr', { class: why ? 'is-off' : null }, [
           el('td', { class: 'tr-col-check' }, [el('input', { type: 'checkbox', 'data-tr-sel': 'player:' + p.id, checked: !!state.sel[p.id], disabled: !!why, title: why, 'aria-label': 'Offer ' + name(p) })]),
           playerCell(p, why ? why : st === 'block' ? 'On the trading block' : null, locked),
@@ -508,7 +508,7 @@
       if (blockPicks.length) host.appendChild(pickTable('Picks on the block', blockPicks, function (k) { return [btn('Remove', 'data-tr-status', 'pick:' + k.id + ':none')]; }));
       host.appendChild(el('h3', { class: 'tr-h3', text: 'Your roster' }));
       host.appendChild(playerTable('Your roster', roster.filter(function (p) { return s.block.players.indexOf(p.id) === -1; }), function (p, st) {
-        return [btn('Add to Block', 'data-tr-status', 'player:' + p.id + ':block', null, st === 'untouchable' ? 'Adding him to the block removes his untouchable status' : null)];
+        return [btn('Add to Block', 'data-tr-status', 'player:' + p.id + ':block', null, st === 'untouchable' ? 'Adding this player to the block removes the untouchable status' : null)];
       }));
       var picks = T().pickBook(save).owned.filter(function (r) { return s.block.picks.indexOf(r.pick.id) === -1; });
       host.appendChild(el('h3', { class: 'tr-h3', text: 'Your picks' }));
@@ -517,13 +517,13 @@
 
     function drawUntouchables(host) {
       var s = save.trades, roster = (save.players || []).filter(function (p) { return p.teamId === user; });
-      host.appendChild(el('p', { class: 'st-count', text: 'Untouchable players are left out of CPU offers and the Trade Finder. This is your own choice, not a no-trade clause: remove the protection any time to trade him.' }));
+      host.appendChild(el('p', { class: 'st-count', text: 'Untouchable players are left out of CPU offers and the Trade Finder. This is your own choice, not a no-trade clause: remove the protection any time to trade the player.' }));
       var prot = roster.filter(function (p) { return s.untouchable.indexOf(p.id) !== -1; });
       host.appendChild(el('h3', { class: 'tr-h3', text: 'Untouchable' }));
       host.appendChild(prot.length ? playerTable('Untouchable players', prot, function (p) { return [btn('Remove', 'data-tr-status', 'player:' + p.id + ':none')]; }) : el('p', { class: 'st-muted', text: 'No untouchable players.' }));
       host.appendChild(el('h3', { class: 'tr-h3', text: 'Your roster' }));
       host.appendChild(playerTable('Your roster', roster.filter(function (p) { return s.untouchable.indexOf(p.id) === -1; }), function (p, st) {
-        return [btn('Make Untouchable', 'data-tr-status', 'player:' + p.id + ':untouchable', null, st === 'block' ? 'Protecting him takes him off the trading block' : null)];
+        return [btn('Make Untouchable', 'data-tr-status', 'player:' + p.id + ':untouchable', null, st === 'block' ? 'Protecting this player takes them off the trading block' : null)];
       }));
     }
 
@@ -555,7 +555,7 @@
       var A = T().assetsOf(save, teamId, C), mineSide = which === 'mine';
       var pl = A.players.map(function (x) {
         var p = x.player, k = contractOf(save, p, C), locked = mineSide && T().statusOf(save, { kind: 'player', id: p.id }) === 'untouchable';
-        var why = locked ? 'Untouchable: remove his protection first.' : x.issue ? T().ISSUES[x.issue] : null;
+        var why = locked ? 'Untouchable: remove the protection first.' : x.issue ? T().ISSUES[x.issue] : null;
         return el('li', { class: 'tr-opt' + (why ? ' is-off' : '') + (sel[p.id] ? ' is-on' : '') }, [
           el('label', { title: why }, [
             el('input', { type: 'checkbox', 'data-tr-b': which + ':player:' + p.id, checked: !!sel[p.id], disabled: !!why && !sel[p.id] }),
@@ -668,8 +668,8 @@
         var parts = v.split(':'), status = parts[2] === 'none' ? null : parts[2];
         commit(function (copy) { return T().setStatus(copy, { kind: parts[0], id: parts[1] }, status); }, function (r) {
           var nm = parts[0] === 'player' ? name(playerOf(save, parts[1])) : T().pickLabel(save, T().pickById(save, parts[1]));
-          say(!r.ok ? 'That change couldn’t be made.' : status === 'block' ? nm + ' is on the trading block.' + (r.cleared === 'untouchable' ? ' He’s no longer untouchable.' : '')
-            : status === 'untouchable' ? nm + ' is untouchable.' + (r.cleared === 'block' ? ' He’s off the trading block.' : '') : nm + ' removed.');
+          say(!r.ok ? 'That change couldn’t be made.' : status === 'block' ? nm + ' is on the trading block.' + (r.cleared === 'untouchable' ? ' No longer untouchable.' : '')
+            : status === 'untouchable' ? nm + ' is untouchable.' + (r.cleared === 'block' ? ' Off the trading block.' : '') : nm + ' removed.');
         });
         return;
       }

@@ -55,6 +55,8 @@
   else root.HDReputation = api;
 })(typeof self !== 'undefined' ? self : this, function (depsFn) {
   'use strict';
+  // the person's own pronouns (scripts/personnel.js; they/them when no gender is on record)
+  function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
 
   var cachedDeps = null;
   function deps() { return cachedDeps || (cachedDeps = depsFn()); }
@@ -81,8 +83,8 @@
     }
   };
   var KIND_TEXT = {
-    lowball: 'Lowball offer to {p}', release: 'Released {p}', 'release-guarantee': 'Cut {p} before his guarantee date', buyout: 'Bought out {p}',
-    flip: 'Traded {p} weeks after signing him', signed: 'Signed {p}', extended: 'Extended {p}',
+    lowball: 'Lowball offer to {p}', release: 'Released {p}', 'release-guarantee': 'Cut {p} before {his} guarantee date', buyout: 'Bought out {p}',
+    flip: 'Traded {p} weeks after signing {him}', signed: 'Signed {p}', extended: 'Extended {p}',
     'trade-lowball': 'Lowball trade proposal', trade: 'Completed a trade'
   };
 
@@ -138,7 +140,7 @@
     var r = map[id] || (map[id] = { events: [] });
     if (typeof r[field] !== 'number') r[field] = who === 'agent' ? CONFIG.agentBase : CONFIG.gmBase;
     r[field] = clamp(Math.round((r[field] + delta) * 10) / 10, 0, 100);
-    var ev = { date: today(save), kind: kind, delta: delta, text: extra.text || (KIND_TEXT[kind] || kind).replace('{p}', nm(extra.player)) };
+    var ev = { date: today(save), kind: kind, delta: delta, text: extra.text || Pers().fill((KIND_TEXT[kind] || kind).replace('{p}', nm(extra.player)), extra.player) };
     if (extra.player) ev.playerId = extra.player.id;
     r.events.push(ev);
     if (r.events.length > CONFIG.events) r.events.splice(0, r.events.length - CONFIG.events);

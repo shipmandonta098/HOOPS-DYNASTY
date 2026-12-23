@@ -254,7 +254,7 @@
       cols = [rk, ['Player', 'Player', function (r) { return whoCell(r.player, r.seasonYear); }, true], [stat[1], stat[2] + ' with this franchise', function (r) { return el('strong', { text: fmtRec(r.value, stat[3]) }); }],
         ['Season', 'Season', function (r) { return seasonText(r.seasonYear) + (r.current ? ' (in progress)' : ''); }, true]];
       if (/^(pg|pct)\.|adv\.(per|ts|ws48|bpm)$/.test(key)) notes.push('Rate records need the league-leader minimums (games, made shots or minutes, scaled to the season’s games), met with this franchise.');
-      notes.push('A traded player’s season counts only his games here.');
+      notes.push('A traded player’s season counts only the games played here.');
     } else {
       var game = key === 'highScore' || key === 'margin', streak = key === 'winStreak' || key === 'loseStreak';
       cols = [rk, [streak ? 'Games' : key === 'margin' ? 'Margin' : key === 'highScore' ? 'Points' : 'Wins', stat[2], function (r) { return el('strong', { text: String(r.value) + (r.open ? '*' : '') }); }]];
@@ -313,14 +313,14 @@
     var ccols = [['Coach', 'Head coach', function (c) { return el('span', null, [el('button', { class: 'th-link pp-trigger', type: 'button', 'data-coach-id': c.id, 'aria-haspopup': 'dialog', text: c.name }),
         c.current ? el('span', { class: 'th-tag', text: 'Current' }) : null]); }, true],
       ['Tenure', 'Seasons in charge', tenure, true], ['Yrs', 'Seasons coached', function (c) { return String(c.seasons); }],
-      ['W', 'Regular-season wins in games he coached', function (c) { return String(c.w); }], ['L', 'Regular-season losses', function (c) { return String(c.l); }],
-      ['W/L%', 'Winning percentage', function (c) { return fmtPct(c.pct); }], ['Playoffs', 'Seasons he coached a playoff game', function (c) { return String(c.playoffs); }],
+      ['W', 'Regular-season wins in games coached', function (c) { return String(c.w); }], ['L', 'Regular-season losses', function (c) { return String(c.l); }],
+      ['W/L%', 'Winning percentage', function (c) { return fmtPct(c.pct); }], ['Playoffs', 'Seasons with a playoff game coached', function (c) { return String(c.playoffs); }],
       ['Playoff W–L', 'Postseason record (playoffs and Finals)', function (c) { return c.pw + c.pl ? c.pw + '–' + c.pl : '—'; }],
-      ['Titles', 'Championships won with him in charge', function (c) { return String(c.titles); }], ['COTY', 'Coach of the Year awards here', function (c) { return String(c.coty); }]];
+      ['Titles', 'Championships won as head coach', function (c) { return String(c.titles); }], ['COTY', 'Coach of the Year awards here', function (c) { return String(c.coty); }]];
     var gcols = [['GM', 'General manager', function (g) { return el('span', null, [el('span', { text: (g.name || 'Front office') + (g.user ? ' (you)' : '') }), g.current ? el('span', { class: 'th-tag', text: 'Current' }) : null]); }, true],
       ['Tenure', 'Seasons in charge', tenure, true], ['Yrs', 'Seasons managed', function (g) { return String(g.seasons); }],
-      ['W', 'Regular-season wins during his tenure', function (g) { return String(g.w); }], ['L', 'Regular-season losses', function (g) { return String(g.l); }],
-      ['W/L%', 'Winning percentage', function (g) { return fmtPct(g.pct); }], ['Playoffs', 'Playoff appearances during his tenure', function (g) { return String(g.playoffs); }],
+      ['W', 'Regular-season wins during the tenure', function (g) { return String(g.w); }], ['L', 'Regular-season losses', function (g) { return String(g.l); }],
+      ['W/L%', 'Winning percentage', function (g) { return fmtPct(g.pct); }], ['Playoffs', 'Playoff appearances during the tenure', function (g) { return String(g.playoffs); }],
       ['Titles', 'Championships', function (g) { return String(g.titles); }], ['EOTY', 'Executive of the Year awards here', function (g) { return String(g.eoty); }]];
     return fold('staff', 'Head Coaches and General Managers', [
       el('h3', { class: 'th-h3', text: 'Head coaches' }),
@@ -472,7 +472,7 @@
           })));
         }))
       ]);
-      kids = rows.length ? [scroller('Game highs', table), el('p', { class: 'th-legend', text: 'Single-game highs in games for this franchise. A player traded during the season shows “—” where his high came with another team. ×N: reached in N games (the first opens).' })]
+      kids = rows.length ? [scroller('Game highs', table), el('p', { class: 'th-legend', text: 'Single-game highs in games for this franchise. A player traded during the season shows “—” where the high came with another team. ×N: reached in N games (the first opens).' })]
         : [el('p', { class: 'th-empty', text: 'No game highs on record for this competition.' })];
     } else {
       var res = TS().playerStats(save, tid, Y, type, kind), mode = TS().TABLES[kind][1];

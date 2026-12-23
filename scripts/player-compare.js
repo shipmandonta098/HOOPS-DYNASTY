@@ -59,6 +59,8 @@
   else root.HDPlayerCompare = api;
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
+  // the person's own pronouns (scripts/personnel.js; they/them when no gender is on record)
+  function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
 
   var node = typeof module === 'object' && module.exports;
   var G = typeof self !== 'undefined' ? self : typeof globalThis !== 'undefined' ? globalThis : {};
@@ -585,7 +587,7 @@
         var tsRows = rows.map(function (r) { var a2 = seasonRow(save, r.id, Y, 'regular', 'advanced', 'perGame'); return a2 && r.v.fga >= 8 ? { id: r.id, v: { ts: a2.v.ts } } : null; }).filter(Boolean);
         var tp = percentile(tsRows, id, 'ts');
         if (tp && tp.pct >= 0.85) strengths.push({ id: 'stat-ts', text: 'Efficient volume scorer (' + (tp.value * 100).toFixed(1) + ' TS% on ' + tr.v.fga.toFixed(1) + ' FGA, ' + ordinal(tp.rank) + ' of ' + tp.of + ')', source: 'stats', weight: 15 });
-        else if (tp && tp.pct <= 0.15) weaknesses.push({ id: 'stat-ts', text: 'Inefficient shooting for ' + (p.gender === 'F' ? 'her' : 'his') + ' volume (' + (tp.value * 100).toFixed(1) + ' TS% on ' + tr.v.fga.toFixed(1) + ' FGA)', source: 'stats', weight: 15 });
+        else if (tp && tp.pct <= 0.15) weaknesses.push({ id: 'stat-ts', text: 'Inefficient shooting for ' + Pers().pronoun(p, 'possessive') + ' volume (' + (tp.value * 100).toFixed(1) + ' TS% on ' + tr.v.fga.toFixed(1) + ' FGA)', source: 'stats', weight: 15 });
       }
     }
     strengths.sort(function (a, b) { return b.weight - a.weight; });

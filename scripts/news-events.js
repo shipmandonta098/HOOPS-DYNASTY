@@ -97,8 +97,12 @@
   function ord(n) { var s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
   function fmt(n) { return Math.round(n).toLocaleString('en-US'); }
   function d1(v) { return (Math.round(v * 10) / 10).toFixed(1); }
-  function his(p) { return p && p.gender === 'F' ? 'her' : 'his'; }
-  function he(p) { return p && p.gender === 'F' ? 'she' : 'he'; }
+  // the person's own pronouns (scripts/personnel.js; they/them when none is on record)
+  function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
+  function his(p) { return Pers().pronoun(p, 'possessive'); }
+  function he(p) { return Pers().pronoun(p, 'subject'); }
+  function is(p) { return Pers().verb(p, 'is', 'are'); }
+  function was(p) { return Pers().verb(p, 'was', 'were'); }
 
   function publish(save, key, s, opts) {
     opts = opts || {};
@@ -367,7 +371,7 @@
           story.teamIds = [mine, opp]; story.playerIds = [p.id]; story.gameId = c.g.id;
           story.details = [full(p) + ' (' + city(save, mine) + '): ' + statText(l) + ', ' + l.fg + '-' + l.fga + ' FG in ' + Math.round(l.mp) + ' minutes.'];
           var sl = seasonLine(save, p.id);
-          if (sl) story.details.push(cap(he(p)) + ' is ' + sl + '.');
+          if (sl) story.details.push(cap(he(p)) + ' ' + is(p) + ' ' + sl + '.');
           publish(save, 'perf:' + c.g.id + ':' + p.id, story, { date: c.g.date, seasonYear: Y });
         }
         milestone(save, c, p, l);
@@ -633,7 +637,7 @@
     var sl = seasonLine(save, p.id);
     var b = full(p) + ' (' + p.position + ', ' + fullName(save, p.teamId) + ') ' + (inj.code === 'illness' ? 'is out with an illness' : (practice ? 'was hurt in practice' : 'was injured') + ' with ' + what) +
       (inj.seasonEnding ? ' and will miss the rest of the season.' : days <= I.CONFIG.DAY_TO_DAY ? ' and is day-to-day.' : ' and is expected to be out ' + est + '.') +
-      (sl ? ' ' + cap(he(p)) + ' was ' + sl + '.' : '');
+      (sl ? ' ' + cap(he(p)) + ' ' + was(p) + ' ' + sl + '.' : '');
     var det = ['Status: ' + (inj.seasonEnding ? 'out for the season' : days <= I.CONFIG.DAY_TO_DAY ? 'day-to-day' : 'out ' + est) + '.', 'Expected back: ' +
       (inj.seasonEnding ? 'next season' : D().Season.formatDate(inj.returnDate, 'medium')) + '.'];
     return publish(save, 'injury:' + inj.id, { category: 'injury', importance: imp, headline: h, body: b, details: det, teamIds: [p.teamId], playerIds: [p.id], gameId: inj.gameId || null },

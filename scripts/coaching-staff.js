@@ -42,9 +42,9 @@
 
   var RATINGS = Object.freeze([
     { key: 'development', group: 'oncourt', label: 'Player Development', desc: 'Caps how much a player can grow in offseason and weekly training.' },
-    { key: 'offTeaching', group: 'oncourt', label: 'Offensive Teaching', desc: 'Small attribute boost on the court when his scheme matches the head coach’s.' },
-    { key: 'defTeaching', group: 'oncourt', label: 'Defensive Teaching', desc: 'Small attribute boost on the court when his scheme matches the head coach’s.' },
-    { key: 'gameManagement', group: 'oncourt', label: 'Game Management / Adjustments', desc: 'How well he runs rotations, foul trouble and late time-outs in auto-simmed games.' },
+    { key: 'offTeaching', group: 'oncourt', label: 'Offensive Teaching', desc: 'Small attribute boost on the court when the assistant’s scheme matches the head coach’s.' },
+    { key: 'defTeaching', group: 'oncourt', label: 'Defensive Teaching', desc: 'Small attribute boost on the court when the assistant’s scheme matches the head coach’s.' },
+    { key: 'gameManagement', group: 'oncourt', label: 'Game Management / Adjustments', desc: 'How well the assistant runs rotations, foul trouble and late time-outs in auto-simmed games.' },
     { key: 'scouting', group: 'personnel', label: 'Scouting Accuracy', desc: 'Margin of error on hidden ratings and draft prospects.' },
     { key: 'recruiting', group: 'personnel', label: 'Recruiting / Free Agent Influence', desc: 'Charisma: raises the team’s appeal to free agents and prospects.' },
     { key: 'playerRelations', group: 'locker', label: 'Player Relations', desc: 'Slows morale decay for players sitting on the bench or getting limited minutes.' },
@@ -58,7 +58,7 @@
   ]);
   var TRAITS = Object.freeze({
     shotDoctor: { label: 'Shot Doctor', effect: '+3 to Mid-Range and 3-Point development in training.' },
-    bigManGuru: { label: 'Big Man Guru', effect: 'Centers and power forwards learn post defense and rebounding faster.' },
+    bigManGuru: { label: 'Frontcourt Guru', effect: 'Centers and power forwards learn post defense and rebounding faster.' },
     lockerRoomGlue: { label: 'Locker Room Glue', effect: 'Completely negates morale penalties from losing streaks.' },
     groomedSuccessor: { label: 'Groomed Successor', effect: 'Inherits 50% of the outgoing head coach’s loyalty modifier if promoted from within.' }
   });

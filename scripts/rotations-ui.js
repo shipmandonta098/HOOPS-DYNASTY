@@ -137,7 +137,7 @@
         root.appendChild(el('section', { class: 'ro-notes', 'aria-labelledby': 'ro-notes-h' }, [
           el('div', { class: 'ro-notes-head' }, [
             el('h2', { class: 'ro-h', id: 'ro-notes-h', text: 'Coach’s Notes' }),
-            el('span', { class: 'ro-notes-ctx', text: (r0.phase === 'playoffs' ? 'Playoffs' : r0.phase === 'preseason' ? 'Preseason' : 'Regular season') + ' · ' + r0.size + '-man plan' +
+            el('span', { class: 'ro-notes-ctx', text: (r0.phase === 'playoffs' ? 'Playoffs' : r0.phase === 'preseason' ? 'Preseason' : 'Regular season') + ' · ' + r0.size + '-player plan' +
               (ctxNext ? ' · next game ' + dom.gameDate(ctxNext.game.date) + (ctxNext.backToBack ? ' (back-to-back)' : '') : '') })
           ]),
           el('ul', { class: 'ro-notes-list' }, fb.map(function (n) { return el('li', { class: 'ro-note is-' + n.level }, [el('span', { class: 'ro-note-dot', 'aria-hidden': 'true' }), el('span', { text: n.text })]); }))
@@ -149,7 +149,7 @@
       var cov = v.delta === 0 ? Ro().coverage(rot, T.game) : null, sp = cov && cov.ok ? cov.minutes : Ro().spill(rot);
       root.appendChild(el('section', { class: 'ro-section', 'aria-labelledby': 'ro-s1' }, [
         el('h2', { class: 'ro-h', id: 'ro-s1', text: 'Minute Allocation' }),
-        el('p', { class: 'ro-sub', text: 'Spread ' + T.total + ' minutes (' + T.game + ' × 5 spots) across the roster. REC is the staff’s plan for the next game; minutes are targets, not guarantees. Drag players in and out of the rotation, or select one and pick where he goes.' }),
+        el('p', { class: 'ro-sub', text: 'Spread ' + T.total + ' minutes (' + T.game + ' × 5 spots) across the roster. REC is the staff’s plan for the next game; minutes are targets, not guarantees. Drag players in and out of the rotation, or select one and pick a spot.' }),
         el('div', { class: 'ro-coverage', 'aria-label': cov ? 'Position coverage' : 'Minutes by position (coverage is checked once the minutes add up)' }, POS.map(function (k) {
           var G = T.game, m = sp[k], top = G * 1.5, pct = Math.min(100, m / top * 100);
           var thin = cov ? !!cov.shortage[k] : m < G * 0.6;
@@ -203,7 +203,7 @@
               el('input', { type: 'range', id: 'ro-foul', min: '0', max: '100', step: '5', value: String(rot.foulAggression), 'data-ro-input': 'foul', 'data-focus': 'foul', 'aria-valuetext': aggrLabel }),
               el('span', { text: 'Aggressive' })]),
             el('p', { class: 'ro-tactic-desc' }, [el('strong', { text: aggrLabel + ': ' }), document.createTextNode('sits a player with ' + fr.q1 + ' fouls in the 1st quarter, ' + fr.q2 + ' in the 2nd, ' + fr.q3 + ' in the 3rd' +
-              (Ro().foulShift(rot.foulAggression) >= 1 ? ', and keeps him in late in the 4th.' : ', and ' + fr.q4 + ' late in the 4th.'))])
+              (Ro().foulShift(rot.foulAggression) >= 1 ? ', and keeps the player in late in the 4th.' : ', and ' + fr.q4 + ' late in the 4th.'))])
           ]),
           el('div', { class: 'ro-tactic' }, [
             el('label', { class: 'ro-check' }, [el('input', { type: 'checkbox', checked: !!g.enabled, 'data-ro-input': 'garbage-on', 'data-focus': 'garbage-on' }), el('span', { text: 'Garbage Time Trigger' })]),
@@ -218,7 +218,7 @@
               // without a saved rotation, the head coach's own habit decides (game engine version 17)
               var Co = window.HDCoaches, c = Co && Co.forTeam ? Co.forTeam(save, teamId) : null;
               return c && Co.garbageTime ? el('p', { class: 'ro-tactic-desc ro-coach-habit' }, [el('strong', { text: 'Your head coach: ' }),
-                document.createTextNode(Co.garbageTime(c).label.toLowerCase() + '. Without a saved rotation, he decides when the game is out of reach.')]) : null;
+                document.createTextNode(Co.garbageTime(c).label.toLowerCase() + '. Without a saved rotation, the coach decides when the game is out of reach.')]) : null;
             })()
           ])
         ])
@@ -236,7 +236,7 @@
     }
     // the expanded breakdown under a row: why his morale is where it is, and his energy
     function detail(id) {
-      var p = byId[id], r = rec(), E = En(), M = Mo(), his = p.gender === 'F' ? 'her' : 'his', him = p.gender === 'F' ? 'her' : 'him';
+      var p = byId[id], r = rec(), E = En(), M = Mo(), his = window.HDPersonnel.pronoun(p, 'possessive'), him = window.HDPersonnel.pronoun(p, 'object');
       var b = M && M.breakdown ? M.breakdown(save, p) : null, en = E ? E.energyOf(p) : 100;
       var pen = E ? Math.round(E.penalty(en) * 100) : 0, last = p.condition && p.condition.log && p.condition.log.slice(-1)[0];
       var recent = E ? E.recentMpg(p, 5) : null, nxt = r && r.energy[id] != null ? r.energy[id] : null;
@@ -360,7 +360,7 @@
       var t;
       if ((t = e.target.closest('[data-info]'))) { var iid = t.getAttribute('data-info'); state.info = state.info === iid ? null : iid; draw(); return; }
       if ((t = e.target.closest('[data-place]'))) { move(state.selected, t.getAttribute('data-place')); state.selected = null; draw(); return; }
-      if ((t = e.target.closest('[data-pick]'))) { var id = t.getAttribute('data-pick'); state.selected = state.selected === id ? null : id; if (state.selected) say(name(id) + ' selected. Choose where he goes.'); draw(); return; }
+      if ((t = e.target.closest('[data-pick]'))) { var id = t.getAttribute('data-pick'); state.selected = state.selected === id ? null : id; if (state.selected) say(name(id) + ' selected. Choose a spot.'); draw(); return; }
       if (!(t = e.target.closest('[data-ro]'))) return;
       var a = t.getAttribute('data-ro');
       if (a === 'balance') autoBalance();

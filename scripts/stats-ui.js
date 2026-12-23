@@ -202,7 +202,7 @@
       }
       if (state.view === 'players' && state.category === 'advanced') notes.push('Win Shares and Box Plus/Minus follow Basketball-Reference’s methods (BPM 2.0); VORP = (BPM + 2.0) × share of team minutes × team games / 82.');
       if (state.view === 'players' && state.category === 'opponent') notes.push('Opponent production while the player was on the court, not individual matchups.');
-      if (state.view === 'players' && !state.team) notes.push('A player who played for more than one team shows one combined row (e.g. 2TM). Pick a team to see his stats with that team.');
+      if (state.view === 'players' && !state.team) notes.push('A player who played for more than one team shows one combined row (e.g. 2TM). Pick a team to see the player’s stats with that team.');
 
       if (!cov.games) {
         tableHost.appendChild(el('div', { class: 'st-empty' }, [

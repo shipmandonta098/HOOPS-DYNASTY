@@ -68,13 +68,13 @@
       return {
         R: require('./random.js'), Season: require('./season.js'), Standings: require('./standings.js'), Schedule: require('./schedule.js'),
         Contracts: require('./contracts.js'), Trades: require('./trades.js'), FA: require('./free-agency.js'), Morale: require('./morale.js'),
-        Ownership: require('./ownership.js'), Coaches: require('./coaches.js'), FF: require('./franchise-finance.js'), Identity: require('./player-identity.js')
+        Ownership: require('./ownership.js'), Coaches: require('./coaches.js'), FF: require('./franchise-finance.js'), Identity: require('./player-identity.js'), Personnel: require('./personnel.js')
       };
     }
     return {
       R: root.HDRandom, Season: root.HDSeason, Standings: root.HDStandings, Schedule: root.HDSchedule, Contracts: root.HDContracts,
       Trades: root.HDTrades, FA: root.HDFreeAgency, Morale: root.HDMorale, Ownership: root.HDOwnership, Coaches: root.HDCoaches,
-      FF: root.HDFranchiseFinance, Identity: root.HDPlayerIdentity
+      FF: root.HDFranchiseFinance, Identity: root.HDPlayerIdentity, Personnel: root.HDPersonnel
     };
   });
   if (node) module.exports = api;
@@ -714,7 +714,7 @@
         if (!st || st.rightsTeamId !== uid) return;
         var sheetTeam = teamById(save, p.fa.sheet.teamId);
         items.push({ key: 'sheet:' + p.id + ':' + p.fa.sheet.decides, kind: 'contract', date: p.fa.sheet.date || date, level: 'action', section: 'free-agents',
-          title: 'Match or decline: ' + fullName(p) + '’s offer sheet', text: (sheetTeam ? 'The ' + sheetTeam.fullName : 'Another team') + ' signed him to an offer sheet. Decide by ' + d.Season.formatDate(p.fa.sheet.decides, 'medium') + '.' });
+          title: 'Match or decline: ' + fullName(p) + '’s offer sheet', text: (sheetTeam ? 'The ' + sheetTeam.fullName : 'Another team') + ' signed ' + d.Personnel.pronoun(p, 'object') + ' to an offer sheet. Decide by ' + d.Season.formatDate(p.fa.sheet.decides, 'medium') + '.' });
       });
       {
         (safe(function () { return d.FA.upcoming(save); }) || []).filter(function (u) { return u.player.teamId === uid && u.kind === 'expiring'; }).slice(0, 6).forEach(function (u) {
@@ -723,7 +723,7 @@
           var agent = save.freeAgency.agents && save.freeAgency.agents.length ? safe(function () { return d.FA.agentFor(save, u.player); }) : null;
           items.push({ key: 'demand:' + u.player.id + ':' + save.calendar.seasonYear, kind: 'contract', date: date, level: 'info', section: 'free-agents',
             title: (agent && agent.name ? agent.name + ', agent for ' : 'The agent for ') + fullName(u.player) + ', wants a new deal',
-            text: 'His contract expires after this season (' + u.type + '). Asking about ' + money(dm.salary) + ' a year for ' + dm.years + ' year' + (dm.years === 1 ? '' : 's') + '.' });
+            text: d.Personnel.pronoun(u.player, 'possessive', { cap: true }) + ' contract expires after this season (' + u.type + '). Asking about ' + money(dm.salary) + ' a year for ' + dm.years + ' year' + (dm.years === 1 ? '' : 's') + '.' });
         });
       }
     }

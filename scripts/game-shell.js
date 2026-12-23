@@ -455,7 +455,7 @@
     { id: 'roster', label: 'Roster', icon: 'roster', render: renderRoster },
     { id: 'news', label: 'News Feed', icon: 'news', render: function (c, save, ctx) { window.HDNewsFeedUI.render(c, save, ctx); } },
     { id: 'rotations', label: 'Rotations', icon: 'rotations', render: function (c, save, ctx) {
-      c.appendChild(sectionHeader(save, 'Rotations', 'Your depth chart: who plays, how many minutes, the units the coach turns to, and how he handles fouls and blowouts.'));
+      c.appendChild(sectionHeader(save, 'Rotations', 'Your depth chart: who plays, how many minutes, the units the coach turns to, and how fouls and blowouts are handled.'));
       window.HDRotationsUI.render(c, save, ctx);
     } },
     { id: 'schedule', label: 'Schedule', icon: 'schedule', render: function (c, save, ctx) {
@@ -471,7 +471,7 @@
       window.HDPlayoffsUI.render(c, save, ctx);
     } },
     { id: 'stats', label: 'Stats', icon: 'stats', render: function (c, save, ctx) {
-      c.appendChild(sectionHeader(save, 'Stats', 'League-wide statistics for players, teams and five-man lineups, from every completed game.'));
+      c.appendChild(sectionHeader(save, 'Stats', 'League-wide statistics for players, teams and five-player lineups, from every completed game.'));
       window.HDStatsUI.render(c, save, ctx);
     } },
     { id: 'awards', label: 'Awards', icon: 'trophy', render: function (c, save, ctx) {
@@ -774,7 +774,7 @@
       if (dueSheets.length && !window.confirm(dueSheets.map(function (r) {
         var t = (save.teams || []).filter(function (x) { return x.id === r.teamId; })[0];
         return 'The ' + (t ? t.city + ' ' + t.name : 'another team') + ' made an offer sheet to ' + r.player.firstName + ' ' + r.player.lastName + ' (decide by ' + window.HDSeason.formatDate(r.sheet.decides, 'medium') + ').';
-      }).join('\n') + '\n\nIf you advance past the deadline without matching, he joins that team. Decide in Free Agents → Offer Sheets.\n\nAdvance anyway?')) return;
+      }).join('\n') + '\n\nIf you advance past the deadline without matching, the player joins that team. Decide in Free Agents → Offer Sheets.\n\nAdvance anyway?')) return;
       var copy = window.HDDynasty.editableCopy(save);
       var played = 0, days = 0, rolled = null, newSheet = false, draftNight = false, firedNow = false;
       var note = $('[data-gs-sim-note]');
