@@ -33,6 +33,9 @@
                       reserve gets a sliver); ROY / Sixth Man / MIP are tiny
        periodic       weekly / monthly honors (scripts/honors.js): CONFIG.periodic per
                       honor, capped at CONFIG.periodicCap (they overlap the season awards)
+       contests       All-Star competition titles (scripts/all-star.js): CONFIG.contest each,
+                      capped at CONFIG.contestCap, so they never decide a case; the All-Star
+                      Game MVP (ASMVP) is a small honor weight
        titles         statistical titles (HDRetiredPlayers.accolades)
        records        top-10 / first in the league's career totals (points,
                       rebounds, assists, steals, blocks, Win Shares)
@@ -87,7 +90,9 @@
     // weekly and monthly honors (scripts/honors.js): small per honor and capped, since the same seasons
     // already earn MVP / All-League / All-Star credit
     periodic: { POTW: 0.15, POTM: 0.35, ROTM: 0.1 }, periodicCap: 3,
-    honor: { MVP: 8, FMVP: 3, DPOY: 4, ALL1: 4, ALL2: 2.5, ALL3: 1.5, AS: 1.5, DEF1: 1.5, DEF2: 0.75, ROY: 0.5, MIP: 0.5, SMOY: 0.5, '6MOY': 0.5, '6WOY': 0.5, '6POY': 0.5 },
+    honor: { MVP: 8, FMVP: 3, DPOY: 4, ALL1: 4, ALL2: 2.5, ALL3: 1.5, AS: 1.5, ASMVP: 0.75, DEF1: 1.5, DEF2: 0.75, ROY: 0.5, MIP: 0.5, SMOY: 0.5, '6MOY': 0.5, '6WOY': 0.5, '6POY': 0.5 },
+    // All-Star competition titles (Slam Dunk, 3-Point, Skills): a token, capped, so they can never carry a case
+    contest: 0.1, contestCap: 0.5,
     champ: 2.5, champShare: 0.6,                    // full credit at 60% of a starter's playoff minutes
     title: 1.5,
     record: { top10: 2, first: 4 },
@@ -247,6 +252,7 @@
     });
     var periodic = Math.min(CONFIG.periodicCap, (acc.counts.potw || 0) * CONFIG.periodic.POTW + (acc.counts.potm || 0) * CONFIG.periodic.POTM + (acc.counts.rotm || 0) * CONFIG.periodic.ROTM);
     honorPts += periodic;
+    honorPts += Math.min(CONFIG.contestCap, ((acc.counts.dunk || 0) + (acc.counts.three || 0) + (acc.counts.skills || 0)) * CONFIG.contest);
     var titles = 0;
     Object.keys(acc.titles).forEach(function (k) { titles += acc.titles[k].length; });
     var ranks = careerRanks(save)[p.id] || {}, recordPts = 0;
@@ -264,6 +270,7 @@
     if (great) reasons.push(great === 1 ? 'One season among the league’s very best' : great + ' seasons among the league’s very best');
     if (good >= 5) reasons.push('Sustained excellence: ' + good + ' seasons as a top player');
     if (H('AS')) reasons.push(plural(H('AS'), 'All-Star selection', 'All-Star selections'));
+    if (H('ASMVP')) reasons.push(plural(H('ASMVP'), 'All-Star Game MVP', 'All-Star Game MVPs'));
     if (cornerstone) reasons.push(cornerstone === 1 ? 'A leading role on a championship team' : 'A leading role on ' + cornerstone + ' championship teams');
     else if (H('CHAMP')) reasons.push(plural(H('CHAMP'), 'championship', 'championships') + ' (a supporting role)');
     if (titles) reasons.push(plural(titles, 'statistical title', 'statistical titles'));

@@ -226,7 +226,12 @@
     add(c.mvp, 'Most Valuable Player', 'Most Valuable Player awards');
     add(c.fmvp, 'Finals MVP', 'Finals MVP awards');
     add(c.dpoy, 'Defensive Player of the Year', 'Defensive Player of the Year awards');
-    add(c.as, 'All-Star selection', 'All-Star selections');
+    var asr = a.allStar;
+    function yrs(list) { return list && list.length ? list.map(seasonLabel).join(', ') : null; }
+    add(c.as, 'All-Star selection', 'All-Star selections', asr ? yrs(asr.selections) : null);
+    add(c.asStart, 'All-Star starter', 'All-Star starts', asr ? yrs(asr.starts) : null);
+    add(c.asApp, 'All-Star Game appearance', 'All-Star Game appearances', asr ? yrs(asr.appearances) : null);
+    add(c.asmvp, 'All-Star Game MVP', 'All-Star Game MVP awards', asr ? yrs(asr.asmvp) : null);
     add(c.allLeague, 'All-League selection', 'All-League selections', teams([[c.all1, 'First Team'], [c.all2, 'Second Team'], [c.all3, 'Third Team']]));
     add(c.allDef, 'All-Defensive selection', 'All-Defensive selections', teams([[c.def1, 'First Team'], [c.def2, 'Second Team']]));
     add(c.roy, 'Rookie of the Year', 'Rookie of the Year awards');
@@ -238,6 +243,14 @@
     [['potw', 'Player of the Week'], ['potm', 'Player of the Month'], ['rotm', 'Rookie of the Month']].forEach(function (x) {
       if (c[x[0]]) items.push({ n: c[x[0]] + '×', label: x[1], detail: null });
     });
+    // the All-Star competitions: titles, then entries (not major awards: listed after them)
+    if (asr) {
+      [['dunk', 'Slam Dunk Contest title', 'Slam Dunk Contest titles'], ['three', '3-Point Contest title', '3-Point Contest titles'], ['skills', 'Skills Challenge title', 'Skills Challenge titles']].forEach(function (x) {
+        add(c[x[0]], x[1], x[2], yrs(asr.contests[x[0]].wins));
+      });
+      var ent = [['dunk', 'Slam Dunk'], ['three', '3-Point'], ['skills', 'Skills']].filter(function (x) { return asr.contests[x[0]].entries.length; });
+      add(c.contestApps, 'All-Star competition entry', 'All-Star competition entries', ent.map(function (x) { return x[1] + ' ' + yrs(asr.contests[x[0]].entries); }).join(' · '));
+    }
     RP().TITLE_STATS.forEach(function (t) {
       var ys = a.titles[t[1]];
       add(ys.length, t[2], t[3], ys.map(seasonLabel).join(', '));

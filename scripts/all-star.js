@@ -1104,14 +1104,12 @@
     if (changed) ro[key] = next;
     return next;
   }
-  // fatigue from taking part (HDEnergy, logged once per competition): far less than a game
+  // fatigue from taking part: a small energy cost (HDEnergy condition), far less than a game. Not logged as a game
+  // (no minutes were played); runContest records a contest once, so this happens once.
   function contestEnergy(save, Y, key, res) {
-    var E = Energy(); if (!E || !E.afterGame) return;
-    var cost = CONFIG.energy[key] || 2, dt = dates(save, Y);
-    E.afterGame(save, { gameId: gameId(Y, key), date: dt ? dt.saturday : save.calendar.currentDate, ot: 0, players: res.field.map(function (id) {
-      var p = player(save, id), e = p && p.condition && typeof p.condition.energy === 'number' ? p.condition.energy : 100;
-      return { id: id, minutes: 1, started: false, e0: e, e1: Math.max(0, e - cost), why: 'all-star' };
-    }) });
+    var E = Energy(); if (!E || !E.cond) return;
+    var cost = CONFIG.energy[key] || 2;
+    res.field.forEach(function (id) { var p = player(save, id); if (p && p.teamId) { var c = E.cond(p); c.energy = Math.max(0, Math.round((c.energy - cost) * 10) / 10); } });
   }
   /** Simulate a contest (deterministic) and record it. A cancelled competition records why. */
   function runContest(save, key) {
@@ -1137,6 +1135,85 @@
   }
   function Season() { return deps().season; }
 
+  /* --- history: profile honors and all-time records -------------------------------- */
+  function seasonYears(save) {
+    var st = save.allStar && save.allStar.seasons;
+    return Object.keys(st || {}).filter(function (y) { return st[y] && (st[y].rosters || Object.keys(st[y].results || {}).length); }).map(Number).sort(function (a, b) { return b - a; });
+  }
+  // the players who competed in a recorded contest (older results have no field: the first round's rows)
+  function competed(res) {
+    if (!res || res.kind !== 'contest' || res.cancelled) return [];
+    if (Array.isArray(res.field)) return res.field.slice();
+    return res.rounds && res.rounds[0] ? res.rounds[0].rows.map(function (r) { return r.playerId; }) : [];
+  }
+  // the All-Star Game box score (game logs of All-Star games are never pruned), or null
+  function gameBox(save, Y) {
+    var L = deps().log, rec = L && L.get(save, gameId(Y, 'game'));
+    return rec ? L.box(rec) : null;
+  }
+  // named a starter: chosen as one, or moved into the starting lineup for a withdrawn starter
+  function startersIn(ro) {
+    if (!ro || !ro.selections) return [];
+    var ids = ro.selections.filter(function (x) { return x.role === 'starter'; }).map(function (x) { return x.playerId; });
+    (ro.withdrawals || []).forEach(function (w) { if (w.promotedId) ids.push(w.promotedId); });
+    return ids;
+  }
+  /**
+   * A player's All-Star record -> { selections, starts, appearances, asmvp, contests: { dunk|three|skills: { wins, entries } } }
+   * (each a list of season years). A selection is being named an All-Star (replacements included); an
+   * appearance is playing in the game (the box score); a start is being named a starter.
+   */
+  function honorsOf(save, pid) {
+    var st = save.allStar && save.allStar.seasons, out = { selections: [], starts: [], appearances: [], asmvp: [], contests: { dunk: { wins: [], entries: [] }, three: { wins: [], entries: [] }, skills: { wins: [], entries: [] } } };
+    seasonYears(save).slice().reverse().forEach(function (Y) {
+      var rec = st[Y], ro = rec.rosters, res = rec.results || {};
+      if (selectedIn(rec).indexOf(pid) !== -1) out.selections.push(Y);
+      if (startersIn(ro).indexOf(pid) !== -1) out.starts.push(Y);
+      if (res.game) {
+        var box = gameBox(save, Y);
+        if (box && box.some(function (t) { return t.lines.some(function (l) { return l.playerId === pid && l.played; }); })) out.appearances.push(Y);
+        if (res.game.mvp && res.game.mvp.playerId === pid) out.asmvp.push(Y);
+      }
+      ['dunk', 'three', 'skills'].forEach(function (k) {
+        if (competed(res[k]).indexOf(pid) !== -1) out.contests[k].entries.push(Y);
+        if (res[k] && res[k].winnerId === pid) out.contests[k].wins.push(Y);
+      });
+    });
+    return out;
+  }
+  /**
+   * All-time records -> { most: { selections, starts, asmvp, dunk, three, skills: [{ playerId, n }] },
+   *   gamePts: [{ playerId, Y, pts }], three: [{ playerId, Y, value, round }], skills: [{ playerId, Y, value, round }] }
+   * Top `n` each (ties at the line kept). The 3-Point and Skills records compare only results in today's
+   * formats (34-point racks; the six-stage course): older contests used other scoring and aren't ranked with them.
+   */
+  function records(save, n) {
+    n = n || 10;
+    var st = save.allStar && save.allStar.seasons, tally = { selections: {}, starts: {}, asmvp: {}, dunk: {}, three: {}, skills: {} }, gamePts = [], three = [], skl = [];
+    function add(k, id) { tally[k][id] = (tally[k][id] || 0) + 1; }
+    seasonYears(save).forEach(function (Y) {
+      var rec = st[Y], res = rec.results || {};
+      selectedIn(rec).forEach(function (id) { add('selections', id); });
+      startersIn(rec.rosters).forEach(function (id) { add('starts', id); });
+      if (res.game) {
+        if (res.game.mvp) add('asmvp', res.game.mvp.playerId);
+        (gameBox(save, Y) || []).forEach(function (t) { t.lines.forEach(function (l) { if (l.played) gamePts.push({ playerId: l.playerId, Y: Y, pts: l.pts }); }); });
+      }
+      ['dunk', 'three', 'skills'].forEach(function (k) { if (res[k] && res[k].winnerId) add(k, res[k].winnerId); });
+      if (res.three && res.three.format === 'racks-34') res.three.rounds.forEach(function (r) { if (!/^Shoot-off/.test(r.name)) r.rows.forEach(function (x) { three.push({ playerId: x.playerId, Y: Y, value: x.value, round: r.name }); }); });
+      if (res.skills && res.skills.format === 'course-6') res.skills.rounds.forEach(function (r) { if (!/^Tiebreaker/.test(r.name)) r.rows.forEach(function (x) { skl.push({ playerId: x.playerId, Y: Y, value: x.value, round: r.name }); }); });
+    });
+    function top(list, key, low) {
+      list.sort(function (a, b) { return (low ? a[key] - b[key] : b[key] - a[key]) || a.Y - b.Y || String(a.playerId).localeCompare(String(b.playerId)); });
+      if (list.length <= n) return list;
+      var line = list[n - 1][key];
+      return list.filter(function (x, i) { return i < n || x[key] === line; });
+    }
+    var most = {};
+    Object.keys(tally).forEach(function (k) { most[k] = top(Object.keys(tally[k]).map(function (id) { return { playerId: id, n: tally[k][id], Y: 0 }; }), 'n'); });
+    return { most: most, gamePts: top(gamePts, 'pts'), three: top(three, 'value'), skills: top(skl, 'value', true) };
+  }
+
   /** Simulate an event instantly. */
   function simulate(save, key) {
     var ev = events(save).filter(function (e) { return e.key === key; })[0];
@@ -1148,8 +1225,6 @@
     deps().engine.run(st, 'end');
     return finishGame(save, st).result;
   }
-  /** Simulate All-Star Weekend: today's events that haven't happened, in order (the rest are played on their own days). */
-  function simulateWeekend(save) { return simulateDay(save); }
   /** Advance Day: everything left on today's All-Star schedule. */
   function simulateDay(save) {
     var n = 0;
@@ -1160,6 +1235,6 @@
   return { EVENTS: EVENTS, STYLE: STYLE, CONFIG: CONFIG, host: host, assignHost: assignHost, hostHistory: hostHistory, announceIfDue: announceIfDue, dates: dates, events: events, eventsOn: eventsOn, gameId: gameId, rosters: rosters, identity: identity, teamsFor: teamsFor,
     timeline: timeline, voting: voting, chooseGame: chooseGame, performance: performance, checkWithdrawals: checkWithdrawals, selections: selections, selectedIn: selectedIn,
     careerSelections: careerSelections, upgradeRosters: upgradeRosters, coachAppearances: coachAppearances, gameRules: gameRules,
-    inviteAll: inviteAll, CONTEST_NAMES: CONTEST_NAMES, simulateWeekend: simulateWeekend, contestReady: contestReady,
+    inviteAll: inviteAll, CONTEST_NAMES: CONTEST_NAMES, seasonYears: seasonYears, honorsOf: honorsOf, records: records, competed: competed, gameBox: gameBox, contestReady: contestReady,
     startGame: startGame, suspendGame: suspendGame, finishGame: finishGame, previewContest: previewContest, runContest: runContest, simulate: simulate, simulateDay: simulateDay, player: player };
 });

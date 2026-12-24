@@ -14,6 +14,8 @@
      HDGameSim.simulateDay(save)            -> the rest of today's games
      HDGameSim.advanceDay(save)             -> finish today, move to tomorrow
      HDGameSim.simulateUntil(save, gameId)  -> advance until that game's date
+     HDGameSim.simulateWeekend(save)        -> during All-Star Weekend: every event left, day by day
+                                               through the All-Star Game (the calendar stops on game day)
    start() records the matchup as it stood at tip-off (scripts/matchup-snapshots.js), read-only.
    finish() keeps the rivalry at tip-off with the game record (rec.rivalry) and publishes rivalry
    stories (HDRivalries.stories); advanceDay adds the day's rivalry previews.
@@ -271,6 +273,16 @@
     return { advanced: days, played: played, date: today(save) };
   }
 
+  /** All-Star Weekend's remaining events, day by day (only between the weekend's first day and the game). */
+  function simulateWeekend(save) {
+    var d = deps(), dt = d.allStar && d.allStar.dates(save);
+    if (!dt || d.season.compareDates(today(save), dt.friday) < 0 || d.season.compareDates(today(save), dt.sunday) > 0) return { days: 0, reason: 'not-weekend' };
+    var days = 0;
+    while (d.season.compareDates(today(save), dt.sunday) < 0 && days < 20) { var a = advanceDay(save); if (a.blocked) return { days: days, blocked: true }; days++; }
+    simulateDay(save);                                      // the All-Star Game's day: its events, and the calendar stays here
+    return { days: days, date: today(save) };
+  }
+
   /** Is a game blocked because an earlier game (by tip-off) today is unplayed? (informational) */
   function earlierUnplayed(save, game) {
     var d = deps(), t = d.schedule.absoluteTime(game);
@@ -493,5 +505,5 @@
 
   return { COMPETITION: COMPETITION, milestones: milestones, addMonth: addMonth, seasonComplete: seasonComplete, advanceTo: advanceTo, startNextSeason: startNextSeason,
     canPlay: canPlay, canSimulateUntil: canSimulateUntil, start: start, suspend: suspend, finish: finish,
-    simulate: simulate, simulateDay: simulateDay, advanceDay: advanceDay, simulateUntil: simulateUntil, earlierUnplayed: earlierUnplayed, updatePhase: updatePhase };
+    simulate: simulate, simulateDay: simulateDay, advanceDay: advanceDay, simulateUntil: simulateUntil, simulateWeekend: simulateWeekend, earlierUnplayed: earlierUnplayed, updatePhase: updatePhase };
 });
