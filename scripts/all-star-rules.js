@@ -49,6 +49,11 @@
      allStarQuarter     'league' | 1..12     quarter length (regulation = 4 quarters); 'league' = the Game Rules
      allStarOvertime    'league' | 1..5      overtime length
      allStarDefense     'relaxed' | 'moderate' | 'competitive'   exhibition intensity (STYLES)
+     allStarDunk / allStarThree / allStarSkills  'on' | 'off'  the competitions (CONTESTS)
+     allStarDunkN 2..8 (4), allStarThreeN 2..12 (8), allStarSkillsN 2..12 (8)  field sizes; the
+                                             league must have at least 4 players per participant
+                                             (selectionProblem). The Game Rules have no three-point
+                                             switch, so there's no league without a 3-Point Contest to guard
    gameRules(rules) -> the All-Star Game's engine rules: quarter / overtime length, nobody fouls out,
      foul rate and coach style from the intensity, injuries = INJURY_SHARE of the regular rate when on
    ========================================================================== */
@@ -65,13 +70,17 @@
 
   var KEYS = ['allStarBreak', 'allStarTiming', 'allStarPct', 'allStarDate', 'allStarBreakDays', 'allStarHost', 'allStarHostTeam'];
   var NEW_KEYS = KEYS.slice(1);             // allStarBreak predates this module
-  var GAME_KEYS = ['allStarRoster', 'allStarFormat', 'allStarCoachRepeat', 'allStarMvp', 'allStarInjuryRisk', 'allStarQuarter', 'allStarOvertime', 'allStarDefense'];
+  var GAME_KEYS = ['allStarRoster', 'allStarFormat', 'allStarCoachRepeat', 'allStarMvp', 'allStarInjuryRisk', 'allStarQuarter', 'allStarOvertime', 'allStarDefense',
+    'allStarDunk', 'allStarDunkN', 'allStarThree', 'allStarThreeN', 'allStarSkills', 'allStarSkillsN'];
+  // the three competitions: [enable key, field-size key, event key]
+  var CONTESTS = [['allStarDunk', 'allStarDunkN', 'dunk'], ['allStarThree', 'allStarThreeN', 'three'], ['allStarSkills', 'allStarSkillsN', 'skills']];
   var ALL_KEYS = KEYS.concat(GAME_KEYS);
   var DEFAULTS = Object.freeze({
     allStarBreak: 'on', allStarTiming: 'percent', allStarPct: 65, allStarDate: '02-15', allStarBreakDays: 5,
     allStarHost: 'rotating', allStarHostTeam: '',
     allStarRoster: 12, allStarFormat: 'conference', allStarCoachRepeat: 'prevent', allStarMvp: 'on', allStarInjuryRisk: 'off',
-    allStarQuarter: 'league', allStarOvertime: 'league', allStarDefense: 'relaxed'
+    allStarQuarter: 'league', allStarOvertime: 'league', allStarDefense: 'relaxed',
+    allStarDunk: 'on', allStarDunkN: 4, allStarThree: 'on', allStarThreeN: 8, allStarSkills: 'on', allStarSkillsN: 8
   });
   // Exhibition intensity: the coach style handed to the engine (pace, offense / defense / turnover factors) and
   // the foul rate. 'relaxed' is the long-standing All-Star feel; 'competitive' is close to a regular game.
@@ -83,7 +92,8 @@
   var INJURY_SHARE = 0.5;                   // injury risk on: half the regular-season in-game rate
   // existing dynasties keep the break length they were made with (it was a fixed week)
   var LEGACY = Object.freeze({ allStarBreakDays: 7 });
-  var LIMITS = { allStarPct: { min: 25, max: 85 }, allStarBreakDays: { min: 2, max: 14 }, allStarRoster: { min: 8, max: 15 }, allStarQuarter: { min: 1, max: 12 }, allStarOvertime: { min: 1, max: 5 } };
+  var LIMITS = { allStarPct: { min: 25, max: 85 }, allStarBreakDays: { min: 2, max: 14 }, allStarRoster: { min: 8, max: 15 }, allStarQuarter: { min: 1, max: 12 }, allStarOvertime: { min: 1, max: 5 },
+    allStarDunkN: { min: 2, max: 8 }, allStarThreeN: { min: 2, max: 12 }, allStarSkillsN: { min: 2, max: 12 } };
   var MIN_DAYS = 42;
   var OPTIONS = {
     allStarBreak: {
@@ -114,8 +124,20 @@
       off: { label: 'Off', detail: 'No All-Star Game MVP.' }
     },
     allStarInjuryRisk: {
-      off: { label: 'Off', detail: 'No injuries in the All-Star Game.' },
-      on: { label: 'On', detail: 'Injuries can happen in the All-Star Game, at half the regular-season rate. They carry over like any injury.' }
+      off: { label: 'Off', detail: 'No injuries in the All-Star Weekend games.' },
+      on: { label: 'On', detail: 'Injuries can happen in the Rising Stars Challenge and the All-Star Game, at half the regular-season rate, and carry over like any injury. The competitions (no contact) carry no injury risk.' }
+    },
+    allStarDunk: {
+      on: { label: 'On', detail: 'A Slam Dunk Contest on competition day: an opening round and a final, five judges scoring each dunk out of 50.' },
+      off: { label: 'Off', detail: 'No Slam Dunk Contest.' }
+    },
+    allStarThree: {
+      on: { label: 'On', detail: 'A 3-Point Contest on competition day: five racks in a timed round (34 points possible), the top three in the final.' },
+      off: { label: 'Off', detail: 'No 3-Point Contest.' }
+    },
+    allStarSkills: {
+      on: { label: 'On', detail: 'A Skills Challenge on competition day: a timed six-stage course, then head-to-head rounds for the fastest qualifiers.' },
+      off: { label: 'Off', detail: 'No Skills Challenge.' }
     },
     allStarDefense: {
       relaxed: { label: 'Relaxed', detail: 'The classic exhibition: lighter defense, faster pace, more open looks.' },
@@ -127,7 +149,9 @@
     allStarDate: 'All-Star Game date', allStarBreakDays: 'All-Star break length', allStarHost: 'All-Star host city', allStarHostTeam: 'All-Star host franchise',
     allStarRoster: 'Players per All-Star team', allStarFormat: 'All-Star team assignment', allStarCoachRepeat: 'All-Star coaches in consecutive years',
     allStarMvp: 'All-Star Game MVP', allStarInjuryRisk: 'All-Star injury risk', allStarQuarter: 'All-Star Game quarter length',
-    allStarOvertime: 'All-Star Game overtime length', allStarDefense: 'All-Star Game defensive intensity' };
+    allStarOvertime: 'All-Star Game overtime length', allStarDefense: 'All-Star Game defensive intensity',
+    allStarDunk: 'Slam Dunk Contest', allStarDunkN: 'Slam Dunk Contest participants', allStarThree: '3-Point Contest', allStarThreeN: '3-Point Contest participants',
+    allStarSkills: 'Skills Challenge', allStarSkillsN: 'Skills Challenge participants' };
 
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   function pad2(n) { return String(n).padStart(2, '0'); }
@@ -143,6 +167,7 @@
     var r = rules || {}, o = {};
     ALL_KEYS.forEach(function (k) { o[k] = r[k] === undefined || r[k] === null ? DEFAULTS[k] : r[k]; });
     o.allStarPct = Number(o.allStarPct); o.allStarBreakDays = Number(o.allStarBreakDays); o.allStarRoster = Number(o.allStarRoster);
+    CONTESTS.forEach(function (c) { o[c[1]] = Number(o[c[1]]); });
     ['allStarQuarter', 'allStarOvertime'].forEach(function (k) { if (o[k] !== 'league') o[k] = Number(o[k]); });
     return o;
   }
@@ -172,7 +197,7 @@
     }
     v.allStarHostTeam = input.allStarHostTeam == null ? '' : String(input.allStarHostTeam);
     if (v.allStarBreak === 'on' && v.allStarHost === 'manual' && !v.allStarHostTeam) errors.allStarHostTeam = 'Choose the franchise city that hosts the All-Star Weekend.';
-    ['allStarFormat', 'allStarCoachRepeat', 'allStarMvp', 'allStarInjuryRisk', 'allStarDefense'].forEach(function (k) {
+    ['allStarFormat', 'allStarCoachRepeat', 'allStarMvp', 'allStarInjuryRisk', 'allStarDefense', 'allStarDunk', 'allStarThree', 'allStarSkills'].forEach(function (k) {
       v[k] = input[k] == null || input[k] === '' ? DEFAULTS[k] : String(input[k]);
       if (!Object.prototype.hasOwnProperty.call(OPTIONS[k], v[k])) errors[k] = 'Choose an option for ' + LABELS[k] + '.';
     });
@@ -182,6 +207,14 @@
       errors.allStarRoster = 'Each All-Star team has ' + LIMITS.allStarRoster.min + '–' + LIMITS.allStarRoster.max + ' players (five starters and at least three reserves).';
       v.allStarRoster = rawRoster;
     }
+    CONTESTS.forEach(function (c) {
+      var k = c[1], raw = input[k] == null || String(input[k]).trim() === '' ? DEFAULTS[k] : input[k];
+      v[k] = num(raw);
+      if (!Number.isInteger(v[k]) || v[k] < LIMITS[k].min || v[k] > LIMITS[k].max) {
+        errors[k] = 'The ' + LABELS[c[0]] + ' has ' + LIMITS[k].min + '–' + LIMITS[k].max + ' participants.';
+        v[k] = raw;
+      }
+    });
     [['allStarQuarter', 'Quarter length', 'minutes'], ['allStarOvertime', 'Overtime length', 'minutes']].forEach(function (x) {
       var k = x[0], raw = input[k] == null || String(input[k]).trim() === '' ? DEFAULTS[k] : input[k];
       if (String(raw) === 'league') { v[k] = 'league'; return; }
@@ -212,6 +245,10 @@
     if (r.allStarBreak !== 'on') return null;
     var teams = (league && league.teams) || [], per = Number(league && league.rosterSize) || 13, total = teams.length * per;
     if (teams.length && 2 * r.allStarRoster > Math.floor(total / 2)) return { key: 'allStarRoster', text: 'Two All-Star teams of ' + r.allStarRoster + ' need ' + 2 * r.allStarRoster + ' different players from the league’s top half: a league of ' + teams.length + ' teams with ' + per + '-player rosters has about ' + Math.floor(total / 2) + '. Choose a smaller roster.' };
+    for (var i = 0; i < CONTESTS.length; i++) {
+      var c = CONTESTS[i];
+      if (r[c[0]] === 'on' && teams.length && r[c[1]] > Math.floor(total / 4)) return { key: c[1], text: 'A league of ' + teams.length + ' teams can’t field ' + r[c[1]] + ' ' + LABELS[c[0]] + ' participants. Choose ' + Math.floor(total / 4) + ' or fewer, or turn the competition off.' };
+    }
     var why = conferenceUnavailable(r, league);
     if (r.allStarFormat === 'conference' && why) return { key: 'allStarFormat', text: why + ' Choose Team Captains, Balanced Teams or Random Assignment.' };
     return null;
@@ -372,12 +409,13 @@
     if (key === 'allStarBreakDays') return v + ' days';
     if (key === 'allStarHostTeam') return v || '—';
     if (key === 'allStarRoster') return v + ' players';
+    if (key === 'allStarDunkN' || key === 'allStarThreeN' || key === 'allStarSkillsN') return v + ' participants';
     if (key === 'allStarQuarter') return v === 'league' ? 'Game Rules' : v + '-minute quarters';
     if (key === 'allStarOvertime') return v === 'league' ? 'Game Rules' : v + '-minute overtime';
     return String(v);
   }
 
-  return { KEYS: KEYS, NEW_KEYS: NEW_KEYS, GAME_KEYS: GAME_KEYS, ALL_KEYS: ALL_KEYS, STYLES: STYLES, INJURY_SHARE: INJURY_SHARE,
+  return { KEYS: KEYS, NEW_KEYS: NEW_KEYS, GAME_KEYS: GAME_KEYS, CONTESTS: CONTESTS, ALL_KEYS: ALL_KEYS, STYLES: STYLES, INJURY_SHARE: INJURY_SHARE,
     selectionProblem: selectionProblem, conferenceUnavailable: conferenceUnavailable, gameRules: gameRules, DEFAULTS: DEFAULTS, LEGACY: LEGACY, LIMITS: LIMITS, OPTIONS: OPTIONS, LABELS: LABELS, MIN_DAYS: MIN_DAYS,
     normalize: normalize, validate: validate, hostProblem: hostProblem, layout: layout, place: place, problemText: problemText,
     timingText: timingText, chooseHost: chooseHost, summary: summary, valueLabel: valueLabel, monthDay: md };

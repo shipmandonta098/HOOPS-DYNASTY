@@ -14,7 +14,9 @@
    intensity, injury risk) and Team Assignment (By Conference / Team Captains
    / Balanced / Random — By Conference is disabled, with the reason, when the
    league's conferences can't supply two teams: HDAllStarRules
-   .conferenceUnavailable — and consecutive-year coaches). Everything but the
+   .conferenceUnavailable — and consecutive-year coaches), Slam Dunk Contest /
+   3-Point Contest / Skills Challenge (enable, number of participants — hidden
+   while the competition is off) and Event Rules (event injury risk). Everything but the
    enable switch is hidden while All-Star Weekend is off. Nothing is saved by
    adjusting a field.
 
@@ -40,10 +42,11 @@
   function Sn() { return window.HDSeason; }
 
   var KEYS = window.HDAllStarRules.ALL_KEYS.slice();
-  var SEG_KEYS = ['allStarBreak', 'allStarTiming', 'allStarHost', 'allStarFormat', 'allStarCoachRepeat', 'allStarMvp', 'allStarDefense', 'allStarInjuryRisk'];
+  var SEG_KEYS = ['allStarBreak', 'allStarTiming', 'allStarHost', 'allStarFormat', 'allStarCoachRepeat', 'allStarMvp', 'allStarDefense', 'allStarInjuryRisk', 'allStarDunk', 'allStarThree', 'allStarSkills'];
+  var NUM_KEYS = ['allStarRoster', 'allStarQuarter', 'allStarOvertime', 'allStarDunkN', 'allStarThreeN', 'allStarSkillsN'];
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var DAYS_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  var DEFAULT_TEXT = 'All-Star defaults filled in: All-Star Weekend on, 65% of the regular season, a 5-day break, rotating host cities, 12 players per team by conference, the Game Rules’ quarter length, relaxed defense, no injury risk.';
+  var DEFAULT_TEXT = 'All-Star defaults filled in: All-Star Weekend on, 65% of the regular season, a 5-day break, rotating host cities, 12 players per team by conference, the Game Rules’ quarter length, relaxed defense, all three competitions (4 dunkers, 8 shooters, 8 in the Skills Challenge), no injury risk.';
   function pad(n) { return String(n).padStart(2, '0'); }
 
   function build(opts) {
@@ -117,6 +120,14 @@
     numSelect('allStarRoster', AR.LIMITS.allStarRoster.min, AR.LIMITS.allStarRoster.max, 'players', r0.allStarRoster);
     numSelect('allStarQuarter', AR.LIMITS.allStarQuarter.min, AR.LIMITS.allStarQuarter.max, 'minutes', r0.allStarQuarter, true);
     numSelect('allStarOvertime', AR.LIMITS.allStarOvertime.min, AR.LIMITS.allStarOvertime.max, 'minutes', r0.allStarOvertime, true);
+    AR.CONTESTS.forEach(function (c) { numSelect(c[1], AR.LIMITS[c[1]].min, AR.LIMITS[c[1]].max, 'participants', r0[c[1]]); });
+    function contestSection(c, title) {
+      return el('section', { class: 'hd-panel gs-panel sch-panel as-panel', 'aria-labelledby': fid('h-' + c[2]), 'data-as-needs': 'on' }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-' + c[2]), text: title }),
+        seg(c[0], 'Enable ' + title, r0[c[0]]),
+        field(c[1], 'Number of Participants', el('div', { class: 'hd-select-wrap' }, [nodes[c[1]]]))
+      ]);
+    }
     function conferences() {
       if (opts.conferences) return opts.conferences() || [];
       var F = window.HDFranchises, by = {}, out = [];
@@ -152,13 +163,19 @@
         seg('allStarMvp', 'All-Star Game MVP', r0.allStarMvp),
         field('allStarQuarter', 'Quarter Length', el('div', { class: 'hd-select-wrap' }, [nodes.allStarQuarter])),
         field('allStarOvertime', 'Overtime Length', el('div', { class: 'hd-select-wrap' }, [nodes.allStarOvertime])),
-        seg('allStarDefense', 'Defensive Intensity', r0.allStarDefense),
-        seg('allStarInjuryRisk', 'Injury Risk', r0.allStarInjuryRisk)
+        seg('allStarDefense', 'Defensive Intensity', r0.allStarDefense)
       ]),
       el('section', { class: 'hd-panel gs-panel sch-panel as-panel', 'aria-labelledby': fid('h-teams'), 'data-as-needs': 'on' }, [
         el('h3', { class: 'hd-eyebrow', id: fid('h-teams'), text: 'Team Assignment' }),
         seg('allStarFormat', 'All-Star Team Format', r0.allStarFormat),
         seg('allStarCoachRepeat', 'Same Coach in Consecutive Years', r0.allStarCoachRepeat)
+      ]),
+      contestSection(AR.CONTESTS[0], 'Slam Dunk Contest'),
+      contestSection(AR.CONTESTS[1], '3-Point Contest'),
+      contestSection(AR.CONTESTS[2], 'Skills Challenge'),
+      el('section', { class: 'hd-panel gs-panel sch-panel as-panel', 'aria-labelledby': fid('h-rules'), 'data-as-needs': 'on' }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-rules'), text: 'Event Rules' }),
+        seg('allStarInjuryRisk', 'All-Star Event Injury Risk', r0.allStarInjuryRisk)
       ]),
       el('section', { class: 'hd-panel gs-panel sch-panel as-panel ds-wide', 'aria-labelledby': fid('h-sum') }, [
         el('h3', { class: 'hd-eyebrow', id: fid('h-sum'), text: 'All-Star Summary' }),
@@ -173,13 +190,15 @@
         allStarDate: pad(nodes.allStarDateMonth.value) + '-' + pad(nodes.allStarDateDay.value),
         allStarBreakDays: nodes.allStarBreakDays.value, allStarHost: radio('allStarHost'), allStarHostTeam: nodes.allStarHostTeam.value,
         allStarRoster: nodes.allStarRoster.value, allStarFormat: radio('allStarFormat'), allStarCoachRepeat: radio('allStarCoachRepeat'), allStarMvp: radio('allStarMvp'),
-        allStarInjuryRisk: radio('allStarInjuryRisk'), allStarQuarter: nodes.allStarQuarter.value, allStarOvertime: nodes.allStarOvertime.value, allStarDefense: radio('allStarDefense')
+        allStarInjuryRisk: radio('allStarInjuryRisk'), allStarQuarter: nodes.allStarQuarter.value, allStarOvertime: nodes.allStarOvertime.value, allStarDefense: radio('allStarDefense'),
+        allStarDunk: radio('allStarDunk'), allStarDunkN: nodes.allStarDunkN.value, allStarThree: radio('allStarThree'), allStarThreeN: nodes.allStarThreeN.value,
+        allStarSkills: radio('allStarSkills'), allStarSkillsN: nodes.allStarSkillsN.value
       };
     }
     function set(r) {
       var x = Object.assign({}, AR.DEFAULTS, r || {});
       SEG_KEYS.forEach(function (k) { setRadio(k, x[k]); });
-      ['allStarRoster', 'allStarQuarter', 'allStarOvertime'].forEach(function (k) { nodes[k].value = String(x[k]); });
+      NUM_KEYS.forEach(function (k) { nodes[k].value = String(x[k]); });
       nodes.allStarPct.value = String(x.allStarPct); nodes.allStarPctRange.value = String(x.allStarPct);
       var md = /^(\d{2})-(\d{2})$/.exec(x.allStarDate || '') || [null, '02', '15'];
       nodes.allStarDateMonth.value = String(Number(md[1])); fillDays(Number(md[2]));
@@ -198,6 +217,7 @@
       sections.forEach(function (sec) { if (sec.getAttribute('data-as-needs') === 'on') sec.hidden = !on; });
       show(nodes.allStarPctField, on && pctMode); show(nodes.allStarDateField, on && !pctMode);
       show(nodes.allStarHostTeamField, on && raw.allStarHost === 'manual');
+      AR.CONTESTS.forEach(function (c) { show(nodes[c[1] + 'Field'], on && raw[c[0]] === 'on'); });   // the field size only for a competition that's on
       // hints
       sections.forEach(function (sec) {
         sec.querySelectorAll('[data-as-hint]').forEach(function (p) {
@@ -253,6 +273,9 @@
         var fmtLabel = AR.OPTIONS.allStarFormat[v.allStarFormat] ? AR.OPTIONS.allStarFormat[v.allStarFormat].label : '—';
         dl.appendChild(row('All-Star Game', (Number(v.allStarRoster) || '—') + ' players per team · ' + fmtLabel +
           ' · 4 × ' + (raw.allStarQuarter === 'league' ? gq : raw.allStarQuarter) + ' min · ' + AR.valueLabel('allStarDefense', raw.allStarDefense) + ' defense · injuries ' + (raw.allStarInjuryRisk === 'on' ? 'possible (reduced risk)' : 'off') + ' · MVP ' + (raw.allStarMvp === 'on' ? 'awarded' : 'not awarded')));
+        var comps = [['allStarDunk', 'allStarDunkN', 'Slam Dunk'], ['allStarThree', 'allStarThreeN', '3-Point'], ['allStarSkills', 'allStarSkillsN', 'Skills']]
+          .filter(function (c) { return raw[c[0]] === 'on'; }).map(function (c) { return c[2] + ' (' + raw[c[1]] + ')'; });
+        dl.appendChild(row('Competitions', comps.length ? comps.join(' · ') : 'None'));
         var a = cal && cal.allStar;
         if (a) {
           var D0 = Sn().daysBetween(cal.opening, a.start), Dall = Sn().daysBetween(cal.opening, cal.finale) + 1;
