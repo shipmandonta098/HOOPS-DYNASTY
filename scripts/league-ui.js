@@ -720,5 +720,5 @@
   var pendingTab = null;
   function showTab(save, tab) { pendingTab = tab; if (state && state.saveId === save.id) state.tab = tab; }
 
-  window.HDLeagueUI = { render: render, showTab: showTab };
+  window.HDLeagueUI = { render: render, showTab: showTab, lineChart: lineChart };   // lineChart: reused by the Finances tab (cap history)
 })();

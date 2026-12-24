@@ -399,7 +399,10 @@
     var prev = d.Contracts.latestContract(save, p.id);
     if (prev && prev.status !== 'active') {
       var live = prev.years.filter(function (y) { return y.optionStatus !== 'declined'; });
-      if (live.length && base > 0) base = 0.8 * base + 0.2 * live[live.length - 1].salary;
+      // his last salary anchors a little, in today's money: scaled by the cap then -> now (inflation, or a cap the
+      // league changed), from the season's recorded rules; no record -> as paid
+      var ly = live.length ? live[live.length - 1] : null, H = save.league.financeHistory, hr = ly && H && H[ly.seasonYear] && H[ly.seasonYear].rules;
+      if (ly && base > 0) base = 0.8 * base + 0.2 * ly.salary * (hr && hr.salaryCap > 0 ? C / hr.salaryCap : 1);
     }
     base *= marketFactor(save);
     var salary = clamp(round10k(base), min, max);

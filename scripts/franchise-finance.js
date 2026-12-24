@@ -87,9 +87,9 @@
   var api = factory(function () {
     if (node) return {
       R: require('./random.js'), Season: require('./season.js'), Finance: require('./finance.js'), Contracts: require('./contracts.js'),
-      Schedule: require('./schedule.js'), Standings: require('./standings.js'), Rivalries: require('./rivalries.js')
+      Schedule: require('./schedule.js'), Standings: require('./standings.js'), Rivalries: require('./rivalries.js'), FinRules: require('./financial-rules.js')
     };
-    return { R: root.HDRandom, Season: root.HDSeason, Finance: root.HDFinance, Contracts: root.HDContracts, Schedule: root.HDSchedule, Standings: root.HDStandings, Rivalries: root.HDRivalries };
+    return { R: root.HDRandom, Season: root.HDSeason, Finance: root.HDFinance, Contracts: root.HDContracts, Schedule: root.HDSchedule, Standings: root.HDStandings, Rivalries: root.HDRivalries, FinRules: root.HDFinancialRules };
   });
   if (node) module.exports = api;
   else root.HDFranchiseFinance = api;
@@ -624,7 +624,13 @@
    * The league's salary cap by season, newest first: the recorded financial rules
    * (save.league.financeHistory, HDDynasty.recordFinanceSeason) where they exist, else what a
    * closed season's books kept (cap, threshold, minimum payroll; the rest unknown -> null).
-   * -> [{ seasonYear, salaryCap, luxuryTax, minPayroll, capType, taxEnabled, growth: { from, to, rate } | null, source: 'rules' | 'books' }]
+   * -> [{ seasonYear, salaryCap, luxuryTax, minPayroll, capType, taxEnabled, growth: { from, to, rate, mode } | null,
+   *       minSalary, maxSalary (first-year minimum for a newcomer, maximum for a 10+ season veteran; null when unknown),
+   *       mode (the growth rule that season: 'none' | 'fixed' | 'random'; null when unknown),
+   *       index (cumulative financial growth index: 1 in the league's first season, × to / from at every growth step),
+   *       source: 'rules' | 'books' }]
+   * The index counts the annual growth rule only (a cap the user set by hand isn't inflation). Nothing is
+   * recalculated from today's settings: each season shows what it recorded.
    */
   function capHistory(save) {
     var H = (save.league && save.league.financeHistory) || {}, years = {}, out = [];
@@ -634,14 +640,31 @@
       var r = save.finances && save.finances.teams && save.finances.teams[t.id];
       Object.keys((r && r.seasons) || {}).forEach(function (y) { var s = r.seasons[y]; if (s && s.closed && !books[y]) { books[y] = s; years[y] = true; } });
     });
-    Object.keys(years).map(Number).sort(function (a, b) { return b - a; }).forEach(function (y) {
-      var h = H[y], R = h && h.rules, b = books[y];
+    var FR = deps().FinRules, idx = 1;
+    Object.keys(years).map(Number).sort(function (a, b) { return a - b; }).forEach(function (y) {
+      var h = H[y], R = h && h.rules, b = books[y], g = h && h.growth || null;
+      if (g && g.from > 0) idx *= g.to / g.from;
       if (R) out.push({ seasonYear: y, salaryCap: R.salaryCap, luxuryTax: R.luxuryTax, minPayroll: R.minPayrollEnabled === 'off' ? null : R.minPayroll,
-        capType: R.capType, taxEnabled: R.taxEnabled !== 'off', minPayrollOn: R.minPayrollEnabled !== 'off', growth: h.growth || null, source: 'rules' });
+        capType: R.capType, taxEnabled: R.taxEnabled !== 'off', minPayrollOn: R.minPayrollEnabled !== 'off', growth: g, source: 'rules',
+        minSalary: FR ? FR.minimumFor(R, 0, R.salaryCap) : null, maxSalary: FR && R.maxSalaryMode !== 'none' ? FR.maximumFor(R, 10, R.salaryCap) : null,
+        mode: R.capGrowthMode || null, index: idx });
       else if (b) out.push({ seasonYear: y, salaryCap: b.salaryCap != null ? b.salaryCap : null, luxuryTax: b.luxuryTax != null ? b.luxuryTax : null,
-        minPayroll: b.salaryFloor != null ? b.salaryFloor : null, capType: null, taxEnabled: null, minPayrollOn: null, growth: h && h.growth || null, source: 'books' });
+        minPayroll: b.salaryFloor != null ? b.salaryFloor : null, capType: null, taxEnabled: null, minPayrollOn: null, growth: g, source: 'books',
+        minSalary: null, maxSalary: null, mode: g ? g.mode || null : null, index: idx });
     });
-    return out;
+    return out.reverse();
+  }
+
+  /**
+   * The inflation picture for the Settings screen: this season's and last season's official rates
+   * (hundredths of a percent; null when the cap didn't move under the growth rule or nothing was
+   * recorded) and the cumulative growth index since the league began.
+   */
+  function inflationStatus(save) {
+    var rows = capHistory(save), Y = save.calendar.seasonYear;
+    var cur = rows.filter(function (r) { return r.seasonYear === Y; })[0], prev = rows.filter(function (r) { return r.seasonYear === Y - 1; })[0];
+    return { current: cur && cur.growth ? cur.growth.rate : null, previous: prev && prev.growth ? prev.growth.rate : null, index: rows.length ? rows[0].index : 1,
+      seasons: rows.filter(function (r) { return r.growth; }).length };
   }
 
   /** Payroll position against the floor, cap and tax line (thresholds from the league config). */
@@ -667,7 +690,7 @@
 
   return {
     MODEL: MODEL, LABELS: LABELS, REVENUE: REVENUE, EXPENSES: EXPENSES, RARE: RARE, floorPenaltyMode: floorPenaltyMode, HYPE_TIERS: HYPE_TIERS,
-    ensure: ensure, capHistory: capHistory, sharingProjection: sharingProjection, localRevenue: localRevenue, hypeLabel: hypeLabel, hypeTarget: hypeTarget, hypeParts: hypeParts, salaryFloor: salaryFloor, ticketRange: ticketRange,
+    ensure: ensure, capHistory: capHistory, inflationStatus: inflationStatus, sharingProjection: sharingProjection, localRevenue: localRevenue, hypeLabel: hypeLabel, hypeTarget: hypeTarget, hypeParts: hypeParts, salaryFloor: salaryFloor, ticketRange: ticketRange,
     capacity: capacity, demandShare: demandShare, projection: projection, recommendedPrice: recommendedPrice, setTicketPrice: setTicketPrice,
     recordGame: recordGame, accrue: accrue, closeSeason: closeSeason, attendanceRanks: attendanceRanks, summary: summary, history: history,
     payrollStatus: payrollStatus, isValidTeam: isValidTeam, bookExpense: bookExpense, staffPayroll: function (save, id) { return staffPayroll(save, id) + opsStaff(save, id); }

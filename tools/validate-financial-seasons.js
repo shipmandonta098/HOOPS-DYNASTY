@@ -2,7 +2,7 @@
 /* Validates annual salary cap growth, financial presets, per-season rule records and the
    league economy over several played seasons (spec: scripts/financial-rules.js header,
    HDDynasty.applyCapGrowth / recordFinanceSeason, HDFranchiseFinance.capHistory, HDFreeAgency.cpuMoney / cpuLine).
-     A growth model: fixed compounding and rounding, the random range (seeded, inside the range),
+     A growth model: fixed compounding and rounding, randomized inflation (seeded, inside the range),
        thresholds scaling or not, limits, invalid results refused
      B presets: every preset valid and recognized; a low-budget league scales everything it
        generates (contracts, maximums, the rookie scale, budgets, opening cash)
@@ -68,7 +68,7 @@ console.log('A) growth model');
   ok(Object.keys(off.values).join() === 'salaryCap', 'scaling off: only the cap moves');
   var shrink = FR.grow(Object.assign({}, r, { capGrowthScale: 'off', luxuryTax: r.salaryCap, minPayroll: r.salaryCap }), -500);
   ok(shrink.ok && shrink.values.minPayroll === shrink.values.salaryCap && !shrink.values.luxuryTax, 'scaling off, cap falls: the minimum payroll is held at the cap; the tax line stays above it');
-  var rr = Object.assign({}, FR.DEFAULTS, { capGrowthMode: 'random', capGrowthMin: -200, capGrowthMax: 600 }), seen = {}, inside = true;
+  var rr = Object.assign({}, FR.DEFAULTS, { capGrowthMode: 'random', capGrowthMin: -200, capGrowthMax: 600, capGrowthAvg: 200, capGrowthSd: 300 }), seen = {}, inside = true;
   var R = require('../scripts/random.js');
   for (var y = 0; y < 5000; y++) { var rate = FR.growthRate(rr, R.rng('t:' + y).next); seen[rate] = true; if (rate < -200 || rate > 600 || !Number.isInteger(rate)) inside = false; }
   ok(inside && seen[-200] && seen[600], 'random: whole hundredths inside [\u22122%, +6%], both ends reachable (' + Object.keys(seen).length + ' distinct rates in 5,000 draws)');

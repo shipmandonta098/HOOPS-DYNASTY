@@ -184,29 +184,44 @@
     if (F.capHistory) root.appendChild(capPanel(save, F));
   }
 
-  // The league's cap by season: recorded financial rules, or what a closed season's books kept
+  // League Financial History: the money rules each season was played under (recorded, never recalculated
+  // from today's settings), the official inflation rate, the cumulative growth index, and a chart of the cap
   function capPanel(save, F) {
-    var rows = F.capHistory(save), CT = { soft: 'Soft', hard: 'Hard', none: 'No cap' };
-    var pct = function (g) { return g ? (g.to >= g.from ? '+' : '−') + (Math.abs(g.to - g.from) / g.from * 100).toFixed(2).replace(/\.?0+$/, '') + '%' : '—'; };
+    var rows = F.capHistory(save), CT = { soft: 'Soft', hard: 'Hard', none: 'No cap' }, MODE = { none: 'None', fixed: 'Fixed', random: 'Inflation' };
+    var FR = window.HDFinancialRules;
+    var rate = function (g) { return g ? (g.rate != null && FR ? FR.signedPct(g.rate) : (g.to >= g.from ? '+' : '−') + (Math.abs(g.to - g.from) / g.from * 100).toFixed(2).replace(/\.?0+$/, '') + '%') : '—'; };
     var table = el('table', { class: 'tf-table tf-caps' }, [
-      el('caption', { class: 'hd-visually-hidden', text: 'Salary cap history by season' }),
-      el('thead', null, [el('tr', null, [['Season', 'is-text'], ['Cap Type', 'is-text'], ['Salary Cap'], ['Growth'], ['Tax Line'], ['Min Payroll']].map(function (c) {
-        return el('th', { scope: 'col', class: c[1] || null, text: c[0] });
+      el('caption', { class: 'hd-visually-hidden', text: 'League financial history by season' }),
+      el('thead', null, [el('tr', null, [['Season', 'is-text'], ['Cap Type', 'is-text'], ['Growth Mode', 'is-text'], ['Rate', '', 'The official annual growth or inflation rate applied as the season started'],
+        ['Cap Before'], ['Salary Cap'], ['Tax Line'], ['Min Payroll'], ['Min Salary', '', 'First-year minimum for a player with no experience'], ['Max Salary', '', 'First-year maximum for a 10+ season veteran'],
+        ['Index', '', 'Cumulative financial growth index: 1.000 in the league’s first season, multiplied by each season’s growth']].map(function (c) {
+        return el('th', { scope: 'col', class: c[1] || null, title: c[2] || null, text: c[0] });
       }))]),
       el('tbody', null, rows.map(function (r) {
         return el('tr', { class: r.seasonYear === save.calendar.seasonYear ? 'is-current' : null }, [
           el('th', { scope: 'row', class: 'is-text', text: window.HDSeason.label(r.seasonYear) + (r.seasonYear === save.calendar.seasonYear ? ' (current)' : '') }),
           el('td', { class: 'is-text', text: r.capType ? CT[r.capType] : '—' }),
+          el('td', { class: 'is-text', text: r.mode ? MODE[r.mode] || '—' : '—' }),
+          el('td', { text: rate(r.growth) }),
+          el('td', { text: r.growth ? money(r.growth.from) : '—' }),
           el('td', { text: money(r.salaryCap) }),
-          el('td', { text: pct(r.growth) }),
           el('td', { text: r.taxEnabled === false ? 'No tax' : money(r.luxuryTax) }),
-          el('td', { text: r.minPayrollOn === false ? 'None' : money(r.minPayroll) })
+          el('td', { text: r.minPayrollOn === false ? 'None' : money(r.minPayroll) }),
+          el('td', { text: r.minSalary != null ? money(r.minSalary) : '—' }),
+          el('td', { text: r.maxSalary != null ? money(r.maxSalary) : r.source === 'rules' ? 'No max' : '—' }),
+          el('td', { text: r.index != null ? r.index.toFixed(3) : '—' })
         ]);
       }))
     ]);
-    return panel('Salary Cap History', 'tf-caphist', [
-      el('div', { class: 'tf-scroll', tabindex: '0', role: 'region', 'aria-label': 'Salary cap history (scrolls sideways)' }, [table]),
-      el('p', { class: 'tf-note', text: 'The league’s money rules each season was played under. Growth is the change from the previous season’s cap under the annual growth rule. Seasons before these records began show what their books kept; “—” where nothing was recorded.' })
+    var pts = rows.filter(function (r) { return r.salaryCap != null; }).slice().reverse().map(function (r) { return { label: window.HDSeason.label(r.seasonYear), value: r.salaryCap / 1e6 }; });
+    var host = el('div', { class: 'lg-chart-host tf-capchart' });
+    var LU = window.HDLeagueUI;
+    if (LU && LU.lineChart && pts.length > 1) requestAnimationFrame(function () { LU.lineChart(host, pts, { title: 'Salary cap ($M)', label: 'million salary cap', kind: 'rate' }, 'avg'); });
+    return panel('League Financial History', 'tf-caphist', [
+      pts.length > 1 ? el('h4', { class: 'tf-sub', text: 'Salary Cap by Season ($M)' }) : null,
+      pts.length > 1 ? host : null,
+      el('div', { class: 'tf-scroll', tabindex: '0', role: 'region', 'aria-label': 'League financial history (scrolls sideways)' }, [table]),
+      el('p', { class: 'tf-note', text: 'The league’s money rules each season was played under, as recorded then. Rate is the official growth or inflation rate applied as that season began (“—”: the cap didn’t move under the growth rule). Contracts already signed, past seasons and team cash never change when the cap moves. Seasons before these records began show what their books kept; “—” where nothing was recorded.' })
     ]);
   }
 

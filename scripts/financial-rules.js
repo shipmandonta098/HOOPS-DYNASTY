@@ -64,8 +64,20 @@
                                             when the next season starts (HDDynasty.applyCapGrowth, from
                                             HDGameSim.startNextSeason before free agency):
      capGrowthPct       -1000..2000           fixed: hundredths of a percent a season (350 = +3.5%)
-     capGrowthMin       -1000..2000           random: a whole number of hundredths drawn uniformly from
-     capGrowthMax       -1000..2000             [min, max], seeded by the dynasty and the season
+     capGrowthMin       -1000..2000           random (randomized inflation): one league-wide rate a season,
+     capGrowthMax       -1000..2000             in whole hundredths, from a normal distribution around
+     capGrowthAvg       -1000..2000             capGrowthAvg with standard deviation capGrowthSd, truncated to
+     capGrowthSd        0..1000                 [min, max] (redrawn until inside it; schema 63). Seeded by the
+                                              dynasty and the season, so it is fixed once drawn and nobody
+                                              (the AI included) sees a season's rate before it is drawn. Sd 0
+                                              (or min = max) gives a constant rate. The bounds can move the
+                                              long-run observed average away from capGrowthAvg when it isn't
+                                              centred in the range. Rates of −100% or less are impossible
+                                              (the range stops at −10%).
+                          The growth modes are exclusive: one system moves the cap. INFLATION_PRESETS (disabled,
+                          stable, moderate, rapid, volatile) fill the five growth keys; expectedRate(rules) is
+                          the rate a manager can plan on (fixed: the rate; random: the average; none: 0) and
+                          project(rules, years) the cap and thresholds after that many seasons at it.
      capGrowthScale     'on' | 'off'        the cap's thresholds follow it by the same factor: luxury tax
                                             threshold, minimum payroll, tax bracket width, and a fixed
                                             minimum / maximum salary (amounts that are a share of the cap,
@@ -118,13 +130,16 @@
     'playerOptions', 'teamOptions', 'tenDay', 'tenDayDays', 'tenDayMax', 'tenDayOpens', 'hardship', 'hardshipMaxSpots',
     'capType', 'minPayroll', 'minPayrollPenalty', 'taxEnabled', 'tradeSalaryMatch', 'tradeMatchPct', 'budgets', 'birdRights', 'minException',
     'minPayrollEnabled', 'capGrowthMode', 'capGrowthPct', 'capGrowthMin', 'capGrowthMax', 'capGrowthScale',
-    'revenueSharing', 'revenueSharePct', 'taxDistribution'];
+    'revenueSharing', 'revenueSharePct', 'taxDistribution', 'capGrowthAvg', 'capGrowthSd'];
   // the keys added with this module (salaryCap / luxuryTax are older); KEYS_59 came with schema 59, the rest with 60
   var NEW_KEYS = KEYS.filter(function (k) { return k !== 'salaryCap' && k !== 'luxuryTax'; });
   var KEYS_59 = NEW_KEYS.slice(0, NEW_KEYS.indexOf('capType'));
   var KEYS_60 = NEW_KEYS.slice(NEW_KEYS.indexOf('capType'), NEW_KEYS.indexOf('minPayrollEnabled'));
   var KEYS_61 = NEW_KEYS.slice(NEW_KEYS.indexOf('minPayrollEnabled'), NEW_KEYS.indexOf('revenueSharing'));
-  var KEYS_62 = NEW_KEYS.slice(NEW_KEYS.indexOf('revenueSharing'));
+  var KEYS_62 = NEW_KEYS.slice(NEW_KEYS.indexOf('revenueSharing'), NEW_KEYS.indexOf('capGrowthAvg'));
+  var KEYS_63 = NEW_KEYS.slice(NEW_KEYS.indexOf('capGrowthAvg'));
+  // the growth keys: not part of a financial environment (presetOf), they have their own presets
+  var GROWTH = ['capGrowthMode', 'capGrowthPct', 'capGrowthMin', 'capGrowthMax', 'capGrowthAvg', 'capGrowthSd', 'capGrowthScale'];
   var DEFAULTS = Object.freeze({
     salaryCap: 150000000, luxuryTax: 168000000, taxMode: 'flat', taxRate: 150, taxBracketSize: 5000000, taxRates: '150,175,250,325',
     minSalaryMode: 'fixed', minSalary: 1200000, minSalaryPct: 80, maxSalaryMode: 'pct', maxSalaryPct: 35, maxSalary: 50000000,
@@ -132,8 +147,8 @@
     tenDay: 'on', tenDayDays: 10, tenDayMax: 2, tenDayOpens: 'standard', hardship: 'on', hardshipMaxSpots: 3,
     capType: 'soft', minPayroll: 95000000, minPayrollPenalty: 'pay', taxEnabled: 'on', tradeSalaryMatch: 'on', tradeMatchPct: 125,
     budgets: 'on', birdRights: 'on', minException: 'on',
-    minPayrollEnabled: 'on', capGrowthMode: 'none', capGrowthPct: 300, capGrowthMin: 0, capGrowthMax: 500, capGrowthScale: 'on',
-    revenueSharing: 'on', revenueSharePct: 50, taxDistribution: 'on'
+    minPayrollEnabled: 'on', capGrowthMode: 'none', capGrowthPct: 300, capGrowthMin: 0, capGrowthMax: 0, capGrowthScale: 'on',
+    revenueSharing: 'on', revenueSharePct: 50, taxDistribution: 'on', capGrowthAvg: 0, capGrowthSd: 0
   });
   // what an existing dynasty was already playing with (the cap and threshold it has stay as they are)
   var LEGACY = Object.freeze({
@@ -144,7 +159,8 @@
     capType: 'soft', minPayroll: null /* 90% of the dynasty's cap: read() */, minPayrollPenalty: 'warning', taxEnabled: 'on', tradeSalaryMatch: 'on', tradeMatchPct: 125,
     budgets: 'on', birdRights: 'on', minException: 'on',
     minPayrollEnabled: 'on', capGrowthMode: 'none', capGrowthPct: 300, capGrowthMin: 0, capGrowthMax: 500, capGrowthScale: 'on',
-    revenueSharing: 'on', revenueSharePct: 50, taxDistribution: 'on'
+    revenueSharing: 'on', revenueSharePct: 50, taxDistribution: 'on',
+    capGrowthAvg: null, capGrowthSd: null /* the old uniform range's mean and spread: read() */
   });
   function legacyFloor(cap) { return Math.round(cap * 0.9); }
   var MONEY = ['salaryCap', 'luxuryTax', 'taxBracketSize', 'minSalary', 'maxSalary', 'minPayroll'];
@@ -157,7 +173,7 @@
     tenDayDays: { min: 5, max: 30 }, tenDayMax: { min: 1, max: 5 }, hardshipMaxSpots: { min: 1, max: 5 },
     minPayroll: { min: 0, max: 2000000000 }, tradeMatchPct: { min: 100, max: 200 },
     capGrowthPct: { min: -1000, max: 2000 }, capGrowthMin: { min: -1000, max: 2000 }, capGrowthMax: { min: -1000, max: 2000 },
-    revenueSharePct: { min: 10, max: 100 }
+    revenueSharePct: { min: 10, max: 100 }, capGrowthAvg: { min: -1000, max: 2000 }, capGrowthSd: { min: 0, max: 1000 }
   };
   var ONOFF = { on: { label: 'On' }, off: { label: 'Off' } };
   var OPTIONS = {
@@ -175,9 +191,9 @@
       distribute: { label: 'Distribute to players', detail: 'A team below the minimum pays the shortfall to its rostered players under contract, in equal shares, when the season closes.' },
       warning: { label: 'Warning only', detail: 'Teams below the minimum are flagged; nobody pays anything.' } },
     taxEnabled: ONOFF, tradeSalaryMatch: ONOFF, budgets: ONOFF, birdRights: ONOFF, minException: ONOFF, minPayrollEnabled: ONOFF,
-    capGrowthMode: { none: { label: 'None', detail: 'The cap stays where you set it.' },
-      fixed: { label: 'Fixed rate', detail: 'The cap changes by the same percentage every offseason.' },
-      random: { label: 'Random range', detail: 'Each offseason the cap changes by a percentage drawn from your range.' } },
+    capGrowthMode: { none: { label: 'No automatic growth', detail: 'The cap stays where you set it.' },
+      fixed: { label: 'Fixed annual growth', detail: 'The cap changes by the same percentage every offseason.' },
+      random: { label: 'Randomized inflation', detail: 'Each offseason one league-wide inflation rate is drawn around your average and kept inside your range. Negative rates are deflation.' } },
     capGrowthScale: { on: { label: 'Scale with the cap', detail: 'The tax threshold, minimum payroll, tax brackets and any fixed minimum or maximum salary change by the same factor.' },
       off: { label: 'Keep as set', detail: 'Only the cap changes.' } },
     revenueSharing: { on: { label: 'On', detail: 'When the season closes, every team pays a share of its local revenue into a pool split equally among all teams.' },
@@ -206,8 +222,13 @@
     var r = rules || {}, out = {};
     KEYS.forEach(function (k) { out[k] = r[k] === undefined || r[k] === null ? LEGACY[k] : r[k]; });
     if (out.minPayroll == null) out.minPayroll = legacyFloor(out.salaryCap);
+    if (out.capGrowthAvg == null) out.capGrowthAvg = legacyAvg(out);
+    if (out.capGrowthSd == null) out.capGrowthSd = legacySd(out);
     return out;
   }
+  // schema 63: an existing random range [min, max] (drawn uniformly) keeps its mean and spread
+  function legacyAvg(r) { return Math.round((r.capGrowthMin + r.capGrowthMax) / 2); }
+  function legacySd(r) { return Math.min(1000, Math.round(Math.abs(r.capGrowthMax - r.capGrowthMin) / Math.sqrt(12))); }
   function parseRates(s) {
     return String(s == null ? '' : s).split(',').map(function (x) { return x.trim(); }).filter(function (x) { return x !== ''; }).map(Number);
   }
@@ -254,7 +275,26 @@
   /** The preset these rules match exactly ('custom' when none does). */
   function presetOf(rules) {
     var r = read(rules);
-    return Object.keys(PRESETS).filter(function (id) { return KEYS.every(function (k) { return String(PRESETS[id].values[k]) === String(r[k]); }); })[0] || 'custom';
+    return Object.keys(PRESETS).filter(function (id) { return KEYS.every(function (k) { return GROWTH.indexOf(k) !== -1 || String(PRESETS[id].values[k]) === String(r[k]); }); })[0] || 'custom';
+  }
+
+  // Inflation presets: fictional financial environments for the growth keys (hundredths of a percent)
+  function ip(label, detail, mode, min, max, avg, sd) { return Object.freeze({ label: label, detail: detail, values: Object.freeze({ capGrowthMode: mode, capGrowthMin: min, capGrowthMax: max, capGrowthAvg: avg, capGrowthSd: sd }) }); }
+  var INFLATION_PRESETS = Object.freeze({
+    disabled: ip('Disabled', 'No inflation: the cap stays where it is.', 'none', 0, 0, 0, 0),
+    stable: ip('Stable Growth', '1% to 4% a season, around 2.5%.', 'random', 100, 400, 250, 75),
+    moderate: ip('Moderate Growth', '0% to 7% a season, around 3.5%.', 'random', 0, 700, 350, 150),
+    rapid: ip('Rapid Growth', '2% to 10% a season, around 6%.', 'random', 200, 1000, 600, 200),
+    volatile: ip('Volatile Economy', '−5% to +12% a season, around 3%: deflation is possible.', 'random', -500, 1200, 300, 400)
+  });
+  /** The inflation preset the growth keys match ('custom' when none does). */
+  function inflationPresetOf(rules) {
+    var r = read(rules);
+    if (r.capGrowthMode === 'none') return 'disabled';
+    return Object.keys(INFLATION_PRESETS).filter(function (id) {
+      var p = INFLATION_PRESETS[id].values;
+      return Object.keys(p).every(function (k) { return String(p[k]) === String(r[k]); });
+    })[0] || 'custom';
   }
 
   /* --- annual cap growth --------------------------------------------------------------------------- */
@@ -263,8 +303,48 @@
   function growthRate(rules, rnd) {
     var r = read(rules);
     if (r.capGrowthMode === 'fixed') return r.capGrowthPct;
-    if (r.capGrowthMode === 'random') return r.capGrowthMin + Math.floor((rnd ? rnd() : 0.5) * (r.capGrowthMax - r.capGrowthMin + 1));
+    if (r.capGrowthMode === 'random') return inflationDraw(r, rnd);
     return 0;
+  }
+  /**
+   * Randomized inflation: a normal draw around the average, redrawn until it falls inside [min, max]
+   * (a truncated normal; after 64 misses, the nearer bound). Sd 0 or min = max: a constant rate.
+   * -> whole hundredths of a percent
+   */
+  function inflationDraw(r, rnd) {
+    var lo = Math.min(r.capGrowthMin, r.capGrowthMax), hi = Math.max(r.capGrowthMin, r.capGrowthMax), mu = Math.max(lo, Math.min(hi, r.capGrowthAvg));
+    if (lo === hi) return lo;
+    if (!(r.capGrowthSd > 0) || !rnd) return Math.round(mu);
+    for (var i = 0; i < 64; i++) {
+      var u = Math.max(1e-12, rnd()), v = rnd();
+      var x = mu + r.capGrowthSd * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);   // Box–Muller
+      if (x >= lo - 0.5 && x <= hi + 0.5) return Math.max(lo, Math.min(hi, Math.round(x)));
+    }
+    return Math.round(mu);
+  }
+  /** The growth a manager can plan on, in hundredths (fixed: the rate; random: the average; none: 0). Never a future draw. */
+  function expectedRate(rules) {
+    var r = read(rules);
+    if (r.capGrowthMode === 'fixed') return r.capGrowthPct;
+    if (r.capGrowthMode === 'random') return r.capGrowthMin === r.capGrowthMax ? r.capGrowthMin : Math.max(Math.min(r.capGrowthMin, r.capGrowthMax), Math.min(Math.max(r.capGrowthMin, r.capGrowthMax), r.capGrowthAvg));
+    return 0;
+  }
+  /**
+   * An estimate of the league after `years` seasons of growth at the expected rate (rate: override,
+   * hundredths), from these rules. Changes nothing and reveals no future draw.
+   * -> { years, rate, salaryCap, luxuryTax, minPayroll, minSalary, maxSalary, limit } (limit: growth hit a
+   *    rule's range and stopped there, the season it did)
+   */
+  function project(rules, years, rate) {
+    var r = read(rules), g = rate == null ? expectedRate(r) : rate, limit = null;
+    for (var y = 1; y <= years && g !== 0; y++) {
+      var n = grow(r, g);
+      if (!n.ok || !Object.keys(n.values).length) { limit = y; break; }
+      r = Object.assign({}, r, n.values);
+      if (r.salaryCap === LIMITS.salaryCap.max || r.salaryCap === LIMITS.salaryCap.min) { limit = limit || y; }
+    }
+    return { years: years, rate: g, salaryCap: r.salaryCap, luxuryTax: r.luxuryTax, minPayroll: r.minPayrollEnabled === 'on' ? r.minPayroll : null,
+      minSalary: minimumFor(r, 0, r.salaryCap), maxSalary: r.maxSalaryMode === 'none' ? null : maximumFor(r, 10, r.salaryCap), limit: limit };
   }
   function roundMoney(v) { return v >= 1000000 ? Math.round(v / 1000) * 1000 : Math.round(v / 100) * 100; }
   /**
@@ -333,7 +413,7 @@
   /* --- validation -------------------------------------------------------------------------------- */
 
   function int(v) { if (typeof v === 'number') return v; var s = String(v == null ? '' : v).replace(/[$,\s%]/g, ''); return s === '' ? NaN : Number(s); }
-  function moneyLabel(v) { return '$' + (Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2).replace(/\.?0+$/, '') + 'B' : (v / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M'); }
+  function moneyLabel(v) { var a = Math.abs(v), t = function (x, u) { return (v / x).toFixed(2).replace(/\.?0+$/, '') + u; }; return '$' + (a >= 1e12 ? t(1e12, 'T') : a >= 1e9 ? t(1e9, 'B') : t(1e6, 'M')); }
   function pctLabel(h) { return (h / 100).toFixed(2).replace(/\.?0+$/, '') + '%'; }
   function rateLabel(h) { return '×' + (h / 100).toFixed(2).replace(/\.?0+$/, ''); }
 
@@ -359,6 +439,10 @@
         v[k] = raw(k) !== undefined ? int(r[k]) : B[k];
       }
     });
+    // rules from before schema 63 (an old preset, an import): the random range keeps its mean and spread
+    if (raw('capGrowthAvg') === undefined && raw('capGrowthSd') === undefined && (B === DEFAULTS || B.capGrowthAvg == null) && Number.isInteger(v.capGrowthMin) && Number.isInteger(v.capGrowthMax)) {
+      v.capGrowthAvg = legacyAvg(v); v.capGrowthSd = legacySd(v);
+    }
     function range(k, msg) { var x = v[k]; if (!Number.isInteger(x) || x < LIMITS[k].min || x > LIMITS[k].max) e[k] = msg; }
     range('salaryCap', 'The salary cap must be ' + moneyLabel(LIMITS.salaryCap.min) + '–' + moneyLabel(LIMITS.salaryCap.max) + '.');
     range('luxuryTax', 'The luxury tax threshold must be ' + moneyLabel(LIMITS.luxuryTax.min) + '–' + moneyLabel(LIMITS.luxuryTax.max) + '.');
@@ -382,6 +466,10 @@
     range('tradeMatchPct', 'Salary matching must be 100%–200%.');
     ['capGrowthPct', 'capGrowthMin', 'capGrowthMax'].forEach(function (k) { range(k, 'Annual cap growth must be −10% to +20%, in steps of 0.01%.'); });
     if (!e.capGrowthMin && !e.capGrowthMax && v.capGrowthMin > v.capGrowthMax) e.capGrowthMax = 'The top of the growth range can’t be below the bottom.';
+    range('capGrowthAvg', 'Average inflation must be −10% to +20%, in steps of 0.01%.');
+    range('capGrowthSd', 'The standard deviation must be 0% to 10%, in steps of 0.01% (not negative).');
+    if (v.capGrowthMode === 'random' && !e.capGrowthAvg && !e.capGrowthMin && !e.capGrowthMax && (v.capGrowthAvg < v.capGrowthMin || v.capGrowthAvg > v.capGrowthMax))
+      e.capGrowthAvg = 'The average must be inside the range (' + signedPct(v.capGrowthMin) + ' to ' + signedPct(v.capGrowthMax) + ').';
     range('revenueSharePct', 'Revenue sharing must be 10%–100% of local revenue, in whole percents.');
     // the highest veteran minimum must fit under the lowest maximum (a 0-season player's)
     if (!Object.keys(e).some(function (k) { return /^(salaryCap|minSalary|minSalaryPct|maxSalary|maxSalaryPct|minSalaryMode|maxSalaryMode)$/.test(k); })) {
@@ -402,6 +490,10 @@
     if (r.luxuryTax === r.salaryCap && r.capType === 'soft' && r.taxEnabled === 'on') out.push('The luxury tax threshold equals the cap: any team over the cap pays tax.');
     if (r.capType === 'hard' && r.taxEnabled === 'on') out.push('With a hard cap, only a team already over the cap when it took effect can reach the luxury tax line.');
     if (r.capGrowthMode !== 'none' && r.capGrowthScale === 'off' && (r.capGrowthMode === 'fixed' ? r.capGrowthPct : r.capGrowthMax) > 0) out.push('The cap grows but its thresholds don’t: the luxury tax line and minimum payroll will fall behind it' + (r.minSalaryMode === 'fixed' || r.maxSalaryMode === 'fixed' ? ', and so will the fixed minimum or maximum salary.' : '.'));
+    var ex = expectedRate(r);
+    if (ex > 0) { var p50 = project(r, 50); if (p50.limit) out.push('At ' + signedPct(ex) + ' a season the cap reaches the ' + moneyLabel(LIMITS.salaryCap.max) + ' limit (or another money rule its limit) in about ' + p50.limit + ' seasons; growth stops there.'); else if (ex >= 800) out.push('At ' + signedPct(ex) + ' a season the cap would be about ' + moneyLabel(p50.salaryCap) + ' after 50 seasons.'); }
+    if (r.capGrowthMode === 'random' && r.capGrowthSd > 0 && r.capGrowthMin !== r.capGrowthMax && Math.abs((r.capGrowthMin + r.capGrowthMax) / 2 - r.capGrowthAvg) > r.capGrowthSd / 2)
+      out.push('The average isn’t centred in the range: the bounds cut one side of the distribution more, so the observed long-run average will drift toward the middle of the range.');
     if (r.capGrowthMode !== 'none' && (r.capGrowthMode === 'fixed' ? r.capGrowthPct : r.capGrowthMin) < 0 && r.capType === 'hard') out.push('A shrinking hard cap can leave teams over it: they keep their contracts and can only shed salary until they’re back under.');
     if (r.minPayrollEnabled === 'on' && r.minPayroll > r.salaryCap * 0.95 && r.capType === 'hard') out.push('The minimum payroll is within 5% of a hard cap: teams have almost no room between them.');
     if (r.tenDay === 'off' && r.hardship === 'on') out.push('Hardship exceptions add roster spots for hardship 10-day contracts, which are off: they can’t be used.');
@@ -423,7 +515,9 @@
   }
   function growthText(r) {
     if (r.capGrowthMode === 'none') return 'None';
-    var g = r.capGrowthMode === 'fixed' ? signedPct(r.capGrowthPct) + ' a season' : signedPct(r.capGrowthMin) + ' to ' + signedPct(r.capGrowthMax) + ' a season (random)';
+    var g = r.capGrowthMode === 'fixed' ? signedPct(r.capGrowthPct) + ' a season'
+      : r.capGrowthSd === 0 || r.capGrowthMin === r.capGrowthMax ? 'Inflation of ' + signedPct(expectedRate(r)) + ' a season'
+      : 'Inflation averaging ' + signedPct(r.capGrowthAvg) + ' (standard deviation ' + pctLabel(r.capGrowthSd) + '), ' + signedPct(r.capGrowthMin) + ' to ' + signedPct(r.capGrowthMax) + ' a season';
     return g + (r.capGrowthScale === 'on' ? ', thresholds scale with the cap' : ', thresholds kept as set');
   }
   function sharingText(r) {
@@ -458,7 +552,7 @@
       { key: 'options', label: 'Contract options', value: o.length ? o.join(' and ') + ' options' : 'None' },
       { key: 'tenDay', label: '10-day contracts', value: r.tenDay === 'on' ? r.tenDayDays + ' days, up to ' + r.tenDayMax + ' per player and team' : 'Off' },
       { key: 'exceptions', label: 'Enabled exceptions', value: ex.join(', ') },
-      { key: 'growth', label: 'Annual cap growth', value: growthText(r) }
+      { key: 'growth', label: 'Annual financial growth', value: growthText(r) }
     ];
   }
   /** Hypothetical payroll against these rules (changes nothing). -> { payroll, capSpace, overCap, overTax, tax } */
@@ -480,12 +574,14 @@
     if (key === 'tenDayMax') return v + (Number(v) === 1 ? ' contract' : ' contracts');
     if (key === 'hardshipMaxSpots') return v + (Number(v) === 1 ? ' spot' : ' spots');
     if (key === 'tradeMatchPct') return v + '% of outgoing salary';
-    if (key === 'capGrowthPct' || key === 'capGrowthMin' || key === 'capGrowthMax') return signedPct(Number(v));
+    if (key === 'capGrowthPct' || key === 'capGrowthMin' || key === 'capGrowthMax' || key === 'capGrowthAvg') return signedPct(Number(v));
+    if (key === 'capGrowthSd') return pctLabel(Number(v));
     return (OPTIONS[key] && OPTIONS[key][v] && OPTIONS[key][v].label) || String(v);
   }
 
   return {
-    KEYS: KEYS, NEW_KEYS: NEW_KEYS, KEYS_59: KEYS_59, KEYS_60: KEYS_60, KEYS_61: KEYS_61, KEYS_62: KEYS_62, PRESETS: PRESETS, presetOf: presetOf,
+    KEYS: KEYS, NEW_KEYS: NEW_KEYS, KEYS_59: KEYS_59, KEYS_60: KEYS_60, KEYS_61: KEYS_61, KEYS_62: KEYS_62, KEYS_63: KEYS_63, GROWTH: GROWTH, PRESETS: PRESETS, presetOf: presetOf,
+    INFLATION_PRESETS: INFLATION_PRESETS, inflationPresetOf: inflationPresetOf, expectedRate: expectedRate, project: project, legacyAvg: legacyAvg, legacySd: legacySd,
     growthRate: growthRate, grow: grow, roundMoney: roundMoney, minPayrollOn: minPayrollOn, signedPct: signedPct, legacyFloor: legacyFloor, DEFAULTS: DEFAULTS, LEGACY: LEGACY, MONEY: MONEY, LIMITS: LIMITS, OPTIONS: OPTIONS,
     read: read, validate: validate, warnings: warnings, summary: summary, preview: preview, valueLabel: valueLabel,
     minimumFor: minimumFor, maximumFor: maximumFor, maxYears: maxYears, raise: raise, guaranteeAllowed: guaranteeAllowed, optionAllowed: optionAllowed,

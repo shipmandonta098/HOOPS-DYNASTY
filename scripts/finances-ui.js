@@ -85,6 +85,20 @@
   function salaries(save, player, ids) {
     var data = K().salaryRows(save, player.id);
     var lg = leagueAbbr(save);
+    // each season's cap and growth index (HDFranchiseFinance.capHistory: recorded, never recalculated)
+    var FF = window.HDFranchiseFinance, caps = {}, hist = FF && FF.capHistory ? FF.capHistory(save) : [];
+    hist.forEach(function (h) { caps[h.seasonYear] = h; });
+    var idxNow = hist.length ? hist[0].index : 1;
+    function capPct(r) { var h = caps[r.seasonYear]; return r.salary != null && h && h.salaryCap > 0 ? (100 * r.salary / h.salaryCap).toFixed(1) + '%' : DASH; }
+    // career earnings in today's money: each season's pay × (index now / index then); nominal stays the record
+    var adj = 0, adjOk = true, moved = false;
+    data.rows.forEach(function (r) {
+      if (r.split) return;
+      var h = caps[r.seasonYear];
+      if (!h || h.index == null) { if (r.earned) adjOk = false; return; }
+      if (Math.abs(h.index - idxNow) > 1e-9) moved = true;
+      adj += r.earned * idxNow / h.index;
+    });
     var body = el('tbody');
     // Newest season first; a traded season keeps its combined row above its splits
     var rows = data.rows.map(function (r, i) { return { r: r, i: i }; })
@@ -97,23 +111,28 @@
         el('td', { class: 'is-text', text: lg }),
         el('td', { text: r.split ? '' : usd(r.salary) }),
         el('td', { text: r.split ? '' : usd(r.capHit) }),
+        el('td', { text: r.split ? '' : capPct(r) }),
         el('td', null, [el('span', { text: usd(r.earned) }), r.inProgress && !r.split ? el('span', { class: 'fin-note-inline', text: ' to date' }) : null])
       ]));
     });
     var table = el('table', { class: 'cs-table fin-table' }, [
       el('caption', { class: 'hd-visually-hidden', text: 'Salaries by season' }),
       el('thead', null, [el('tr', null, [th('Season', 'is-text'), th('Team', 'is-text'), th('Lg', 'is-text', 'League'),
-        th('Salary', '', 'Contracted salary for the season'), th('Cap Hit', '', 'Charge against the team’s salary cap'), th('Earned', '', 'Salary actually paid (processed paychecks)')])]),
+        th('Salary', '', 'Contracted salary for the season'), th('Cap Hit', '', 'Charge against the team’s salary cap'), th('% of Cap', '', 'Salary as a share of that season’s salary cap'), th('Earned', '', 'Salary actually paid (processed paychecks)')])]),
       body,
       el('tfoot', null, [el('tr', { class: 'is-career' }, [
         el('th', { scope: 'row', class: 'is-text', text: 'Career' }),
-        el('td', { class: 'is-text', text: 'Earned' }), el('td'), el('td'), el('td'),
+        el('td', { class: 'is-text', text: 'Earned' }), el('td'), el('td'), el('td'), el('td'),
         el('td', { text: usd(data.career) })
-      ])])
+      ])].concat(moved && adjOk ? [el('tr', { class: 'is-career fin-adjusted' }, [
+        el('th', { scope: 'row', class: 'is-text', text: 'Adjusted' }),
+        el('td', { class: 'is-text', text: 'In today’s money' }), el('td'), el('td'), el('td'), el('td'),
+        el('td', { text: usd(Math.round(adj)) })
+      ])] : []))
     ]);
     return block(ids.salaries, 'Salaries', [
       data.rows.length ? wrap('Salaries', table) : el('p', { class: 'cs-empty', text: 'No salary on record.' }),
-      el('p', { class: 'cs-legend', text: 'Earned counts only paychecks actually processed in the league. Projected salary, future seasons and unexercised options are never included in career earnings.' }),
+      el('p', { class: 'cs-legend', text: 'Earned counts only paychecks actually processed in the league. Projected salary, future seasons and unexercised options are never included in career earnings. % of Cap compares a salary with the cap of its own season, so contracts from different eras can be compared.' + (moved && adjOk ? ' Adjusted is an estimate: each season’s pay scaled by the league’s financial growth index since then. The nominal amounts above are the record.' : '') }),
       data.incomplete ? el('p', { class: 'cs-note', text: 'Career earnings may be incomplete due to unavailable historical salary records.' }) : null
     ]);
   }

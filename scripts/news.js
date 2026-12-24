@@ -198,13 +198,18 @@
 
     // the new season's salary cap, set as the season starts (HDDynasty.applyCapGrowth)
     'salary-cap-set': function (save, d) {
-      var M = function (v) { return '$' + (Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2).replace(/\.?0+$/, '') + 'B' : (v / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M'); };
+      var M = function (v) { return '$' + (Math.abs(v) >= 1e12 ? (v / 1e12).toFixed(2).replace(/\.?0+$/, '') + 'T' : Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2).replace(/\.?0+$/, '') + 'B' : (v / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M'); };
       var pct = function (h) { return (Math.abs(h) / 100).toFixed(2).replace(/\.?0+$/, '') + '%'; };
       var season = Season.label(d.seasonYear), moved = d.to !== d.from;
+      var up = d.to > d.from, infl = d.mode === 'random' && d.reason !== 'scheduled';
       var head = !moved ? 'The ' + season + ' salary cap stays at ' + M(d.to) + '.'
-        : 'The ' + season + ' salary cap is set at ' + M(d.to) + (d.rate ? ', ' + (d.to > d.from ? 'up ' : 'down ') + pct(d.rate) : '') + '.';
+        : d.milestone ? 'The league salary cap surpasses ' + M(d.milestone) + ' for the first time: ' + M(d.to) + ' for the ' + season + ' season.'
+        : infl && d.rate ? (up ? 'The league announces a ' + pct(d.rate) + ' salary cap increase for the ' + season + ' season.' : 'The league’s salary cap declines by ' + pct(d.rate) + ' following offseason financial adjustments.')
+        : 'The ' + season + ' salary cap is set at ' + M(d.to) + (d.rate ? ', ' + (up ? 'up ' : 'down ') + pct(d.rate) : '') + '.';
       var body = moved
-        ? 'The ' + save.league.name + ' ' + (d.reason === 'scheduled' ? 'set the cap at ' + M(d.to) + ' as approved by the league office' : 'moved the cap from ' + M(d.from) + ' to ' + M(d.to) + ' under its annual growth rule') + '.' +
+        ? 'The ' + save.league.name + ' ' + (d.reason === 'scheduled' ? 'set the cap at ' + M(d.to) + ' as approved by the league office'
+          : infl ? 'set this offseason’s inflation rate at ' + (up ? '+' : '−') + pct(d.rate) + ': the salary cap will ' + (up ? 'rise' : 'fall') + ' from ' + M(d.from) + ' to ' + M(d.to) + ' for the ' + season + ' season'
+          : 'moved the cap from ' + M(d.from) + ' to ' + M(d.to) + ' under its annual growth rule') + '.' +
           (d.scaled && (d.luxuryTax || d.minPayroll) ? ' ' + [d.luxuryTax ? 'the luxury tax line is ' + M(d.luxuryTax) : null, d.minPayroll ? 'the minimum payroll is ' + M(d.minPayroll) : null].filter(Boolean).join(' and ').replace(/^./, function (c) { return c.toUpperCase(); }) + '.' : '') +
           ' Existing contracts are unchanged.'
         : 'The ' + save.league.name + ' keeps its salary cap at ' + M(d.to) + ' for the ' + season + ' season.';
