@@ -54,7 +54,8 @@
      teams: [{ key, name, abbr, color, conference, captainId, coach: { coachId, teamId, name, record }, starters, reserves }],
      selections: [{ playerId, team, role: 'starter' | 'reserve' | 'replacement', for?, teamId, first }],
      withdrawals: [{ playerId, team, date, reason, injury, replacementId, promotedId }],
-     rising, three, dunk, skills }
+     rising, three, dunk, skills, fieldNotes?, fieldChanges? }
+   three / dunk / skills are the competition fields (null: that competition was off that season).
    Older records (east / west id lists, starters first) are upgraded by
    upgradeRosters (dynasty migration 64 -> 65).
 
@@ -67,8 +68,44 @@
    stats, standings or records; fatigue follows actual minutes (HDEnergy).
    MVP (when on): the best Game Score (HDAwards.gameScore) plus
    CONFIG.mvpWinBonus for the winning team, recorded on the career
-   (ASMVP) and in the news. Contests are simulated from the relevant ratings
-   and tendencies.
+   (ASMVP) and in the news. The Rising Stars Challenge shares the injury-risk
+   setting; the competitions (no contact) carry no injury risk.
+
+   Competitions (Settings › All-Star: enable + field size each; off = not
+   held, skipped by events() and the schedule). Fields are invited with the
+   rosters (inviteAll; never by overall rating or scoring average — see the
+   invitation comment for the weights), healthy and on a roster on competition
+   day; someone who can't compete by then is replaced (fieldChanges, news).
+   Too few eligible: a looser standard, then a smaller field (at least two),
+   else cancelled — always with the reason (fieldNotes). Players may enter
+   several. No declines (there are no participation preferences) and no quotes.
+     Skills Challenge  six stages (dribbling, a pass to a target, the ball up
+                the floor, a layup, a mid-range jumper, a final three); stage
+                times from ball handling / agility / passing / speed / layups /
+                mid-range / three-point and IQ with controlled randomness; a
+                miss adds time, CONFIG.skills.tries attempts then a penalty.
+                A timed qualifying round, then head-to-head semifinals (top
+                four) and a final (two players: just the final); shooting
+                tiebreakers settle ties
+     3-Point Contest five racks of five in a timed round; the fifth ball of a
+                rack is a money ball (2), one rack is all money balls: 34
+                possible. Every shot is recorded and the score is rebuilt from
+                the shots. Rating, consistency (free throws), fatigue (stamina),
+                clutch on money balls, the spot, no defenders. Top three to the
+                final; one-rack shoot-offs settle ties
+     Slam Dunk Contest two dunks a round; five judges score 6–10 each (50 a
+                dunk), less a point a judge per extra attempt, CONFIG.dunk.miss
+                for a dunk not completed in three attempts. Half the field (two
+                to four) reach the final of two dunks; dunk-offs settle ties.
+                Difficulty rises with dunk / vertical / athleticism and the
+                flashy-dunk tendency, and so does the risk of a miss
+   result = { kind: 'contest', format: 'racks-34' | 'judges-50' | 'course-6', field, unit, lowWins?, max?,
+     rounds: [{ name, rows: [{ playerId, value, text, racks? | dunks? | stages? }] }], feed: [{ round, playerId, text, value, final?, winner? }],
+     winnerId } or { kind: 'contest', cancelled: true, reason }. Older results (no format, a 40-point 3-Point
+   Contest) stay viewable and count as titles, but aren't ranked with today's formats in records().
+   Competing costs a little energy (CONFIG.energy; not logged as a game).
+   honorsOf(save, pid): selections / starts / appearances (from the box score) / ASMVP / competition titles
+   and entries, each with its seasons. records(save): all-time All-Star records.
 
    save.allStar = { version, seasons: { Y: { host, rosters, results: { key: result } } } }
 
