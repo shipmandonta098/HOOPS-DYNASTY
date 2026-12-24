@@ -399,7 +399,11 @@
     // the cap growth a manager can plan on (fixed rate, or randomized inflation's average; never a draw not
     // yet made): a salary k seasons out is weighed against the cap expected then, so a long deal looks
     // cheaper as the cap grows and dearer under deflation. The offseason's next season hasn't grown yet.
-    C.capGrowth = d.FinRules && d.FinRules.expectedRate ? 1 + d.FinRules.expectedRate(save.league.rules) / 10000 : 1;
+    // Prudent: half of a projected rise (a projection isn't a promise, and the luxury tax still bites if it
+    // doesn't come), all of a projected fall. Planning on the full rise put 13 of 30 teams in the tax by
+    // season three at 4% growth (8 without growth awareness): validate-financial-seasons.js.
+    var xr = d.FinRules && d.FinRules.expectedRate ? d.FinRules.expectedRate(save.league.rules) : 0;
+    C.capGrowth = 1 + (xr > 0 ? xr / 2 : xr) / 10000;
     C.capAt = function (k) { return C.cap * Math.pow(C.capGrowth, k + (C.offseason ? 1 : 0)); };
     C.finCfg = Object.assign({}, d.Finance.DEFAULT_CONFIG || {}, save.finances && save.finances.config || {}, { salaryCap: C.cap, luxuryTax: C.tax });
     if (!C.finCfg.taxRates) C.finCfg.taxRates = [1.5, 1.75, 2.5, 3.25];

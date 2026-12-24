@@ -209,7 +209,7 @@ console.log('D) AI');
   var a = make('ai'), b = make('ai', FR.INFLATION_PRESETS.rapid.values), c = make('ai', { capGrowthMode: 'fixed', capGrowthPct: -500 });
   var ctx = T._context || T.context;
   var Ca = ctx(a), Cb = ctx(b), Cc = ctx(c);
-  ok(Ca.capGrowth === 1 && Math.abs(Cb.capGrowth - 1.06) < 1e-9 && Math.abs(Cc.capGrowth - 0.95) < 1e-9, 'trade valuation plans on the expected rate: none ×1, Rapid Growth ×1.06 (its average), −5% deflation ×0.95');
+  ok(Ca.capGrowth === 1 && Math.abs(Cb.capGrowth - 1.03) < 1e-9 && Math.abs(Cc.capGrowth - 0.95) < 1e-9, 'trade valuation plans prudently on the expected rate: none ×1, Rapid Growth ×1.03 (half its +6% average), −5% deflation ×0.95 (all of it)');
   ok(Cb.capAt(3) > Cb.capAt(0) && Cc.capAt(3) < Cc.capAt(0), 'a salary 3 seasons out is weighed against a bigger cap under inflation, a smaller one under deflation');
   // the same long contract costs less in value terms under inflation than under deflation
   var p = b.players.filter(function (x) { var k = K.activeContract(b, x.id); return k && x.teamId && k.years.filter(function (y) { return y.seasonYear > Cb.baseYear; }).length >= 3; })[0];
