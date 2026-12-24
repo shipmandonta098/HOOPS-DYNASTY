@@ -6,6 +6,8 @@
      config.salaryFloorPct          minimum payroll as a share of the cap (0.9; saves before schema 60)
      config.minPayroll              the season's minimum payroll in dollars (Financial Rules; replaces the share)
      config.minPayrollPenalty       'pay' | 'distribute' | 'warning' (closeSeason)
+     config.revenueSharePct         0 (off; configs before schema 62) or 10–100: revenue sharing (closeSeason)
+     config.taxDistribution         true: the luxury tax collected goes to the teams that paid none
      config.tickets { min, max }    the ticket slider's range (scaled to the cap)
      teams: { [teamId]: {
        cash          franchise cash (carries over between seasons)
@@ -16,8 +18,9 @@
      } }
      Season = {
        seasonYear, trackedFrom (first date tracked), openingCash, hypeStart, closed,
-       revenue:  { tickets, merchandise, sponsorship, broadcast, concessions, playoffs, floorShare },
-       expenses: { salaries, dead, tax, staff, arena, travel, operations, floor },
+       revenue:  { tickets, merchandise, sponsorship, broadcast, concessions, playoffs, floorShare, sharingIn, taxShare },
+       expenses: { salaries, dead, tax, staff, arena, travel, operations, floor, sharingOut },
+       (sharingOut / sharingIn: revenue sharing; taxShare: luxury tax distribution; all booked at the close)
        (floor: the minimum payroll shortfall a team below it pays when the season closes, on the final
         payroll: 'pay' = a penalty; 'distribute' = paid to its rostered players under contract in equal
         whole-dollar shares, credited to their earnings as kind 'minimum-payroll'. floorShare only exists
@@ -30,7 +33,8 @@
        // filled when the season closes (startNextSeason), never recalculated:
        wins, losses, hype, avgAttendance, attendanceRank, avgPrice, closingCash, payroll,
        salaryFloor (null: no minimum payroll), salaryCap, luxuryTax, taxPaid, playoffs, champion,
-       belowFloor, floorPenalty, floorMode ('pay' | 'distribute' | 'warning' | 'off'), floorPlayers (distribute: players paid)
+       belowFloor, floorPenalty, floorMode ('pay' | 'distribute' | 'warning' | 'off'), floorPlayers (distribute: players paid),
+       localRevenue (the base revenue sharing used), sharePct (0: no sharing), sharingNet (in − out), taxShare
      }
 
    Every amount is a booked transaction: revenue and expenses are added when
@@ -69,6 +73,13 @@
      payday; player salaries and dead money exactly as the contracts pay them.
    - Luxury tax: the existing HDFinance.taxBill on the payroll, booked when
      the season closes (an estimate until then).
+   - Revenue sharing (Financial Rules revenueSharing, at the close, after the tax): local revenue =
+     tickets + concessions + merchandise + sponsorship + broadcasting − the national deal booked
+     ($75M × scale × paydays / 12); not the playoff gate. Each team pays round(local × pct) (expense
+     sharingOut); the pool is split equally (revenue sharingIn, the leftover dollars to the first
+     teams in league order): zero-sum. Tax distribution: the season's luxury tax is split equally
+     among the teams that paid none (revenue taxShare); nobody to give it to -> it leaves the league.
+     sharingProjection(): the same on the books so far, for the Finances tab.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -116,13 +127,14 @@
     openingCash: { small: 125000000, medium: 175000000, large: 250000000 },
     defaultCapacity: 18000
   };
-  var REVENUE = ['tickets', 'concessions', 'playoffs', 'broadcast', 'sponsorship', 'merchandise', 'floorShare'];
-  var EXPENSES = ['salaries', 'dead', 'tax', 'floor', 'staff', 'arena', 'travel', 'operations'];
+  var REVENUE = ['tickets', 'concessions', 'playoffs', 'broadcast', 'sponsorship', 'merchandise', 'sharingIn', 'taxShare', 'floorShare'];
+  var EXPENSES = ['salaries', 'dead', 'tax', 'floor', 'sharingOut', 'staff', 'arena', 'travel', 'operations'];
   // ledger lines shown only when they hold money (most teams never see them)
-  var RARE = ['floorShare', 'floor'];
+  var RARE = ['floorShare', 'floor', 'sharingIn', 'sharingOut', 'taxShare'];
   var LABELS = {
     tickets: 'Ticket sales', concessions: 'Concessions & arena', playoffs: 'Playoff gate', broadcast: 'Broadcasting', sponsorship: 'Sponsorship', merchandise: 'Merchandise',
     floorShare: 'Minimum payroll distribution', floor: 'Minimum payroll shortfall',
+    sharingIn: 'Revenue sharing received', sharingOut: 'Revenue sharing paid', taxShare: 'Luxury tax distribution',
     salaries: 'Player salaries', dead: 'Dead money (waived players)', tax: 'Luxury tax', staff: 'Coaching & support staff', arena: 'Arena operations', travel: 'Travel', operations: 'Front office & operations'
   };
   var HYPE_TIERS = [[90, 'Extremely High'], [80, 'High'], [65, 'Strong'], [50, 'Moderate'], [35, 'Low'], [0, 'Very Low']];
@@ -443,12 +455,20 @@
     var champ = sch && sch.postseason ? sch.postseason.champion : null, H = MODEL.hype, L = H.legacy;
     // the minimum payroll, on the final payroll of every team still open
     var floor = salaryFloor(save), mode = floorPenaltyMode(save), charge = mode === 'pay' || mode === 'distribute';
-    (save.teams || []).forEach(function (t) {
+    // the final payrolls and tax bills first: revenue sharing and the tax distribution need every team's
+    var open = (save.teams || []).filter(function (t) { var s = seasonRec(save, t.id, Y); return s && !s.closed; }), pays = {}, taxes = {};
+    open.forEach(function (t) {
+      pays[t.id] = d.Contracts && save.contracts ? d.Contracts.teamPayroll(save, t.id) : null;
+      taxes[t.id] = pays[t.id] == null ? 0 : d.Finance.taxBill(pays[t.id], cfg(save));
+    });
+    var shares = sharingPlan(save, open.map(function (t) { return t.id; }), taxes, Y);
+    open.forEach(function (t) {
       var s = seasonRec(save, t.id, Y), rec = teamRec(save, t.id);
-      if (!s || s.closed) return;
-      var payroll = d.Contracts && save.contracts ? d.Contracts.teamPayroll(save, t.id) : null;
-      var tax = payroll == null ? 0 : d.Finance.taxBill(payroll, cfg(save));
+      var payroll = pays[t.id], tax = taxes[t.id], sh = shares[t.id];
       book(save, t.id, 'expenses', 'tax', tax);
+      book(save, t.id, 'expenses', 'sharingOut', sh.out);
+      book(save, t.id, 'revenue', 'sharingIn', sh['in']);
+      book(save, t.id, 'revenue', 'taxShare', sh.taxShare);
       var below = floor != null && payroll != null && payroll < floor, penalty = below && charge ? floor - payroll : 0, paidTo = 0;
       // 'distribute': the shortfall goes to the rostered players under contract, equal whole-dollar
       // shares (the leftover dollars to the first in roster order); nobody to pay -> a penalty
@@ -470,6 +490,7 @@
         avgPrice: s.homeGames ? Math.round(s.priceSum / s.homeGames) : null, closingCash: rec.cash, payroll: payroll,
         salaryFloor: floor, salaryCap: cfg(save).salaryCap, luxuryTax: cfg(save).luxuryTax, taxPaid: tax,
         belowFloor: below, floorPenalty: penalty, floorMode: mode, floorPlayers: paidTo,
+        localRevenue: sh.local, sharePct: sh.pct, sharingNet: sh['in'] - sh.out, taxShare: sh.taxShare,
         playoffs: inPlayoffs, champion: champ === t.id
       });
       delete s.games;
@@ -478,6 +499,46 @@
       rec.hype = r2(rec.hype + (H.base[market(save, t.id)] - rec.hype) * H.offseasonDrift);
     });
     return save;
+  }
+
+  /* --- revenue sharing ------------------------------------------------------------------------ */
+
+  // local revenue on a season's books: everything but the national broadcast deal and the playoff gate
+  function localRevenue(save, s) {
+    var r = s.revenue || {}, national = Math.round(MODEL.annual.national * scale(save) * (s.paydays || 0) / 12);
+    return Math.max(0, (r.tickets || 0) + (r.concessions || 0) + (r.merchandise || 0) + (r.sponsorship || 0) + Math.max(0, (r.broadcast || 0) - national));
+  }
+  // -> { [teamId]: { local, pct, out, in, taxShare } } for these teams on their current books (zero-sum)
+  function sharingPlan(save, ids, taxes, Y) {
+    var c = cfg(save), pct = c.revenueSharePct > 0 ? Math.min(100, c.revenueSharePct) : 0, out = {}, pool = 0;
+    ids.forEach(function (id) {
+      var s = seasonRec(save, id, Y), local = s ? localRevenue(save, s) : 0, pay = pct ? Math.round(local * pct / 100) : 0;
+      out[id] = { local: local, pct: pct, out: pay, 'in': 0, taxShare: 0 };
+      pool += pay;
+    });
+    function split(total, to, key) {
+      if (!(total > 0) || !to.length) return;
+      var each = Math.floor(total / to.length), extra = total - each * to.length;
+      to.forEach(function (id, i) { out[id][key] += each + (i < extra ? 1 : 0); });
+    }
+    split(pool, ids, 'in');
+    if (c.taxDistribution) {
+      var taxTotal = ids.reduce(function (a, id) { return a + (taxes[id] || 0); }, 0);
+      split(taxTotal, ids.filter(function (id) { return !(taxes[id] > 0); }), 'taxShare');
+    }
+    return out;
+  }
+  /** Revenue sharing and tax distribution if the season closed today (the books so far and today's payrolls). -> { local, pct, out, in, taxShare, net } | null */
+  function sharingProjection(save, id) {
+    ensure(save);
+    var Y = save.calendar.seasonYear, d = deps(), c = cfg(save);
+    if (!(c.revenueSharePct > 0) && !c.taxDistribution) return null;
+    var ids = (save.teams || []).filter(function (t) { var s = seasonRec(save, t.id, Y); return s && !s.closed; }).map(function (t) { return t.id; });
+    if (ids.indexOf(id) === -1) return null;
+    var taxes = {};
+    ids.forEach(function (t) { var p = d.Contracts && save.contracts ? d.Contracts.teamPayroll(save, t) : null; taxes[t] = p == null ? 0 : d.Finance.taxBill(p, c); });
+    var p = sharingPlan(save, ids, taxes, Y)[id];
+    return Object.assign({ net: p['in'] + p.taxShare - p.out }, p);
   }
 
   /* --- views ---------------------------------------------------------------------------- */
@@ -606,7 +667,7 @@
 
   return {
     MODEL: MODEL, LABELS: LABELS, REVENUE: REVENUE, EXPENSES: EXPENSES, RARE: RARE, floorPenaltyMode: floorPenaltyMode, HYPE_TIERS: HYPE_TIERS,
-    ensure: ensure, capHistory: capHistory, hypeLabel: hypeLabel, hypeTarget: hypeTarget, hypeParts: hypeParts, salaryFloor: salaryFloor, ticketRange: ticketRange,
+    ensure: ensure, capHistory: capHistory, sharingProjection: sharingProjection, localRevenue: localRevenue, hypeLabel: hypeLabel, hypeTarget: hypeTarget, hypeParts: hypeParts, salaryFloor: salaryFloor, ticketRange: ticketRange,
     capacity: capacity, demandShare: demandShare, projection: projection, recommendedPrice: recommendedPrice, setTicketPrice: setTicketPrice,
     recordGame: recordGame, accrue: accrue, closeSeason: closeSeason, attendanceRanks: attendanceRanks, summary: summary, history: history,
     payrollStatus: payrollStatus, isValidTeam: isValidTeam, bookExpense: bookExpense, staffPayroll: function (save, id) { return staffPayroll(save, id) + opsStaff(save, id); }
