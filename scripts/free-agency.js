@@ -121,6 +121,15 @@
    line (cpuLine). Exempt so a roster stays playable: the user's CONFIG.userRosterFloor top-up
    and generated minimum players up to CONFIG.hardCapRosterFloor.
 
+   CPU MONEY (cpuMoney): a CPU team's spending also follows its cash and its owner's spending
+   trait (save.owners[].traits.spending, 0–100). 'red' (cash below $0): it adds no salary above
+   the minimum (free agents, in-season signings and offer sheets go through cpuLine, which drops
+   to its current payroll), and re-signs an expiring player above the minimum only if he's one of
+   its top three (keep chance ×0.25 otherwise). 'tight' (cash below cap × (1 − spending/100): a
+   frugal owner tightens sooner): no re-signing into the luxury tax (keep chance ×0.25 instead of
+   ×0.6). Payroll then comes down as contracts end. The seeded draws are unchanged (the same
+   streams, only the thresholds move). Not done: CPU salary-dump trades.
+
    Extensions (expiring / extensionCheck / extensionOffer): during a
    contract's final season the user negotiates with his own player in the
    same dialog: the deal starts next season (HDContracts.extend), Bird rights
@@ -205,15 +214,27 @@
   function fit(save, payroll, salary, opts) { return deps().FinRules.capFit(save.league.rules, cap(save), payroll, salary, opts); }
   // How far a CPU team spends on free agents at their ask: the cap; with no cap, the tax line
   // (or 20% over the salary reference when there's no tax)
-  function cpuLine(save) {
+  function cpuLine(save, teamId) {
     var R = deps().FinRules.read(save.league.rules);
-    if (R.capType !== 'none') return cap(save);
-    return R.taxEnabled === 'on' ? tax(save) : Math.round(cap(save) * 1.2);
+    var line = R.capType !== 'none' ? cap(save) : R.taxEnabled === 'on' ? tax(save) : Math.round(cap(save) * 1.2);
+    // a CPU team in the red adds no salary above the minimum (CPU MONEY)
+    if (teamId && cpuMoney(save, teamId) === 'red') line = Math.min(line, deps().Contracts.teamPayroll(save, teamId) || 0);
+    return line;
+  }
+  // CPU MONEY: 'ok' | 'tight' | 'red' from the franchise's cash and its owner's spending trait (the user's team: 'ok')
+  function cpuMoney(save, teamId) {
+    if (!teamId || teamId === save.userTeamId) return 'ok';
+    var f = save.finances && save.finances.teams && save.finances.teams[teamId];
+    if (!f || !isFinite(f.cash)) return 'ok';
+    if (f.cash < 0) return 'red';
+    var o = (save.owners || []).filter(function (x) { return x.teamId === teamId; })[0];
+    var sp = o && o.traits && typeof o.traits.spending === 'number' ? o.traits.spending : 50;
+    return f.cash < cap(save) * (1 - Math.max(0, Math.min(100, sp)) / 100) ? 'tight' : 'ok';
   }
   // The terms a CPU team can pay a free agent: his ask within its spending line, or the minimum
   // (not on an offer sheet) when he asks for about that; null if the cap rules allow neither
-  function cpuPayable(save, payroll, dm, sheet) {
-    if (dm.salary <= cpuLine(save) - payroll && fit(save, payroll, dm.salary, {}).ok) return { salary: dm.salary, years: dm.years };
+  function cpuPayable(save, payroll, dm, sheet, teamId) {
+    if (dm.salary <= cpuLine(save, teamId) - payroll && fit(save, payroll, dm.salary, {}).ok) return { salary: dm.salary, years: dm.years };
     if (!sheet && dm.salary <= dm.minimum * 1.15 && fit(save, payroll, dm.minimum, { minimum: true }).ok) return { salary: dm.minimum, years: Math.min(dm.years, minimumYears(save)) };
     return null;
   }
@@ -1236,7 +1257,7 @@
   // The free agent a CPU team would sign now, at terms it can pay (cap room at his ask, or the
   // minimum when he asks for about that), as in the offseason refill. -> { p, terms, value, dm, room } | null
   function cpuTarget(save, teamId, minOverall, noSheets) {
-    var d = deps(), payroll = (d.Contracts.teamPayroll(save, teamId) || 0) + sheetLoad(save, teamId).salary, room = cpuLine(save) - payroll, best = null;
+    var d = deps(), payroll = (d.Contracts.teamPayroll(save, teamId) || 0) + sheetLoad(save, teamId).salary, room = cpuLine(save, teamId) - payroll, best = null;
     var a = appeal(save, teamId), win = a >= 0.55, rebuild = a < 0.45;
     pool(save).forEach(function (p) {
       if (onWaivers(p) || sheetOf(p) || p.overall < minOverall) return;
@@ -1247,7 +1268,7 @@
       if (talk && talk.until && d.Season.compareDates(save.calendar.currentDate, talk.until) < 0) return;
       var dm = demand(save, p, null);
       // another team's RFA only with cap room, on an offer sheet his team can match
-      var terms = cpuPayable(save, payroll, dm, sheet);
+      var terms = cpuPayable(save, payroll, dm, sheet, teamId);
       if (!terms) return;
       // a winning team wants help now; the rest also weigh upside, and a losing one passes on veterans
       var value = p.overall + (!win && p.age <= 23 ? 0.3 * ((p.potential || p.overall) - p.overall) : 0) - (rebuild ? Math.max(0, p.age - 28) : 0);
@@ -1352,7 +1373,7 @@
       }
       if (!best) return;
       if (cut && !release(save, tid, cut.id, { date: date }).released) return;
-      var pay2 = d.Contracts.teamPayroll(save, tid) || 0, room = cpuLine(save) - pay2;
+      var pay2 = d.Contracts.teamPayroll(save, tid) || 0, room = cpuLine(save, tid) - pay2;
       var isMin = best.terms.salary <= best.dm.minimum;
       var terms = (best.terms.salary <= room || isMin) && fit(save, pay2, best.terms.salary, { minimum: isMin }).ok ? best.terms : null;
       if (!terms) return;                                    // the cut's dead money ate the room
@@ -2214,7 +2235,10 @@
       if (rfa) keep = Math.max(keep, p.potential >= 70 ? 0.9 : 0.6);
       if (p.age >= 33) keep *= 0.7;
       var dm = demand(save, p, null);
-      if ((d.Contracts.teamPayroll(save, p.teamId) || 0) + dm.salary > tax(save)) keep *= 0.6;
+      // CPU MONEY: a team in the red keeps only its top three above the minimum; a tight one won't pay into the tax
+      var money = cpuMoney(save, p.teamId), aboveMin = dm.salary > dm.minimum * 1.15;
+      if ((d.Contracts.teamPayroll(save, p.teamId) || 0) + dm.salary > tax(save)) keep *= money === 'ok' ? 0.6 : 0.25;
+      if (money === 'red' && aboveMin && rank > 3) keep *= 0.25;
       // the cap rules must allow it (Bird rights, or room under a hard cap): otherwise he walks
       if (r.chance(keep) && fit(save, d.Contracts.teamPayroll(save, p.teamId) || 0, dm.salary, { own: true }).ok) {
         var ct = cpuTerms(save, p.teamId, p, dm, { salary: dm.salary, years: dm.years }, Math.max(0, tax(save) - (d.Contracts.teamPayroll(save, p.teamId) || 0) - dm.salary));
@@ -2250,9 +2274,9 @@
         pool(save).forEach(function (p) {
           if (sheetOf(p)) return;
           var dm = demand(save, p, null), st = status(save, p), sheet = st.type === 'RFA' && st.rightsTeamId !== tid;
-          var pay = (d.Contracts.teamPayroll(save, tid) || 0) + held.salary, room = cpuLine(save) - pay;
+          var pay = (d.Contracts.teamPayroll(save, tid) || 0) + held.salary, room = cpuLine(save, tid) - pay;
           // another team's RFA: an offer sheet, with cap room only
-          var terms = cpuPayable(save, pay, dm, sheet);
+          var terms = cpuPayable(save, pay, dm, sheet, tid);
           if (!terms) return;
           var value = p.overall + (p.age <= 23 ? 0.3 * (p.potential - p.overall) : 0);
           if (!best || value > best.value) best = { p: p, terms: terms, value: value, dm: dm, room: room, sheet: sheet };
@@ -2309,7 +2333,7 @@
     VERSION: VERSION, CONFIG: CONFIG, ensure: ensure, generate: generate, status: status, statLine: statLine, demand: demand,
     overview: overview, canSign: canSign, affordable: affordable, evaluate: evaluate, offer: offer, salaries: salaries, sign: sign, release: release, trimRosters: trimRosters,
     available: available, upcoming: upcoming, ROLE_LADDER: ROLE_LADDER, roleLabel: roleLabel, desiredRole: desiredRole,
-    roleReaction: roleReaction, roleFit: roleFit, expiring: expiring, extensionCheck: extensionCheck, extensionOffer: extensionOffer,
+    cpuMoney: cpuMoney, cpuLine: cpuLine, roleReaction: roleReaction, roleFit: roleFit, expiring: expiring, extensionCheck: extensionCheck, extensionOffer: extensionOffer,
     extensionSalaries: extensionSalaries, extensionDemand: extensionDemand, optionProblem: optionProblem, guaranteeProblem: guaranteeProblem, contractYearLimit: contractYearLimit, optionReaction: optionReaction, leverage: leverage,
     agentFor: agentFor, agents: agents, agentOpening: agentOpening, agentRoleLine: agentRoleLine, agentOptionLine: agentOptionLine, cpuStructure: cpuStructure,
     waiverList: waiverList, claimCheck: claimCheck, placeClaim: placeClaim, waiverOrder: waiverOrder, processWaivers: processWaivers,
