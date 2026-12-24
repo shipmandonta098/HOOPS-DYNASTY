@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Validates annual salary cap growth, financial presets, per-season rule records and the
    league economy over several played seasons (spec: scripts/financial-rules.js header,
-   HDDynasty.applyCapGrowth / recordFinanceSeason, HDFranchiseFinance.capHistory).
+   HDDynasty.applyCapGrowth / recordFinanceSeason, HDFranchiseFinance.capHistory, HDFreeAgency.cpuMoney / cpuLine).
      A growth model: fixed compounding and rounding, the random range (seeded, inside the range),
        thresholds scaling or not, limits, invalid results refused
      B presets: every preset valid and recognized; a low-budget league scales everything it
@@ -146,6 +146,21 @@ console.log('C) rollover pieces, migration, minimum payroll off');
   ok(off.teams.every(function (t) { var r = off.finances.teams[t.id].seasons[Yo]; return !r.expenses.floor && r.belowFloor === false && r.floorMode === 'off'; }), 'minimum payroll off: nobody pays at the season\u2019s close');
   var hist = FF.capHistory(off);
   ok(hist.length && hist[0].seasonYear === Yo && hist[0].minPayrollOn === false && hist[0].source === 'rules', 'cap history lists the season from its rule record');
+
+  // CPU money: cash and the owner's spending trait set how a CPU team spends
+  var FA = require('../scripts/free-agency.js'), cm = make('money'), cpu = cm.teams.filter(function (t) { return t.id !== cm.userTeamId; })[0].id;
+  FF.ensure(cm);
+  var own = (cm.owners || []).filter(function (o) { return o.teamId === cpu; })[0], cpay = K.teamPayroll(cm, cpu), capv = cm.finances.config.salaryCap;
+  var spv = own && own.traits && typeof own.traits.spending === 'number' ? own.traits.spending : 50;
+  cm.finances.teams[cpu].cash = capv;
+  var okState = FA.cpuMoney(cm, cpu) === 'ok';
+  cm.finances.teams[cpu].cash = Math.floor(capv * (1 - spv / 100)) - 1;
+  var tight = spv >= 100 || FA.cpuMoney(cm, cpu) === 'tight';
+  cm.finances.teams[cpu].cash = -1;
+  var red = FA.cpuMoney(cm, cpu) === 'red' && FA.cpuLine(cm, cpu) === Math.min(FA.cpuLine(cm), cpay);
+  cm.finances.teams[cm.userTeamId].cash = -1;
+  ok(okState && tight && red && FA.cpuMoney(cm, cm.userTeamId) === 'ok' && FA.cpuLine(cm, cm.userTeamId) === FA.cpuLine(cm),
+    'CPU money: ok with cash, tight below cap \u00d7 (1 \u2212 owner spending), red below $0 (no salary added above the payroll); the user\u2019s team is never limited');
 })();
 
 /* --- D several played seasons ------------------------------------------------------------------------ */
