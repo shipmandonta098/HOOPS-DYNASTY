@@ -39,8 +39,8 @@ function playSeason(save, seed, losers) {
   (losers || []).forEach(function (id) { bad[id] = true; });
   function play(g) {
     var h = 95 + Math.floor(r() * 30), a = 95 + Math.floor(r() * 30);
-    if (bad[g.homeTeamId] && !bad[g.awayTeamId]) h -= 40;
-    if (bad[g.awayTeamId] && !bad[g.homeTeamId]) a -= 40;
+    if (bad[g.homeId] && !bad[g.awayId]) h -= 40;
+    if (bad[g.awayId] && !bad[g.homeId]) a -= 40;
     if (a === h) h++;
     S.recordResult(save, g.id, { awayScore: a, homeScore: h });
   }
@@ -52,6 +52,8 @@ function playSeason(save, seed, losers) {
     if (!g) { G.updatePhase(save); if (!s.games.some(function (x) { return x.phase !== 'regular' && x.phase !== 'preseason' && x.status === 'scheduled'; })) break; continue; }
     play(g); G.updatePhase(save);
   }
+  // the user GM's job isn't under test: a tanked season must not get the GM fired (as in validate-playoffs.js)
+  if (save.gmOffice) { require('../scripts/gm-office.js').process(save, save.calendar.currentDate); save.gmOffice.fired = null; }
 }
 function codes(v) { return v.errors.map(function (e) { return e.code; }); }
 function deal(from, to, id, spec) { var a = { kind: 'pick', id: id, from: from, to: to }; if (spec) a.protection = spec; return { teams: [from, to], assets: [a] }; }

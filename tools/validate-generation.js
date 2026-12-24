@@ -4,7 +4,7 @@
 
    Generates many sample leagues with the real dynasty generator and reports
    nationality, region, college and identity statistics, plus integrity and
-   fairness checks. Exits non-zero if a target is missed.
+   fairness checks, and talent balance (no team over 6 players rated 80+, none without one). Exits non-zero if a target is missed.
 
    Usage: node tools/validate-generation.js [leagues=100]
    ========================================================================== */
@@ -30,6 +30,7 @@ const multicultural = {};   // nationality -> set of naming backgrounds seen
 const intlInCollege = {};    // nationality -> count at US colleges
 const REQUIRED = ['firstName', 'lastName', 'nameOrder', 'nationality', 'birthCity', 'birthCountry', 'pathway', 'birthDate', 'weightLb', 'experience'];
 
+let goodMax = 0, goodZero = 0;
 const t0 = Date.now();
 for (let i = 0; i < LEAGUES; i++) {
   const team = F.FRANCHISES[i % F.FRANCHISES.length];
@@ -37,6 +38,11 @@ for (let i = 0; i < LEAGUES; i++) {
   const v = D.validateDynasty(d);
   if (!v.valid) problems.push('League ' + i + ' failed validation: ' + v.errors.join('; '));
 
+  // talent balance (rating-config TEAMS.MAX_GOOD_PER_TEAM, and at least one 80+ per team)
+  const good = {};
+  d.teams.forEach((t) => { good[t.id] = 0; });
+  d.players.forEach((p) => { if (p.teamId && p.overall >= 80) good[p.teamId]++; });
+  Object.keys(good).forEach((k) => { goodMax = Math.max(goodMax, good[k]); if (!good[k]) goodZero++; });
   const seen = new Set();
   let leagueIntl = 0;
   d.players.forEach((p) => {
@@ -117,6 +123,9 @@ out.push('  Pathway / college / age inconsistencies ' + inconsistentPath);
 
 // Targets
 if (minI < 0.235 || maxI > 0.305) problems.push('International share outside 24–30% (min ' + (100 * minI).toFixed(1) + '%, max ' + (100 * maxI).toFixed(1) + '%)');
+console.log('Talent balance: most 80+ players on one team ' + goodMax + ', teams with none ' + goodZero + ' (' + LEAGUES + ' leagues)');
+if (goodMax > 6) problems.push('A team started with ' + goodMax + ' players rated 80+ (at most 6)');
+if (goodZero) problems.push(goodZero + ' teams started with no player rated 80+');
 if (dupNames) problems.push(dupNames + ' duplicate names');
 if (blocked) problems.push(blocked + ' blocked names generated');
 if (badCodes) problems.push(badCodes + ' invalid country codes');

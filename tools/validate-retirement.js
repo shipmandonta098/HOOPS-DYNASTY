@@ -64,7 +64,8 @@ function finishSeason(s) {
       (s.careerStats.players[p.id] = s.careerStats.players[p.id] || []).push(line);
     });
   });
-  if (s.gmOffice) s.gmOffice.fired = null;
+  // the GM's job isn't under test: review the season now, then clear any firing
+  if (s.gmOffice) { require('../scripts/gm-office.js').process(s, s.calendar.currentDate); s.gmOffice.fired = null; }
   return Y;
 }
 // a copy of a real player in a set situation
