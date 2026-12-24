@@ -910,7 +910,7 @@
   /* --- contests ----------------------------------------------------------------- */
   // Each contest returns { kind: 'contest', format, unit, lowWins?, max?, field, rounds: [{ name, rows: [{ playerId, value, text }] }],
   //   feed: [{ text, round, playerId, value, final?, winner? }], winnerId } — every value is rebuilt from the recorded attempts.
-  function his(p) { return Personnel() && Personnel().fill ? Personnel().fill('{his}', p) : 'his'; }
+  function his(p) { return Personnel() && Personnel().fill ? Personnel().fill('{his}', p) : 'their'; }
   function short(p) { return p ? p.firstName.charAt(0) + '. ' + p.lastName : '—'; }
   var ORD = ['first', 'second', 'third', 'fourth', 'fifth'];
   var NUM = ['zero', 'one', 'two', 'three', 'four', 'five'];
