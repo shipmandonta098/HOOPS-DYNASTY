@@ -14,7 +14,7 @@
       a team's best player (by rating) averages 31.5–36 MPG, its third 28–33,
       its fifth under its first by 5+; 90+ rated starters average 31.5+
       (both were about 30 before);
-      the season's top MPG stays at or under 39; team minutes stay 5 × G.
+      the season's top MPG stays at or under 39 (minutes scaled to a regulation-length game, so overtime doesn't count); team minutes stay 5 × G.
    node tools/validate-minutes.js   (SEED=... for another league) */
 'use strict';
 var path = require('path');
@@ -80,8 +80,9 @@ E.run = function (st) {
       var pl = st.teams[t].players, ovrs = pl.map(function (q) { return q.ovr; }).sort(function (x, y) { return y - x; });
       var tot = 0;
       pl.forEach(function (p, i) {
-        var a = P[p.id] = P[p.id] || { ovr: p.ovr, g: 0, sec: 0, rk: 0, st: 0 };
-        a.g++; a.sec += st.stats[t][i].sec; a.rk += ovrs.indexOf(p.ovr) + 1; if (p.starter) a.st++;
+        var a = P[p.id] = P[p.id] || { ovr: p.ovr, g: 0, sec: 0, secReg: 0, rk: 0, st: 0 };
+        var regLen = st.rules.periods * st.rules.periodSec, gameLen = regLen + Math.max(0, st.period - st.rules.periods) * (st.rules.otSec || 300);
+        a.g++; a.sec += st.stats[t][i].sec; a.secReg += st.stats[t][i].sec * regLen / gameLen; a.rk += ovrs.indexOf(p.ovr) + 1; if (p.starter) a.st++;   // secReg: overtime scaled out
         tot += st.stats[t][i].sec;
       });
       var reg = st.rules.periods * st.rules.periodSec * 5, ot = Math.max(0, st.period - st.rules.periods) * (st.rules.otSec || 300) * 5;
@@ -96,12 +97,13 @@ var rows = Object.keys(P).map(function (k) { var a = P[k]; a.mpg = a.sec / 60 / 
 var avg = function (x) { return x.length ? x.reduce(function (s, a) { return s + a.mpg; }, 0) / x.length : NaN; };
 var r1 = avg(rows.filter(function (a) { return a.rank === 1; })), r3 = avg(rows.filter(function (a) { return a.rank === 3; })), r5 = avg(rows.filter(function (a) { return a.rank === 5; }));
 var stars = rows.filter(function (a) { return a.ovr >= 90 && a.st >= a.g * 0.8; }), sAvg = avg(stars);
-var top = rows.reduce(function (m, a) { return Math.max(m, a.mpg); }, 0);
+// the top-MPG cap is about the rotation, not overtime: minutes scaled to a regulation-length game
+var top = rows.reduce(function (m, a) { return Math.max(m, a.secReg / 60 / a.g); }, 0);
 ok(r1 >= 31.5 && r1 <= 36, "a team's best player averages 31.5–36 MPG (" + r1.toFixed(1) + ')');
 ok(r3 >= 28 && r3 <= 33, 'its third-best 28–33 MPG (' + r3.toFixed(1) + ')');
 ok(r1 - r5 >= 5, 'the best plays 5+ minutes more than the fifth-best (' + r1.toFixed(1) + ' vs ' + r5.toFixed(1) + ')');
 ok(!stars.length || sAvg >= 31.5, '90+ rated starters average 31.5+ MPG (' + (stars.length ? sAvg.toFixed(1) + ', ' + stars.length + ' players' : 'none in this league') + ')');
-ok(top <= 39, 'top MPG stays at or under 39 (' + top.toFixed(1) + ')');
+ok(top <= 39, 'top MPG stays at or under 39, overtime scaled out (' + top.toFixed(1) + ')');
 ok(teamMin.ok === teamMin.n, 'team minutes stay 5 × G every game (' + teamMin.ok + '/' + teamMin.n + ')');
 
 console.log(checks + ' checks, ' + fails + ' failures (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');

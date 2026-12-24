@@ -240,7 +240,11 @@ console.log('G) played seasons');
   var news = (s.news && s.news.items || []).filter(function (n) { return /^story:draft-protection:/.test(n.eventKey || ''); });
   ok(news.length === 1 && /keep their top-10 protected first-round pick/.test(news[0].headline) && /rolls to/.test(news[0].body), 'news: ' + (news[0] && news[0].headline));
   ok(DR.order(s).rows.filter(function (x) { return x.pickId === pid(D0, 1); })[0].ownerId === USER, 'the official order shows the original team making the pick');
-  ok(T.pickById(s, pid(D0 + 1, 1)).ownerId === OTHER && T.pickById(s, pid(D0 + 1, 1)).protection.n === 10, 'next year’s pick now belongs to the holder, still top-10 protected');
+  // the holder may legally trade the rolled-over pick on (a CPU team): the rollover itself goes to the holder
+  var nx = T.pickById(s, pid(D0 + 1, 1)), roll = (nx.history || []).filter(function (h) { return h.reason === 'protection-rollover'; })[0];
+  var later = (nx.history || []).slice((nx.history || []).indexOf(roll) + 1);
+  ok(roll && roll.to === OTHER && nx.protection.n === 10 && (nx.ownerId === OTHER || (later.length && later.every(function (h) { return h.tradeId; }) && later[later.length - 1].to === nx.ownerId)),
+    'next year’s pick now belongs to the holder, still top-10 protected' + (nx.ownerId !== OTHER ? ' (the holder has since traded it on)' : ''));
   G.advanceTo(s, SN.addDays(DR.draftDate(D0), 2));
   var sel = (DR.yearRec(s, D0).selections || []).filter(function (x) { return x.pickId === pid(D0, 1); })[0];
   ok(sel && sel.teamId === USER, 'draft night: the original team used the pick');

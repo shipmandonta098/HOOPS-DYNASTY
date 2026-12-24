@@ -405,53 +405,76 @@
    * max deals on each team are scaled together, still clamped to each player's
    * minimum and maximum (within [0.5x, 1.8x] of market; a hard cap lets a deal fall
    * to the rule minimum, so every team starts under it).
+   * Then a hard band (no random draws, so the same league is generated otherwise): a team
+   * still above the luxury tax line (no cap and no tax: 120% of the cap; a hard cap: 97% of
+   * it) or below the minimum payroll (Financial Rules, when on) is scaled again with its
+   * veteran deals free to move from the rule minimum up to 3x market (never past the rule maximum).
+   * Rookie-scale and minimum deals never move, so a roster made of them can stay below the minimum.
    */
   function balanceTeams(save, list, ctx) {
     var C = ctx.cap;
     var tax = (save.finances && save.finances.config && save.finances.config.luxuryTax) || C * 1.215;
     var FR = FinRules(), hard = !!(FR && FR.capType(save.league.rules) === 'hard');
+    var band = payrollBand(save, C, tax, hard);
     var byTeam = {};
     list.forEach(function (c) { (byTeam[c.teamId] = byTeam[c.teamId] || []).push(c); });
     Object.keys(byTeam).forEach(function (teamId) {
       var team = byTeam[teamId];
-      var target = null;
+      function payroll() { return team.reduce(function (sum, c) { var y = yearFor(c, ctx.seasonYear); return sum + (y ? y.salary : 0); }, 0); }
       // Each veteran deal may move within [0.5x, 1.8x] of what the player's
       // level was worth at signing (and always within the rule minimum /
-      // maximum). A team that still can't reach the band stays outside it.
-      function bounds(c) {
+      // maximum); wide: from the minimum to 3x market.
+      function bounds(c, wide) {
         var g = c._gen;
         var minS = Rules.minimumFor(g.expAtSign, C, save.league.rules), maxS = Rules.maximumFor(g.expAtSign, C, save.league.rules);
+        if (wide) return [minS, Math.max(minS, Math.min(maxS, g.market * 3)), minS, maxS];
         // a hard cap: a deal may drop as far as the rule minimum so every team fits under it
         return [hard ? minS : Math.max(minS, Math.min(maxS, g.market * 0.5)), Math.max(minS, Math.min(maxS, g.market * 1.8)), minS, maxS];
       }
-      for (var pass = 0; pass < (hard ? 16 : 8); pass++) {
-        var raw = team.reduce(function (sum, c) { var y = yearFor(c, ctx.seasonYear); return sum + (y ? y.salary : 0); }, 0);
-        if (target == null) target = Math.max(0.88 * C, Math.min(1.06 * tax, 1.1 * C + (raw - 1.1 * C) * 0.35));
-        // a hard cap (Financial Rules): every team starts under it, with a little room
-        if (pass === 0 && hard) target = Math.min(target, 0.97 * C);
-        if (Math.abs(raw - target) < C * 0.01) break;
-        var up = raw < target;
-        var scalable = team.filter(function (c) {
-          if (!c._gen) return false;
-          var b = bounds(c);
-          return up ? c._gen.first < b[1] : c._gen.first > b[0];
-        });
-        var base = scalable.reduce(function (sum, c) { return sum + yearFor(c, ctx.seasonYear).salary; }, 0);
-        if (!base) break;
-        var f = Math.max(hard ? 0.05 : 0.5, Math.min(1.8, 1 + (target - raw) / base));
-        scalable.forEach(function (c) {
-          var g = c._gen, b = bounds(c);
-          var first = Math.round(Math.max(b[0], Math.min(b[1], g.first * f)));
-          g.first = first;
-          c.type = first >= b[3] ? 'maximum' : first <= b[2] ? 'minimum' : 'veteran';
-          c.years.forEach(function (y, n) {
-            y.salary = c.type === 'minimum' ? Rules.minimumFor(g.expAtSign + n, C, save.league.rules) : Math.round(first * Math.pow(1 + Rules.raiseOf(save.league.rules), n));
-            y.capHit = y.salary;
-            if (y.guarantee === 'partial') y.guaranteedAmount = Math.round(y.salary * 0.5);
+      function scale(target, wide, passes) {
+        for (var pass = 0; pass < passes; pass++) {
+          var raw = payroll();
+          if (Math.abs(raw - target) < C * 0.01) break;
+          var up = raw < target;
+          var scalable = team.filter(function (c) {
+            if (!c._gen) return false;
+            var b = bounds(c, wide);
+            return up ? c._gen.first < b[1] : c._gen.first > b[0];
           });
-        });
+          var base = scalable.reduce(function (sum, c) { return sum + yearFor(c, ctx.seasonYear).salary; }, 0);
+          if (!base) break;
+          var f = Math.max(hard || wide ? 0.05 : 0.5, Math.min(wide ? 5 : 1.8, 1 + (target - raw) / base));
+          scalable.forEach(function (c) {
+            var g = c._gen, b = bounds(c, wide);
+            var first = Math.round(Math.max(b[0], Math.min(b[1], g.first * f)));
+            g.first = first;
+            c.type = first >= b[3] ? 'maximum' : first <= b[2] ? 'minimum' : 'veteran';
+            c.years.forEach(function (y, n) {
+              y.salary = c.type === 'minimum' ? Rules.minimumFor(g.expAtSign + n, C, save.league.rules) : Math.round(first * Math.pow(1 + Rules.raiseOf(save.league.rules), n));
+              y.capHit = y.salary;
+              if (y.guarantee === 'partial') y.guaranteedAmount = Math.round(y.salary * 0.5);
+            });
+          });
+        }
       }
+      var raw0 = payroll();
+      var target = Math.max(0.88 * C, Math.min(1.06 * tax, 1.1 * C + (raw0 - 1.1 * C) * 0.35));
+      // a hard cap (Financial Rules): every team starts under it, with a little room
+      if (hard) target = Math.min(target, 0.97 * C);
+      scale(target, false, hard ? 16 : 8);
+      // the hard band: aim a little inside it
+      var now = payroll();
+      if (now > band.hi) scale(band.hi - C * 0.02, true, 12);
+      else if (band.lo != null && now < band.lo) scale(Math.min(band.hi, band.lo + C * 0.02), true, 12);
     });
+  }
+  // the band every generated payroll must land in: { lo (null: no minimum payroll), hi }
+  function payrollBand(save, C, tax, hard) {
+    var R = FinRules() ? FinRules().read(save.league.rules) : null;
+    var lo = R && R.minPayrollEnabled === 'on' ? Math.min(R.minPayroll, C) : null;
+    var hi = hard ? 0.97 * C : R && R.taxEnabled === 'off' ? (R.capType === 'none' ? 1.2 * C : Math.max(C, 1.06 * C)) : tax;
+    if (lo != null && lo > hi) lo = hi;
+    return { lo: lo, hi: hi };
   }
 
   /**
