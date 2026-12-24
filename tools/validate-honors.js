@@ -58,7 +58,10 @@ console.log('A) periods');
   ok(W.length >= 20 && M.length >= 5, W.length + ' weeks, ' + M.length + ' months');
   ok(W[0].start === first && W[W.length - 1].end === last && M[0].start === first && M[M.length - 1].end === last, 'periods span opening night to the last regular-season day');
   var mid = W.slice(1, -1);
-  ok(mid.every(function (p) { return Sn.weekday(p.start) === 1 && Sn.weekday(p.end) === 0 && Sn.daysBetween(p.start, p.end) === 6; }), 'inner weeks are Monday–Sunday');
+  var asb = S.season(base, Y).calendar.allStar;
+  function hasBreak(p) { return asb && !(p.end < asb.start || p.start > asb.end); }
+  ok(mid.every(function (p) { return Sn.weekday(p.start) === 1 && Sn.weekday(p.end) === 0 && (Sn.daysBetween(p.start, p.end) === 6 || (hasBreak(p) && Sn.daysBetween(p.start, p.end) === 13)); }),
+    'inner weeks are Monday–Sunday (a week the All-Star break leaves with under 4 game days joins the next' + (mid.some(function (p) { return Sn.daysBetween(p.start, p.end) === 13; }) ? ': ' + mid.filter(function (p) { return Sn.daysBetween(p.start, p.end) === 13; })[0].label : '') + ')');
   ok(Sn.weekday(W[0].end) === 0 && Sn.daysBetween(W[0].start, W[0].end) + 1 >= H.CONFIG.minDays, 'opening week ends on a Sunday and is at least ' + H.CONFIG.minDays + ' days');
   ok(Sn.daysBetween(W[W.length - 1].start, W[W.length - 1].end) + 1 >= H.CONFIG.minDays, 'closing week is at least ' + H.CONFIG.minDays + ' days');
   function cover(list) {

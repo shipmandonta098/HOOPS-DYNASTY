@@ -409,7 +409,9 @@ var S40 = rules({ calendarFormat: 'single', seasonGames: 40, divisionGames: 'aut
 var a40 = Sc.analyze(BASE, S40, 2025);
 ok(!a40.errors.length && a40.label === '2026' && a40.calendar.opening === '2026-05-15' && Sn.compareDates(a40.calendar.finale, '2026-09-20') <= 0 && Sn.compareDates(a40.calendar.finale, '2026-09-01') >= 0 && !a40.warnings.some(function (w) { return /longer window/.test(w); }),
   'single, 40 games: opens May 15, ends mid-September (' + a40.calendar.finale + '), no warning');
-ok(a40.calendar.allStar && a40.calendar.allStar.game.slice(5, 7) === '07' && !a40.calendar.christmas, 'single: the All-Star break in July; no Christmas games');
+ok(a40.calendar.allStar && a40.calendar.allStar.game.slice(0, 4) === '2026' && Sn.compareDates(a40.calendar.allStar.start, a40.calendar.opening) > 0 && Sn.compareDates(a40.calendar.allStar.end, a40.calendar.finale) < 0 &&
+   Math.abs(Sn.daysBetween(a40.calendar.opening, a40.calendar.allStar.start) / Sn.daysBetween(a40.calendar.opening, a40.calendar.finale) - 0.65) < 0.05 && !a40.calendar.christmas,
+  'single: the All-Star break about 65% of the way through the season (' + a40.calendar.allStar.start + '), not tied to a month; no Christmas games');
 var a44s = Sc.analyze(BASE, rules({ calendarFormat: 'single', seasonGames: 44, divisionGames: 'auto', conferenceGames: 'auto', openingDate: '05-15' }), 2025);
 ok(!a44s.errors.length && a44s.warnings.some(function (w) { return /44-game season needs a longer window/.test(w) && /fewer games/.test(w); }) && Sn.compareDates(a44s.calendar.finale, '2026-09-15') > 0,
   '44 single-calendar-year games: the window is extended (to ' + (a44s.calendar ? a44s.calendar.finale : '—') + ') with a warning to extend dates or reduce games');

@@ -295,6 +295,14 @@
       return { category: 'championship', importance: 4, teamIds: d.opponentId ? [d.teamId, d.opponentId] : [d.teamId], playerIds: [], gameId: d.gameId || null,
         headline: 'The ' + t.fullName + ' win the ' + Season.label(d.seasonYear) + ' ' + save.league.name + ' championship.', body: d.body || '' };
     },
+    // The season's All-Star host city (scripts/all-star.js assignHost), announced when the schedule is made
+    'all-star-host': function (save, d) {
+      var alt = (Number(d.year) + String(d.city).length) % 2;
+      return { category: 'league', importance: 2, teamIds: d.teamId ? [d.teamId] : [], playerIds: [],
+        headline: d.moved ? 'The ' + d.year + ' All-Star Weekend moves from ' + d.moved + ' to ' + d.city + '.'
+          : alt ? 'The ' + d.year + ' All-Star festivities will take place in ' + d.city + '.' : d.city + ' has been selected to host the ' + d.year + ' All-Star Weekend.',
+        body: 'The ' + save.league.name + '’s ' + d.year + ' All-Star Weekend will be held in ' + d.city + (d.arena ? ' at ' + d.arena : '') + (d.teamName ? ', home of the ' + d.teamName : '') + ', with the All-Star Game on ' + Season.formatDate(d.game, 'long') + '.' };
+    },
     'award': function (save, d) {
       var p = player(save, d.playerId);
       return { category: 'award', importance: 3, teamIds: [p.teamId], playerIds: [d.playerId],

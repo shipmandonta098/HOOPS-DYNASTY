@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 63;
+  var SCHEMA_VERSION = 64;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -88,6 +88,7 @@
       personnel: dep('HDPersonnel', './personnel.js'),
       draftRules: dep('HDDraftRules', './draft-rules.js'),
       financialRules: dep('HDFinancialRules', './financial-rules.js'),
+      allStar: dep('HDAllStar', './all-star.js'),
       energy: dep('HDEnergy', './energy.js'),
       teams: dep('HDTeams', './teams.js'),
       playerAttributes: dep('HDPlayerAttributes', './player-attributes.js'),
@@ -140,6 +141,8 @@
 
   /* --- League rules (chosen in New Dynasty > League Rules) ---------------- */
 
+  // All-Star Weekend rules (scripts/all-star-rules.js)
+  var ASR = (isNode ? require('./all-star-rules.js') : (typeof self !== 'undefined' ? self : this).HDAllStarRules);
   var RULE_OPTIONS = Object.freeze({
     // Any whole number of regular-season games; these are just quick picks. HDSchedule.analyze checks
     // that a length fits the league's teams and calendar (every game needs two teams; density rules).
@@ -287,7 +290,7 @@
       'standard':   { label: 'Standard', detail: 'About 176 days for 82 games (scaled to the season length): late October to mid-April.' },
       'extended':   { label: 'Extended', detail: 'About 190 days for 82 games (scaled to the season length): more rest between games.' }
     },
-    allStarBreak: { 'on': { label: 'On', detail: 'A week-long break in mid-February with no games.' }, 'off': { label: 'Off', detail: 'No mid-season break.' } },
+    allStarBreak: { 'on': { label: 'On', detail: ASR.OPTIONS.allStarBreak.on.detail }, 'off': { label: 'Off', detail: ASR.OPTIONS.allStarBreak.off.detail } },
     holidayGames: { 'on': { label: 'On', detail: 'Five marquee matchups on Christmas Day.' }, 'off': { label: 'Off', detail: 'Christmas is an ordinary game day.' } },
     travelOptimization: { 'on': { label: 'On', detail: 'Road trips group nearby cities; long flights between back-to-backs are avoided.' }, 'off': { label: 'Off', detail: 'Opponents are scheduled without regard to travel.' } },
     densityRules: {
@@ -384,7 +387,7 @@
     holidayGames: 'on',
     travelOptimization: 'on',
     densityRules: 'modern'
-  }, (function () { var o = {}; FIN.NEW_KEYS.forEach(function (k) { o[k] = FIN.DEFAULTS[k]; }); return o; })()));
+  }, (function () { var o = {}; FIN.NEW_KEYS.forEach(function (k) { o[k] = FIN.DEFAULTS[k]; }); ASR.NEW_KEYS.forEach(function (k) { o[k] = ASR.DEFAULTS[k]; }); return o; })()));
 
   var RIVALRY_RULES = ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay', 'rivalryAttendance', 'rivalryNews', 'rivalryTicker'];
 
@@ -443,6 +446,10 @@
     });
     v.tradePickYears = input.tradePickYears != null && input.tradePickYears !== '' ? num(input.tradePickYears) : DEFAULT_RULES.tradePickYears;
     if (!Number.isInteger(v.tradePickYears) || v.tradePickYears < o.tradePickYears.min || v.tradePickYears > o.tradePickYears.max) errors.tradePickYears = 'Tradable future drafts must be ' + o.tradePickYears.min + '–' + o.tradePickYears.max + '.';
+    // All-Star Weekend (HDAllStarRules.validate; the host franchise against the league: changeRules)
+    var asv = ASR.validate(input);
+    Object.keys(asv.values).forEach(function (k) { v[k] = asv.values[k]; });
+    Object.keys(asv.errors).forEach(function (k) { errors[k] = asv.errors[k]; });
     // Draft & Lottery (HDDraftRules.validate; the lottery against the league: changeRules / createDynasty)
     var dr = deps().draftRules.validate(input);
     Object.keys(dr.values).forEach(function (k) { v[k] = dr.values[k]; });
@@ -569,7 +576,7 @@
   // immediately only while the current season's schedule can be rebuilt (preseason, nothing
   // played yet: the schedule is regenerated) or in the offseason (the next schedule isn't made
   // yet); otherwise they take effect next season. See changeRules.
-  var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat'];
+  var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat'].concat(ASR.KEYS);
   // Draft & Lottery rules (scripts/draft-rules.js)
   var DRAFT_RULES = ['draftEnabled', 'draftRounds', 'lotteryEnabled', 'lotteryFormat', 'lotteryEligibility', 'lotteryBottom', 'lotteryDraws', 'lotteryOdds',
     'draftMinAge', 'draftMaxAge', 'draftClassSize', 'draftClassCustom', 'draftQuality', 'pickTrading', 'pickProtections', 'pickSwaps', 'stepienRule', 'rookieScale', 'rookieYears', 'rookieOptionYears', 'laterRoundYears'];
@@ -577,8 +584,10 @@
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES)
     .concat(['playerGender', 'playerFemalePct', 'coachGender', 'coachFemalePct', 'ownerGender', 'ownerFemalePct'])
-    .concat(DRAFT_RULES).concat(FIN.NEW_KEYS);
+    .concat(DRAFT_RULES).concat(FIN.NEW_KEYS).concat(ASR.KEYS);
   var RULE_TIMING = Object.freeze({
+    // All-Star Weekend (scripts/all-star-rules.js): the break is part of a season's schedule
+    allStarBreak: 'schedule', allStarTiming: 'schedule', allStarPct: 'schedule', allStarDate: 'schedule', allStarBreakDays: 'schedule', allStarHost: 'schedule', allStarHostTeam: 'schedule',
     seasonGames: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
     enablePreseason: 'schedule', preseasonGames: 'schedule', openingDate: 'schedule', endDate: 'schedule', seasonCalendar: 'schedule',
     tradeDeadline: 'schedule', tradeDeadlineMode: 'schedule', tradeDeadlinePct: 'schedule', tradeDeadlineDate: 'schedule', calendarFormat: 'schedule',
@@ -630,6 +639,8 @@
     revenueSharing: 'next-season', revenueSharePct: 'next-season', taxDistribution: 'next-season'
   });
   var RULE_LABELS = Object.freeze({
+    allStarBreak: ASR.LABELS.allStarBreak, allStarTiming: ASR.LABELS.allStarTiming, allStarPct: ASR.LABELS.allStarPct, allStarDate: ASR.LABELS.allStarDate,
+    allStarBreakDays: ASR.LABELS.allStarBreakDays, allStarHost: ASR.LABELS.allStarHost, allStarHostTeam: ASR.LABELS.allStarHostTeam,
     seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
     playoffPlayIn: 'Play-in tournament', playoffSplit: 'Split by conference', playoffReseed: 'Reseed rounds',
     divisionGames: 'Division games', conferenceGames: 'Conference games', scheduleFormat: 'Automatic opponent format', enablePreseason: 'Preseason',
@@ -687,9 +698,9 @@
   }
 
   // Rules added after a league was created read as their defaults (no change is reported)
-  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES).concat(['divisionGames', 'conferenceGames', 'openingDate', 'endDate', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat']);
+  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES).concat(['divisionGames', 'conferenceGames', 'openingDate', 'endDate', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat']).concat(ASR.NEW_KEYS);
   function withLaterRules(r) {
-    LATER_RULES.forEach(function (k) { if (r && r[k] === undefined) r[k] = k === 'divisionGames' || k === 'conferenceGames' ? 'auto' : DEFAULT_RULES[k]; });
+    LATER_RULES.forEach(function (k) { if (r && r[k] === undefined) r[k] = k === 'divisionGames' || k === 'conferenceGames' ? 'auto' : ASR.LEGACY[k] !== undefined ? ASR.LEGACY[k] : DEFAULT_RULES[k]; });
     return r;
   }
 
@@ -723,6 +734,9 @@
       case 'hardshipGames': return value + (value === 1 ? ' game' : ' games');
       case 'hardshipDays': return value + ' days';
       case 'tradePickYears': return value + ' drafts';
+      case 'allStarBreak': case 'allStarTiming': case 'allStarPct': case 'allStarBreakDays': case 'allStarHost': return ASR.valueLabel(key, value);
+      case 'allStarDate': return value ? monthDayLabel(value) : '—';
+      case 'allStarHostTeam': if (!value) return '—'; var ht = deps().teams && deps().teams.defaultLeague().filter(function (t) { return t.id === value; })[0]; return ht ? ht.city : 'the chosen franchise city';
       case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
       case 'expansionPerYear': return value + (value === 1 ? ' franchise' : ' franchises');
       case 'expansionOrder': case 'expansionRookie': case 'hofEnabled': case 'hofStandard': case 'hofTiming':
@@ -824,6 +838,9 @@
       var frozen = RULE_KEYS.filter(function (k) { return /^expansion/.test(k) && want[k] !== save.league.rules[k]; });
       if (frozen.length) { result.errors = {}; result.errors[frozen[0]] = 'Expansion rules are frozen while an expansion is under way.'; return result; }
     }
+    // a manual All-Star host must be one of the league's franchises
+    var hp = ASR.hostProblem(want, save.teams);
+    if (hp) { result.errors = { allStarHostTeam: hp }; return result; }
     var rules = save.league.rules;
     var pending = save.league.pendingRules && save.league.pendingRules.values ? clone(save.league.pendingRules.values) : {};
     withLaterRules(save.league.rules);
@@ -884,8 +901,12 @@
     var schedApplied = result.applied.filter(function (a) { return RULE_TIMING[a.key] === 'schedule'; });
     var curSeason = save.schedule && save.schedule.seasons && save.schedule.seasons[save.calendar.seasonYear];
     var deadlineOnly = schedApplied.length && schedApplied.every(function (a) { return /^tradeDeadline/.test(a.key); });
+    var hostOnly = schedApplied.length && schedApplied.every(function (a) { return a.key === 'allStarHost' || a.key === 'allStarHostTeam'; });
     if (deadlineOnly && save.calendar.phase === 'preseason' && curSeason && Sch && Sch.refreshTradeDeadline) {
       Sch.refreshTradeDeadline(save, save.calendar.seasonYear);       // the games stay; only the deadline moves
+    } else if (hostOnly && save.calendar.phase === 'preseason' && curSeason) {
+      // the games stay; only the host city is chosen again (scripts/all-star.js)
+      if (curSeason.calendar && curSeason.calendar.allStar && deps().allStar) deps().allStar.assignHost(save, save.calendar.seasonYear);
     } else if (schedApplied.length && save.calendar.phase === 'preseason' && curSeason && Sch) {
       var regen = Sch.regenerateSeason(save, save.calendar.seasonYear);
       if (!regen.regenerated) {
@@ -2404,6 +2425,21 @@
       var h = r && s.calendar && s.league.financeHistory && s.league.financeHistory[s.calendar.seasonYear];
       if (h && h.rules) FIN.KEYS_62.forEach(function (k) { if (h.rules[k] === undefined) h.rules[k] = r[k]; });
       s.schemaVersion = 62;
+      return s;
+    },
+    // 63 -> 64: All-Star Weekend settings (scripts/all-star-rules.js). The new rules take their defaults,
+    // except the break length: existing dynasties keep the week-long break they were made with (7 days).
+    // The current season keeps its schedule; when its weekend is still ahead it gets a host city now.
+    63: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) ASR.NEW_KEYS.forEach(function (k) { if (r[k] === undefined) r[k] = ASR.LEGACY[k] !== undefined ? ASR.LEGACY[k] : ASR.DEFAULTS[k]; });
+      var Y = s.calendar && s.calendar.seasonYear, cs = s.schedule && s.schedule.seasons && s.schedule.seasons[Y];
+      var AS = deps().allStar, Sn = deps().season;
+      if (r && cs && cs.calendar && cs.calendar.allStar && AS && Sn && s.calendar.currentDate && Sn.compareDates(s.calendar.currentDate, cs.calendar.allStar.start) < 0 &&
+          !(s.allStar && s.allStar.seasons && s.allStar.seasons[Y] && s.allStar.seasons[Y].host)) {
+        try { Sn.bind(s); AS.assignHost(s, Y); } catch (e) { void e; }
+      }
+      s.schemaVersion = 64;
       return s;
     },
     // 62 -> 63: randomized inflation draws from a normal distribution around an average (capGrowthAvg,

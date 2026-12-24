@@ -10,8 +10,11 @@
 
    Periods (built from the season's regular-season schedule, in-game dates):
      week   Monday–Sunday. An opening stretch shorter than CONFIG.minDays joins the next
-            week; a closing stretch shorter than that joins the previous one. Weeks
-            without games are skipped.
+            week; a closing stretch shorter than that joins the previous one. A week
+            the All-Star break leaves with fewer than CONFIG.minDays game days joins
+            the next week (the previous one at the season's end); only calendars that
+            store the break's layout (allStar.days, from the All-Star settings on), so
+            seasons made earlier keep their weeks. Weeks without games are skipped.
      month  calendar months. An opening or closing month in which no team plays
             CONFIG.monthGames (scaled to the season length; minimum 4) joins the
             adjacent month ("October–November"). Months without games are skipped.
@@ -139,7 +142,7 @@
     var games = regularGames(save, Y);
     var ck = save.id + '|' + Y + '|' + kind + '|' + games.length + '|' + (games.length ? games[0].date + games[games.length - 1].date : '');
     if (periodCache.key === ck) return periodCache.val;
-    var out = kind === 'week' ? weeks(save, games) : months(save, Y, games);
+    var out = kind === 'week' ? weeks(save, games, Y) : months(save, Y, games);
     periodCache = { key: ck, val: out };
     return out;
   }
@@ -153,7 +156,7 @@
     list.forEach(function (p) { p.games = games.filter(function (g) { return within(g, p); }).map(function (g) { return g.id; }); });
     return list.filter(function (p) { return p.games.length > 0; });
   }
-  function weeks(save, games) {
+  function weeks(save, games, Y) {
     if (!games.length) return [];
     var S = Sn(), sp = span(games), list = [];
     var wd = S.weekday(sp.first), mon = S.addDays(sp.first, -((wd + 6) % 7));
@@ -163,6 +166,18 @@
     if (list.length > 1 && S.daysBetween(list[0].start, list[0].end) + 1 < CONFIG.minDays) { list[1].start = list[0].start; list.shift(); }
     var n = list.length;
     if (n > 1 && S.daysBetween(list[n - 1].start, list[n - 1].end) + 1 < CONFIG.minDays) { list[n - 2].end = list[n - 1].end; list.pop(); }
+    var ss = save.schedule && save.schedule.seasons && save.schedule.seasons[Y], a = ss && ss.calendar && ss.calendar.allStar;
+    if (a && a.days && list.length > 1) {
+      var days = {}; games.forEach(function (g) { days[g.date] = 1; });
+      for (var i = 0; i < list.length && list.length > 1; i++) {
+        var w = list[i];
+        if (w.end < a.start || w.start > a.end) continue;
+        var gd = Object.keys(days).filter(function (x) { return x >= w.start && x <= w.end; }).length;
+        if (gd >= CONFIG.minDays) continue;
+        if (i < list.length - 1) { list[i + 1].start = w.start; list.splice(i, 1); } else { list[i - 1].end = w.end; list.splice(i, 1); }
+        i--;
+      }
+    }
     return fill(list, games).map(function (p) {
       return { key: 'W' + p.start, kind: 'week', start: p.start, end: p.end, games: p.games,
         label: 'Week of ' + rangeLabel(p.start, p.end) };

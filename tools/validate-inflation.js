@@ -190,7 +190,7 @@ console.log('C) migration 62 -> 63');
   delete s.league.rules.capGrowthAvg; delete s.league.rules.capGrowthSd;
   var Y = s.calendar.seasonYear; delete s.league.financeHistory[Y].rules.capGrowthAvg; delete s.league.financeHistory[Y].rules.capGrowthSd;
   var cap = s.league.rules.salaryCap, m = D.migrate(s);
-  ok(m.schemaVersion === 63 && m.league.rules.capGrowthAvg === 200 && m.league.rules.capGrowthSd === 173, 'a random range [−1%, +5%] keeps its mean (+2%) and spread (1.73%)');
+  ok(m.schemaVersion === D.SCHEMA_VERSION && m.league.rules.capGrowthAvg === 200 && m.league.rules.capGrowthSd === 173, 'a random range [−1%, +5%] keeps its mean (+2%) and spread (1.73%)');
   ok(m.league.rules.salaryCap === cap && Number.isInteger(m.league.financeHistory[Y].rules.capGrowthAvg) && Number.isInteger(m.league.financeHistory[Y].rules.capGrowthSd), 'the cap is unchanged; the season’s record gains the keys');
   ok(D.validateRules(m.league.rules).valid, 'the migrated rules validate');
   var f = make('mig2', { capGrowthMode: 'fixed', capGrowthPct: 350 }); f.schemaVersion = 62; delete f.league.rules.capGrowthAvg; delete f.league.rules.capGrowthSd;

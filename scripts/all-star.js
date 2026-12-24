@@ -10,14 +10,22 @@
    simulated from the relevant ratings and tendencies. Nothing here counts
    toward career stats, standings or records.
 
-   save.allStar = { version, seasons: { Y: { rosters, results: { key: result } } } }
+   save.allStar = { version, seasons: { Y: { host, rosters, results: { key: result } } } }
+
+   Host city (scripts/all-star-rules.js chooseHost): chosen when the season's
+   schedule is generated (assignHost, called by HDSchedule.generateSeason),
+   stored as host = { teamId, city, arena, mode, fallback?, chosenOn } and
+   announced once in the news. Records made before host cities have none ("—").
+   The event days come from the season's stored calendar (HDSchedule.keyDates):
+   the weekend's internal day keys stay friday / saturday / sunday (Rising
+   Stars / competitions / All-Star Game) whatever weekday they fall on.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
   var node = typeof module === 'object' && module.exports;
   var api = factory(function () {
-    return node ? { engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'), season: require('./season.js'), news: require('./news.js') }
-      : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, news: root.HDNews };
+    return node ? { engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'), season: require('./season.js'), news: require('./news.js'), rules: require('./all-star-rules.js') }
+      : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, news: root.HDNews, rules: root.HDAllStarRules };
   });
   if (node) module.exports = api;
   else root.HDAllStar = api;
@@ -57,6 +65,37 @@
     var st = store(save);
     if (!st.seasons[Y]) st.seasons[Y] = { rosters: null, results: {} };
     return st.seasons[Y];
+  }
+
+  /* --- host city -------------------------------------------------------------------- */
+
+  /** The season's host (null: none recorded). */
+  function host(save, Y) {
+    var st = save.allStar && save.allStar.seasons, rec = st && st[Y == null ? save.calendar.seasonYear : Y];
+    return rec && rec.host ? rec.host : null;
+  }
+  function hostHistory(save) {
+    var st = save.allStar && save.allStar.seasons, out = [];
+    Object.keys(st || {}).forEach(function (y) { var h = st[y] && st[y].host; if (h) out.push({ seasonYear: Number(y), city: h.city, teamId: h.teamId }); });
+    return out;
+  }
+  /**
+   * Choose and announce the season's host (HDSchedule.generateSeason; Settings when only the host
+   * rules changed). A host already chosen is kept unless the host rules now point elsewhere
+   * (a regenerated preseason schedule keeps its host); `force` re-chooses.
+   */
+  function assignHost(save, Y, force) {
+    var R = deps().rules, rules = save.league.rules, cur = host(save, Y), mode = R.normalize(rules).allStarHost;
+    var pick = R.chooseHost(rules, save.teams, hostHistory(save).filter(function (h) { return h.seasonYear !== Y; }), seedOf(save), Y);
+    if (!pick) return null;
+    var keep = cur && !force && save.teams.some(function (t) { return t.id === cur.teamId; }) &&
+      (mode === 'manual' ? cur.teamId === pick.teamId : cur.mode === mode);
+    if (keep) return cur;
+    pick.chosenOn = save.calendar.currentDate;
+    seasonRec(save, Y).host = pick;
+    var game = dates(save, Y), team = save.teams.filter(function (t) { return t.id === pick.teamId; })[0];
+    if (deps().news && game) deps().news.record(save, { type: 'all-star-host', key: Y + ':' + pick.teamId, data: { seasonYear: Y, year: Number(game.sunday.slice(0, 4)), moved: cur && cur.city !== pick.city ? cur.city : null, city: pick.city, arena: pick.arena, teamId: pick.teamId, teamName: team ? team.fullName : null, game: game.sunday } });
+    return pick;
   }
 
   /** Dates of the weekend (null when the league has no All-Star break). */
@@ -368,6 +407,6 @@
     return n;
   }
 
-  return { EVENTS: EVENTS, STYLE: STYLE, announceIfDue: announceIfDue, dates: dates, events: events, eventsOn: eventsOn, gameId: gameId, rosters: rosters, identity: identity, teamsFor: teamsFor,
+  return { EVENTS: EVENTS, STYLE: STYLE, host: host, assignHost: assignHost, hostHistory: hostHistory, announceIfDue: announceIfDue, dates: dates, events: events, eventsOn: eventsOn, gameId: gameId, rosters: rosters, identity: identity, teamsFor: teamsFor,
     startGame: startGame, suspendGame: suspendGame, finishGame: finishGame, previewContest: previewContest, runContest: runContest, simulate: simulate, simulateDay: simulateDay, player: player };
 });

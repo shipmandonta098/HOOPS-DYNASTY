@@ -52,7 +52,7 @@
     var feedBox = el('div', { class: 'wl-feed', tabindex: '0', 'aria-label': ev.name + ' feed' }, [feed]);
     d.appendChild(el('div', { class: 'wl-shell' }, [
       el('div', { class: 'wl-top' }, [
-        el('span', { class: 'wl-kicker', text: 'All-Star Saturday · ' + (history ? 'Results' : 'Watch Live') }),
+        el('span', { class: 'wl-kicker', text: 'All-Star Competitions · ' + (history ? 'Results' : 'Watch Live') }),
         el('button', { class: 'hd-btn is-quiet is-icon wl-close', type: 'button', 'data-as': 'close', 'aria-label': 'Close' }, [dom.icon('close')])
       ]),
       el('header', { class: 'as-head' }, [el('h2', { class: 'as-title', text: ev.name }), el('p', { class: 'wl-note', text: BLURB[key] + ' · ' + dom.gameDate(ev.date) })]),

@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="styles/schedule-settings.css">
   <link rel="stylesheet" href="styles/personnel-settings.css">
   <link rel="stylesheet" href="styles/draft-settings.css">
+  <link rel="stylesheet" href="styles/all-star-settings.css">
   <link rel="stylesheet" href="styles/financial-settings.css">
   <link rel="stylesheet" href="styles/load-dynasty.css">
   <link rel="stylesheet" href="styles/owner-welcome.css">
@@ -824,6 +825,15 @@
             <p class="gss-category-sub">Rounds, series lengths, byes, the play-in tournament and seeding, checked against the league you set up. They apply from the first season.</p>
             <div class="nd-rules-grid pf-grid" data-playoff-rules></div>
           </div>
+          <!-- All-Star: built by scripts/all-star-settings-ui.js (shared with Settings › All-Star) -->
+          <div class="gss-category nd-allstar" aria-labelledby="nd-allstar-title">
+            <div class="gss-category-head">
+              <h2 class="gss-category-title" id="nd-allstar-title">All-Star</h2>
+              <button class="hd-btn is-quiet" type="button" data-as-defaults>Restore All-Star defaults</button>
+            </div>
+            <p class="gss-category-sub">All-Star Weekend: when the break falls in the regular season, how long it lasts and which city hosts. The first season’s dates and host are set when its schedule is made.</p>
+            <div class="nd-rules-grid gss-grid as-grid" data-allstar-rules></div>
+          </div>
           <!-- Personnel & Generation: built by scripts/personnel-settings-ui.js (shared with Settings) -->
           <div class="gss-category nd-personnel" aria-labelledby="nd-personnel-title">
             <div class="gss-category-head">
@@ -1127,6 +1137,7 @@
   <script src="scripts/random.js"></script>
   <script src="scripts/season.js"></script>
   <script src="scripts/playoff-format.js"></script>
+  <script src="scripts/all-star-rules.js"></script>
   <script src="scripts/personnel.js"></script>
   <script src="scripts/draft-rules.js"></script>
   <script src="scripts/financial-rules.js"></script>
@@ -1252,6 +1263,7 @@
   <script src="scripts/personnel-settings-ui.js"></script>
   <script src="scripts/draft-settings-ui.js"></script>
   <script src="scripts/financial-settings-ui.js"></script>
+  <script src="scripts/all-star-settings-ui.js"></script>
   <script src="scripts/game-settings.js"></script>
   <script src="scripts/presets.js"></script>
   <script src="scripts/preset-store.js"></script>

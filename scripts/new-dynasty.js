@@ -194,7 +194,7 @@
     // Game Length rules go in their own panel (third item: 'game'); the rest in Schedule & Games
     var SCHED = [['quarterMinutes', 'Quarter Length', 'game'], ['overtimeMinutes', 'Overtime Length', 'game'],
       ['shotClock', 'Shot Clock'], ['foulLimit', 'Foul Limit'], ['backToBacks', 'Back-to-Backs'],
-      ['allStarBreak', 'All-Star Break'], ['holidayGames', 'Christmas Day Games'],
+      ['holidayGames', 'Christmas Day Games'],
       ['travelOptimization', 'Travel Optimization'], ['densityRules', 'Schedule Density']];
     var schedBox = $('[data-schedule-rules]'), gameBox = $('[data-game-length-rules]');
     SCHED.forEach(function (x) {
@@ -262,6 +262,19 @@
       onChange: function () { if (typeof updateRuleDetails === 'function' && ruleEls.densityRules) updateRuleDetails('ds'); if (leaguePresets) leaguePresets.refresh(); }
     });
     dsui.sections.forEach(function (sec) { $('[data-draft-rules]').appendChild(sec); });
+    // All-Star (scripts/all-star-settings-ui.js): host cities from the league being set up
+    var asui = window.HDAllStarSettingsUI.build({
+      prefix: 'nd-as', rules: D.DEFAULT_RULES,
+      teams: function () { return typeof league !== 'undefined' && league ? league : window.HDTeams.defaultLeague(); },
+      allRules: function () { return typeof sched !== 'undefined' && sched ? sched.values() : {}; },
+      year: function () { var y = D.parseYear(inputs.inauguralYear.value); return D.validateYear(inputs.inauguralYear.value) ? 2025 : window.HDSeason.startOf(y); },
+      onChange: function () { if (typeof updateRuleDetails === 'function' && ruleEls.densityRules) updateRuleDetails('as'); if (leaguePresets) leaguePresets.refresh(); }
+    });
+    asui.sections.forEach(function (sec) { $('[data-allstar-rules]').appendChild(sec); });
+    $('[data-as-defaults]').addEventListener('click', function () {
+      asui.set(D.DEFAULT_RULES);
+      if (leaguePresets) leaguePresets.refresh();
+    });
     // Financial Rules (scripts/financial-settings-ui.js)
     var fsui = window.HDFinancialSettingsUI.build({
       prefix: 'nd-fs', rules: D.DEFAULT_RULES,
@@ -293,13 +306,14 @@
         rosterSize: ruleEls.rosterSize.value,
         quarterMinutes: ruleEls.quarterMinutes.value, overtimeMinutes: ruleEls.overtimeMinutes.value, shotClock: ruleEls.shotClock.value, foulLimit: ruleEls.foulLimit.value,
         backToBacks: ruleEls.backToBacks.value,
-        allStarBreak: ruleEls.allStarBreak.value, holidayGames: ruleEls.holidayGames.value,
+        holidayGames: ruleEls.holidayGames.value,
         travelOptimization: ruleEls.travelOptimization.value, densityRules: ruleEls.densityRules.value
-      }, sched.values(), pfui.values(), psui.values(), dsui.values(), typeof fsui !== 'undefined' && fsui ? fsui.values() : {});
+      }, sched.values(), pfui.values(), typeof asui !== 'undefined' && asui ? asui.values() : {}, psui.values(), dsui.values(), typeof fsui !== 'undefined' && fsui ? fsui.values() : {});
     }
     function setRules(r) {
       sched.set(r);
       pfui.set(r);
+      asui.set(r);
       psui.set(r);
       dsui.set(r);
       fsui.set(r);
@@ -312,6 +326,7 @@
     var RULE_ERROR_INPUT = { rosterSize: 'rosterSize' };
     function showRuleErrors(errors) {
       if (typeof psui !== 'undefined' && psui) psui.showErrors(errors);
+      if (typeof asui !== 'undefined' && asui) asui.showErrors(errors);
       if (typeof dsui !== 'undefined' && dsui) dsui.showErrors(errors);
       if (typeof fsui !== 'undefined' && fsui) fsui.showErrors(errors);
       Object.keys(RULE_ERROR_INPUT).forEach(function (k) {
@@ -328,6 +343,7 @@
           if (!fromSched) sched.refresh();
           if (fromSched !== 'pf' && typeof pfui !== 'undefined' && pfui) pfui.refresh();     // the playoff panel follows the league and the calendar
           if (fromSched !== 'ps' && typeof psui !== 'undefined' && psui) psui.refresh();     // estimates follow the league size and roster size
+          if (fromSched !== 'as' && typeof asui !== 'undefined' && asui) asui.refresh();     // the projected break follows the season settings; host cities the league
           if (fromSched !== 'ds' && typeof dsui !== 'undefined' && dsui) dsui.refresh();     // lottery teams follow the league and the playoff format
           if (fromSched !== 'fs' && typeof fsui !== 'undefined' && fsui) fsui.refresh();     // the affordability warning follows the roster size
         } finally { inDetails = false; }
@@ -460,14 +476,15 @@
         inputs[firstBad].focus();
         return;
       }
-      var schedCheck = sched.refresh(), pfCheck = pfui.refresh(), dsCheck = dsui.refresh(), fsCheck = fsui.refresh();
-      if (!rules.valid || Object.keys(schedCheck.errors).length || Object.keys(pfCheck.errors).length || Object.keys(dsCheck.errors).length || Object.keys(fsCheck.errors).length) {
+      var schedCheck = sched.refresh(), pfCheck = pfui.refresh(), asCheck = asui.refresh(), dsCheck = dsui.refresh(), fsCheck = fsui.refresh();
+      if (!rules.valid || Object.keys(schedCheck.errors).length || Object.keys(pfCheck.errors).length || Object.keys(asCheck.errors).length || Object.keys(dsCheck.errors).length || Object.keys(fsCheck.errors).length) {
         selectTab('rules');
+        asui.showErrors(Object.assign({}, rules.errors, asCheck.errors));
         dsui.showErrors(Object.assign({}, rules.errors, dsCheck.errors));
         fsui.showErrors(Object.assign({}, rules.errors, fsCheck.errors));
         var badKey = Object.keys(RULE_ERROR_INPUT).filter(function (k) { return rules.errors[k]; })[0];
         if (badKey) ruleEls[RULE_ERROR_INPUT[badKey]].focus();
-        else if (!sched.focusError() && !pfui.focusError() && !dsui.focusError() && !fsui.focusError()) { var pb = root.querySelector('.ps-panel [aria-invalid="true"]'); if (pb) pb.focus(); }
+        else if (!sched.focusError() && !pfui.focusError() && !asui.focusError() && !dsui.focusError() && !fsui.focusError()) { var pb = root.querySelector('.ps-panel [aria-invalid="true"]'); if (pb) pb.focus(); }
         return;
       }
       options.navigate(2);
