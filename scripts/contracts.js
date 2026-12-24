@@ -1015,7 +1015,7 @@
 
   return {
     STORE_VERSION: STORE_VERSION,
-    paydays: paydays,
+    paydays: paydays, addEarning: addEarning,
     ensure: ensure,
     upgradeStore: upgradeStore,
     generateLeague: generateLeague,

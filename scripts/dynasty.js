@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 60;
+  var SCHEMA_VERSION = 61;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -625,7 +625,8 @@
     playerOptions: 'next-season', teamOptions: 'next-season', tenDay: 'next-season', tenDayDays: 'next-season', tenDayMax: 'next-season', tenDayOpens: 'next-season',
     hardship: 'anytime', hardshipMaxSpots: 'anytime',
     capType: 'next-season', minPayroll: 'next-season', minPayrollPenalty: 'next-season', taxEnabled: 'next-season',
-    tradeSalaryMatch: 'next-season', tradeMatchPct: 'next-season', budgets: 'next-season', birdRights: 'next-season', minException: 'next-season'
+    tradeSalaryMatch: 'next-season', tradeMatchPct: 'next-season', budgets: 'next-season', birdRights: 'next-season', minException: 'next-season',
+    minPayrollEnabled: 'next-season', capGrowthMode: 'next-season', capGrowthPct: 'next-season', capGrowthMin: 'next-season', capGrowthMax: 'next-season', capGrowthScale: 'next-season'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
@@ -643,6 +644,8 @@
     capType: 'Salary cap type', minPayroll: 'Minimum payroll', minPayrollPenalty: 'Minimum payroll penalty', taxEnabled: 'Luxury tax',
     tradeSalaryMatch: 'Trade salary matching', tradeMatchPct: 'Trade salary matching (%)', budgets: 'Franchise budgets',
     birdRights: 'Bird rights exception', minException: 'Minimum-salary exception',
+    minPayrollEnabled: 'Minimum payroll', capGrowthMode: 'Annual cap growth', capGrowthPct: 'Annual cap growth rate', capGrowthMin: 'Cap growth range (low)',
+    capGrowthMax: 'Cap growth range (high)', capGrowthScale: 'Thresholds follow cap growth',
     quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
     hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out',
     tradePickYears: 'Tradable future drafts',
@@ -746,13 +749,13 @@
     return sizes;
   }
 
-  var FINANCE_CONFIG_KEYS = ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates', 'taxEnabled', 'capType', 'minPayroll', 'minPayrollPenalty'];
+  var FINANCE_CONFIG_KEYS = ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates', 'taxEnabled', 'capType', 'minPayroll', 'minPayrollPenalty', 'minPayrollEnabled'];
 
   // Effects of a rule taking effect on the rest of the save
   function applyRuleEffects(save, key, oldValue, value) {
     var x = deps();
     // the season's cap, threshold and tax method (HDFinance.taxBill reads save.finances.config)
-    if (/^(salaryCap|luxuryTax|taxMode|taxRate|taxBracketSize|taxRates|taxEnabled|capType|minPayroll|minPayrollPenalty)$/.test(key) && save.finances && save.finances.config) {
+    if (/^(salaryCap|luxuryTax|taxMode|taxRate|taxBracketSize|taxRates|taxEnabled|capType|minPayroll|minPayrollPenalty|minPayrollEnabled)$/.test(key) && save.finances && save.finances.config) {
       var fc = x.financialRules.financeConfig(Object.assign({}, save.league.rules, (function () { var o = {}; o[key] = value; return o; })()));
       FINANCE_CONFIG_KEYS.forEach(function (k) { save.finances.config[k] = fc[k]; });
     }
@@ -893,6 +896,8 @@
     }
     if (Object.keys(pending).length) save.league.pendingRules = { seasonYear: save.calendar.seasonYear + 1, values: pending };
     else delete save.league.pendingRules;
+    // the money rules a season is played under: kept up to date until it starts (scripts/financial-rules.js)
+    if (save.calendar.phase === 'preseason' && result.applied.some(function (a) { return FIN.KEYS.indexOf(a.key) !== -1; })) recordFinanceSeason(save);
     publishRuleNews(save, result);
     result.ok = true;
     result.errors = {};
@@ -1095,6 +1100,61 @@
     delete p.values[key];
     if (!Object.keys(p.values).length) delete save.league.pendingRules;
     return true;
+  }
+
+  /* --- Financial rule history and annual cap growth --------------------------------------------- */
+
+  /**
+   * save.league.financeHistory[seasonYear] = { rules: { every HDFinancialRules key }, growth }:
+   * the money rules the season is played under (growth: { from, to, rate } when the cap grew into
+   * it, else null). Written when a dynasty starts, when a season starts (after its scheduled
+   * changes), and again for changes made in its preseason; never rewritten once the season is on.
+   */
+  function recordFinanceSeason(save, Y) {
+    var L = save.league;
+    if (!L || !L.rules) return null;
+    Y = Y == null ? save.calendar.seasonYear : Y;
+    var h = L.financeHistory = L.financeHistory || {}, prev = h[Y], r = FIN.read(L.rules), rules = {};
+    FIN.KEYS.forEach(function (k) { rules[k] = r[k]; });
+    h[Y] = { rules: rules, growth: prev && prev.growth ? prev.growth : null };
+    return h[Y];
+  }
+
+  /**
+   * Annual salary cap growth (HDGameSim.startNextSeason, once the calendar is on the new season and
+   * before free agency). Uses the rules in force; a salaryCap change scheduled for this season wins
+   * (no growth). The cap (and with capGrowthScale its thresholds) move in league.rules and the
+   * season's finance config; contracts never change. Publishes the new cap ('salary-cap-set').
+   * -> { applied, from, to, rate, values, reason } (idempotent per season: league.capGrowthYear)
+   */
+  function applyCapGrowth(save, Y) {
+    var L = save.league, r = FIN.read(nextSeasonRules(save)), from = (save.finances && save.finances.config && save.finances.config.salaryCap) || r.salaryCap;
+    Y = Y == null ? save.calendar.seasonYear : Y;
+    if (L.capGrowthYear === Y) return { applied: false, reason: 'done', from: from, to: from };
+    L.capGrowthYear = Y;
+    var pend = L.pendingRules && L.pendingRules.values;
+    var out = { applied: false, from: from, to: from, rate: 0, values: {}, reason: null };
+    if (pend && Object.prototype.hasOwnProperty.call(pend, 'salaryCap')) out.reason = 'scheduled';
+    else if (r.capGrowthMode === 'none') out.reason = 'none';
+    else {
+      var rnd = deps().random.rng('cap-growth:' + seedOf(save) + ':' + Y);
+      var g = FIN.grow(r, FIN.growthRate(r, rnd.next), L.rules.rosterSize);
+      out.rate = g.rate;
+      if (!g.ok) out.reason = 'invalid';
+      else {
+        Object.keys(g.values).forEach(function (k) { var was = L.rules[k]; L.rules[k] = g.values[k]; applyRuleEffects(save, k, was, g.values[k]); });
+        out.applied = true; out.values = g.values; out.to = L.rules.salaryCap;
+      }
+    }
+    var h = (L.financeHistory = L.financeHistory || {});
+    h[Y] = h[Y] || { rules: null, growth: null };
+    h[Y].growth = out.applied ? { from: out.from, to: out.to, rate: out.rate } : null;
+    if (deps().news) {
+      deps().news.record(save, { type: 'salary-cap-set', key: 'salary-cap:' + Y,
+        data: { seasonYear: Y, from: out.from, to: out.reason === 'scheduled' ? pend.salaryCap : out.to, rate: out.applied ? out.rate : 0, scaled: out.applied && r.capGrowthScale === 'on',
+          luxuryTax: out.values.luxuryTax || null, minPayroll: out.values.minPayroll || null, reason: out.reason } });
+    }
+    return out;
   }
 
   /**
@@ -1364,6 +1424,7 @@
     // Power Rankings (scripts/power-rankings.js): the official weekly rankings (none before opening night)
     deps().powerRankings.ensure(save);
     deps().leagueRecords.ensure(save);
+    recordFinanceSeason(save);                    // the inaugural season's money rules
     return save;
   }
 
@@ -2307,6 +2368,17 @@
       if (c && r) { var fc = FIN.financeConfig(r); ['taxEnabled', 'capType', 'minPayroll', 'minPayrollPenalty'].forEach(function (k) { if (c[k] === undefined) c[k] = fc[k]; }); }
       s.schemaVersion = 60;
       return s;
+    },
+    // 60 -> 61: minimum payroll switch (on: it keeps working as it did) and annual cap growth
+    // (none: the cap stays as it was); the season in progress gets its financial rule record.
+    // Earlier seasons keep only what their closed books recorded (cap, threshold, minimum).
+    60: function (s) {
+      var r = s.league && s.league.rules, c = s.finances && s.finances.config;
+      if (r) FIN.KEYS_61.forEach(function (k) { if (r[k] === undefined) r[k] = FIN.LEGACY[k]; });
+      if (c && c.minPayrollEnabled === undefined) c.minPayrollEnabled = true;
+      if (r && s.calendar && Number.isInteger(s.calendar.seasonYear) && !(s.league.financeHistory && s.league.financeHistory[s.calendar.seasonYear])) recordFinanceSeason(s);
+      s.schemaVersion = 61;
+      return s;
     }
   };
 
@@ -2852,7 +2924,7 @@
     ruleValueLabel: ruleValueLabel,
     changeRules: changeRules,
     cancelPendingRule: cancelPendingRule,
-    applyPendingRules: applyPendingRules,
+    applyPendingRules: applyPendingRules, applyCapGrowth: applyCapGrowth, recordFinanceSeason: recordFinanceSeason,
     DEFAULT_RULES: DEFAULT_RULES,
     validateRules: validateRules,
     rulesSummary: rulesSummary,

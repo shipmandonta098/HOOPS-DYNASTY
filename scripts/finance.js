@@ -32,10 +32,10 @@
   });
 
   // overrides: HDFinancialRules.financeConfig (cap, threshold, tax method, plus taxEnabled, capType,
-  // minPayroll and minPayrollPenalty from schema 60; a config without taxEnabled taxes as before)
+  // minPayroll and minPayrollPenalty from schema 60, minPayrollEnabled from 61; a config without taxEnabled taxes as before)
   function initFinances(seasonYear, overrides) {
     var config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-    if (overrides) ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates', 'taxEnabled', 'capType', 'minPayroll', 'minPayrollPenalty'].forEach(function (k) { if (overrides[k] !== undefined) config[k] = overrides[k]; });
+    if (overrides) ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates', 'taxEnabled', 'capType', 'minPayroll', 'minPayrollPenalty', 'minPayrollEnabled'].forEach(function (k) { if (overrides[k] !== undefined) config[k] = overrides[k]; });
     return {
       seasonYear: seasonYear,
       config: config,

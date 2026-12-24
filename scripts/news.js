@@ -196,6 +196,21 @@
       };
     },
 
+    // the new season's salary cap, set as the season starts (HDDynasty.applyCapGrowth)
+    'salary-cap-set': function (save, d) {
+      var M = function (v) { return '$' + (Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2).replace(/\.?0+$/, '') + 'B' : (v / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M'); };
+      var pct = function (h) { return (Math.abs(h) / 100).toFixed(2).replace(/\.?0+$/, '') + '%'; };
+      var season = Season.label(d.seasonYear), moved = d.to !== d.from;
+      var head = !moved ? 'The ' + season + ' salary cap stays at ' + M(d.to) + '.'
+        : 'The ' + season + ' salary cap is set at ' + M(d.to) + (d.rate ? ', ' + (d.to > d.from ? 'up ' : 'down ') + pct(d.rate) : '') + '.';
+      var body = moved
+        ? 'The ' + save.league.name + ' ' + (d.reason === 'scheduled' ? 'set the cap at ' + M(d.to) + ' as approved by the league office' : 'moved the cap from ' + M(d.from) + ' to ' + M(d.to) + ' under its annual growth rule') + '.' +
+          (d.scaled && (d.luxuryTax || d.minPayroll) ? ' ' + [d.luxuryTax ? 'the luxury tax line is ' + M(d.luxuryTax) : null, d.minPayroll ? 'the minimum payroll is ' + M(d.minPayroll) : null].filter(Boolean).join(' and ').replace(/^./, function (c) { return c.toUpperCase(); }) + '.' : '') +
+          ' Existing contracts are unchanged.'
+        : 'The ' + save.league.name + ' keeps its salary cap at ' + M(d.to) + ' for the ' + season + ' season.';
+      return { category: 'league', importance: moved ? 3 : 1, teamIds: [], playerIds: [], headline: head, body: body };
+    },
+
     /* ready for future systems (not emitted until they exist) */
     'game-result': function (save, d) {
       var w = team(save, d.winnerId), l = team(save, d.loserId);

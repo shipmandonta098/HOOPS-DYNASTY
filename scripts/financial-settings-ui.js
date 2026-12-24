@@ -4,19 +4,24 @@
    validation, the summary, the warnings and the payroll preview come from
    HDFinancialRules (the same arithmetic contracts, free agency and the tax use).
 
-   Sections: Salary Cap and Payroll (cap type, cap, minimum payroll and its
-   penalty, trade salary matching, franchise budgets, payroll preview), Luxury
-   Tax (on/off, threshold, flat multiplier or progressive brackets), Contract
-   Regulations (minimum and maximum salary, contract length, raises, guarantee
-   and option types), Financial Exceptions (Bird rights and the minimum
-   exception under a soft cap, 10-day contracts, hardship exceptions) and
-   Financial Summary. Settings whose parent is off (or that the cap type makes
-   moot) are hidden. Nothing is saved by adjusting a field.
+   Sections: Salary Cap and Payroll (financial environment preset, cap type,
+   cap, minimum payroll on/off with its amount and penalty, trade salary
+   matching, payroll preview), Luxury Tax (on/off, threshold, flat multiplier or
+   progressive brackets), Franchise Budgets, Contract Regulations (minimum and
+   maximum salary, contract length, raises, guarantee and option types),
+   Financial Exceptions (Bird rights and the minimum exception under a soft cap,
+   10-day contracts, hardship exceptions), Annual Financial Growth (none / fixed
+   / random range, thresholds scale or not, next season's cap) and Financial
+   Summary. Settings whose parent is off (or that the cap type makes moot) are
+   hidden. Nothing is saved by adjusting a field. Choosing a preset fills every
+   financial field (HDFinancialRules.PRESETS); the picker reads Custom as soon
+   as any value differs from every preset. In Settings, a cap type or cap that
+   leaves teams over the cap is flagged: they keep their contracts.
 
    Money is typed in millions ($M) and stored in whole dollars; the tax
    multiplier and bracket rates are typed as decimals (1.5) and stored in
-   hundredths (150); the minimum as a percent of the cap (0.82) is stored in
-   hundredths of a percent (82).
+   hundredths (150); the minimum as a percent of the cap (0.82) and annual cap
+   growth (3.5, −2) are stored in hundredths of a percent (82, 350, −200).
 
    HDFinancialSettingsUI.build(opts) -> { sections: [Element], values(), set(rules), refresh() -> { errors },
                                          showErrors(errors), focusError() }
@@ -37,11 +42,11 @@
   function F() { return window.HDFinancialRules; }
 
   var KEYS = window.HDFinancialRules.KEYS.concat(['hardshipPlayers', 'hardshipGames', 'hardshipDays']);
-  var SEGS = ['capType', 'minPayrollPenalty', 'tradeSalaryMatch', 'budgets', 'taxEnabled', 'birdRights', 'minException', 'taxMode', 'minSalaryMode', 'partialGuarantees', 'nonGuaranteed', 'playerOptions', 'teamOptions', 'tenDay', 'tenDayOpens', 'hardship'];
+  var SEGS = ['capType', 'minPayrollEnabled', 'capGrowthMode', 'capGrowthScale', 'minPayrollPenalty', 'tradeSalaryMatch', 'budgets', 'taxEnabled', 'birdRights', 'minException', 'taxMode', 'minSalaryMode', 'partialGuarantees', 'nonGuaranteed', 'playerOptions', 'teamOptions', 'tenDay', 'tenDayOpens', 'hardship'];
   var SELECTS = ['maxSalaryMode', 'maxYears', 'maxYearsOwn', 'maxRaise', 'tenDayDays', 'tenDayMax', 'hardshipMaxSpots', 'hardshipPlayers', 'hardshipGames', 'hardshipDays'];
   var MONEY = ['salaryCap', 'luxuryTax', 'taxBracketSize', 'minSalary', 'maxSalary', 'minPayroll'];
 
-  function m(v) { return Number.isFinite(v) ? String(Math.round(v / 1e4) / 100) : ''; }               // dollars -> "7.5"
+  function m(v) { return Number.isFinite(v) ? String(Math.round(v / 100) / 1e4) : ''; }               // dollars -> "7.5", $48,000 -> "0.048" (to the $100)
   function dec(v, d) { return Number.isFinite(v) ? String(Math.round(v) / d) : ''; }                   // 150 -> "1.5"
   function num(s) { var t = String(s == null ? '' : s).replace(/[$,\s%×x]/gi, ''); return t === '' || isNaN(Number(t)) ? NaN : Number(t); }
   function money(v) { return v == null || !Number.isFinite(v) ? '—' : (v < 0 ? '−' : '') + F().moneyLabel(Math.abs(v)); }
@@ -99,16 +104,18 @@
     var timing = el('p', { class: 'hd-hint sch-timing fs-timing', hidden: true });
     var you = opts.save && window.HDContracts ? window.HDContracts.teamPayroll(opts.save, opts.save.userTeamId) : null;
 
+    var presetItems = Object.keys(FR.PRESETS).map(function (k) { return { value: k, label: FR.PRESETS[k].label }; }).concat([{ value: 'custom', label: 'Custom' }]);
     var sections = [
       el('section', { class: 'hd-panel gs-panel sch-panel fs-panel', 'aria-labelledby': fid('h-cap') }, [
         el('h3', { class: 'hd-eyebrow', id: fid('h-cap'), text: 'Salary Cap and Payroll' }),
+        select('preset', 'Financial Environment', presetItems, ''),
         seg('capType', 'Salary Cap Type'),
         input('salaryCap', 'Salary Cap', '$', 'M', 7),
-        input('minPayroll', 'Minimum Payroll', '$', 'M', 7, 'Checked on each team’s final payroll when the season closes.'),
+        seg('minPayrollEnabled', 'Minimum Payroll', 'Off: no minimum, no penalty.'),
+        input('minPayroll', 'Minimum Payroll Amount', '$', 'M', 7, 'Checked on each team’s final payroll when the season closes.'),
         seg('minPayrollPenalty', 'Below the Minimum'),
         seg('tradeSalaryMatch', 'Trade Salary Matching', 'For teams over the cap after a trade.'),
         input('tradeMatchPct', 'Incoming Salary Allowed', null, '%', 3, 'Of the salary a team sends out (plus about 0.07% of the cap), 100–200%.'),
-        seg('budgets', 'Franchise Budgets', 'Scouting, facilities and medical budgets in the GM Office. Off: every team runs Standard budgets.'),
         el('div', { class: 'hd-field gss-field fs-field' }, [
           el('label', { class: 'hd-label', for: fid('preview'), text: 'Payroll Preview' }),
           el('div', { class: 'nd-money fs-money' }, [el('span', { 'aria-hidden': 'true', text: '$' }), nodes.preview, el('span', { 'aria-hidden': 'true', text: 'M' })]),
@@ -124,6 +131,11 @@
         input('taxRate', 'Tax Multiplier', '×', null, 5, 'Tax per $1 over the threshold, 0–10. At ×1.5, $10M over costs $15M.'),
         input('taxBracketSize', 'Bracket Size', '$', 'M', 6, 'Each bracket above the threshold.'),
         input('taxRates', 'Bracket Rates', '×', null, 40, 'Tax per $1 in each bracket, separated by commas (1–8 brackets). Brackets past the list add 0.5 each.')
+      ]),
+      el('section', { class: 'hd-panel gs-panel sch-panel fs-panel fs-wide', 'aria-labelledby': fid('h-budgets') }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-budgets'), text: 'Franchise Budgets' }),
+        seg('budgets', 'Franchise Budgets', 'Scouting, facilities and medical budgets in the GM Office. Off: every team runs Standard budgets.'),
+        el('p', { class: 'hd-hint', text: 'Budget costs, revenue, expenses and opening cash all scale with the salary cap.' })
       ]),
       el('section', { class: 'hd-panel gs-panel sch-panel fs-panel fs-wide', 'aria-labelledby': fid('h-contracts') }, [
         el('h3', { class: 'hd-eyebrow', id: fid('h-contracts'), text: 'Contract Regulations' }),
@@ -171,6 +183,18 @@
         ]),
         el('p', { class: 'hd-hint', text: 'Always on: the rookie scale (draft-night rookie contracts fit under any cap). The game has no mid-level, bi-annual or traded-player exceptions yet.' })
       ]),
+      el('section', { class: 'hd-panel gs-panel sch-panel fs-panel fs-wide', 'aria-labelledby': fid('h-growth') }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-growth'), text: 'Annual Financial Growth' }),
+        el('div', { class: 'fs-row' }, [
+          seg('capGrowthMode', 'Annual Salary Cap Growth'),
+          input('capGrowthPct', 'Growth Each Season', null, '%', 6, '−10% to +20%. Applied when each new season starts.'),
+          input('capGrowthMin', 'Lowest Growth', null, '%', 6, '−10% to +20%.'),
+          input('capGrowthMax', 'Highest Growth', null, '%', 6, '−10% to +20%.'),
+          seg('capGrowthScale', 'Related Thresholds')
+        ]),
+        nodes.growthOut = el('p', { class: 'hd-hint fs-growth', 'aria-live': 'polite', text: '' }),
+        el('p', { class: 'hd-hint', text: 'Existing contracts never change when the cap moves. Maximums and minimums set as a share of the cap, the rookie scale, revenue and expenses follow the cap automatically. Revenue-based growth isn’t available: the league’s revenue is itself scaled to the cap.' })
+      ]),
       el('section', { class: 'hd-panel gs-panel sch-panel fs-panel fs-wide', 'aria-labelledby': fid('h-summary') }, [
         el('h3', { class: 'hd-eyebrow', id: fid('h-summary'), text: 'Financial Summary' }),
         problems, summaryBox, timing
@@ -186,6 +210,7 @@
       SEGS.forEach(function (k) { v[k] = radio(k); });
       SELECTS.forEach(function (k) { v[k] = k === 'maxSalaryMode' ? nodes[k].value : Number(nodes[k].value); });
       var tr = num(nodes.taxRate.value), mp = num(nodes.minSalaryPct.value), xp = num(nodes.maxSalaryPct.value), tm = num(nodes.tradeMatchPct.value);
+      ['capGrowthPct', 'capGrowthMin', 'capGrowthMax'].forEach(function (k) { var g = num(String(nodes[k].value).replace('−', '-')); v[k] = isNaN(g) ? nodes[k].value : Math.round(g * 100); });
       v.tradeMatchPct = isNaN(tm) ? nodes.tradeMatchPct.value : tm;
       v.taxRate = isNaN(tr) ? nodes.taxRate.value : Math.round(tr * 100);
       v.minSalaryPct = isNaN(mp) ? nodes.minSalaryPct.value : Math.round(mp * 100);
@@ -199,10 +224,12 @@
       MONEY.forEach(function (k) { nodes[k].value = m(x[k]); });
       SEGS.forEach(function (k) { setRadio(k, x[k]); });
       SELECTS.forEach(function (k) { nodes[k].value = String(x[k]); });
+      nodes.preset.value = FR.presetOf(x);
       nodes.taxRate.value = dec(x.taxRate, 100);
       nodes.minSalaryPct.value = dec(x.minSalaryPct, 100);
       nodes.maxSalaryPct.value = String(x.maxSalaryPct);
       nodes.tradeMatchPct.value = String(x.tradeMatchPct);
+      ['capGrowthPct', 'capGrowthMin', 'capGrowthMax'].forEach(function (k) { nodes[k].value = dec(x[k], 100); });
       nodes.taxRates.value = FR.parseRates(x.taxRates).map(function (h) { return dec(h, 100); }).join(', ');
       if (!nodes.preview.value) nodes.preview.value = m(you != null ? you : x.salaryCap);
       refresh();
@@ -221,6 +248,9 @@
       show(nodes.taxModeField, taxOn); show(nodes.luxuryTaxField, taxOn);
       show(nodes.taxRateField, taxOn && flat); show(nodes.taxBracketSizeField, taxOn && !flat); show(nodes.taxRatesField, taxOn && !flat);
       show(nodes.tradeSalaryMatchField, softCap); show(nodes.tradeMatchPctField, softCap && raw.tradeSalaryMatch === 'on');
+      var floorOn = raw.minPayrollEnabled !== 'off', gm = raw.capGrowthMode;
+      show(nodes.minPayrollField, floorOn); show(nodes.minPayrollPenaltyField, floorOn);
+      show(nodes.capGrowthPctField, gm === 'fixed'); show(nodes.capGrowthMinField, gm === 'random'); show(nodes.capGrowthMaxField, gm === 'random'); show(nodes.capGrowthScaleField, gm !== 'none');
       sections.forEach(function (sec) { sec.querySelectorAll('[data-fs-soft]').forEach(function (n) { n.hidden = !softCap; }); });
       nodes.capNote.textContent = softCap ? '' : raw.capType === 'hard' ? 'Hard cap: Bird rights and the minimum exception don’t apply. Every deal must fit under the cap.' : 'No cap: there’s no cap to be over, so Bird rights and the minimum exception aren’t needed.';
       nodes.capNote.hidden = softCap;
@@ -259,12 +289,27 @@
           previewOut.appendChild(row(pr.overTax ? 'Over the tax line' : 'Under the tax line', money(pr.overTax ? pr.overTax : v.luxuryTax - pr.payroll)));
           previewOut.appendChild(row('Luxury tax bill', pr.tax ? money(pr.tax) : 'None'));
         } else previewOut.appendChild(row('Luxury tax bill', 'None (no luxury tax)'));
-        previewOut.appendChild(row('Minimum payroll', pr.floorShortfall ? money(pr.floorShortfall) + ' short' + (pr.penalty ? ': ' + money(pr.penalty) + ' penalty' : ' (warning only)') : 'Met'));
+        if (v.minPayrollEnabled === 'off') previewOut.appendChild(row('Minimum payroll', 'None'));
+        else previewOut.appendChild(row('Minimum payroll', pr.floorShortfall ? money(pr.floorShortfall) + ' short' + (pr.penalty ? ': ' + money(pr.penalty) + ' penalty' : ' (warning only)') : 'Met'));
       } else previewOut.appendChild(row('Luxury tax bill', '—'));
+      // the financial environment this matches, and next season's cap under the growth rule
+      if (document.activeElement !== nodes.preset) nodes.preset.value = ok ? FR.presetOf(v) : 'custom';
+      hintOf('preset', nodes.preset.value === 'custom' ? 'Your own values. Pick an environment to fill in every financial setting at once.' : FR.PRESETS[nodes.preset.value].detail);
+      nodes.growthOut.textContent = !ok || v.capGrowthMode === 'none' ? '' : v.capGrowthMode === 'fixed'
+        ? 'Next season’s cap at this rate: ' + money(FR.grow(v, v.capGrowthPct).values.salaryCap || v.salaryCap) + ' (from ' + money(v.salaryCap) + ').'
+        : 'Next season’s cap: between ' + money(FR.grow(v, v.capGrowthMin).values.salaryCap || v.salaryCap) + ' and ' + money(FR.grow(v, v.capGrowthMax).values.salaryCap || v.salaryCap) + ' (from ' + money(v.salaryCap) + ').';
+      nodes.growthOut.hidden = !nodes.growthOut.textContent;
       // problems and summary
       problems.textContent = '';
       Object.keys(errs).forEach(function (k) { problems.appendChild(el('p', { class: 'sch-problem is-error' }, [dom.icon('alert'), el('span', { text: errs[k] })])); });
-      if (ok) FR.warnings(v, opts.rosterSize ? opts.rosterSize() : v.rosterSize).forEach(function (t) { problems.appendChild(el('p', { class: 'sch-problem is-warning' }, [dom.icon('alert'), el('span', { text: t })])); });
+      var warns = ok ? FR.warnings(v, opts.rosterSize ? opts.rosterSize() : v.rosterSize) : [];
+      // Settings: teams already over a new hard cap (or a lower cap) keep their contracts (the transition)
+      if (ok && opts.save && window.HDContracts && v.capType !== 'none') {
+        var cur = opts.save.league.rules, over = opts.save.teams.filter(function (t) { return window.HDContracts.teamPayroll(opts.save, t.id) > v.salaryCap; }).length;
+        if (over && (v.capType !== cur.capType || v.salaryCap < cur.salaryCap)) warns.push(over + (over === 1 ? ' team’s payroll is' : ' teams’ payrolls are') + ' over ' + money(v.salaryCap) + ' now. Nobody is released and no contract changes: ' +
+          (v.capType === 'hard' ? 'under a hard cap they can only shed salary (and sign draft-night rookies) until they’re back under it.' : 'they stay over the cap and use the soft-cap exceptions until their payroll comes down.'));
+      }
+      warns.forEach(function (t) { problems.appendChild(el('p', { class: 'sch-problem is-warning' }, [dom.icon('alert'), el('span', { text: t })])); });
       summaryBox.textContent = '';
       if (ok) {
         var dl = el('dl', { class: 'sch-dl' });
@@ -289,8 +334,16 @@
       });
     }
 
+    nodes.preset.addEventListener('change', function () {
+      var p = FR.PRESETS[nodes.preset.value];
+      if (!p) { refresh(); return; }
+      var keep = {};
+      ['hardshipPlayers', 'hardshipGames', 'hardshipDays'].forEach(function (k) { keep[k] = Number(nodes[k].value); });
+      nodes.preview.value = '';
+      set(Object.assign({}, p.values, keep));
+    });
     sections.forEach(function (sec) {
-      sec.addEventListener('change', function () { refresh(); });
+      sec.addEventListener('change', function (e) { if (e.target !== nodes.preset) refresh(); });
       sec.addEventListener('input', function (e) { if (e.target.tagName === 'INPUT' && e.target.type === 'text') refresh(); });
     });
     set(r0);
@@ -300,5 +353,5 @@
   }
 
   window.HDFinancialSettingsUI = { build: build, KEYS: KEYS,
-    DEFAULT_TEXT: 'Financial defaults filled in: a $150M soft cap, a $95M minimum payroll, a $168M luxury tax line taxed at ×1.5, 125% trade salary matching, franchise budgets on, a $1.2M minimum salary, a maximum of 35% of the cap, contracts up to 5 seasons with 5% raises, and every contract type and exception on.' };
+    DEFAULT_TEXT: 'Financial defaults filled in: a $150M soft cap, a $95M minimum payroll, a $168M luxury tax line taxed at ×1.5, 125% trade salary matching, franchise budgets on, a $1.2M minimum salary, a maximum of 35% of the cap, contracts up to 5 seasons with 5% raises, no annual cap growth, and every contract type and exception on.' };
 })();

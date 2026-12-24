@@ -261,10 +261,16 @@ console.log('G) cap type, payroll minimum, tax switch, trade matching, budgets')
   ok(cp.below.every(function (id) { return cp.rec(id).expenses.floor === 140e6 - cp.pays[id] && cp.rec(id).floorPenalty === 140e6 - cp.pays[id]; }) &&
     cp.above.every(function (id) { return !cp.rec(id).expenses.floor; }), 'pay: each team below pays exactly its shortfall; the rest pay nothing');
   ok(cp.s.teams.every(function (t) { return !cp.rec(t.id).revenue.floorShare; }), 'pay: nothing is distributed');
-  var cd = closeWith('distribute'), pot = cd.below.reduce(function (a, id) { return a + 140e6 - cd.pays[id]; }, 0);
-  var got = cd.above.reduce(function (a, id) { return a + (cd.rec(id).revenue.floorShare || 0); }, 0);
-  var shares = cd.above.map(function (id) { return cd.rec(id).revenue.floorShare || 0; });
-  ok(got === pot && Math.max.apply(null, shares) - Math.min.apply(null, shares) <= 1 && shares.every(Number.isInteger), 'distribute: the penalties are shared equally, to the dollar, by teams at or above the minimum');
+  var cd = closeWith('distribute');
+  var cdOk = cd.below.every(function (id) {
+    var short = 140e6 - cd.pays[id], r = cd.rec(id), Y = cd.s.calendar.seasonYear;
+    var paid = cd.s.players.filter(function (p) { return p.teamId === id && K.activeContract(cd.s, p.id); });
+    var got = paid.map(function (p) { return (cd.s.contracts.earnings[p.id] || []).filter(function (e) { return e.kind === 'minimum-payroll' && e.seasonYear === Y && e.teamId === id; }).reduce(function (a, e) { return a + e.amount; }, 0); });
+    return r.expenses.floor === short && r.floorPlayers === paid.length && got.reduce(function (a, x) { return a + x; }, 0) === short &&
+      Math.max.apply(null, got) - Math.min.apply(null, got) <= 1 && got.every(Number.isInteger);
+  });
+  ok(cdOk && cd.above.every(function (id) { return !cd.rec(id).expenses.floor; }) && cd.s.teams.every(function (t) { return !cd.rec(t.id).revenue.floorShare; }),
+    'distribute: each team below pays its shortfall to its rostered players under contract, in equal whole-dollar shares (credited to their earnings); no other team receives anything');
   var cw = closeWith('warning');
   ok(cw.s.teams.every(function (t) { return !cw.rec(t.id).expenses.floor && !cw.rec(t.id).revenue.floorShare; }) && cw.below.every(function (id) { return cw.rec(id).belowFloor === true; }), 'warning: flagged, nobody pays');
   var ct = make('taxoff', { taxEnabled: 'off', luxuryTax: 150e6 });
