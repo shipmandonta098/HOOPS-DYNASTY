@@ -9,6 +9,8 @@
      C rollover pieces: applyCapGrowth idempotent, a scheduled cap wins, contracts untouched,
        news story, migrations 60 -> 61 and 61 -> 62, minimum payroll off; revenue sharing (zero-sum,
        50% of local revenue, small markets gain), luxury tax distribution, closing cash, projection
+     B2 generated payrolls in the band (soft: none over the tax line; hard: under 97% of the cap;
+        no cap and no tax: at most 120%); teams left under the minimum payroll are a NOTE
      D (default; --quick skips) several played seasons with 4% growth: the cap compounds, every
        season has its rule record and news story, signed contracts never move, payrolls track
        the cap (no runaway contract inflation), luxury tax payers stay a minority; franchises in the
@@ -106,6 +108,21 @@ var low;
 })();
 
 /* --- C rollover pieces ------------------------------------------------------------------------------- */
+console.log('B2) generated payrolls stay in the band');
+(function () {
+  var over = 0, under = [], teams = 0;
+  ['band-a', 'band-b', 'band-c'].forEach(function (sd) {
+    var x = make(sd), c = x.finances.config;
+    x.teams.forEach(function (t) { var p = K.teamPayroll(x, t.id); teams++; if (p > c.luxuryTax) over++; if (p < c.minPayroll) under.push(Math.round(p / 1e6)); });
+  });
+  ok(over === 0, 'soft cap: no generated payroll is over the luxury tax line (' + teams + ' teams, 3 leagues)');
+  console.log('  NOTE generated payrolls under the minimum payroll (rosters of rookie-scale and minimum deals): ' + under.length + ' of ' + teams + (under.length ? ' ($' + under.join('M, $') + 'M)' : ''));
+  var h = make('band-hard', { capType: 'hard', taxEnabled: 'off', minPayroll: 135000000 }), hc = h.finances.config.salaryCap;
+  ok(h.teams.every(function (t) { return K.teamPayroll(h, t.id) <= hc * 0.97 + 1; }), 'hard cap: every generated payroll fits under 97% of the cap');
+  var n = make('band-none', { capType: 'none', taxEnabled: 'off', minPayrollEnabled: 'off', minPayroll: 0 }), nc = n.finances.config.salaryCap;
+  ok(n.teams.every(function (t) { return K.teamPayroll(n, t.id) <= nc * 1.2 + 1; }), 'no cap and no tax: every generated payroll is at most 120% of the cap');
+})();
+
 console.log('C) rollover pieces, migration, minimum payroll off');
 (function () {
   var s = make('grow', { capGrowthMode: 'fixed', capGrowthPct: 500 }), Y0 = s.calendar.seasonYear;
