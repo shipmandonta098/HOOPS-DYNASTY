@@ -58,7 +58,7 @@ function finishSeason(s, opts) {
     }
     S.recordResult(s, g.id, { awayScore: a, homeScore: h, periods: per });
   }
-  if (s.gmOffice) s.gmOffice.fired = null;
+  if (s.gmOffice) { require('../scripts/gm-office.js').process(s, s.calendar.currentDate); s.gmOffice.fired = null; }   // the user GM's job isn't under test (as in validate-pick-swaps.js)
   return Y;
 }
 function finals(s, Y, phases) {
