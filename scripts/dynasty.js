@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 62;
+  var SCHEMA_VERSION = 63;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -1146,15 +1146,27 @@
       else {
         Object.keys(g.values).forEach(function (k) { var was = L.rules[k]; L.rules[k] = g.values[k]; applyRuleEffects(save, k, was, g.values[k]); });
         out.applied = true; out.values = g.values; out.to = L.rules.salaryCap;
+        // every team's ticket price moves with the economy (revenue and expenses read the cap already;
+        // attendance, capacity and hype don't change), so a price keeps its place in the new range
+        var FF = deps().franchiseFinance, ft = save.finances && save.finances.teams;
+        if (FF && ft && out.from > 0 && out.to !== out.from) Object.keys(ft).forEach(function (id) {
+          if (ft[id] && ft[id].ticketPrice > 0) FF.setTicketPrice(save, id, ft[id].ticketPrice * out.to / out.from);
+        });
       }
     }
     var h = (L.financeHistory = L.financeHistory || {});
     h[Y] = h[Y] || { rules: null, growth: null };
-    h[Y].growth = out.applied ? { from: out.from, to: out.to, rate: out.rate } : null;
+    // the milestone: the cap passes a round amount (its leading-digit step) no earlier season reached
+    var peak = 0;
+    Object.keys(h).forEach(function (y) { var c = Number(y) < Y && h[y].rules && h[y].rules.salaryCap; if (c > peak) peak = c; });
+    if (out.from > peak) peak = out.from;
+    var step = out.to > 0 ? Math.pow(10, Math.floor(Math.log10(out.to))) : 0, mark = step ? Math.floor(out.to / step) * step : 0;
+    var milestone = out.applied && mark > peak ? mark : null;
+    h[Y].growth = out.applied ? { from: out.from, to: out.to, rate: out.rate, mode: r.capGrowthMode } : null;
     if (deps().news) {
       deps().news.record(save, { type: 'salary-cap-set', key: 'salary-cap:' + Y,
         data: { seasonYear: Y, from: out.from, to: out.reason === 'scheduled' ? pend.salaryCap : out.to, rate: out.applied ? out.rate : 0, scaled: out.applied && r.capGrowthScale === 'on',
-          luxuryTax: out.values.luxuryTax || null, minPayroll: out.values.minPayroll || null, reason: out.reason } });
+          luxuryTax: out.values.luxuryTax || null, minPayroll: out.values.minPayroll || null, reason: out.reason, mode: r.capGrowthMode, milestone: milestone } });
     }
     return out;
   }
@@ -2392,6 +2404,25 @@
       var h = r && s.calendar && s.league.financeHistory && s.league.financeHistory[s.calendar.seasonYear];
       if (h && h.rules) FIN.KEYS_62.forEach(function (k) { if (h.rules[k] === undefined) h.rules[k] = r[k]; });
       s.schemaVersion = 62;
+      return s;
+    },
+    // 62 -> 63: randomized inflation draws from a normal distribution around an average (capGrowthAvg,
+    // capGrowthSd) kept inside [min, max]. An existing random range keeps its mean ((min + max) / 2) and
+    // its spread ((max − min) / √12); fixed growth and no growth are unchanged, and so is every season
+    // already played (its cap, its rule record, its books). A scheduled range change gets the same.
+    62: function (s) {
+      var r = s.league && s.league.rules;
+      function fill(o) { if (!o) return; var x = FIN.read(o); if (o.capGrowthAvg === undefined) o.capGrowthAvg = FIN.legacyAvg(x); if (o.capGrowthSd === undefined) o.capGrowthSd = FIN.legacySd(x); }
+      fill(r);
+      var p = s.league && s.league.pendingRules && s.league.pendingRules.values;
+      if (p && r && (p.capGrowthMin !== undefined || p.capGrowthMax !== undefined)) {
+        var x = FIN.read(Object.assign({}, r, p));
+        if (p.capGrowthAvg === undefined) p.capGrowthAvg = FIN.legacyAvg(x);
+        if (p.capGrowthSd === undefined) p.capGrowthSd = FIN.legacySd(x);
+      }
+      var h = r && s.calendar && s.league.financeHistory && s.league.financeHistory[s.calendar.seasonYear];
+      if (h && h.rules) fill(h.rules);
+      s.schemaVersion = 63;
       return s;
     }
   };

@@ -396,6 +396,15 @@
     // Financial Rules: cap type and salary matching (null: no matching)
     C.capType = d.FinRules ? d.FinRules.capType(save.league.rules) : 'soft';
     C.match = d.FinRules ? d.FinRules.tradeMatch(save.league.rules) : CONFIG.match.pct;
+    // the cap growth a manager can plan on (fixed rate, or randomized inflation's average; never a draw not
+    // yet made): a salary k seasons out is weighed against the cap expected then, so a long deal looks
+    // cheaper as the cap grows and dearer under deflation. The offseason's next season hasn't grown yet.
+    // Prudent: half of a projected rise (a projection isn't a promise, and the luxury tax still bites if it
+    // doesn't come), all of a projected fall. Planning on the full rise put 13 of 30 teams in the tax by
+    // season three at 4% growth (8 without growth awareness): validate-financial-seasons.js.
+    var xr = d.FinRules && d.FinRules.expectedRate ? d.FinRules.expectedRate(save.league.rules) : 0;
+    C.capGrowth = 1 + (xr > 0 ? xr / 2 : xr) / 10000;
+    C.capAt = function (k) { return C.cap * Math.pow(C.capGrowth, k + (C.offseason ? 1 : 0)); };
     C.finCfg = Object.assign({}, d.Finance.DEFAULT_CONFIG || {}, save.finances && save.finances.config || {}, { salaryCap: C.cap, luxuryTax: C.tax });
     if (!C.finCfg.taxRates) C.finCfg.taxRates = [1.5, 1.75, 2.5, 3.25];
     if (!C.finCfg.taxBracketSize) C.finCfg.taxBracketSize = 5000000;
@@ -565,12 +574,13 @@
         }
         break;
       }
-      var sal = y.salary / cp * f;
+      var cpk = C.capGrowth === 1 ? cp : C.capAt(k);
+      var sal = y.salary / cpk * f;
       if (y.option === 'team' && y.optionStatus === 'pending' && val < sal) break;              // the team would decline it
       if (y.option === 'player' && y.optionStatus === 'pending' && K.marketShare(o) > sal * 1.05) break;  // he'd opt out
       var cost = sal * w * costMult;                                                             // money is discounted like the talent
       if (y.guarantee !== 'full' && val < sal) {
-        var gtd = K.guaranteedFor(y) / cp * f;
+        var gtd = K.guaranteedFor(y) / cpk * f;
         if (gtd < sal) { cost = gtd * w * costMult; val = 0; }                            // he'd be waived
       }
       if (k === 0) out.now += val * w; else out.future += val * w;
@@ -1848,7 +1858,7 @@
   return {
     VERSION: VERSION, CONFIG: CONFIG, PREFERENCES: PREFERENCES, FINDER_PREFS: FINDER_PREFS, POSITIONS: POSITIONS, POS_WORD: POS_WORD, ISSUES: ISSUES,
     ensure: ensure, ensurePicks: ensurePicks, pickYears: pickYears, draftDate: draftDate, nextDraft: nextDraft, draftYears: draftYears, pickId: pickId,
-    gmOf: gmOf, tradeWindow: tradeWindow, deadlineOf: deadlineOf, context: context, direction: direction,
+    gmOf: gmOf, tradeWindow: tradeWindow, deadlineOf: deadlineOf, context: context, direction: direction, playerValue: playerValue, teamCtx: teamCtx,
     picks: picks, pickById: pickById, pickLabel: pickLabel, pickPhrase: pickPhrase, protectionLabel: protectionLabel, protectionTerms: protectionTerms, projection: projection,
     obligations: obligations, claimOn: claimOn, resolveProtections: resolveProtections, pickValue: pickValue,
     swaps: swapList, swapOf: swapOf, swapLabel: swapLabel, swapPhrase: swapPhrase, swapValue: swapValue, resolveSwaps: resolveSwaps, sweepSwaps: sweepSwaps,

@@ -111,7 +111,7 @@ console.log('C) migration 58 -> 59');
   var m = D.migrate(old), r = m.league.rules;
   ok(m.schemaVersion === D.SCHEMA_VERSION && D.SCHEMA_VERSION >= 59, 'schema moves to ' + D.SCHEMA_VERSION);
   ok(r.salaryCap === 141000000 && r.luxuryTax === 171300000, 'the cap and threshold stay');
-  ok(FR.NEW_KEYS.every(function (k) { return k === 'minPayroll' ? r[k] === Math.round(141000000 * 0.9) : r[k] === FR.LEGACY[k]; }), 'every new rule gets the legacy value (progressive tax, 0.82% minimum, maximum by experience)');
+  ok(FR.NEW_KEYS.every(function (k) { return k === 'minPayroll' ? r[k] === Math.round(141000000 * 0.9) : k === 'capGrowthAvg' ? r[k] === FR.legacyAvg(FR.LEGACY) : k === 'capGrowthSd' ? r[k] === FR.legacySd(FR.LEGACY) : r[k] === FR.LEGACY[k]; }), 'every new rule gets the legacy value (progressive tax, 0.82% minimum, maximum by experience)');
   ok(m.finances.config.taxMode === 'progressive' && FIN.taxBill(190e6, m.finances.config) === FIN.taxBill(190e6, FIN.initFinances(2026).config), 'the season’s tax is unchanged');
   ok(D.validateDynasty(m).valid, 'the migrated dynasty is valid');
 })();

@@ -10,8 +10,13 @@
    progressive brackets), Franchise Budgets, Contract Regulations (minimum and
    maximum salary, contract length, raises, guarantee and option types),
    Financial Exceptions (Bird rights and the minimum exception under a soft cap,
-   10-day contracts, hardship exceptions), Annual Financial Growth (none / fixed
-   / random range, thresholds scale or not, next season's cap) and Financial
+   10-day contracts, hardship exceptions), Inflation and Financial Growth (no
+   growth / fixed growth / randomized inflation: one mode moves the cap; an
+   inflation preset picker; minimum, maximum, average and standard deviation;
+   thresholds scale or not; next season's cap; in Settings this season's and last
+   season's official rates and the growth since the league began; a projection of
+   the cap, tax line, minimum payroll and minimum / maximum salary after 5–50
+   seasons at the expected rate, an estimate that changes nothing) and Financial
    Summary. Settings whose parent is off (or that the cap type makes moot) are
    hidden. Nothing is saved by adjusting a field. Choosing a preset fills every
    financial field (HDFinancialRules.PRESETS); the picker reads Custom as soon
@@ -21,7 +26,8 @@
    Money is typed in millions ($M) and stored in whole dollars; the tax
    multiplier and bracket rates are typed as decimals (1.5) and stored in
    hundredths (150); the minimum as a percent of the cap (0.82) and annual cap
-   growth (3.5, −2) are stored in hundredths of a percent (82, 350, −200).
+   growth / inflation (3.5, −2, 0.75) are stored in hundredths of a percent (82, 350, −200, 75).
+   Choosing a financial environment keeps the growth settings (they have their own presets).
 
    HDFinancialSettingsUI.build(opts) -> { sections: [Element], values(), set(rules), refresh() -> { errors },
                                          showErrors(errors), focusError() }
@@ -56,6 +62,7 @@
     var r0 = Object.assign({}, Dy.DEFAULT_RULES, opts.rules || {});
 
     function fid(k) { return P + '-' + k; }
+    var GK = ['capGrowthPct', 'capGrowthMin', 'capGrowthMax', 'capGrowthAvg', 'capGrowthSd'];
     function hint(k, text) { return el('p', { class: 'hd-hint', id: fid(k) + '-hint', 'data-fs-hint': k, text: text || '' }); }
     function error(k) { return el('p', { class: 'hd-error', id: fid(k) + '-error', 'data-fs-error': k }); }
     function note(k) { return opts.lockNote ? opts.lockNote(k) : null; }
@@ -193,16 +200,29 @@
         el('p', { class: 'hd-hint', text: 'Always on: the rookie scale (draft-night rookie contracts fit under any cap). The game has no mid-level, bi-annual or traded-player exceptions yet.' })
       ]),
       el('section', { class: 'hd-panel gs-panel sch-panel fs-panel fs-wide', 'aria-labelledby': fid('h-growth') }, [
-        el('h3', { class: 'hd-eyebrow', id: fid('h-growth'), text: 'Annual Financial Growth' }),
+        el('h3', { class: 'hd-eyebrow', id: fid('h-growth'), text: 'Inflation and Financial Growth' }),
         el('div', { class: 'fs-row' }, [
-          seg('capGrowthMode', 'Annual Salary Cap Growth'),
-          input('capGrowthPct', 'Growth Each Season', null, '%', 6, '−10% to +20%. Applied when each new season starts.'),
-          input('capGrowthMin', 'Lowest Growth', null, '%', 6, '−10% to +20%.'),
-          input('capGrowthMax', 'Highest Growth', null, '%', 6, '−10% to +20%.'),
-          seg('capGrowthScale', 'Related Thresholds')
+          seg('capGrowthMode', 'Financial Growth Mode'),
+          select('inflationPreset', 'Inflation Preset', Object.keys(FR.INFLATION_PRESETS).map(function (k) { return { value: k, label: FR.INFLATION_PRESETS[k].label }; }).concat([{ value: 'custom', label: 'Custom' }]), ''),
+          input('capGrowthPct', 'Growth Each Season', null, '%', 6, '−10% to +20%. Applied when each new season starts.')
         ]),
+        el('div', { class: 'fs-row', 'data-fs-inflation': '' }, [
+          input('capGrowthMin', 'Minimum Annual Inflation', null, '%', 6, 'The lowest rate a season can draw, −10% to +20%. Negative is deflation.'),
+          input('capGrowthMax', 'Maximum Annual Inflation', null, '%', 6, 'The highest rate a season can draw, −10% to +20%.'),
+          input('capGrowthAvg', 'Average Annual Inflation', null, '%', 6, 'The target rate draws centre on. The range’s bounds can pull the long-run observed average away from it when it isn’t in the middle.'),
+          input('capGrowthSd', 'Inflation Standard Deviation', null, '%', 5, 'Controls how much annual inflation varies from the configured average. Higher values produce greater year-to-year financial fluctuations. 0 gives the average every season.')
+        ]),
+        el('div', { class: 'fs-row' }, [seg('capGrowthScale', 'Related Thresholds')]),
         nodes.growthOut = el('p', { class: 'hd-hint fs-growth', 'aria-live': 'polite', text: '' }),
-        el('p', { class: 'hd-hint', text: 'Existing contracts never change when the cap moves. Maximums and minimums set as a share of the cap, the rookie scale, revenue and expenses follow the cap automatically. Revenue-based growth isn’t available: the league’s revenue is itself scaled to the cap.' })
+        nodes.inflationNow = el('dl', { class: 'sch-dl fs-preview', hidden: true }),
+        el('div', { class: 'hd-field gss-field fs-field', 'data-fs-field': 'projection' }, [
+          el('label', { class: 'hd-label', for: fid('projYears'), text: 'Long-Term Projection' }),
+          el('div', { class: 'hd-select-wrap' }, [nodes.projYears = el('select', { class: 'hd-select', id: fid('projYears'), 'aria-describedby': fid('projYears') + '-hint' },
+            [5, 10, 20, 25, 50].map(function (n) { return el('option', { value: String(n), text: 'After ' + n + ' seasons' }); }))]),
+          nodes.projHint = el('p', { class: 'hd-hint', id: fid('projYears') + '-hint', text: '' }),
+          nodes.projOut = el('dl', { class: 'sch-dl fs-preview', 'aria-live': 'polite' })
+        ]),
+        el('p', { class: 'hd-hint', text: 'One league-wide rate a season, set when the new season starts and before the draft’s rookie contracts and free agency. It compounds: each season grows from the last. Contracts already signed never change, and neither do past seasons, career earnings or team cash. Maximums and minimums set as a share of the cap, the rookie scale, ticket prices, revenue, expenses and budgets follow the cap. Turning growth off keeps today’s amounts. Revenue-based growth isn’t available: the league’s revenue is itself scaled to the cap.' })
       ]),
       el('section', { class: 'hd-panel gs-panel sch-panel fs-panel fs-wide', 'aria-labelledby': fid('h-summary') }, [
         el('h3', { class: 'hd-eyebrow', id: fid('h-summary'), text: 'Financial Summary' }),
@@ -219,7 +239,7 @@
       SEGS.forEach(function (k) { v[k] = radio(k); });
       SELECTS.forEach(function (k) { v[k] = k === 'maxSalaryMode' ? nodes[k].value : Number(nodes[k].value); });
       var tr = num(nodes.taxRate.value), mp = num(nodes.minSalaryPct.value), xp = num(nodes.maxSalaryPct.value), tm = num(nodes.tradeMatchPct.value);
-      ['capGrowthPct', 'capGrowthMin', 'capGrowthMax'].forEach(function (k) { var g = num(String(nodes[k].value).replace('−', '-')); v[k] = isNaN(g) ? nodes[k].value : Math.round(g * 100); });
+      GK.forEach(function (k) { var g = num(String(nodes[k].value).replace('−', '-')); v[k] = isNaN(g) ? nodes[k].value : Math.round(g * 100); });
       v.tradeMatchPct = isNaN(tm) ? nodes.tradeMatchPct.value : tm;
       var rs = num(nodes.revenueSharePct.value); v.revenueSharePct = isNaN(rs) ? nodes.revenueSharePct.value : rs;
       v.taxRate = isNaN(tr) ? nodes.taxRate.value : Math.round(tr * 100);
@@ -240,7 +260,7 @@
       nodes.maxSalaryPct.value = String(x.maxSalaryPct);
       nodes.tradeMatchPct.value = String(x.tradeMatchPct);
       nodes.revenueSharePct.value = String(x.revenueSharePct);
-      ['capGrowthPct', 'capGrowthMin', 'capGrowthMax'].forEach(function (k) { nodes[k].value = dec(x[k], 100); });
+      GK.forEach(function (k) { nodes[k].value = dec(x[k], 100); });
       nodes.taxRates.value = FR.parseRates(x.taxRates).map(function (h) { return dec(h, 100); }).join(', ');
       if (!nodes.preview.value) nodes.preview.value = m(you != null ? you : x.salaryCap);
       refresh();
@@ -262,7 +282,9 @@
       var floorOn = raw.minPayrollEnabled !== 'off', gm = raw.capGrowthMode;
       show(nodes.minPayrollField, floorOn); show(nodes.minPayrollPenaltyField, floorOn);
       show(nodes.revenueSharePctField, raw.revenueSharing !== 'off'); show(nodes.taxDistributionField, taxOn);
-      show(nodes.capGrowthPctField, gm === 'fixed'); show(nodes.capGrowthMinField, gm === 'random'); show(nodes.capGrowthMaxField, gm === 'random'); show(nodes.capGrowthScaleField, gm !== 'none');
+      show(nodes.capGrowthPctField, gm === 'fixed'); show(nodes.capGrowthScaleField, gm !== 'none');
+      sections.forEach(function (sec) { sec.querySelectorAll('[data-fs-inflation]').forEach(function (n) { n.hidden = gm !== 'random'; }); });
+      show(nodes.inflationPresetField, gm !== 'fixed');
       sections.forEach(function (sec) { sec.querySelectorAll('[data-fs-soft]').forEach(function (n) { n.hidden = !softCap; }); });
       nodes.capNote.textContent = softCap ? '' : raw.capType === 'hard' ? 'Hard cap: Bird rights and the minimum exception don’t apply. Every deal must fit under the cap.' : 'No cap: there’s no cap to be over, so Bird rights and the minimum exception aren’t needed.';
       nodes.capNote.hidden = softCap;
@@ -309,8 +331,32 @@
       hintOf('preset', nodes.preset.value === 'custom' ? 'Your own values. Pick an environment to fill in every financial setting at once.' : FR.PRESETS[nodes.preset.value].detail);
       nodes.growthOut.textContent = !ok || v.capGrowthMode === 'none' ? '' : v.capGrowthMode === 'fixed'
         ? 'Next season’s cap at this rate: ' + money(FR.grow(v, v.capGrowthPct).values.salaryCap || v.salaryCap) + ' (from ' + money(v.salaryCap) + ').'
-        : 'Next season’s cap: between ' + money(FR.grow(v, v.capGrowthMin).values.salaryCap || v.salaryCap) + ' and ' + money(FR.grow(v, v.capGrowthMax).values.salaryCap || v.salaryCap) + ' (from ' + money(v.salaryCap) + ').';
+        : 'Next season’s cap: between ' + money(FR.grow(v, v.capGrowthMin).values.salaryCap || v.salaryCap) + ' and ' + money(FR.grow(v, v.capGrowthMax).values.salaryCap || v.salaryCap) + ', most likely near ' + money(FR.grow(v, FR.expectedRate(v)).values.salaryCap || v.salaryCap) + ' (from ' + money(v.salaryCap) + '). The actual rate isn’t known until it’s drawn.';
       nodes.growthOut.hidden = !nodes.growthOut.textContent;
+      if (document.activeElement !== nodes.inflationPreset) nodes.inflationPreset.value = ok ? FR.inflationPresetOf(v) : 'custom';
+      hintOf('inflationPreset', nodes.inflationPreset.value === 'custom' ? 'Your own inflation settings.' : FR.INFLATION_PRESETS[nodes.inflationPreset.value].detail + ' Fictional economies, not real history; adjust any value after choosing one.');
+      // Settings: the official rates so far (HDFranchiseFinance.inflationStatus)
+      nodes.inflationNow.textContent = '';
+      var FFi = window.HDFranchiseFinance, st = opts.save && FFi && FFi.inflationStatus ? FFi.inflationStatus(opts.save) : null;
+      if (st) {
+        nodes.inflationNow.appendChild(row('This season’s rate', st.current == null ? 'None (no growth applied)' : FR.signedPct(st.current)));
+        nodes.inflationNow.appendChild(row('Last season’s rate', st.previous == null ? 'None' : FR.signedPct(st.previous)));
+        nodes.inflationNow.appendChild(row('Growth since the league began', FR.signedPct(Math.round((st.index - 1) * 10000)) + ' (index ' + st.index.toFixed(3) + ')'));
+      }
+      nodes.inflationNow.hidden = !st;
+      // the projection: an estimate at the expected rate (no future draw is revealed; nothing changes)
+      nodes.projOut.textContent = '';
+      var pf = nodes.projYears.closest('[data-fs-field]');
+      if (pf) pf.hidden = !ok || v.capGrowthMode === 'none';
+      if (ok && v.capGrowthMode !== 'none') {
+        var pj = FR.project(v, Number(nodes.projYears.value));
+        nodes.projHint.textContent = 'An estimate at ' + FR.signedPct(pj.rate) + ' every season (' + (v.capGrowthMode === 'fixed' ? 'the fixed rate' : 'the average rate') + '), from today’s values: not a forecast of the actual draws.' + (pj.limit ? ' Growth stops at a money rule’s limit after about ' + pj.limit + ' seasons.' : '');
+        nodes.projOut.appendChild(row(v.capType === 'none' ? 'Salary reference' : 'Salary cap', money(pj.salaryCap)));
+        nodes.projOut.appendChild(row('Minimum payroll', pj.minPayroll == null ? 'None' : money(pj.minPayroll)));
+        nodes.projOut.appendChild(row('Luxury tax threshold', v.taxEnabled === 'on' ? money(pj.luxuryTax) : 'No luxury tax'));
+        nodes.projOut.appendChild(row('Minimum salary', money(pj.minSalary)));
+        nodes.projOut.appendChild(row('Maximum salary', pj.maxSalary == null ? 'No maximum' : money(pj.maxSalary)));
+      }
       // problems and summary
       problems.textContent = '';
       Object.keys(errs).forEach(function (k) { problems.appendChild(el('p', { class: 'sch-problem is-error' }, [dom.icon('alert'), el('span', { text: errs[k] })])); });
@@ -349,13 +395,21 @@
     nodes.preset.addEventListener('change', function () {
       var p = FR.PRESETS[nodes.preset.value];
       if (!p) { refresh(); return; }
-      var keep = {};
+      var keep = {}, cur = values();
       ['hardshipPlayers', 'hardshipGames', 'hardshipDays'].forEach(function (k) { keep[k] = Number(nodes[k].value); });
+      FR.GROWTH.forEach(function (k) { if (cur[k] !== undefined && cur[k] !== null && !(typeof cur[k] === 'string' && !cur[k])) keep[k] = cur[k]; });
       nodes.preview.value = '';
       set(Object.assign({}, p.values, keep));
     });
+    nodes.inflationPreset.addEventListener('change', function () {
+      var p = FR.INFLATION_PRESETS[nodes.inflationPreset.value];
+      if (!p) { refresh(); return; }
+      setRadio('capGrowthMode', p.values.capGrowthMode);
+      ['capGrowthMin', 'capGrowthMax', 'capGrowthAvg', 'capGrowthSd'].forEach(function (k) { nodes[k].value = dec(p.values[k], 100); });
+      refresh();
+    });
     sections.forEach(function (sec) {
-      sec.addEventListener('change', function (e) { if (e.target !== nodes.preset) refresh(); });
+      sec.addEventListener('change', function (e) { if (e.target !== nodes.preset && e.target !== nodes.inflationPreset) refresh(); });
       sec.addEventListener('input', function (e) { if (e.target.tagName === 'INPUT' && e.target.type === 'text') refresh(); });
     });
     set(r0);
@@ -365,5 +419,5 @@
   }
 
   window.HDFinancialSettingsUI = { build: build, KEYS: KEYS,
-    DEFAULT_TEXT: 'Financial defaults filled in: a $150M soft cap, a $95M minimum payroll, a $168M luxury tax line taxed at ×1.5, 125% trade salary matching, franchise budgets on, a $1.2M minimum salary, a maximum of 35% of the cap, contracts up to 5 seasons with 5% raises, no annual cap growth, revenue sharing at 50% with the luxury tax going to non-taxpayers, and every contract type and exception on.' };
+    DEFAULT_TEXT: 'Financial defaults filled in: a $150M soft cap, a $95M minimum payroll, a $168M luxury tax line taxed at ×1.5, 125% trade salary matching, franchise budgets on, a $1.2M minimum salary, a maximum of 35% of the cap, contracts up to 5 seasons with 5% raises, no annual cap growth or inflation, revenue sharing at 50% with the luxury tax going to non-taxpayers, and every contract type and exception on.' };
 })();
