@@ -847,7 +847,7 @@
   return {
     VERSION: VERSION, RACES: RACES, ALL: ALL, PLAYER_AWARDS: PLAYER_AWARDS, LABELS: LABELS, CONFIG: CONFIG, DEFAULT_SETTINGS: DEFAULT_SETTINGS, SIXTH_SHARES: SIXTH_SHARES,
     ensure: ensure, label: label, code: code, shortLabel: shortLabel, sixthLabel: sixthLabel, required: required, seasonLength: seasonLength,
-    isRookie: isRookie, mipStatus: mipStatus, playerContext: playerContext, coachTenures: coachTenures, rankPlayers: rankPlayers, rankCoaches: rankCoaches, rankExecutives: rankExecutives,
+    isRookie: isRookie, mipStatus: mipStatus, playerContext: playerContext, poolStats: poolStats, zScorer: zf, teamRecords: teamRecords, coachTenures: coachTenures, rankPlayers: rankPlayers, rankCoaches: rankCoaches, rankExecutives: rankExecutives,
     projection: projection, snapshotExpectation: snapshotExpectation, update: update, finalize: finalize,
     SELECTIONS: SELECTIONS, selectTeams: selectTeams, finalsMvp: finalsMvp, gameScore: gameScore,
     validateSettings: validateSettings, setSettings: setSettings, years: years, view: view, isValid: isValid

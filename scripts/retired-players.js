@@ -11,8 +11,9 @@
    HONORS (honors(save, playerId) -> { code: [seasonYear] }, each season once):
      careerStats.awards (the season awards HDAwards records: MVP, DPOY, ROY,
        Sixth Man / Woman, MIP, and any other code that is ever recorded there)
-     AS     a frozen All-Star Game roster (save.allStar.seasons[Y].rosters east /
-            west), the selection, whether or not he got to play
+     AS     an All-Star selection (save.allStar.seasons[Y].rosters.selections:
+            starters, reserves, injury replacements and selected players who
+            withdrew; older records: the east / west lists), played or not
      CHAMP  the season's champion (schedule postseason.champion): he played a
             playoff game for it, or was on its archived end-of-season roster
      All-League, All-Defensive and Finals MVP aren't selected by the game, so
@@ -134,8 +135,10 @@
     var rec = save.allStar && save.allStar.seasons && save.allStar.seasons[Y], r = rec && rec.rosters;
     if (!r) return null;
     var ids = {};
-    ['east', 'west'].forEach(function (c) { (Array.isArray(r[c]) ? r[c] : []).forEach(function (id) { ids[id] = true; }); });
-    asCache[key] = ids;                             // frozen once announced
+    // every selection counts (starters, reserves, injury replacements, and selected players who withdrew)
+    if (Array.isArray(r.selections)) r.selections.forEach(function (x) { ids[x.playerId] = true; });
+    else ['east', 'west'].forEach(function (c) { (Array.isArray(r[c]) ? r[c] : []).forEach(function (id) { ids[id] = true; }); });
+    if (rec.results && rec.results.game) asCache[key] = ids;   // final once the game is played (replacements join until then)
     return ids;
   }
   // player id -> seasons on an archived end-of-season roster (rebuilt when the archive changes)

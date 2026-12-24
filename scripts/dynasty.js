@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 64;
+  var SCHEMA_VERSION = 65;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -387,7 +387,7 @@
     holidayGames: 'on',
     travelOptimization: 'on',
     densityRules: 'modern'
-  }, (function () { var o = {}; FIN.NEW_KEYS.forEach(function (k) { o[k] = FIN.DEFAULTS[k]; }); ASR.NEW_KEYS.forEach(function (k) { o[k] = ASR.DEFAULTS[k]; }); return o; })()));
+  }, (function () { var o = {}; FIN.NEW_KEYS.forEach(function (k) { o[k] = FIN.DEFAULTS[k]; }); ASR.NEW_KEYS.concat(ASR.GAME_KEYS).forEach(function (k) { o[k] = ASR.DEFAULTS[k]; }); return o; })()));
 
   var RIVALRY_RULES = ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay', 'rivalryAttendance', 'rivalryNews', 'rivalryTicker'];
 
@@ -584,8 +584,12 @@
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES)
     .concat(['playerGender', 'playerFemalePct', 'coachGender', 'coachFemalePct', 'ownerGender', 'ownerFemalePct'])
-    .concat(DRAFT_RULES).concat(FIN.NEW_KEYS).concat(ASR.KEYS);
+    .concat(DRAFT_RULES).concat(FIN.NEW_KEYS).concat(ASR.KEYS).concat(ASR.GAME_KEYS);
   var RULE_TIMING = Object.freeze({
+    // the All-Star Game's selection and rules: the next selection or game that hasn't happened (announced rosters
+    // and played games never change; scripts/all-star.js)
+    allStarRoster: 'anytime', allStarFormat: 'anytime', allStarCoachRepeat: 'anytime', allStarMvp: 'anytime', allStarInjuryRisk: 'anytime',
+    allStarQuarter: 'anytime', allStarOvertime: 'anytime', allStarDefense: 'anytime',
     // All-Star Weekend (scripts/all-star-rules.js): the break is part of a season's schedule
     allStarBreak: 'schedule', allStarTiming: 'schedule', allStarPct: 'schedule', allStarDate: 'schedule', allStarBreakDays: 'schedule', allStarHost: 'schedule', allStarHostTeam: 'schedule',
     seasonGames: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
@@ -641,6 +645,8 @@
   var RULE_LABELS = Object.freeze({
     allStarBreak: ASR.LABELS.allStarBreak, allStarTiming: ASR.LABELS.allStarTiming, allStarPct: ASR.LABELS.allStarPct, allStarDate: ASR.LABELS.allStarDate,
     allStarBreakDays: ASR.LABELS.allStarBreakDays, allStarHost: ASR.LABELS.allStarHost, allStarHostTeam: ASR.LABELS.allStarHostTeam,
+    allStarRoster: ASR.LABELS.allStarRoster, allStarFormat: ASR.LABELS.allStarFormat, allStarCoachRepeat: ASR.LABELS.allStarCoachRepeat, allStarMvp: ASR.LABELS.allStarMvp,
+    allStarInjuryRisk: ASR.LABELS.allStarInjuryRisk, allStarQuarter: ASR.LABELS.allStarQuarter, allStarOvertime: ASR.LABELS.allStarOvertime, allStarDefense: ASR.LABELS.allStarDefense,
     seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
     playoffPlayIn: 'Play-in tournament', playoffSplit: 'Split by conference', playoffReseed: 'Reseed rounds',
     divisionGames: 'Division games', conferenceGames: 'Conference games', scheduleFormat: 'Automatic opponent format', enablePreseason: 'Preseason',
@@ -698,7 +704,7 @@
   }
 
   // Rules added after a league was created read as their defaults (no change is reported)
-  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES).concat(['divisionGames', 'conferenceGames', 'openingDate', 'endDate', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat']).concat(ASR.NEW_KEYS);
+  var LATER_RULES = ['hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES).concat(['divisionGames', 'conferenceGames', 'openingDate', 'endDate', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat']).concat(ASR.NEW_KEYS).concat(ASR.GAME_KEYS);
   function withLaterRules(r) {
     LATER_RULES.forEach(function (k) { if (r && r[k] === undefined) r[k] = k === 'divisionGames' || k === 'conferenceGames' ? 'auto' : ASR.LEGACY[k] !== undefined ? ASR.LEGACY[k] : DEFAULT_RULES[k]; });
     return r;
@@ -734,7 +740,8 @@
       case 'hardshipGames': return value + (value === 1 ? ' game' : ' games');
       case 'hardshipDays': return value + ' days';
       case 'tradePickYears': return value + ' drafts';
-      case 'allStarBreak': case 'allStarTiming': case 'allStarPct': case 'allStarBreakDays': case 'allStarHost': return ASR.valueLabel(key, value);
+      case 'allStarBreak': case 'allStarTiming': case 'allStarPct': case 'allStarBreakDays': case 'allStarHost':
+      case 'allStarRoster': case 'allStarFormat': case 'allStarCoachRepeat': case 'allStarMvp': case 'allStarInjuryRisk': case 'allStarQuarter': case 'allStarOvertime': case 'allStarDefense': return ASR.valueLabel(key, value);
       case 'allStarDate': return value ? monthDayLabel(value) : '—';
       case 'allStarHostTeam': if (!value) return '—'; var ht = deps().teams && deps().teams.defaultLeague().filter(function (t) { return t.id === value; })[0]; return ht ? ht.city : 'the chosen franchise city';
       case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
@@ -841,6 +848,9 @@
     // a manual All-Star host must be one of the league's franchises
     var hp = ASR.hostProblem(want, save.teams);
     if (hp) { result.errors = { allStarHostTeam: hp }; return result; }
+    // the team format and roster size must fit the league (two conferences with enough players for By Conference)
+    var sp = ASR.selectionProblem(want, { conferences: save.league.conferences, teams: save.teams, rosterSize: want.rosterSize });
+    if (sp) { result.errors = {}; result.errors[sp.key] = sp.text; return result; }
     var rules = save.league.rules;
     var pending = save.league.pendingRules && save.league.pendingRules.values ? clone(save.league.pendingRules.values) : {};
     withLaterRules(save.league.rules);
@@ -2425,6 +2435,17 @@
       var h = r && s.calendar && s.league.financeHistory && s.league.financeHistory[s.calendar.seasonYear];
       if (h && h.rules) FIN.KEYS_62.forEach(function (k) { if (h.rules[k] === undefined) h.rules[k] = r[k]; });
       s.schemaVersion = 62;
+      return s;
+    },
+    // 64 -> 65: All-Star selection and game rules (scripts/all-star-rules.js GAME_KEYS) take their defaults. Announced
+    // rosters in the old shape (save.allStar.seasons[Y].rosters.east / .west, starters first) are rewritten into
+    // the selection record (HDAllStar.upgradeRosters): the same players, teams and starters; nothing is re-picked.
+    64: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) ASR.GAME_KEYS.forEach(function (k) { if (r[k] === undefined) r[k] = ASR.DEFAULTS[k]; });
+      var AS = deps().allStar, st = s.allStar && s.allStar.seasons;
+      if (AS && st) Object.keys(st).forEach(function (Y) { if (st[Y] && st[Y].rosters) st[Y].rosters = AS.upgradeRosters(s, st[Y].rosters, Number(Y)); });
+      s.schemaVersion = 65;
       return s;
     },
     // 63 -> 64: All-Star Weekend settings (scripts/all-star-rules.js). The new rules take their defaults,

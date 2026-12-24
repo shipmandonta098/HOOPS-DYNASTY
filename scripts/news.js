@@ -303,6 +303,48 @@
           : alt ? 'The ' + d.year + ' All-Star festivities will take place in ' + d.city + '.' : d.city + ' has been selected to host the ' + d.year + ' All-Star Weekend.',
         body: 'The ' + save.league.name + '’s ' + d.year + ' All-Star Weekend will be held in ' + d.city + (d.arena ? ' at ' + d.arena : '') + (d.teamName ? ', home of the ' + d.teamName : '') + ', with the All-Star Game on ' + Season.formatDate(d.game, 'long') + '.' };
     },
+    // All-Star selection and game (scripts/all-star.js): only from recorded votes, rosters and results
+    'all-star-voting': function (save, d) {
+      if (d.kind === 'open') return { category: 'league', importance: 2, teamIds: [], playerIds: [],
+        headline: 'All-Star voting is officially underway.', body: 'Fans, players and media vote for the ' + d.year + ' All-Star starters; the coaches pick the reserves. Rosters are announced ' + Season.formatDate(d.announce, 'long') + '.' };
+      var p = player(save, d.playerId);
+      return { category: 'league', importance: 2, teamIds: p && p.teamId ? [p.teamId] : [], playerIds: [d.playerId],
+        headline: pname(p) + ' leads ' + (d.pool ? 'the ' + d.pool : 'the league') + ' in All-Star fan voting.', body: 'The first returns of the ' + d.year + ' All-Star vote are in.' };
+    },
+    'all-star-selection': function (save, d) {
+      function names(ids) { var l = (ids || []).map(function (id) { return pname(player(save, id)); }); return l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0] || ''; }
+      if (d.kind === 'starters') return { category: 'league', importance: 3, teamIds: [], playerIds: d.ids.slice(),
+        headline: 'Starters named for the ' + d.year + ' ' + d.team + ': ' + names(d.ids) + '.',
+        body: d.captainId ? pname(player(save, d.captainId)) + ' captains the team.' : 'Chosen by the fan, player and media vote.' };
+      if (d.kind === 'reserves') return { category: 'league', importance: 2, teamIds: [], playerIds: d.ids.slice(),
+        headline: 'All-Star reserves named for the ' + d.team + ': ' + names(d.ids) + '.', body: 'Chosen by the league’s head coaches.' };
+      if (d.kind === 'coaches') return { category: 'league', importance: 1, teamIds: d.coaches.map(function (c) { return c.teamId; }), playerIds: [],
+        headline: d.coaches.map(function (c) { return c.name; }).join(' and ') + (d.coaches.length > 1 ? ' will coach the ' : ' will coach in the ') + d.year + ' All-Star Game.',
+        body: d.coaches.map(function (c) { return c.name + ' (' + (team(save, c.teamId) || {}).fullName + '): ' + c.team; }).join(' · ') };
+      var p = player(save, d.playerId);
+      return { category: 'award', importance: 1, teamIds: p && p.teamId ? [p.teamId] : [], playerIds: [d.playerId],
+        headline: pname(p) + ' earns ' + (typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js')).fill('{his}', p) + ' first career All-Star selection.',   // eslint-disable-line no-undef
+        body: d.replacement ? 'Named as an injury replacement for the ' + d.year + ' All-Star Game.' : '' };
+    },
+    'all-star-replacement': function (save, d) {
+      var P = typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js');   // eslint-disable-line no-undef
+      var p = player(save, d.playerId), r = d.replacementId ? player(save, d.replacementId) : null;
+      var why = d.reason === 'injury' ? 'due to injury' : 'and has withdrawn';
+      return { category: 'injury', importance: 2, teamIds: [p && p.teamId, r && r.teamId].filter(Boolean), playerIds: [d.playerId].concat(d.replacementId ? [d.replacementId] : []),
+        headline: pname(p) + ' will miss the All-Star Game ' + why + '.' + (r ? ' ' + pname(r) + ' has been named as ' + P.fill('{his}', p) + ' replacement.' : ''),
+        body: P.fill('{He} remain{s} a ' + d.year + ' All-Star.', p) + (d.promotedId ? ' ' + pname(player(save, d.promotedId)) + ' moves into the starting lineup for the ' + d.team + '.' : '') };
+    },
+    'all-star-game': function (save, d) {
+      var single = /^Team /.test(d.winner);
+      return { category: 'league', importance: 3, teamIds: [], playerIds: [],
+        headline: (single ? d.winner + ' defeats ' + d.loser : 'The ' + d.winner + ' defeat the ' + d.loser) + ' ' + d.score[0] + '–' + d.score[1] + '.',
+        body: 'The ' + d.year + ' All-Star Game.' };
+    },
+    'all-star-mvp': function (save, d) {
+      var p = player(save, d.playerId);
+      return { category: 'award', importance: 3, teamIds: p && p.teamId ? [p.teamId] : [], playerIds: [d.playerId],
+        headline: pname(p) + ' has been named the ' + d.year + ' All-Star Game MVP after recording ' + d.pts + ' points, ' + d.reb + ' rebounds and ' + d.ast + ' assists.', body: '' };
+    },
     'award': function (save, d) {
       var p = player(save, d.playerId);
       return { category: 'award', importance: 3, teamIds: [p.teamId], playerIds: [d.playerId],

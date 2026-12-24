@@ -246,13 +246,19 @@
     var asLocked = Dy.ruleLocked(save, 'allStarBreak');
     var asg = ASU.build({
       prefix: id + '-as', rules: next, teams: function () { return save.teams; }, lockNote: lockNote,
-      allRules: function () { return Object.assign({}, next, sched ? sched.values() : {}); },
+      conferences: function () { return save.league.conferences || []; },
+      allRules: function () { return Object.assign({}, next, sched ? sched.values() : {}, { rosterSize: Number(rosterInput.value) || next.rosterSize }); },
       year: function () { return asLocked || save.calendar.phase === 'offseason' ? save.calendar.seasonYear + 1 : save.calendar.seasonYear; },
       timing: function () {
-        var changed = ASU.KEYS.some(function (k) { return String(asg ? asg.values()[k] : '') !== String(next[k] == null ? '' : next[k]); });
-        var done = window.HDAllStar && window.HDAllStar.events(save).some(function (e) { return e.done; });
-        if (asLocked) return (changed ? 'These All-Star changes take effect next season (' + nextLabel + '). ' : 'Changes made now take effect next season (' + nextLabel + '). ') +
-          'This season’s All-Star break, host city' + (done ? ', selections and results' : ' and selections') + ' stay as they are.';
+        var changed = window.HDAllStarRules.KEYS.some(function (k) { return String(asg ? asg.values()[k] : '') !== String(next[k] == null ? '' : next[k]); });
+        var evs = window.HDAllStar ? window.HDAllStar.events(save) : [], done = evs.some(function (e) { return e.done; });
+        var played = evs.some(function (e) { return e.key === 'game' && e.done; }), announced = !!(save.allStar && save.allStar.seasons && save.allStar.seasons[save.calendar.seasonYear] && save.allStar.seasons[save.calendar.seasonYear].rosters);
+        // All-Star Game and Team Assignment settings apply right away: teams when they're chosen, game settings when it's played
+        var game = played ? 'This season’s All-Star Game has been played: All-Star Game and Team Assignment changes apply next season.'
+          : announced ? 'This season’s All-Star teams are set: Team Assignment and roster-size changes apply next season; All-Star Game changes apply to this season’s game.'
+          : 'All-Star Game and Team Assignment changes apply to this season’s All-Star Game.';
+        if (asLocked) return (changed ? 'These scheduling and host changes take effect next season (' + nextLabel + '). ' : 'Scheduling and host changes take effect next season (' + nextLabel + '). ') +
+          'This season’s All-Star break, host city' + (done ? ', selections and results' : ' and selections') + ' stay as they are. ' + game;
         if (save.calendar.phase === 'offseason') return 'These settings shape the ' + nextLabel + ' All-Star Weekend, scheduled when the next season begins.';
         return 'No games have been played yet: saving a change to the break rebuilds the ' + save.calendar.seasonLabel + ' schedule; a host-city change keeps the games and picks the host again.';
       },
@@ -263,7 +269,7 @@
         el('h2', { class: 'gss-category-title', id: id + '-h-allstar', text: 'All-Star' }),
         el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-as-defaults': '', text: 'Restore All-Star defaults' })
       ]),
-      el('p', { class: 'gss-category-sub', text: 'All-Star Weekend: when the break falls, how long it lasts and which city hosts. The summary updates as you change things; nothing changes until you save. Past All-Star history is always kept.' }),
+      el('p', { class: 'gss-category-sub', text: 'All-Star Weekend: when the break falls, how long it lasts, which city hosts, the All-Star Game and how its teams are chosen. The summary updates as you change things; nothing changes until you save. Past All-Star history is always kept.' }),
       el('div', { class: 'nd-rules-grid gss-grid as-grid' }, asg.sections)
     ]));
 

@@ -1,8 +1,8 @@
 /* ==========================================================================
    HOOPS DYNASTY — coach profile (rendered in the player profile dialog)
    Bio (birthdate, college, relatives), coaching attributes in three
-   groups, coaching career, As Player and As Executive (empty until there's
-   history). Data: scripts/coaches.js. Styles: styles/coaches.css + the
+   groups, coaching career (with awards and All-Star Game coaching
+   appearances), As Player and As Executive (empty until there's history). Data: scripts/coaches.js. Styles: styles/coaches.css + the
    player profile styles.
    ========================================================================== */
 (function () {
@@ -92,6 +92,13 @@
         var t = window.HDSchedule && save ? window.HDSchedule.identity(save, a.seasonYear, a.teamId) : null;
         return el('li', { text: (a.code === 'COTY' ? 'Coach of the Year' : a.code) + ', ' + window.HDSeason.label(a.seasonYear) + (t ? ' (' + t.fullName + ')' : '') });
       })) : null,
+      // All-Star Game coaching appearances (scripts/all-star.js records)
+      (function () {
+        var apps = window.HDAllStar && window.HDAllStar.coachAppearances ? window.HDAllStar.coachAppearances(save, c.id) : [];
+        return apps.length ? el('ul', { class: 'cp-list cp-awards', 'aria-label': 'All-Star Game appearances' }, apps.slice().reverse().map(function (x) {
+          return el('li', { text: 'All-Star Game coach, ' + x.year + ' (' + x.team + ')' });
+        })) : null;
+      })(),
       lob ? el('p', { class: 'cs-note cp-lobby', role: 'note', text: lob.text }) : null,
       el('h4', { class: 'pp-attr-group-title', text: 'As Player' }),
       ap ? el('p', { class: 'cp-text' }, [

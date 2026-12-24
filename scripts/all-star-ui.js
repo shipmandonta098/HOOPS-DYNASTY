@@ -15,9 +15,20 @@
   function pname(save, id) { var p = AS().player(save, id); return p ? p.firstName + ' ' + p.lastName : '—'; }
 
   var BLURB = {
-    rising: 'Rookies vs. Sophomores · 4 × 10 minutes', game: 'East vs. West · the league’s best, chosen on stats and ratings',
+    rising: 'Rookies vs. Sophomores · 4 × 10 minutes', game: 'The league’s best: starters by the fan, player and media vote, reserves by the coaches',
     three: '8 shooters · 5 racks + money balls + 2 deep balls (max 40)', dunk: '4 dunkers · two dunks a round, five judges', skills: '8 players · timed obstacle course'
   };
+
+  // Watch Live header: the coaches (away, home: the order HDAllStar.identity gives)
+  function coachLabels(save, Y) {
+    var r = AS().rosters(save, Y, { peek: true }), t = (r.teams || []).slice().reverse();
+    return t.map(function (x) { return x.coach ? 'Coach ' + x.coach.name : ''; });
+  }
+  function gameRulesText(save) {
+    var G = AS().gameRules(save), R = window.HDAllStarRules.normalize(save.league.rules);
+    return 'Exhibition: 4 × ' + G.quarterMinutes + ' minutes, ' + Math.round(G.otSeconds / 60) + '-minute overtime, nobody fouls out, ' +
+      window.HDAllStarRules.valueLabel('allStarDefense', R.allStarDefense).toLowerCase() + ' defense, injuries ' + (G.injuries ? 'possible (reduced risk)' : 'off') + '. Doesn’t count toward season stats or records.';
+  }
 
   /* --- Watch Live source for the two games --- */
   function gameSource(key) {
@@ -29,8 +40,8 @@
         kicker: 'All-Star Weekend',
         game: { id: AS().gameId(Y, key), date: ev.date, seasonYear: Y, phase: 'all-star' },
         ident: ident,
-        records: function () { return key === 'game' ? ['West', 'East'] : ['', '']; },
-        facts: function () { return [['Event', ev.name], ['Date', dom.gameDate(ev.date)], ['Format', BLURB[key]], ['Rules', 'Exhibition: up-tempo, nobody fouls out. Doesn’t count toward stats or records.']]; },
+        records: function () { return key === 'game' ? coachLabels(work, Y) : ['', '']; },
+        facts: function () { return [['Event', ev.name], ['Date', dom.gameDate(ev.date)], ['Format', BLURB[key]], ['Rules', key === 'game' ? gameRulesText(work) : 'Exhibition: up-tempo, nobody fouls out. Doesn’t count toward stats or records.']]; },
         start: function () { return AS().startGame(work, key); },
         suspend: function (snap) { AS().suspendGame(work, snap); },
         finish: function (st) { return AS().finishGame(work, st); }
@@ -153,16 +164,53 @@
   function summary(save, ev) {
     var r = ev.result;
     if (!r) return null;
-    if (r.kind === 'game') return r.winner + ' win ' + Math.max(r.score[0], r.score[1]) + '–' + Math.min(r.score[0], r.score[1]) + (r.mvp ? ' · MVP ' + pname(save, r.mvp.playerId) + ' (' + r.mvp.line + ')' : '');
+    if (r.kind === 'game') return r.winner + (/^Team /.test(r.winner) ? ' wins ' : ' win ') + Math.max(r.score[0], r.score[1]) + '–' + Math.min(r.score[0], r.score[1]) + (r.mvp ? ' · MVP ' + pname(save, r.mvp.playerId) + ' (' + r.mvp.line + ')' : '');
     return 'Winner: ' + pname(save, r.winnerId);
   }
   function rosterLines(save, ev) {
     var ro = AS().rosters(save, save.calendar.seasonYear, { peek: true });
     function names(ids) { return ids.map(function (id) { return pname(save, id); }).join(', '); }
-    if (ev.key === 'game') return [['West', names(ro.west)], ['East', names(ro.east)]];
+    if (ev.key === 'game') return gameLines(save, ro);
     if (ev.key === 'rising') { var t = ro.rising.format === 'rookies-sophomores' ? [{ fullName: 'Team Rookies' }, { fullName: 'Team Sophomores' }] : [{ fullName: 'Rising Stars A' }, { fullName: 'Rising Stars B' }]; return [[t[0].fullName, names(ro.rising.teams[0])], [t[1].fullName, names(ro.rising.teams[1])]]; }
     return [['Field', names(ro[ev.key])]];
   }
+  // All-Star Game rosters: team, coach, starters, reserves, injury replacements and who withdrew
+  function gameLines(save, ro) {
+    if (!ro.teams) ro = AS().upgradeRosters(save, ro, save.calendar.seasonYear);
+    var rep = {}, out = [];
+    (ro.selections || []).forEach(function (x) { if (x.role === 'replacement') rep[x.playerId] = x.for; });
+    if (ro.note) out.push(['Format', ro.note]);
+    ro.teams.forEach(function (t) {
+      var cap = t.captainId ? ' (captain: ' + pname(save, t.captainId) + ')' : '';
+      out.push([t.name, (t.coach ? 'Coach ' + t.coach.name + ', ' + (teamName(save, t.coach.teamId) || '—') + ' (' + t.coach.record + ')' : 'Coach —') + cap]);
+      out.push(['Starters', names(t.starters)]);
+      out.push(['Reserves', t.reserves.map(function (id) { return pname(save, id) + (rep[id] ? ' (replacing ' + pname(save, rep[id]) + ')' : ''); }).join(', ') || '—']);
+    });
+    var w = ro.withdrawals || [];
+    if (w.length) out.push(['Withdrawn', w.map(function (x) { return pname(save, x.playerId) + (x.reason === 'injury' ? ' (injured)' : ''); }).join(', ')]);
+    return out;
+  }
+  function teamName(save, id) { var t = save.teams.filter(function (x) { return x.id === id; })[0]; return t ? t.fullName : null; }
+  // The vote board: live returns while voting is open, the final vote once rosters are announced
+  function votingBlock(save) {
+    var v = AS().voting(save, save.calendar.seasonYear);
+    if (!v) return null;
+    if (v.status === 'upcoming') return el('p', { class: 'wl-note', text: 'All-Star voting opens ' + dom.gameDate(v.opens) + '.' });
+    var kids = [el('summary', { text: v.status === 'open' ? 'Voting Results (live)' : 'Voting Results' }),
+      el('p', { class: 'wl-note', text: (v.status === 'open' ? 'Current returns; rosters are announced ' + dom.gameDate(v.announce) + '. ' : 'Final vote. ') +
+        'Starters: fans 50%, players 25%, media 25% (ranks in each vote; lower is better).' })];
+    v.pools.forEach(function (pl) {
+      kids.push(el('table', { class: 'as-votes' }, [
+        el('caption', { text: pl.name }),
+        el('thead', null, el('tr', null, ['#', 'Player', 'Pos', 'Fans', 'Players', 'Media', 'Score'].map(function (h) { return el('th', { scope: 'col', text: h }); }))),
+        el('tbody', null, pl.rows.slice(0, 15).map(function (r) {
+          return el('tr', null, [r.rank, pname(save, r.id), r.pos || '—', r.fanRank, r.playerRank, r.mediaRank, r.score.toFixed(2)].map(function (c, i) { return el(i === 1 ? 'th' : 'td', i === 1 ? { scope: 'row', text: String(c) } : { text: String(c) }); }))
+        }))
+      ]));
+    });
+    return el('details', { class: 'as-rosters' }, kids);
+  }
+
   /** Cards for the All-Star events on a date (the Schedule's League view). */
   function cards(save, date) {
     if (!AS()) return null;
@@ -175,13 +223,15 @@
         btns.push(el('button', { class: 'hd-btn is-primary', type: 'button', 'data-sc-act': 'as-sim', 'data-act-game': ev.key, text: 'Simulate' }));
         btns.push(el('button', { class: 'hd-btn', type: 'button', 'data-sc-act': 'as-live', 'data-act-game': ev.key, text: ev.inProgress ? 'Resume Live' : 'Watch Live' }));
       }
-      var showRosters = save.calendar.currentDate >= Sn().addDays(ev.date, -21);   // announced about three weeks out
+      var tl = AS().timeline ? AS().timeline(save, save.calendar.seasonYear) : null;
+      var showRosters = save.calendar.currentDate >= (tl ? tl.announce : Sn().addDays(ev.date, -21));
       return el('article', { class: 'as-card' + (ev.done ? ' is-done' : '') }, [
         el('div', { class: 'as-card-top' }, [el('span', { class: 'as-star', 'aria-hidden': 'true', text: '★' }), el('h4', { class: 'as-card-title', text: ev.name })]),
         el('p', { class: 'as-card-sub', text: ev.done ? summary(save, ev) : BLURB[ev.key] }),
         showRosters ? el('details', { class: 'as-rosters' }, [el('summary', { text: ev.kind === 'game' ? 'Rosters' : 'Participants' })].concat(rosterLines(save, ev).map(function (r) {
           return el('p', null, [el('strong', { text: r[0] + ': ' }), document.createTextNode(r[1])]);
-        }))) : el('p', { class: 'wl-note', text: 'Rosters are announced about three weeks before the weekend.' }),
+        }))) : el('p', { class: 'wl-note', text: tl ? 'Rosters are announced ' + dom.gameDate(tl.announce) + '.' : 'Rosters are announced about three weeks before the weekend.' }),
+        ev.key === 'game' ? votingBlock(save) : null,
         btns.length ? el('div', { class: 'sc-actions' }, btns) : null
       ]);
     }));
