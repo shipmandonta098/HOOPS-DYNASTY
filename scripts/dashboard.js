@@ -190,14 +190,14 @@
       el('div', { class: 'db-gauge-track', role: 'img',
         'aria-label': f.payroll == null
           ? 'Payroll unavailable. Salary cap ' + Fn.money(f.salaryCap) + ', luxury tax ' + Fn.money(f.luxuryTax) + '.'
-          : 'Payroll ' + Fn.money(f.payroll) + (ps ? ' against a ' + Fn.money(ps.salaryFloor) + ' minimum payroll,' : ' against') + ' a ' + Fn.money(f.salaryCap) + ' cap and ' + Fn.money(f.luxuryTax) + ' tax line.' }, [
+          : 'Payroll ' + Fn.money(f.payroll) + (ps && ps.salaryFloor != null ? ' against a ' + Fn.money(ps.salaryFloor) + ' minimum payroll,' : ' against') + ' a ' + Fn.money(f.salaryCap) + ' cap and ' + Fn.money(f.luxuryTax) + ' tax line.' }, [
         f.payroll == null ? null : el('span', { class: 'db-gauge-fill is-' + f.taxStatus, style: { width: pctOf(f.payroll) + '%' } }),
-        ps ? el('span', { class: 'db-gauge-mark is-floor', style: { left: pctOf(ps.salaryFloor) + '%' } }) : null,
+        ps && ps.salaryFloor != null ? el('span', { class: 'db-gauge-mark is-floor', style: { left: pctOf(ps.salaryFloor) + '%' } }) : null,
         el('span', { class: 'db-gauge-mark', style: { left: pctOf(f.salaryCap) + '%' } }),
         el('span', { class: 'db-gauge-mark is-tax', style: { left: pctOf(f.luxuryTax) + '%' } })
       ]),
       el('div', { class: 'db-gauge-labels' + (ps ? ' is-detailed' : ''), 'aria-hidden': 'true' }, [
-        ps ? el('span', { class: 'db-gauge-label is-floor', style: { left: pctOf(ps.salaryFloor) + '%' }, text: 'Floor' }) : null,
+        ps && ps.salaryFloor != null ? el('span', { class: 'db-gauge-label is-floor', style: { left: pctOf(ps.salaryFloor) + '%' }, text: 'Floor' }) : null,
         el('span', { class: 'db-gauge-label', style: { left: pctOf(f.salaryCap) + '%' }, text: 'Cap' }),
         el('span', { class: 'db-gauge-label is-tax', style: { left: pctOf(f.luxuryTax) + '%' }, text: 'Tax' })
       ])
@@ -215,8 +215,9 @@
     var chips = null;
     if (ps) {
       var diff = function (v) { return v == null ? '—' : (v >= 0 ? '+' : '−') + Fn.money(Math.abs(v)).replace('−', ''); };
-      rows.splice(1, 0, ['Minimum Payroll', Fn.money(ps.salaryFloor)], ['Above / Below Minimum', diff(ps.floorDiff)]);
-      rows.splice(6, 0, ['Over / Under Tax Line', diff(ps.taxDiff)]);
+      if (ps.salaryFloor != null) rows.splice(1, 0, ['Minimum Payroll', Fn.money(ps.salaryFloor)], ['Above / Below Minimum', diff(ps.floorDiff)]);
+      else rows.splice(1, 0, ['Minimum Payroll', 'None']);
+      rows.splice(ps.salaryFloor != null ? 6 : 5, 0, ['Over / Under Tax Line', diff(ps.taxDiff)]);
       var mix = K && save.contracts && K.payrollMix ? K.payrollMix(save, c.team.id) : null;
       if (mix && (mix.nonGuaranteedCount || mix.partialCount)) rows.splice(1, 0, ['Not Yet Guaranteed', Fn.money(mix.unguaranteed) + ' · ' + [mix.partialCount ? mix.partialCount + ' PG' : null, mix.nonGuaranteedCount ? mix.nonGuaranteedCount + ' NG' : null].filter(Boolean).join(', ')]);
       if (mix && mix.tenDayCount) rows.splice(1, 0, ['10-Day Contracts', Fn.money(mix.tenDay) + ' · ' + mix.tenDayCount + (mix.tenDayCount === 1 ? ' player' : ' players') + (mix.hardshipCount ? ', ' + mix.hardshipCount + ' hardship' : '')]);

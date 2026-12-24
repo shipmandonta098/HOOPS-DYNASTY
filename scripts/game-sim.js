@@ -435,6 +435,9 @@
       p.age = p.birthDate && Sn.ageOn ? Sn.ageOn(p.birthDate, nc.currentDate) : p.age + 1;
       if (Number.isInteger(p.experience) && p.teamId && !(p.draft && p.draft.year >= Y)) p.experience += 1;   // this summer's draftees are rookies
     });
+    // the new season's salary cap (annual growth, scripts/financial-rules.js), before free agency so
+    // the summer's signings are made under it; contracts already signed don't change
+    var capGrowth = d.dynasty.applyCapGrowth ? d.dynasty.applyCapGrowth(save, Y) : null;
     var resigned = 0, freeAgency = null;
     if (save.contracts && d.contracts) {
       // Free agency (scripts/free-agency.js): options, expirations, CPU re-signings and
@@ -446,6 +449,7 @@
     if (d.stats) save.stats.season = d.stats.initSeason(Y, save.teams, save.players);
     if (save.finances) save.finances.seasonYear = Y;
     d.dynasty.applyPendingRules(save);
+    if (d.dynasty.recordFinanceSeason) d.dynasty.recordFinanceSeason(save, Y);   // the money rules this season is played under
     if (d.morale && d.morale.ensure) d.morale.ensure(save);
     if (d.energy) save.players.forEach(function (p) { var c = d.energy.cond(p); c.energy = 100; c.log = []; c.recovered = null; delete c.expect; c.low = 0; });  // a summer of rest
     if (d.morale && d.morale.ensureState) d.morale.ensureState(save);
@@ -466,7 +470,7 @@
     // that should have run after the Finals); once per class year
     var hof = d.hallOfFame ? d.hallOfFame.completeForRollover(save, oldYear) : null;
     return { started: true, retirement: { retired: retirement && retirement.retired ? retirement.retired.length : 0, farewells: farewells.length },
-      hallOfFame: hof && hof.ran ? { classYear: d.hallOfFame.classYearOf(oldYear), inductees: hof.inductees.length } : null, seasonYear: Y, resigned: resigned, freeAgency: freeAgency, draft: draft, development: development ? { applied: development.applied, players: development.players } : null };
+      hallOfFame: hof && hof.ran ? { classYear: d.hallOfFame.classYearOf(oldYear), inductees: hof.inductees.length } : null, seasonYear: Y, capGrowth: capGrowth, resigned: resigned, freeAgency: freeAgency, draft: draft, development: development ? { applied: development.applied, players: development.players } : null };
   }
 
   /* --- news ------------------------------------------------------------------------ */

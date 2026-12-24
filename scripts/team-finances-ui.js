@@ -150,18 +150,20 @@
       tiles([
         ['Remaining player salaries', usd(m.obligations.salaryRemaining), null, null, 'Paid twice a month, November through April'],
         ['Estimated luxury tax', save.finances.config.taxEnabled === false ? 'No luxury tax' : m.obligations.taxEstimate ? usd(m.obligations.taxEstimate) : m.obligations.taxEstimate === 0 ? 'None' : '—', null, null, 'Charged when the season closes, on the payroll then'],
-        m.obligations.floorEstimate ? ['Estimated minimum payroll penalty', usd(m.obligations.floorEstimate), null, 'is-bad', 'Your payroll is below the league minimum; charged when the season closes, on the payroll then'] : null
+        m.obligations.floorEstimate ? ['Estimated minimum payroll ' + (F.floorPenaltyMode(save) === 'distribute' ? 'shortfall' : 'penalty'), usd(m.obligations.floorEstimate), null, 'is-bad',
+          'Your payroll is below the league minimum; charged when the season closes, on the payroll then' + (F.floorPenaltyMode(save) === 'distribute' ? ', and paid to your players' : '')] : null
       ], 'tf-oblig')
     ]));
 
     /* --- 5. Payroll Overview (+ thresholds) / League Rules --- */
     var c = window.HDDashboard.context(save), cfg = save.finances.config;
-    var CAPTYPE = { soft: 'Soft cap', hard: 'Hard cap', none: 'No cap' }, PEN = { pay: 'Below it: pay the difference', distribute: 'Below it: pay the difference, shared by the rest', warning: 'Warning only' };
+    var CAPTYPE = { soft: 'Soft cap', hard: 'Hard cap', none: 'No cap' }, PEN = { pay: 'Below it: pay the difference', distribute: 'Below it: the shortfall goes to your players', warning: 'Warning only' };
     var taxOff = cfg.taxEnabled === false, flat = cfg.taxMode === 'flat';
     root.appendChild(el('div', { class: 'tf-pair' }, [
       window.HDDashboard.panels.finances(save, c, { title: 'Payroll Overview', detailed: true }),
       panel('League Rules · ' + save.calendar.seasonLabel, 'tf-rules', [tiles([
-        ['Minimum payroll', money(F.salaryFloor(save)), null, null, typeof cfg.minPayroll === 'number' ? PEN[F.floorPenaltyMode(save)] : Math.round((cfg.salaryFloorPct || 0.9) * 100) + '% of the cap'],
+        F.salaryFloor(save) == null ? ['Minimum payroll', 'None', null, null, 'This league has no minimum payroll']
+          : ['Minimum payroll', money(F.salaryFloor(save)), null, null, typeof cfg.minPayroll === 'number' ? PEN[F.floorPenaltyMode(save)] : Math.round((cfg.salaryFloorPct || 0.9) * 100) + '% of the cap'],
         [cfg.capType === 'none' ? 'Salary reference' : 'Salary cap', money(cfg.salaryCap), null, null, CAPTYPE[cfg.capType || 'soft']],
         ['Luxury tax threshold', taxOff ? 'No luxury tax' : money(cfg.luxuryTax)],
         taxOff ? null : flat ? ['Tax rate', '$' + Number(cfg.taxRate).toFixed(2) + ' per $1 over'] : ['Tax brackets', money(cfg.taxBracketSize) + ' increments'],
@@ -170,8 +172,35 @@
     ]));
     if (opts.teamContracts) root.appendChild(opts.teamContracts(save, c.team));
 
-    /* --- 6. Financial History --- */
+    /* --- 6. Financial History, 7. Salary Cap History --- */
     root.appendChild(historyPanel(save, F));
+    if (F.capHistory) root.appendChild(capPanel(save, F));
+  }
+
+  // The league's cap by season: recorded financial rules, or what a closed season's books kept
+  function capPanel(save, F) {
+    var rows = F.capHistory(save), CT = { soft: 'Soft', hard: 'Hard', none: 'No cap' };
+    var pct = function (g) { return g ? (g.to >= g.from ? '+' : '−') + (Math.abs(g.to - g.from) / g.from * 100).toFixed(2).replace(/\.?0+$/, '') + '%' : '—'; };
+    var table = el('table', { class: 'tf-table tf-caps' }, [
+      el('caption', { class: 'hd-visually-hidden', text: 'Salary cap history by season' }),
+      el('thead', null, [el('tr', null, [['Season', 'is-text'], ['Cap Type', 'is-text'], ['Salary Cap'], ['Growth'], ['Tax Line'], ['Min Payroll']].map(function (c) {
+        return el('th', { scope: 'col', class: c[1] || null, text: c[0] });
+      }))]),
+      el('tbody', null, rows.map(function (r) {
+        return el('tr', { class: r.seasonYear === save.calendar.seasonYear ? 'is-current' : null }, [
+          el('th', { scope: 'row', class: 'is-text', text: window.HDSeason.label(r.seasonYear) + (r.seasonYear === save.calendar.seasonYear ? ' (current)' : '') }),
+          el('td', { class: 'is-text', text: r.capType ? CT[r.capType] : '—' }),
+          el('td', { text: money(r.salaryCap) }),
+          el('td', { text: pct(r.growth) }),
+          el('td', { text: r.taxEnabled === false ? 'No tax' : money(r.luxuryTax) }),
+          el('td', { text: r.minPayrollOn === false ? 'None' : money(r.minPayroll) })
+        ]);
+      }))
+    ]);
+    return panel('Salary Cap History', 'tf-caphist', [
+      el('div', { class: 'tf-scroll', tabindex: '0', role: 'region', 'aria-label': 'Salary cap history (scrolls sideways)' }, [table]),
+      el('p', { class: 'tf-note', text: 'The league’s money rules each season was played under. Growth is the change from the previous season’s cap under the annual growth rule. Seasons before these records began show what their books kept; “—” where nothing was recorded.' })
+    ]);
   }
 
   var COLS = [
