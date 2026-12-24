@@ -15,6 +15,10 @@
      explains every conflict with a suggested fix (never changing a value by
      itself) and blocks Save until the configuration is valid.
 
+   - All-Star (HDAllStarSettingsUI, scripts/all-star-settings-ui.js): the same
+     scheduling timing; a host-only change in a fresh preseason picks the
+     host again without rebuilding the games.
+
    HDGameSettings.render(container, save, ctx)
      ctx.replaceSave(save)   adopt the saved copy in the shell
      ctx.openAppSettings()   open Theme & Text Size
@@ -237,6 +241,32 @@
       el('div', { class: 'nd-rules-grid gss-grid pf-grid' }, pf.sections)
     ]));
 
+    /* --- All-Star (scripts/all-star-settings-ui.js) --------------------------------- */
+    var ASU = window.HDAllStarSettingsUI;
+    var asLocked = Dy.ruleLocked(save, 'allStarBreak');
+    var asg = ASU.build({
+      prefix: id + '-as', rules: next, teams: function () { return save.teams; }, lockNote: lockNote,
+      allRules: function () { return Object.assign({}, next, sched ? sched.values() : {}); },
+      year: function () { return asLocked || save.calendar.phase === 'offseason' ? save.calendar.seasonYear + 1 : save.calendar.seasonYear; },
+      timing: function () {
+        var changed = ASU.KEYS.some(function (k) { return String(asg ? asg.values()[k] : '') !== String(next[k] == null ? '' : next[k]); });
+        var done = window.HDAllStar && window.HDAllStar.events(save).some(function (e) { return e.done; });
+        if (asLocked) return (changed ? 'These All-Star changes take effect next season (' + nextLabel + '). ' : 'Changes made now take effect next season (' + nextLabel + '). ') +
+          'This season’s All-Star break, host city' + (done ? ', selections and results' : ' and selections') + ' stay as they are.';
+        if (save.calendar.phase === 'offseason') return 'These settings shape the ' + nextLabel + ' All-Star Weekend, scheduled when the next season begins.';
+        return 'No games have been played yet: saving a change to the break rebuilds the ' + save.calendar.seasonLabel + ' schedule; a host-city change keeps the games and picks the host again.';
+      },
+      onChange: function () { if (typeof refresh === 'function' && initial != null) refresh('as'); }
+    });
+    form.appendChild(el('div', { class: 'gss-category', 'aria-labelledby': id + '-h-allstar' }, [
+      el('div', { class: 'gss-category-head' }, [
+        el('h2', { class: 'gss-category-title', id: id + '-h-allstar', text: 'All-Star' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-as-defaults': '', text: 'Restore All-Star defaults' })
+      ]),
+      el('p', { class: 'gss-category-sub', text: 'All-Star Weekend: when the break falls, how long it lasts and which city hosts. The summary updates as you change things; nothing changes until you save. Past All-Star history is always kept.' }),
+      el('div', { class: 'nd-rules-grid gss-grid as-grid' }, asg.sections)
+    ]));
+
     /* --- Personnel & Generation (scripts/personnel-settings-ui.js) ---------------- */
     var PeU = window.HDPersonnelSettingsUI;
     var ps = PeU.build({
@@ -329,7 +359,7 @@
         if (inp.type === 'radio') { if (inp.checked) v[k] = inp.value; }
         else v[k] = inp.value;
       });
-      return Object.assign(v, sched.values(), pf.values(), ps.values(), ds.values(), fs.values());
+      return Object.assign(v, sched.values(), pf.values(), asg.values(), ps.values(), ds.values(), fs.values());
     }
     var initial = null;
     initial = JSON.stringify(Dy.validateRules(values()).values);
@@ -339,7 +369,7 @@
     function refresh(from) {
       if (!inRefresh) {
         inRefresh = true;
-        try { if (from !== 'sched') sched.refresh(); if (from !== 'pf') pf.refresh(); if (from !== 'ds') ds.refresh(); if (from !== 'fs') fs.refresh(); } finally { inRefresh = false; }
+        try { if (from !== 'sched') sched.refresh(); if (from !== 'pf') pf.refresh(); if (from !== 'as') asg.refresh(); if (from !== 'ds') ds.refresh(); if (from !== 'fs') fs.refresh(); } finally { inRefresh = false; }
       }
       var check = Dy.validateRules(values());
       var v = check.values;
@@ -423,6 +453,11 @@
         status.textContent = SSU.standardText(fmtNow) + ' Save to apply it.';
         return;
       }
+      if (b.hasAttribute('data-as-defaults')) {
+        asg.set(Dy.DEFAULT_RULES);
+        status.textContent = ASU.DEFAULT_TEXT + ' Save to apply them.';
+        return;
+      }
       if (b.hasAttribute('data-ds-defaults')) {
         ds.set(Dy.DEFAULT_RULES);
         status.textContent = DSU.DEFAULT_TEXT + ' Save to apply them.';
@@ -442,6 +477,7 @@
         var d = Dy.DEFAULT_RULES;
         sched.set(d);
         pf.set(d);
+        asg.set(d);
         ps.set(d);
         ds.set(d);
         fs.set(d);
@@ -479,14 +515,15 @@
       e.preventDefault();
       if (busy) return;
       var check = refresh();
-      var sr = sched.refresh(), pr = pf.refresh(), dr = ds.refresh(), fr = fs.refresh();
-      if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length || Object.keys(dr.errors).length || Object.keys(fr.errors).length) {
+      var sr = sched.refresh(), pr = pf.refresh(), ar = asg.refresh(), dr = ds.refresh(), fr = fs.refresh();
+      if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length || Object.keys(ar.errors).length || Object.keys(dr.errors).length || Object.keys(fr.errors).length) {
         showErrors(Object.assign({}, check.errors, sr.errors));
         pf.showErrors(pr.errors);
+        asg.showErrors(Object.assign({}, check.errors, ar.errors));
         ps.showErrors(check.errors);
         ds.showErrors(Object.assign({}, check.errors, dr.errors));
         fs.showErrors(Object.assign({}, check.errors, fr.errors));
-        if (pf.focusError() || ds.focusError() || fs.focusError()) return;
+        if (pf.focusError() || asg.focusError() || ds.focusError() || fs.focusError()) return;
         var first = form.querySelector('[aria-invalid="true"]');
         if (first) first.focus();
         return;
@@ -507,15 +544,17 @@
         showErrors(res.errors);
         sched.showErrors(res.errors);
         pf.showErrors(res.errors);
+        asg.showErrors(res.errors);
         ps.showErrors(res.errors);
         ds.showErrors(res.errors);
         fs.showErrors(res.errors);
-        if (pf.focusError() || ds.focusError() || fs.focusError()) return;
+        if (asg.focusError() || pf.focusError() || ds.focusError() || fs.focusError()) return;
         var bad = form.querySelector('#' + id + '-' + Object.keys(res.errors)[0]);
         if (bad) bad.focus();
         return;
       }
       showErrors({});
+      asg.showErrors({});
       ps.showErrors({});
       ds.showErrors({});
       fs.showErrors({});

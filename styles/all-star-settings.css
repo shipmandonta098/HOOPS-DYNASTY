@@ -1,0 +1,10 @@
+/* ==========================================================================
+   HOOPS DYNASTY — All-Star settings (scripts/all-star-settings-ui.js)
+   Shared by Settings › All-Star and New Dynasty › League Rules. Panels reuse
+   the scheduling panel styles (.sch-panel, .sch-dl) and the draft settings'
+   number box (.ds-num, .ds-num-wrap, .ds-wide).
+   ========================================================================== */
+.as-grid .ds-wide { grid-column: 1 / -1; }
+.as-pct-row { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.as-range { flex: 1 1 10rem; min-width: 0; accent-color: var(--accent); }
+.as-num { width: 4.5rem; text-align: right; font-variant-numeric: tabular-nums; }

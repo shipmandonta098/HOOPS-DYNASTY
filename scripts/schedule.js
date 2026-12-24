@@ -68,11 +68,13 @@
     function () { return node ? require('./coaches.js') : root.HDCoaches; },
     node ? require('../data/geo.js') : root.HDGeo,
     function () { return node ? require('./standings.js') : root.HDStandings; },
-    node ? require('./playoff-format.js') : root.HDPlayoffFormat
+    node ? require('./playoff-format.js') : root.HDPlayoffFormat,
+    function () { return node ? require('./all-star-rules.js') : root.HDAllStarRules; },
+    function () { return node ? require('./all-star.js') : root.HDAllStar; }
   );
   if (node) module.exports = api;
   else root.HDSchedule = api;
-})(typeof self !== 'undefined' ? self : this, function (R, Season, Coaches, Geo, Standings, PF) {
+})(typeof self !== 'undefined' ? self : this, function (R, Season, Coaches, Geo, Standings, PF, ASR, AllStar) {
   'use strict';
 
   var VERSION = 1;
@@ -472,6 +474,11 @@
         qp.suggestion = sg;
       }
     }
+    // the All-Star break (scripts/all-star-rules.js): a fixed date or the break length must fit the season
+    if (cal && cal.allStarProblem) {
+      var ap = ASR().problemText(rules, { opening: cal.opening, finale: cal.finale, problem: cal.allStarProblem, info: inf });
+      if (ap && ap.error) err(ap.key, ap.text); else if (ap) warnings.push(ap.text);
+    }
     // the trade deadline: a fixed date must fall inside the regular season
     var deadline = null;
     if (cal && rules.tradeDeadline !== 'off') {
@@ -740,9 +747,11 @@
       deadline: stored ? c.tradeDeadline : derived,
       // the trade market's reference point for other systems (free agency's buyout season) even without a deadline
       marketDeadline: stored ? c.tradeDeadline || tradeDeadlineFor({ tradeDeadline: 'on', tradeDeadlineMode: 'percent', tradeDeadlinePct: 65 }, c, Y) : derived,
-      allStarFriday: asg ? Season.addDays(asg, -2) : null,
-      allStarSaturday: asg ? Season.addDays(asg, -1) : null,
-      allStarGame: asg
+      // seasons made with the All-Star settings store their event days; older ones: Friday / Saturday before the game
+      allStarFriday: asg ? c.allStar.rising || Season.addDays(asg, -2) : null,
+      allStarSaturday: asg ? c.allStar.contests || Season.addDays(asg, -1) : null,
+      allStarGame: asg,
+      allStarStart: asg ? c.allStar.start : null, allStarEnd: asg ? c.allStar.end : null
     };
   }
   function eventsFor(save, seasonYear) {
@@ -754,9 +763,11 @@
       .map(function (e) { return { date: e.date, type: e.type, label: e.label, short: SHORT[e.type] || e.label }; });
     if (k.deadline) list.push({ date: k.deadline, type: 'trade-deadline', label: 'Trade Deadline', short: 'Deadline' });
     if (k.allStarGame) {
-      list.push({ date: k.allStarFriday, type: 'all-star-friday', label: 'All-Star Friday: Rising Stars Challenge', short: 'Rising Stars' });
-      list.push({ date: k.allStarSaturday, type: 'all-star-saturday', label: 'All-Star Saturday: Skills Challenge · 3-Point Contest · Slam Dunk Contest', short: 'All-Star Sat' });
-      list.push({ date: k.allStarGame, type: 'all-star-game', label: 'All-Star Game', short: 'All-Star Game' });
+      var host = AllStar() && AllStar().host ? AllStar().host(save, s.seasonYear) : null, at = host ? ' — ' + host.city : '';
+      list.push({ date: k.allStarStart, type: 'all-star-break', label: 'All-Star Break begins (no games ' + Season.formatDate(k.allStarStart) + ' – ' + Season.formatDate(k.allStarEnd) + ')', short: 'All-Star Break' });
+      list.push({ date: k.allStarFriday, type: 'all-star-friday', label: 'All-Star Weekend' + at + ': Rising Stars Challenge', short: 'Rising Stars' });
+      list.push({ date: k.allStarSaturday, type: 'all-star-saturday', label: 'All-Star Weekend' + at + ': Skills Challenge · 3-Point Contest · Slam Dunk Contest', short: 'All-Star Comps' });
+      list.push({ date: k.allStarGame, type: 'all-star-game', label: 'All-Star Game' + at, short: 'All-Star Game' });
     }
     return list.sort(function (a, b) { return Season.compareDates(a.date, b.date); });
   }
@@ -768,19 +779,20 @@
      (the All-Star week and two holidays, AUTO_BREAK days) don't shrink with it. 82+ games keep
      the plain proportion, so the standard calendars are unchanged. */
   var AUTO_BREAK = 9;
-  var ALL_STAR_MIN_DAYS = 42;   // a season of six weeks or more keeps its All-Star break (and All-Star selections)
   // single calendar year: the window for a 40-game season (May 15 – mid-September at the standard length)
   var SINGLE_DAYS = { compressed: 105, standard: 123, extended: 135 }, SINGLE_GAMES = 40;
+  // an All-Star break longer than the standard week adds its extra days to the automatic window (a shorter one doesn't shrink it)
+  function extraBreak(rules) { var a = ASR().normalize(rules); return a.allStarBreak === 'on' ? Math.max(0, a.allStarBreakDays - 7) : 0; }
   function autoDays(rules, inf) {
     var G = Number(rules.seasonGames) || 82;
     if (inf && inf.format === 'single') {
       var sc = SINGLE_DAYS[rules.seasonCalendar] || SINGLE_DAYS.standard;
       // longer seasons add days at a standard season's pace (82 games in the calendar's dual length)
       var per = (CAL_DAYS[rules.seasonCalendar] || CAL_DAYS.standard) / 82;
-      return Math.max(14, Math.round(G >= SINGLE_GAMES ? sc + (G - SINGLE_GAMES) * per : (sc - AUTO_BREAK) * G / SINGLE_GAMES + AUTO_BREAK));
+      return Math.max(14, Math.round(G >= SINGLE_GAMES ? sc + (G - SINGLE_GAMES) * per : (sc - AUTO_BREAK) * G / SINGLE_GAMES + AUTO_BREAK)) + extraBreak(rules);
     }
     var cal = CAL_DAYS[rules.seasonCalendar] || CAL_DAYS.standard;
-    return Math.max(14, Math.round(G >= 82 ? cal * G / 82 : (cal - AUTO_BREAK) * G / 82 + AUTO_BREAK));
+    return Math.max(14, Math.round(G >= 82 ? cal * G / 82 : (cal - AUTO_BREAK) * G / 82 + AUTO_BREAK)) + extraBreak(rules);
   }
 
   /**
@@ -789,8 +801,8 @@
    *   finale    rules.endDate when set; otherwise the automatic window (autoDays) ending on the nearest Sunday
    *   preseason rules.preseasonGames rounds every 3 days before opening night (closer together when the
    *             preseason phase, which begins October 1, leaves less room; at least every 2 days)
-   *   All-Star  the third Sunday of February when it falls 40–85% of the way through the season,
-   *             otherwise the Sunday nearest the two-thirds mark; none in seasons under 70 days
+   *   All-Star  HDAllStarRules.place: a share of the league's game days (or a fixed date) with the
+   *             configured break length; none in seasons under 42 days (allStarProblem says why)
    * `n` (teams) only matters for an odd-sized league's extra preseason round.
    */
   function buildCalendar(Y, rules, n, inf) {
@@ -813,15 +825,12 @@
     var off = {};
     // holiday off days, except a Thanksgiving opening night or finale (Christmas Eve ones are refused by analyze)
     [[nthWeekday(A, 11, 4, 4), 'Thanksgiving'], [eve, 'Christmas Eve']].forEach(function (x) { if (inside(x[0]) && (x[1] !== 'Thanksgiving' || (x[0] !== opening && x[0] !== finale))) off[x[0]] = x[1]; });
-    var allStar = null;
-    if (rules.allStarBreak !== 'off' && D >= ALL_STAR_MIN_DAYS) {
-      var asg = nthWeekday(sd.allStarYear, sd.allStarMonth, 0, 3), f = Season.daysBetween(opening, asg) / D;     // third Sunday of February (single calendar year: of July)
-      if (f < 0.4 || f > 0.85) asg = nearestSunday(Season.addDays(opening, Math.round(D * 2 / 3)));
-      allStar = { start: Season.addDays(asg, -3), end: Season.addDays(asg, 3), game: asg };
-      for (var i = -3; i <= 3; i++) off[Season.addDays(asg, i)] = 'All-Star Break';
-    }
+    // the All-Star break (scripts/all-star-rules.js): placed among the days left after the holidays
+    var asCtx = { opening: opening, finale: finale, off: Object.assign({}, off), info: inf };
+    var allStar = D >= 1 ? ASR().place(rules, asCtx) : null;
+    if (allStar) for (var i = 0; i < allStar.days; i++) { var bd = Season.addDays(allStar.start, i); if (!off[bd]) off[bd] = 'All-Star Break'; }
     var xmas = Season.isoDate(A, 12, 25);
-    var christmas = rules.holidayGames !== 'off' && inside(xmas) && Season.compareDates(xmas, opening) > 0 && Season.compareDates(xmas, finale) < 0 ? xmas : null;
+    var christmas = rules.holidayGames !== 'off' && inside(xmas) && !off[xmas] && Season.compareDates(xmas, opening) > 0 && Season.compareDates(xmas, finale) < 0 ? xmas : null;
     var events = [{ date: opening, type: 'opening-night', label: 'Opening Night' }];
     if (christmas) events.push({ date: christmas, type: 'christmas', label: 'Christmas Day' });
     if (allStar) events.push({ date: allStar.game, type: 'all-star', label: 'All-Star Weekend (no games ' + allStar.start + ' – ' + allStar.end + ')' });
@@ -829,7 +838,7 @@
     return {
       preseasonStart: rounds ? preseasonStart : Season.addDays(opening, -3), preseasonSpacing: spacing, preseasonRounds: rounds,
       phaseStart: phaseStart, preseasonLead: rounds ? rounds * 2 + 2 : 0,
-      opening: opening, finale: finale, allStar: allStar, christmas: christmas, off: off, events: events,
+      opening: opening, finale: finale, allStar: allStar, allStarProblem: asCtx.problem || null, christmas: christmas, off: off, events: events,
       playInStart: Season.addDays(finale, 3), playoffStart: Season.addDays(finale, PF.normalize(rules).playIn ? 7 : 4),
       info: { format: inf.format, year: inf.year }
     };
@@ -1483,15 +1492,27 @@
         tradeDeadline: rules.tradeDeadline === 'off' ? 'off' : 'on', tradeDeadlineMode: rules.tradeDeadlineMode === 'date' ? 'date' : 'percent',
         tradeDeadlinePct: rules.tradeDeadlineMode === 'date' ? null : Number(rules.tradeDeadlinePct == null ? 65 : rules.tradeDeadlinePct),
         tradeDeadlineDate: rules.tradeDeadlineMode === 'date' ? rules.tradeDeadlineDate || null : null,
+        allStar: (function () { var a = ASR().normalize(rules); return { enabled: a.allStarBreak === 'on', timing: a.allStarTiming, pct: a.allStarTiming === 'percent' ? a.allStarPct : null, date: a.allStarTiming === 'date' ? a.allStarDate : null, days: a.allStarBreakDays, host: a.allStarHost }; })(),
         attempts: attempts - 1, generationMs: Date.now() - t0 },
       // the official trade deadline, fixed now (null: no deadline this season)
-      calendar: { preseasonStart: cal.preseasonStart, opening: cal.opening, finale: cal.finale, allStar: cal.allStar, christmas: cal.christmas,
+      calendar: { preseasonStart: cal.preseasonStart, opening: cal.opening, finale: cal.finale, allStar: withGameCounts(cal.allStar, regular), christmas: cal.christmas,
         playInStart: cal.playInStart, playoffStart: cal.playoffStart, off: cal.off,
         tradeDeadline: tradeDeadlineFor(rules, cal, Y, games.filter(function (g) { return g.phase === 'regular'; }).map(function (g) { return g.date; })) },
       events: cal.events,
       teams: snap, games: games, series: [], postseason: null
     };
+    // the season's All-Star host city, chosen with the schedule (scripts/all-star.js)
+    if (st.seasons[Y].calendar.allStar && AllStar() && AllStar().assignHost) AllStar().assignHost(save, Y);
     return st.seasons[Y];
+  }
+
+  // the league's regular-season games before the break (the share the timing setting aimed for)
+  function withGameCounts(a, regular) {
+    if (!a) return null;
+    var o = Object.assign({}, a);
+    o.gamesTotal = regular.length;
+    o.gamesBefore = regular.filter(function (x) { return Season.compareDates(x.date, a.start) < 0; }).length;
+    return o;
   }
 
   /**
