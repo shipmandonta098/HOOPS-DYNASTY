@@ -68,7 +68,11 @@
     'roster-full': 'Your roster is full. Release a player to make room.',
     'below-minimum': 'The offer is below the league minimum for {his} experience.',
     'above-maximum': 'The offer is above the league maximum for {his} experience.',
-    'years': 'Contracts run 1 to 5 years.',
+    'years': 'That contract is longer than the league allows.',
+    'option-off': 'This league doesn’t allow that option (Settings → Financial Rules).',
+    'guarantee-off': 'This league doesn’t allow that guarantee type (Settings → Financial Rules).',
+    'ten-day-off': '10-day contracts are turned off in this league.',
+    'hardship-off': 'Hardship exceptions are turned off in this league.',
     'over-cap': 'Not enough cap space. Over the cap you can only offer the minimum (up to 2 years).',
     'roster-size': 'You can’t release a player below the roster minimum.',
     'option-length': 'Options need a contract of at least 2 years.',
@@ -78,7 +82,7 @@
     'not-on-roster': '{He} {is} not on your roster.',
     'on-waivers': '{He} {is} on waivers. Claim {him} from the Waivers tab, or sign {him} once {he} clear{s}.',
     'too-early': '10-day contracts open on January 5.',
-    'ten-day-limit': '{He} {has} had the maximum of 2 10-day contracts with your team this season: offer a standard contract.',
+    'ten-day-limit': '{He} {has} had the league’s maximum of 10-day contracts with your team this season: offer a standard contract.',
     'into-postseason': 'Too late in the season: a 10-day contract can’t run into the postseason.',
     'phase': '10-day contracts are signed during the regular season.',
     'rfa': 'Restricted free agent: only a standard offer sheet is possible.',
@@ -225,7 +229,7 @@
         select('fa-ovr', 'Overall', state.ovr, MINS, 'ovr'),
         select('fa-pot', 'Potential', state.pot, MINS, 'pot'),
         select('fa-ask', 'Asking salary', state.ask, ASKS, 'ask'),
-        select('fa-years', 'Years', state.years, [['', 'Any']].concat([1, 2, 3, 4, 5].map(function (y) { return [String(y), y + (y === 1 ? ' year' : ' years')]; })), 'years')
+        select('fa-years', 'Years', state.years, [['', 'Any']].concat(Array.apply(null, Array(Math.max(window.HDFinancialRules.maxYears(save.league.rules, false), window.HDFinancialRules.maxYears(save.league.rules, true)))).map(function (_, i) { return i + 1; }).map(function (y) { return [String(y), y + (y === 1 ? ' year' : ' years')]; })), 'years')
       ]));
       root.appendChild(el('div', { class: 'st-actions' }, [
         el('label', { class: 'st-toggle', title: 'Players you could pay at their asking terms today: cap space, the minimum exception or Bird rights (you may still need to release someone)' }, [
@@ -519,7 +523,7 @@
             ratingCell(p.overall), ratingCell(p.potential),
             el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, r.fromTeamId), r.fromTeamId ? null : r.fromTeamName)]),
             el('td', { class: 'st-col-text' }, [el('span', { class: 'fa-type fa-type-' + r.status.type.toLowerCase(), title: rights ? 'Restricted: ' + rights.city + ' ' + rights.name + ' hold ' + Pn().pronoun(p, 'possessive') + ' rights' : 'Unrestricted', text: r.status.type }),
-              r.tenDays ? el('abbr', { class: 'fin-tag is-10d fa-10d', title: r.tenDays + ' of ' + window.HDContractRules.TEN_DAY.maxPerTeam + ' 10-day contracts with your team this season', text: '10D ×' + r.tenDays }) : null]),
+              r.tenDays ? el('abbr', { class: 'fin-tag is-10d fa-10d', title: r.tenDays + ' of ' + window.HDContractRules.tenDayTerms(save.league.rules).maxPerTeam + ' 10-day contracts with your team this season', text: '10D ×' + r.tenDays }) : null]),
             el('td', { class: 'st-col-text' + (l && !l.current ? ' fa-past' : ''), text: !l ? '—' : l.current ? 'This season' : l.label || seasonLabel(l.seasonYear) }),
             el('td', { class: sorted('mpg'), text: l ? d1(l.mpg) : '—' }),
             el('td', { class: sorted('ppg'), text: l ? d1(l.ppg) : '—' }),
@@ -640,7 +644,8 @@
       var hsNow = canType ? FA().hardshipStatus(save, user) : null, hsR = canType ? FA().hardshipRules(save) : null;
       var hsBtn = hsNow && hsNow.available && hsNow.qualifies && !hsNow.approval ? el('button', { class: 'hd-btn fa-hardship-req', type: 'button', text: 'Request hardship exception' }) : null;
       var hsNote = hsNow && hsNow.available && !hsNow.approval ? el('p', { class: 'fa-opt-note', text: 'Hardship: ' + hsNow.out.length + ' of ' + hsR.players + ' players needed are out with injuries or illness (each ' + hsR.games + '+ games missed, ' + hsR.days + '+ more days out).' }) : null;
-      var gtdIn = el('select', { class: 'hd-select', id: 'fa-offer-guarantee' }, GUARANTEES.map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
+      var FinR = window.HDFinancialRules, LR = save.league.rules;
+      var gtdIn = el('select', { class: 'hd-select', id: 'fa-offer-guarantee' }, GUARANTEES.filter(function (o) { return FinR.guaranteeAllowed(LR, o[0]); }).map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
       var PR = window.HDContractRules.PARTIAL_RANGE;
       var pctIn = el('input', { class: 'fa-slider', id: 'fa-offer-gpct', type: 'range', min: String(PR.min * 100), max: String(PR.max * 100), step: String(PR.step * 100), value: '50', 'aria-describedby': 'fa-offer-gpct-out' });
       var pctOut = el('output', { class: 'fa-salary', id: 'fa-offer-gpct-out', for: 'fa-offer-gpct' });
@@ -670,8 +675,10 @@
         'aria-describedby': 'fa-offer-salary-out' });
       var salaryOut = el('output', { class: 'fa-salary', id: 'fa-offer-salary-out', for: 'fa-offer-salary' });
       var matchBtn = el('button', { class: 'hd-btn is-quiet fa-match', type: 'button', text: 'Match asking salary' });
-      var yearsIn = el('select', { class: 'hd-select', id: 'fa-offer-years' }, [1, 2, 3, 4, 5].map(function (y) {
-        return el('option', { value: String(y), text: yrs(y), selected: y === dm.years });
+      var maxYrs = FA().contractYearLimit(save, user, p.id, ext ? 'extend' : conv ? 'convert' : null), yearList = [];
+      for (var yy = 1; yy <= maxYrs; yy++) yearList.push(yy);
+      var yearsIn = el('select', { class: 'hd-select', id: 'fa-offer-years' }, yearList.map(function (y) {
+        return el('option', { value: String(y), text: yrs(y), selected: y === Math.min(dm.years, maxYrs) });
       }));
       var roleIn = el('select', { class: 'hd-select', id: 'fa-offer-role' }, FA().ROLE_LADDER.slice().reverse().map(function (id) {
         return el('option', { value: id, text: FA().roleLabel(id), selected: id === want });
@@ -680,7 +687,7 @@
         var c = K.activeContract(save, q.id), y = c && K.yearFor(c, Y);
         return el('option', { value: q.id, text: name(q) + ' · ' + q.position + ' · ' + q.overall + ' OVR' + (y ? ' · ' + money(y.salary) : '') });
       }))) : null;
-      var optIn = el('select', { class: 'hd-select', id: 'fa-offer-option', 'aria-describedby': 'fa-opt-note' }, [['', 'No option'], ['player', 'Player option (PO)'], ['team', 'Team option (TO)']].map(function (o) {
+      var optIn = el('select', { class: 'hd-select', id: 'fa-offer-option', 'aria-describedby': 'fa-opt-note' }, [['', 'No option'], ['player', 'Player option (PO)'], ['team', 'Team option (TO)']].filter(function (o) { return !o[0] || FinR.optionAllowed(LR, o[0]); }).map(function (o) {
         return el('option', { value: o[0], text: o[1] });
       }));
       var optNote = el('p', { class: 'fa-opt-note', id: 'fa-opt-note' });
@@ -714,7 +721,7 @@
         tdGames.textContent = tm ? tm.gamesIn + ' scheduled (needs ' + tm.games + ')' : '—';
         tdTotal.textContent = base.total != null ? money(base.total) + (tm ? ' (' + tm.days + ' of ' + tm.seasonDays + ' days of the minimum)' : '') : '—';
         tdCap.textContent = base.capHit != null ? money(base.capHit) : '—';
-        tdPrior.textContent = t.kind === 'hardship' ? 'Hardship deals don’t count toward the limit' : (base.prior != null ? base.prior + ' of ' + window.HDContractRules.TEN_DAY.maxPerTeam : '—');
+        tdPrior.textContent = t.kind === 'hardship' ? 'Hardship deals don’t count toward the limit' : (base.prior != null ? base.prior + ' of ' + window.HDContractRules.tenDayTerms(LR).maxPerTeam : '—');
         var rx = FA().shortReaction(save, user, p, t.kind);
         tdText.textContent = '“' + rx.line + '”';
         tdWill.textContent = rx.willing ? 'Open to it' : 'Not interested';
@@ -750,9 +757,13 @@
         pctOut.textContent = pctIn.value + '% of the salary guaranteed';
         pctIn.style.setProperty('--fill', (100 * (+pctIn.value - PR.min * 100) / ((PR.max - PR.min) * 100)) + '%');
         // an option must fit the length and salary: invalid choices are disabled, with the reason
-        var why = sheet ? 'sheet-option' : FA().optionProblem(save, p, stops[+slider.value], +yearsIn.value, 'team');
-        Array.prototype.forEach.call(optIn.options, function (o) { if (o.value) o.disabled = !!why; });
-        if (why && optIn.value) optIn.value = '';
+        var why = null;
+        Array.prototype.forEach.call(optIn.options, function (o) {
+          if (!o.value) return;
+          var w = sheet ? 'sheet-option' : FA().optionProblem(save, p, stops[+slider.value], +yearsIn.value, o.value);
+          o.disabled = !!w; if (w) why = why || w;
+          if (w && optIn.value === o.value) optIn.value = '';
+        });
         optNote.textContent = why ? OPT_WHY[why] || reasonFor(REASONS, why, p) || '' : '';
         var t = terms();
         salaryOut.textContent = '$' + (t.salary / 1e6).toFixed(2) + 'M per season' + (t.salary === dm.salary ? ' · asking' : t.salary === dm.minimum ? ' · minimum' : t.salary === dm.maximum ? ' · maximum' : '');
@@ -789,7 +800,7 @@
           ]));
         });
         structure.textContent = sch.structure + (sch.option === 'player' ? ' (player option)' : sch.option === 'team' ? ' (team option)' : '');
-        total.textContent = money(sch.total) + (sch.type === 'minimum' ? ' (minimum scale)' : t.years > 1 ? ' (' + Math.round(window.HDContractRules.RAISE * 100) + '% annual raises)' : '');
+        total.textContent = money(sch.total) + (sch.type === 'minimum' ? ' (minimum scale)' : t.years > 1 ? (window.HDContractRules.raiseOf(LR) ? ' (' + Math.round(window.HDContractRules.raiseOf(LR) * 100) + '% annual raises)' : ' (flat salary)') : '');
         guaranteed.textContent = money(sch.secured);
         unsecured.textContent = money(sch.unsecured) + (sch.unsecured ? ' (vests on each season’s guarantee date)' : '');
         optionalRow.hidden = !sch.option;

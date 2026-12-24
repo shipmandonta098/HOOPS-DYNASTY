@@ -72,7 +72,7 @@ ok(rows.every(function (r) { return r.line === null; }), 'no stats for players w
 /* --- signing rules ---------------------------------------------------------------- */
 console.log('Signing rules');
 var ov = FA.overview(s0, user);
-ok(ov.rosterCount === s0.league.rules.rosterSize && ov.spots === 0 && ov.cap === (s0.finances.config.salaryCap) && ov.minContract === Rules.minimumFor(0, ov.cap), 'overview: full roster, cap, limits from the rules');
+ok(ov.rosterCount === s0.league.rules.rosterSize && ov.spots === 0 && ov.cap === (s0.finances.config.salaryCap) && ov.minContract === Rules.minimumFor(0, ov.cap, s0.league.rules), 'overview: full roster, cap, limits from the rules');
 var target = hi[0];
 ok(FA.canSign(s0, user, target.player.id, target.demand.salary, target.demand.years).reason === 'roster-full', 'full roster: can’t sign without a release');
 var mine = s0.players.filter(function (p) { return p.teamId === user; }).sort(function (a, b) { return a.overall - b.overall; });
@@ -80,7 +80,7 @@ var cut = mine[0].id;
 var withCut = FA.canSign(s0, user, target.player.id, target.demand.salary, target.demand.years, { releaseId: cut });
 ok(withCut.ok || withCut.reason === 'over-cap', 'releasing a player opens the spot (' + (withCut.exception || withCut.reason) + ')');
 var minP = rows.filter(function (r) { return r.player.experience === 0; })[0] || rows[0];
-var mn = Rules.minimumFor(minP.player.experience, ov.cap);
+var mn = Rules.minimumFor(minP.player.experience, ov.cap, s0.league.rules);
 ok(FA.canSign(s0, user, minP.player.id, mn - 10000, 1, { releaseId: cut }).reason === 'below-minimum', 'below the minimum is refused');
 ok(FA.canSign(s0, user, minP.player.id, mn, 6, { releaseId: cut }).reason === 'years', 'more than 5 years is refused');
 // over the cap: an over-cap team gets the minimum exception only
@@ -423,7 +423,7 @@ var roomW = FA.overview(sw, uw).capSpace, cheapW = null, cheapT = null;
 cpuW.some(function (tid) {
   return byOvr(tid).slice().reverse().some(function (p) {
     var k = K.activeContract(sw, p.id), y = k && K.yearFor(k, sw.calendar.seasonYear);
-    if (!y || !(y.salary <= roomW || y.salary <= Rules.minimumFor(p.experience || 0, sw.league.finances ? FA.overview(sw, uw).cap : FA.overview(sw, uw).cap))) return false;
+    if (!y || !(y.salary <= roomW || y.salary <= Rules.minimumFor(p.experience || 0, FA.overview(sw, uw).cap, sw.league.rules))) return false;
     cheapW = p; cheapT = tid; return true;
   });
 });

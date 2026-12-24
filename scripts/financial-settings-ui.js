@@ -1,0 +1,276 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Financial Rules settings (shared by Settings › Financial
+   Rules and New Dynasty › League Rules). Rendering only: the rules, their
+   validation, the summary, the warnings and the payroll preview come from
+   HDFinancialRules (the same arithmetic contracts, free agency and the tax use).
+
+   Sections: Salary Cap and Payroll (cap, payroll preview), Luxury Tax
+   (threshold, flat multiplier or progressive brackets), Contract Regulations
+   (minimum and maximum salary, contract length, raises, guarantee and option
+   types), Financial Exceptions (10-day contracts, hardship exceptions, the
+   exceptions that are always on) and Financial Summary. Settings whose parent
+   is off are hidden. Nothing is saved by adjusting a field.
+
+   Money is typed in millions ($M) and stored in whole dollars; the tax
+   multiplier and bracket rates are typed as decimals (1.5) and stored in
+   hundredths (150); the minimum as a percent of the cap (0.82) is stored in
+   hundredths of a percent (82).
+
+   HDFinancialSettingsUI.build(opts) -> { sections: [Element], values(), set(rules), refresh() -> { errors },
+                                         showErrors(errors), focusError() }
+     opts.prefix        unique id prefix
+     opts.rules         initial rule values
+     opts.save          Settings: the dynasty (your payroll in the preview); omitted in New Dynasty
+     opts.rosterSize()  the roster size in the form now
+     opts.timing()      optional text: when changes take effect
+     opts.lockNote(key) optional element under a field (Settings: scheduled change)
+     opts.onChange()    called after every change
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  var dom = window.HDDom;
+  var el = dom.el;
+  function D() { return window.HDDynasty; }
+  function F() { return window.HDFinancialRules; }
+
+  var KEYS = window.HDFinancialRules.KEYS.concat(['hardshipPlayers', 'hardshipGames', 'hardshipDays']);
+  var SEGS = ['taxMode', 'minSalaryMode', 'partialGuarantees', 'nonGuaranteed', 'playerOptions', 'teamOptions', 'tenDay', 'tenDayOpens', 'hardship'];
+  var SELECTS = ['maxSalaryMode', 'maxYears', 'maxYearsOwn', 'maxRaise', 'tenDayDays', 'tenDayMax', 'hardshipMaxSpots', 'hardshipPlayers', 'hardshipGames', 'hardshipDays'];
+  var MONEY = ['salaryCap', 'luxuryTax', 'taxBracketSize', 'minSalary', 'maxSalary'];
+
+  function m(v) { return Number.isFinite(v) ? String(Math.round(v / 1e4) / 100) : ''; }               // dollars -> "7.5"
+  function dec(v, d) { return Number.isFinite(v) ? String(Math.round(v) / d) : ''; }                   // 150 -> "1.5"
+  function num(s) { var t = String(s == null ? '' : s).replace(/[$,\s%×x]/gi, ''); return t === '' || isNaN(Number(t)) ? NaN : Number(t); }
+  function money(v) { return v == null || !Number.isFinite(v) ? '—' : (v < 0 ? '−' : '') + F().moneyLabel(Math.abs(v)); }
+
+  function build(opts) {
+    var Dy = D(), FR = F(), O = FR.OPTIONS, L = FR.LIMITS, HO = Dy.RULE_OPTIONS, P = opts.prefix, nodes = {};
+    var r0 = Object.assign({}, Dy.DEFAULT_RULES, opts.rules || {});
+
+    function fid(k) { return P + '-' + k; }
+    function hint(k, text) { return el('p', { class: 'hd-hint', id: fid(k) + '-hint', 'data-fs-hint': k, text: text || '' }); }
+    function error(k) { return el('p', { class: 'hd-error', id: fid(k) + '-error', 'data-fs-error': k }); }
+    function note(k) { return opts.lockNote ? opts.lockNote(k) : null; }
+    function describedBy(k) { return fid(k) + '-hint ' + fid(k) + '-error'; }
+    function field(k, label, control, hintText) {
+      var f = el('div', { class: 'hd-field gss-field fs-field', 'data-field': k, 'data-fs-field': k }, [
+        el('label', { class: 'hd-label', for: fid(k), text: label }), control, hint(k, hintText), error(k), note(k)
+      ]);
+      nodes[k + 'Field'] = f;
+      return f;
+    }
+    function select(k, label, items, hintText) {
+      var s = el('select', { class: 'hd-select', id: fid(k), 'data-fs': k, 'aria-describedby': describedBy(k) },
+        items.map(function (it) { return el('option', { value: String(it.value), text: it.label }); }));
+      nodes[k] = s;
+      return field(k, label, el('div', { class: 'hd-select-wrap' }, [s]), hintText);
+    }
+    function range(lo, hi, unit, k) {
+      var out = [];
+      for (var n = lo; n <= hi; n++) out.push({ value: n, label: unit(n) + (n === Dy.DEFAULT_RULES[k] ? ' (default)' : '') });
+      return out;
+    }
+    function seg(k, label, hintText) {
+      var o = O[k];
+      var f = el('fieldset', { class: 'hd-field nd-fieldset gss-field fs-field', 'data-field': k, 'data-fs-field': k }, [
+        el('legend', { class: 'hd-label', text: label }),
+        el('div', { class: 'hd-segmented nd-seg-full', id: fid(k) }, Object.keys(o).map(function (v) {
+          return el('label', null, [el('input', { type: 'radio', name: fid(k), value: v, 'data-fs': k }), el('span', { text: o[v].label })]);
+        })),
+        hint(k, hintText), error(k), note(k)
+      ]);
+      nodes[k + 'Field'] = f;
+      return f;
+    }
+    // a text input with a prefix / suffix ($ … M, … %, × …)
+    function input(k, label, pre, post, max, hintText) {
+      var i = el('input', { class: 'hd-input fs-num', id: fid(k), type: 'text', inputmode: 'decimal', maxlength: String(max || 7), 'data-fs': k, 'aria-describedby': describedBy(k) });
+      nodes[k] = i;
+      return field(k, label, el('div', { class: 'nd-money fs-money' + (k === 'taxRates' ? ' is-long' : '') }, [el('span', { 'aria-hidden': 'true', text: pre || '' }), i, el('span', { 'aria-hidden': 'true', text: post || '' })]), hintText);
+    }
+
+    nodes.preview = el('input', { class: 'hd-input fs-num', id: fid('preview'), type: 'text', inputmode: 'decimal', maxlength: '7', 'aria-describedby': fid('preview') + '-hint' });
+    var previewOut = el('dl', { class: 'sch-dl fs-preview', 'aria-live': 'polite' });
+    var problems = el('div', { class: 'sch-problems', 'aria-live': 'polite' });
+    var summaryBox = el('div', { class: 'sch-summary fs-summary' });
+    var timing = el('p', { class: 'hd-hint sch-timing fs-timing', hidden: true });
+    var you = opts.save && window.HDContracts ? window.HDContracts.teamPayroll(opts.save, opts.save.userTeamId) : null;
+
+    var sections = [
+      el('section', { class: 'hd-panel gs-panel sch-panel fs-panel', 'aria-labelledby': fid('h-cap') }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-cap'), text: 'Salary Cap and Payroll' }),
+        el('p', { class: 'hd-hint', text: 'Soft cap: over the cap, teams can still re-sign their own players (Bird rights), sign minimum contracts and complete trades.' }),
+        input('salaryCap', 'Salary Cap', '$', 'M', 7),
+        el('div', { class: 'hd-field gss-field fs-field' }, [
+          el('label', { class: 'hd-label', for: fid('preview'), text: 'Payroll Preview' }),
+          el('div', { class: 'nd-money fs-money' }, [el('span', { 'aria-hidden': 'true', text: '$' }), nodes.preview, el('span', { 'aria-hidden': 'true', text: 'M' })]),
+          el('p', { class: 'hd-hint', id: fid('preview') + '-hint', text: you != null ? 'Starts at your current payroll. Try any payroll: nothing changes.' : 'Try any payroll: nothing changes.' }),
+          previewOut
+        ])
+      ]),
+      el('section', { class: 'hd-panel gs-panel sch-panel fs-panel', 'aria-labelledby': fid('h-tax') }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-tax'), text: 'Luxury Tax' }),
+        input('luxuryTax', 'Luxury Tax Threshold', '$', 'M', 7, 'Teams with payroll above this line pay luxury tax. It can equal the cap but not be below it.'),
+        seg('taxMode', 'Tax Method'),
+        input('taxRate', 'Tax Multiplier', '×', null, 5, 'Tax per $1 over the threshold, 0–10. At ×1.5, $10M over costs $15M.'),
+        input('taxBracketSize', 'Bracket Size', '$', 'M', 6, 'Each bracket above the threshold.'),
+        input('taxRates', 'Bracket Rates', '×', null, 40, 'Tax per $1 in each bracket, separated by commas (1–8 brackets). Brackets past the list add 0.5 each.')
+      ]),
+      el('section', { class: 'hd-panel gs-panel sch-panel fs-panel fs-wide', 'aria-labelledby': fid('h-contracts') }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-contracts'), text: 'Contract Regulations' }),
+        el('p', { class: 'hd-hint', text: 'For contracts signed from now on: deals already signed never change.' }),
+        el('div', { class: 'fs-row' }, [
+          seg('minSalaryMode', 'Minimum Salary'),
+          input('minSalary', 'Minimum Salary Amount', '$', 'M', 6),
+          input('minSalaryPct', 'Minimum Salary (Share of Cap)', null, '%', 5),
+          select('maxSalaryMode', 'Maximum Salary', Object.keys(O.maxSalaryMode).map(function (k) { return { value: k, label: O.maxSalaryMode[k].label + (k === Dy.DEFAULT_RULES.maxSalaryMode ? ' (default)' : '') }; })),
+          input('maxSalaryPct', 'Maximum Salary (Share of Cap)', null, '%', 3),
+          input('maxSalary', 'Maximum Salary Amount', '$', 'M', 7)
+        ]),
+        el('div', { class: 'fs-row' }, [
+          select('maxYears', 'Maximum Contract Length', range(L.maxYears.min, L.maxYears.max, function (x) { return x + (x === 1 ? ' season' : ' seasons'); }, 'maxYears'), 'Signing another team’s free agent, and converting a 10-day contract.'),
+          select('maxYearsOwn', 'Maximum Length Re-signing Own Players', range(L.maxYearsOwn.min, L.maxYearsOwn.max, function (x) { return x + (x === 1 ? ' season' : ' seasons'); }, 'maxYearsOwn'), 'Re-signing your own free agent (Bird rights) and extensions.'),
+          select('maxRaise', 'Annual Raises', range(L.maxRaise.min, L.maxRaise.max, function (x) { return x ? x + '% a season' : 'None (flat salaries)'; }, 'maxRaise'), 'Multi-year deals rise by this much each season. Rookie-scale deals follow the Draft & Lottery settings.')
+        ]),
+        el('div', { class: 'fs-row' }, [
+          seg('partialGuarantees', 'Partially Guaranteed Contracts'),
+          seg('nonGuaranteed', 'Non-Guaranteed Contracts'),
+          seg('playerOptions', 'Player Options'),
+          seg('teamOptions', 'Team Options')
+        ]),
+        el('p', { class: 'hd-hint', text: 'Fully guaranteed contracts are always allowed (rookie-scale deals and offer sheets are fully guaranteed). Rookie-scale team options follow the Draft & Lottery settings.' })
+      ]),
+      el('section', { class: 'hd-panel gs-panel sch-panel fs-panel fs-wide', 'aria-labelledby': fid('h-exc') }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-exc'), text: 'Financial Exceptions' }),
+        el('div', { class: 'fs-row' }, [
+          seg('tenDay', '10-Day Contracts'),
+          select('tenDayDays', 'Contract Length', range(L.tenDayDays.min, L.tenDayDays.max, function (x) { return x + ' days'; }, 'tenDayDays'), 'Or 3 team games, whichever ends later.'),
+          select('tenDayMax', 'Per Player and Team', range(L.tenDayMax.min, L.tenDayMax.max, function (x) { return x + (x === 1 ? ' contract' : ' contracts'); }, 'tenDayMax'), 'Standard 10-day deals with one team in a season; then only a standard contract.'),
+          seg('tenDayOpens', 'Signing Window')
+        ]),
+        el('div', { class: 'fs-row' }, [
+          seg('hardship', 'Hardship Exceptions', 'Temporary roster spots for hardship 10-day contracts when enough players are out with injuries or illness. Rest, fatigue and day-to-day knocks don’t count.'),
+          select('hardshipPlayers', 'Players Out', range(HO.hardshipPlayers.min, HO.hardshipPlayers.max, function (x) { return x + ' players'; }, 'hardshipPlayers')),
+          select('hardshipGames', 'Consecutive Games Missed (each)', range(HO.hardshipGames.min, HO.hardshipGames.max, function (x) { return x + (x === 1 ? ' game' : ' games'); }, 'hardshipGames')),
+          select('hardshipDays', 'Still Expected Out (each)', range(HO.hardshipDays.min, HO.hardshipDays.max, function (x) { return x + ' days'; }, 'hardshipDays')),
+          select('hardshipMaxSpots', 'Temporary Roster Spots', range(L.hardshipMaxSpots.min, L.hardshipMaxSpots.max, function (x) { return 'Up to ' + x + (x === 1 ? ' spot' : ' spots'); }, 'hardshipMaxSpots'))
+        ]),
+        el('p', { class: 'hd-hint', text: 'Always on: Bird rights, the minimum-salary exception and the rookie scale. The game has no mid-level, bi-annual or traded-player exceptions.' })
+      ]),
+      el('section', { class: 'hd-panel gs-panel sch-panel fs-panel fs-wide', 'aria-labelledby': fid('h-summary') }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-summary'), text: 'Financial Summary' }),
+        problems, summaryBox, timing
+      ])
+    ];
+
+    function radio(k) { var x = null; sections.forEach(function (sec) { var i = sec.querySelector('input[name="' + fid(k) + '"]:checked'); if (i) x = i.value; }); return x; }
+    function setRadio(k, v) { sections.forEach(function (sec) { sec.querySelectorAll('input[name="' + fid(k) + '"]').forEach(function (i) { i.checked = i.value === String(v); }); }); }
+
+    function values() {
+      var v = {};
+      MONEY.forEach(function (k) { v[k + 'M'] = nodes[k].value; });
+      SEGS.forEach(function (k) { v[k] = radio(k); });
+      SELECTS.forEach(function (k) { v[k] = k === 'maxSalaryMode' ? nodes[k].value : Number(nodes[k].value); });
+      var tr = num(nodes.taxRate.value), mp = num(nodes.minSalaryPct.value), xp = num(nodes.maxSalaryPct.value);
+      v.taxRate = isNaN(tr) ? nodes.taxRate.value : Math.round(tr * 100);
+      v.minSalaryPct = isNaN(mp) ? nodes.minSalaryPct.value : Math.round(mp * 100);
+      v.maxSalaryPct = isNaN(xp) ? nodes.maxSalaryPct.value : xp;
+      var rates = String(nodes.taxRates.value).split(',').map(function (s) { return num(s); });
+      v.taxRates = rates.some(isNaN) ? 'x' : rates.map(function (x) { return Math.round(x * 100); }).join(',');
+      return v;
+    }
+    function set(r) {
+      var x = Object.assign({}, Dy.DEFAULT_RULES, r || {});
+      MONEY.forEach(function (k) { nodes[k].value = m(x[k]); });
+      SEGS.forEach(function (k) { setRadio(k, x[k]); });
+      SELECTS.forEach(function (k) { nodes[k].value = String(x[k]); });
+      nodes.taxRate.value = dec(x.taxRate, 100);
+      nodes.minSalaryPct.value = dec(x.minSalaryPct, 100);
+      nodes.maxSalaryPct.value = String(x.maxSalaryPct);
+      nodes.taxRates.value = FR.parseRates(x.taxRates).map(function (h) { return dec(h, 100); }).join(', ');
+      if (!nodes.preview.value) nodes.preview.value = m(you != null ? you : x.salaryCap);
+      refresh();
+    }
+
+    /* --- refresh ----------------------------------------------------------------------------------- */
+
+    function show(node, on) { if (node) node.hidden = !on; }
+    function row(term, value) { return el('div', { class: 'sch-pair' }, [el('dt', { text: term }), el('dd', null, [el('span', { text: value })])]); }
+    var last = null;
+    function refresh() {
+      var raw = values(), check = Dy.validateRules(Object.assign({}, Dy.DEFAULT_RULES, raw)), v = check.values;
+      var flat = raw.taxMode === 'flat', fixedMin = raw.minSalaryMode === 'fixed', mx = nodes.maxSalaryMode.value;
+      show(nodes.taxRateField, flat); show(nodes.taxBracketSizeField, !flat); show(nodes.taxRatesField, !flat);
+      show(nodes.minSalaryField, fixedMin); show(nodes.minSalaryPctField, !fixedMin);
+      show(nodes.maxSalaryPctField, mx === 'pct' || mx === 'tiers'); show(nodes.maxSalaryField, mx === 'fixed');
+      var ten = raw.tenDay === 'on', hs = ten && raw.hardship === 'on';
+      ['tenDayDaysField', 'tenDayMaxField', 'tenDayOpensField'].forEach(function (k) { show(nodes[k], ten); });
+      show(nodes.hardshipField, ten);
+      ['hardshipPlayersField', 'hardshipGamesField', 'hardshipDaysField', 'hardshipMaxSpotsField'].forEach(function (k) { show(nodes[k], hs); });
+      // hints from the options, then the computed ones
+      sections.forEach(function (sec) {
+        sec.querySelectorAll('[data-fs-hint]').forEach(function (p) {
+          var k = p.getAttribute('data-fs-hint'), o = O[k];
+          if (o && o[raw[k]] && o[raw[k]].detail) p.textContent = o[raw[k]].detail;
+        });
+      });
+      var errs = {};
+      Object.keys(check.errors).forEach(function (k) { if (KEYS.indexOf(k) !== -1) errs[k] = check.errors[k]; });
+      var ok = !Object.keys(errs).length;
+      function hintOf(k, text) { var p = sections.map(function (s) { return s.querySelector('[data-fs-hint="' + k + '"]'); }).filter(Boolean)[0]; if (p) p.textContent = text; }
+      hintOf('minSalary', ok ? 'For a player with no experience. Veterans’ minimums rise with experience, up to ' + money(FR.minimumFor(v, 10, v.salaryCap)) + ' at 10+ seasons.' : 'For a player with no experience; veterans’ minimums rise with experience.');
+      hintOf('minSalaryPct', ok ? money(FR.minimumFor(v, 0, v.salaryCap)) + ' at this cap for a player with no experience, up to ' + money(FR.minimumFor(v, 10, v.salaryCap)) + ' at 10+ seasons. Moves with the cap.' : 'Moves with the cap; veterans’ minimums rise with experience.');
+      hintOf('maxSalaryMode', ok ? (mx === 'none' ? 'No individual maximum: a contract still can’t pay more than the whole cap (' + money(v.salaryCap) + ') in a season.'
+        : mx === 'tiers' ? money(FR.maximumFor(v, 0, v.salaryCap)) + ' (0–6 seasons), ' + money(FR.maximumFor(v, 7, v.salaryCap)) + ' (7–9), ' + money(FR.maximumFor(v, 10, v.salaryCap)) + ' (10+). The share is for 10+ seasons; 5 and 10 points less below that.'
+        : 'First-year salary of ' + money(FR.maximumFor(v, 0, v.salaryCap)) + ' for every player.') : '');
+      // payroll preview (nothing changes)
+      previewOut.textContent = '';
+      var pv = num(nodes.preview.value);
+      if (ok && !isNaN(pv) && pv >= 0) {
+        var pr = FR.preview(v, Math.round(pv * 1e6));
+        previewOut.appendChild(row(pr.capSpace >= 0 ? 'Cap space' : 'Over the cap', money(Math.abs(pr.capSpace))));
+        previewOut.appendChild(row(pr.overTax ? 'Over the tax line' : 'Under the tax line', money(pr.overTax ? pr.overTax : v.luxuryTax - pr.payroll)));
+        previewOut.appendChild(row('Luxury tax bill', pr.tax ? money(pr.tax) : 'None'));
+      } else previewOut.appendChild(row('Luxury tax bill', '—'));
+      // problems and summary
+      problems.textContent = '';
+      Object.keys(errs).forEach(function (k) { problems.appendChild(el('p', { class: 'sch-problem is-error' }, [dom.icon('alert'), el('span', { text: errs[k] })])); });
+      if (ok) FR.warnings(v, opts.rosterSize ? opts.rosterSize() : v.rosterSize).forEach(function (t) { problems.appendChild(el('p', { class: 'sch-problem is-warning' }, [dom.icon('alert'), el('span', { text: t })])); });
+      summaryBox.textContent = '';
+      if (ok) {
+        var dl = el('dl', { class: 'sch-dl' });
+        FR.summary(v).forEach(function (r) { dl.appendChild(row(r.label, r.value)); });
+        summaryBox.appendChild(dl);
+      } else summaryBox.appendChild(el('p', { class: 'hd-hint', text: 'Fix the problems above to see the summary.' }));
+      var t = opts.timing ? opts.timing() : '';
+      timing.textContent = t || ''; timing.hidden = !t;
+      last = { errors: errs };
+      if (opts.onChange) opts.onChange();
+      return last;
+    }
+
+    function showErrors(errors) {
+      sections.forEach(function (sec) {
+        sec.querySelectorAll('[data-fs-error]').forEach(function (p) {
+          var k = p.getAttribute('data-fs-error');
+          p.textContent = errors[k] || '';
+          var inp = nodes[k] || sec.querySelector('#' + fid(k) + ' input');
+          if (inp) inp.setAttribute('aria-invalid', errors[k] ? 'true' : 'false');
+        });
+      });
+    }
+
+    sections.forEach(function (sec) {
+      sec.addEventListener('change', function () { refresh(); });
+      sec.addEventListener('input', function (e) { if (e.target.tagName === 'INPUT' && e.target.type === 'text') refresh(); });
+    });
+    set(r0);
+
+    return { sections: sections, values: values, set: set, refresh: refresh, showErrors: showErrors, result: function () { return last; },
+      focusError: function () { var x = sections.map(function (s) { return s.querySelector('[aria-invalid="true"]'); }).filter(Boolean)[0]; if (x) x.focus(); return !!x; } };
+  }
+
+  window.HDFinancialSettingsUI = { build: build, KEYS: KEYS,
+    DEFAULT_TEXT: 'Financial defaults filled in: a $150M soft cap, a $168M luxury tax line taxed at ×1.5, a $1.2M minimum, a maximum of 35% of the cap, contracts up to 5 seasons with 5% raises, and every contract type and exception on.' };
+})();

@@ -175,7 +175,7 @@ G.advanceDay(st);
 var full10 = FA.shortCheck(st, u, tp.id, '10-day');
 ok(!full10.ok && full10.reason === 'roster-full', 'needs an open roster spot');
 var rel = worst(st), chk = FA.shortCheck(st, u, tp.id, '10-day', { releaseId: rel.id });
-var minFor = Rules.minimumFor(tp.experience || 0, st.finances.config.salaryCap);
+var minFor = Rules.minimumFor(tp.experience || 0, st.finances.config.salaryCap, st.league.rules);
 ok(chk.ok && chk.total === Math.round(minFor * chk.term.days / chk.term.seasonDays), 'compensation is the prorated minimum: ' + minFor + ' × ' + chk.term.days + ' / ' + chk.term.seasonDays + ' days = ' + chk.total);
 // 10 days or 3 games, whichever is longer, for every date of the window
 var bt = K.seasonBounds(st, Y), bad = 0, longer = 0, gs = require('../scripts/schedule.js').teamGames(st, Y, u).filter(function (g) { return g.phase === 'regular'; });
@@ -206,7 +206,7 @@ ok(ec.years[0].paid === ec.years[0].salary && withIt - without === ec.years[0].c
 ok(!!st.freeAgents.filter(function (q) { return q.id === tp.id; })[0] && txOf(st, tp.id, '10-day-expired').length === 1, 'back in the pool; expiry logged; stats and history kept (' + txOf(st, tp.id).length + ' transactions)');
 var nt = notices(st);
 ok(nt.some(function (h) { return /10-day contract ends/.test(h); }) && nt.some(function (h) { return /eligible for a second 10-day/.test(h); }), 'notices: ending soon, eligible for a second 10-day');
-var bird = FA.canSign(st, u, tp.id, Rules.maximumFor(0, st.finances.config.salaryCap), 1, { ignoreRoster: true });
+var bird = FA.canSign(st, u, tp.id, Rules.maximumFor(0, st.finances.config.salaryCap, st.league.rules), 1, { ignoreRoster: true });
 ok(!bird.ok || bird.exception !== 'bird-rights', 'a 10-day deal gives no Bird rights');
 // second, then the limit
 if (mine(st).length >= st.league.rules.rosterSize) FA.release(st, u, worst(st).id);

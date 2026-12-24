@@ -1,0 +1,12 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Financial Rules settings (scripts/financial-settings-ui.js)
+   Shared by Settings › Financial Rules and New Dynasty › League Rules.
+   Panels reuse the scheduling panel styles (.sch-panel, .sch-dl, .sch-problems)
+   and the money inputs of New Dynasty (.nd-money).
+   ========================================================================== */
+.fs-grid .fs-wide { grid-column: 1 / -1; }
+.fs-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 0 1.25rem; align-items: start; }
+.fs-money.is-long { grid-template-columns: auto minmax(0, 16rem) auto; }
+.fs-preview { margin-top: 0.5rem; }
+.fs-field[hidden], .fs-panel[hidden] { display: none; }
+.fs-panel > .hd-hint { margin-bottom: 0.75rem; }

@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="styles/schedule-settings.css">
   <link rel="stylesheet" href="styles/personnel-settings.css">
   <link rel="stylesheet" href="styles/draft-settings.css">
+  <link rel="stylesheet" href="styles/financial-settings.css">
   <link rel="stylesheet" href="styles/load-dynasty.css">
   <link rel="stylesheet" href="styles/owner-welcome.css">
   <link rel="stylesheet" href="styles/game.css">
@@ -794,28 +795,6 @@
               </div>
             </section>
 
-            <section class="hd-panel nd-panel" aria-labelledby="nd-rules-finances">
-              <h2 class="hd-eyebrow" id="nd-rules-finances">Finances</h2>
-              <div class="hd-field">
-                <label class="hd-label" for="nd-salary-cap">Salary Cap</label>
-                <div class="nd-money">
-                  <span aria-hidden="true">$</span>
-                  <input class="hd-input" id="nd-salary-cap" data-rule="salaryCapM" type="text" inputmode="decimal" maxlength="6" aria-describedby="nd-salaryCap-error">
-                  <span aria-hidden="true">M</span>
-                </div>
-                <p class="hd-error" id="nd-salaryCap-error" data-rule-error="salaryCap"></p>
-              </div>
-              <div class="hd-field">
-                <label class="hd-label" for="nd-luxury-tax">Luxury Tax Threshold</label>
-                <div class="nd-money">
-                  <span aria-hidden="true">$</span>
-                  <input class="hd-input" id="nd-luxury-tax" data-rule="luxuryTaxM" type="text" inputmode="decimal" maxlength="6" aria-describedby="nd-luxuryTax-hint nd-luxuryTax-error">
-                  <span aria-hidden="true">M</span>
-                </div>
-                <p class="hd-hint" id="nd-luxuryTax-hint">Teams with payroll above this line pay luxury tax.</p>
-                <p class="hd-error" id="nd-luxuryTax-error" data-rule-error="luxuryTax"></p>
-              </div>
-            </section>
             <!-- Game Length: fields built from HDDynasty.RULE_OPTIONS (scripts/new-dynasty.js) -->
             <section class="hd-panel nd-panel nd-schedule-rules" aria-labelledby="nd-rules-game-length">
               <h2 class="hd-eyebrow" id="nd-rules-game-length">Game Length</h2>
@@ -861,6 +840,15 @@
             </div>
             <p class="gss-category-sub">The rookie draft, the lottery, prospect generation, draft-pick trading and rookie contracts, checked against the league you set up. The first class is generated with these settings.</p>
             <div class="nd-rules-grid gss-grid ds-grid" data-draft-rules></div>
+          </div>
+          <!-- Financial Rules: built by scripts/financial-settings-ui.js (shared with Settings › Financial Rules) -->
+          <div class="gss-category nd-financial" aria-labelledby="nd-financial-title">
+            <div class="gss-category-head">
+              <h2 class="gss-category-title" id="nd-financial-title">Financial Rules</h2>
+              <button class="hd-btn is-quiet" type="button" data-fs-defaults>Restore financial defaults</button>
+            </div>
+            <p class="gss-category-sub">The salary cap, luxury tax, contract regulations and exceptions. Opening contracts and payrolls are generated under these rules.</p>
+            <div class="nd-rules-grid gss-grid fs-grid" data-financial-rules></div>
           </div>
           <div class="nd-rules-foot">
             <p class="hd-hint">These rules apply only to this dynasty.</p>
@@ -1141,6 +1129,7 @@
   <script src="scripts/playoff-format.js"></script>
   <script src="scripts/personnel.js"></script>
   <script src="scripts/draft-rules.js"></script>
+  <script src="scripts/financial-rules.js"></script>
   <script src="scripts/pick-protections.js"></script>
   <script src="scripts/injuries.js"></script>
   <script src="scripts/ratings.js"></script>
@@ -1262,6 +1251,7 @@
   <script src="scripts/playoff-settings-ui.js"></script>
   <script src="scripts/personnel-settings-ui.js"></script>
   <script src="scripts/draft-settings-ui.js"></script>
+  <script src="scripts/financial-settings-ui.js"></script>
   <script src="scripts/game-settings.js"></script>
   <script src="scripts/presets.js"></script>
   <script src="scripts/preset-store.js"></script>

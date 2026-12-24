@@ -125,14 +125,14 @@
   var node = typeof module === 'object' && module.exports;
   var api = factory(function () {
     if (node) return {
-      R: require('./random.js'), Season: require('./season.js'), Rules: require('../data/contract-rules.js'), Contracts: require('./contracts.js'),
+      R: require('./random.js'), Season: require('./season.js'), Rules: require('../data/contract-rules.js'), FinRules: require('./financial-rules.js'), Contracts: require('./contracts.js'),
       Roster: require('./roster.js'), Ratings: require('./player-ratings.js'), Personnel: require('./personnel.js'), Portraits: require('./portraits.js'), Identity: require('./player-identity.js'),
       Bio: require('./player-bio.js'), Career: require('./player-career.js'), Morale: require('./morale.js'), Mental: require('./player-mental.js'),
       Tendencies: require('./player-tendencies.js'), CareerStats: require('./career-stats.js'), Tx: require('./transactions.js'), Schedule: require('./schedule.js'),
       Staff: require('./coaching-staff.js'), News: require('./news.js')
     };
     return {
-      R: root.HDRandom, Season: root.HDSeason, Rules: root.HDContractRules, Contracts: root.HDContracts, Roster: root.HDRoster, Ratings: root.HDPlayerRatings, Personnel: root.HDPersonnel,
+      R: root.HDRandom, Season: root.HDSeason, Rules: root.HDContractRules, FinRules: root.HDFinancialRules, Contracts: root.HDContracts, Roster: root.HDRoster, Ratings: root.HDPlayerRatings, Personnel: root.HDPersonnel,
       Portraits: root.HDPortraits, Identity: root.HDPlayerIdentity, Bio: root.HDPlayerBio, Career: root.HDPlayerCareer, Morale: root.HDMorale,
       Mental: root.HDPlayerMental, Tendencies: root.HDTendencies, CareerStats: root.HDCareerStats, Tx: root.HDTransactions, Schedule: root.HDSchedule,
       Staff: root.HDStaff, News: root.HDNews
@@ -192,6 +192,14 @@
   function cap(save) { return (save.finances && save.finances.config && save.finances.config.salaryCap) || save.league.rules.salaryCap; }
   function tax(save) { return (save.finances && save.finances.config && save.finances.config.luxuryTax) || save.league.rules.luxuryTax; }
   function rosterMax(save) { return save.league.rules.rosterSize; }
+  // Financial Rules (scripts/financial-rules.js): contract length, guarantee and option limits
+  function yearLimit(save, own) { return deps().FinRules.maxYears(save.league.rules, own); }
+  function minimumYears(save) { return Math.min(CONFIG.minimumMaxYears, yearLimit(save, false)); }
+  /** Why this guarantee can't go on a new deal (null: allowed). */
+  function guaranteeProblem(save, g) {
+    var kind = g && (g.kind === 'partial' || g.kind === 'none') ? g.kind : 'full';
+    return deps().FinRules.guaranteeAllowed(save.league.rules, kind) ? null : 'guarantee-off';
+  }
 
   /* --- generation ----------------------------------------------------------------- */
 
@@ -332,7 +340,7 @@
   function demand(save, p, line) {
     var d = deps(), C = cap(save), Y = save.calendar.seasonYear;
     var exp = Number.isInteger(p.experience) ? p.experience : 0;
-    var min = d.Rules.minimumFor(exp, C), max = d.Rules.maximumFor(exp, C);
+    var min = d.Rules.minimumFor(exp, C, save.league.rules), max = d.Rules.maximumFor(exp, C, save.league.rules);
     var r = d.R.rng('fa-ask:' + seed(save) + ':' + p.id + ':' + Y);
     var youth = p.age <= 22 ? 0.35 : p.age <= 25 ? 0.2 : 0;
     var eff = p.overall + youth * Math.max(0, (p.potential || p.overall) - p.overall) - Math.max(0, p.age - 31) * 0.8;
@@ -348,6 +356,7 @@
     var salary = clamp(round10k(base), min, max);
     var isMinimum = salary <= min;
     var years = isMinimum ? r.int(1, 2) : p.age <= 24 ? r.int(2, 4) : p.age <= 29 ? r.int(3, 4) : p.age <= 32 ? r.int(2, 3) : r.int(1, 2);
+    years = Math.min(years, yearLimit(save, false));                             // the league's maximum length
     return { salary: salary, years: years, minimum: min, maximum: max, isMinimum: isMinimum };
   }
 
@@ -670,10 +679,17 @@
       rosterCount: count, rosterMax: rosterMax(save), spots: Math.max(0, rosterMax(save) - count - held.count),
       payroll: payroll, cap: C, capSpace: payroll == null ? null : C - payroll - held.salary, tax: tax(save),
       heldSpots: held.count, heldSalary: held.salary,
-      minContract: d.Rules.minimumFor(0, C), maxContract: d.Rules.maximumFor(99, C)
+      minContract: d.Rules.minimumFor(0, C, save.league.rules), maxContract: d.Rules.maximumFor(99, C, save.league.rules)
     };
   }
 
+  /** Longest contract this team may offer him (mode 'extend' | 'convert' | standard). */
+  function contractYearLimit(save, teamId, playerId, mode) {
+    if (mode === 'extend') return yearLimit(save, true);
+    if (mode === 'convert') return yearLimit(save, false);
+    var p = inPool(save, playerId), st = p && status(save, p);
+    return yearLimit(save, !!(p && !(st.type === 'RFA' && st.rightsTeamId !== teamId) && birdRights(save, teamId, p)));
+  }
   function birdRights(save, teamId, p) {
     var c = deps().Contracts.latestContract(save, p.id);
     return !!(c && c.status === 'expired' && c.teamId === teamId && !c.term);   // no Bird rights from a 10-day deal
@@ -712,7 +728,8 @@
     var dm = demand(save, p, opts.line);
     if (!(salary >= dm.minimum)) return { ok: false, reason: 'below-minimum', minimum: dm.minimum };
     if (salary > dm.maximum) return { ok: false, reason: 'above-maximum', maximum: dm.maximum };
-    if (!(years >= 1 && years <= CONFIG.maxYears)) return { ok: false, reason: 'years' };
+    var ownRights = !sheet && birdRights(save, teamId, p);
+    if (!(years >= 1 && years <= yearLimit(save, ownRights))) return { ok: false, reason: 'years', maxYears: yearLimit(save, ownRights) };
     if (sheet && opts.option) return { ok: false, reason: 'sheet-option' };
     var op = optionProblem(save, p, salary, years, opts.option);
     if (op) return { ok: false, reason: op };
@@ -720,8 +737,8 @@
     var room = cap(save) - payroll, extra = sheet ? { sheet: true, rightsTeamId: st.rightsTeamId } : {};
     function yes(exc) { return Object.assign({ ok: true, exception: exc, room: room }, extra); }
     if (salary <= room) return yes('cap-space');
-    if (!sheet && birdRights(save, teamId, p)) return yes('bird-rights');
-    if (salary <= dm.minimum && years <= CONFIG.minimumMaxYears) return yes('minimum');
+    if (ownRights) return yes('bird-rights');
+    if (salary <= dm.minimum && years <= minimumYears(save)) return yes('minimum');
     return Object.assign({ ok: false, reason: 'over-cap', room: room }, extra);
   }
 
@@ -928,7 +945,7 @@
     var held = sheetLoad(save, teamId);
     if (!(opts && opts.ignoreRoster) && roster(save, teamId).length + held.count >= rosterMax(save)) return { ok: false, reason: 'roster-full', salary: w.salary, contract: w.contract };
     var room = cap(save) - (deps().Contracts.teamPayroll(save, teamId) || 0) - held.salary;
-    var min = deps().Rules.minimumFor(p.experience || 0, cap(save));
+    var min = deps().Rules.minimumFor(p.experience || 0, cap(save), save.league.rules);
     if (w.salary > room && w.salary > min) return { ok: false, reason: 'over-cap', salary: w.salary, contract: w.contract, room: room };
     return { ok: true, salary: w.salary, contract: w.contract, room: room };
   }
@@ -963,7 +980,7 @@
   // The CPU's cut to make room for a claim: its worst player, at least 4 OVR below him,
   // with little guaranteed money left
   function cheapCut(save, teamId, p) {
-    var d = deps(), min = d.Rules.minimumFor(0, cap(save));
+    var d = deps(), min = d.Rules.minimumFor(0, cap(save), save.league.rules);
     var worst = roster(save, teamId).slice().sort(function (a, b) { return a.overall - b.overall; })[0];
     if (!worst || worst.overall > p.overall - 4) return null;
     var c = d.Contracts.activeContract(save, worst.id);
@@ -1199,7 +1216,7 @@
       if (talk && talk.until && d.Season.compareDates(save.calendar.currentDate, talk.until) < 0) return;
       var dm = demand(save, p, null);
       // another team's RFA only with cap room, on an offer sheet his team can match
-      var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : !sheet && dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, CONFIG.minimumMaxYears) } : null;
+      var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : !sheet && dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, minimumYears(save)) } : null;
       if (!terms) return;
       // a winning team wants help now; the rest also weigh upside, and a losing one passes on veterans
       var value = p.overall + (!win && p.age <= 23 ? 0.3 * ((p.potential || p.overall) - p.overall) : 0) - (rebuild ? Math.max(0, p.age - 28) : 0);
@@ -1327,9 +1344,9 @@
    */
   function salaries(save, p, salary, years, option, guarantee, startSeason) {
     var d = deps(), C = cap(save), exp = Number.isInteger(p.experience) ? p.experience : 0, Y = startSeason || save.calendar.seasonYear;
-    var min = d.Rules.minimumFor(exp, C), max = d.Rules.maximumFor(exp, C);
+    var min = d.Rules.minimumFor(exp, C, save.league.rules), max = d.Rules.maximumFor(exp, C, save.league.rules);
     var type = salary <= min ? 'minimum' : salary >= max ? 'maximum' : 'veteran', list = [];
-    for (var i = 0; i < years; i++) list.push(type === 'minimum' ? d.Rules.minimumFor(exp + i, C) : Math.round(salary * Math.pow(1 + d.Rules.RAISE, i)));
+    for (var i = 0; i < years; i++) list.push(type === 'minimum' ? d.Rules.minimumFor(exp + i, C, save.league.rules) : Math.round(salary * Math.pow(1 + d.Rules.raiseOf(save.league.rules), i)));
     var total = list.reduce(function (a, b) { return a + b; }, 0);
     var opt = option === 'player' || option === 'team' ? option : null;
     var optional = opt ? list[list.length - 1] : 0;
@@ -1356,6 +1373,7 @@
   function optionProblem(save, p, salary, years, option) {
     if (!option) return null;
     if (option !== 'player' && option !== 'team') return 'option-invalid';
+    if (!deps().FinRules.optionAllowed(save.league.rules, option)) return 'option-off';      // Financial Rules
     if (years < 2) return 'option-length';                                       // needs at least one committed season
     var dm = demand(save, p, null);
     if (salary <= dm.minimum) return 'option-minimum';                           // minimum deals are standard contracts
@@ -1401,6 +1419,7 @@
     var opt = terms.option === 'player' || terms.option === 'team' ? terms.option : null;
     var chk = canSign(save, teamId, playerId, terms.salary, terms.years, { releaseId: terms.releaseId, option: opt });
     if (!chk.ok) return { accepted: false, reason: chk.reason, until: chk.until, minimum: chk.minimum, maximum: chk.maximum };
+    if (!chk.sheet && guaranteeProblem(save, terms.guarantee)) return { accepted: false, reason: 'guarantee-off' };
     var dm = demand(save, p);
     var role = ROLE_LADDER.indexOf(terms.role) !== -1 ? terms.role : desiredRole(save, p);
     var gt = chk.sheet ? guaranteeTerms(null) : guaranteeTerms(terms.guarantee);   // an offer sheet is a guaranteed deal
@@ -1481,7 +1500,7 @@
     var dm = demand(save, p, opts.line);
     if (!(salary >= dm.minimum)) return { ok: false, reason: 'below-minimum', minimum: dm.minimum };
     if (salary > dm.maximum) return { ok: false, reason: 'above-maximum', maximum: dm.maximum };
-    if (!(years >= 1 && years <= CONFIG.maxYears)) return { ok: false, reason: 'years' };
+    if (!(years >= 1 && years <= yearLimit(save, true))) return { ok: false, reason: 'years', maxYears: yearLimit(save, true) };
     var op = optionProblem(save, p, salary, years, opts.option);
     if (op) return { ok: false, reason: op };
     return { ok: true, exception: 'bird-rights' };
@@ -1507,6 +1526,7 @@
     var ex = extensionDemand(save, p, null);
     if (!ex.willing) return { accepted: false, reason: 'rejected', why: 'market', message: voice(p, pick(save, p, 'market', Y)) };
     var role = ROLE_LADDER.indexOf(terms.role) !== -1 ? terms.role : desiredRole(save, p);
+    if (guaranteeProblem(save, terms.guarantee)) return { accepted: false, reason: 'guarantee-off' };
     var gtx = guaranteeTerms(terms.guarantee);
     var ev = evaluate(save, teamId, p, terms.salary, terms.years, ex.demand, role, p.id, opt, Object.assign({ startSeason: Y + 1 }, gtx));   // p.id: he isn't competing with himself for the role
     var key = playerId + '|' + teamId, talks = store(save).talks;
@@ -1556,7 +1576,7 @@
    * -> { start, end, days, games, gamesIn, shortened, seasonDays, intoPostseason } | null (no regular season)
    */
   function termFor(save, teamId, kind, date) {
-    var d = deps(), T = d.Rules.TEN_DAY, b = d.Contracts.seasonBounds(save, save.calendar.seasonYear);
+    var d = deps(), T = d.Rules.tenDayTerms(save.league.rules), b = d.Contracts.seasonBounds(save, save.calendar.seasonYear);
     date = date || save.calendar.currentDate;
     if (!b) return null;
     var left = seasonGames(save, teamId).filter(function (g) { return g.status !== 'final' && d.Season.compareDates(g.date, date) >= 0; });
@@ -1578,7 +1598,9 @@
   function hardshipRules(save) {
     var r = save.league.rules || {}, H = deps().Rules.HARDSHIP;
     function v(k, def) { return Number.isInteger(r[k]) ? r[k] : def; }
-    return { players: v('hardshipPlayers', H.players), games: v('hardshipGames', H.games), days: v('hardshipDays', H.days), maxSpots: H.maxSpots };
+    var fr = deps().FinRules ? deps().FinRules.hardship(r) : { on: true, maxSpots: H.maxSpots };
+    // hardship needs 10-day contracts (the extra spots are for hardship 10-day deals)
+    return { on: fr.on && deps().Rules.tenDayTerms(r).on, players: v('hardshipPlayers', H.players), games: v('hardshipGames', H.games), days: v('hardshipDays', H.days), maxSpots: fr.maxSpots };
   }
   // consecutive team games he has missed: completed games after the injury date up to `date`
   function gamesMissed(save, teamId, inj, date) {
@@ -1612,6 +1634,7 @@
   function hardshipStatus(save, teamId, date) {
     date = date || save.calendar.currentDate;
     var appr = activeApproval(save, teamId), used = hardshipDeals(save, teamId).length, R = hardshipRules(save);
+    if (!R.on) return { available: false, reason: 'hardship-off', qualifies: false, out: [], needed: R.players, eligibleSpots: 0, approval: appr, spots: 0, used: used };
     if (!injuriesTracked(save)) return { available: false, reason: 'no-injury-data', qualifies: false, out: [], needed: R.players, eligibleSpots: 0, approval: appr, spots: 0, used: used };
     var out = qualifyingOut(save, teamId, date), qualifies = out.length >= R.players;
     return { available: true, qualifies: qualifies, out: out.map(function (p) { return p.id; }), needed: R.players,
@@ -1662,8 +1685,9 @@
    */
   function shortCheck(save, teamId, playerId, kind, opts) {
     opts = opts || {};
-    var d = deps(), Y = save.calendar.seasonYear, date = save.calendar.currentDate, T = d.Rules.TEN_DAY;
+    var d = deps(), Y = save.calendar.seasonYear, date = save.calendar.currentDate, T = d.Rules.tenDayTerms(save.league.rules);
     kind = kind === 'hardship' ? 'hardship' : '10-day';
+    if (!T.on) return { ok: false, reason: 'ten-day-off' };                    // Financial Rules: 10-day contracts off
     var p = inPool(save, playerId);
     if (!p) return { ok: false, reason: 'not-available' };
     if (onWaivers(p)) return { ok: false, reason: 'on-waivers' };
@@ -1675,7 +1699,8 @@
     if (Rep() && Rep().refuses(save, teamId, p)) return { ok: false, reason: 'agent-refuses' };              // a hostile agent (scripts/reputation.js)
     if (save.calendar.phase !== 'regular-season') return { ok: false, reason: 'phase' };
     var opens = d.Rules.tenDayOpens(Y), prior = tenDayCount(save, teamId, playerId);
-    if (kind === '10-day' && d.Season.compareDates(date, opens) < 0) return { ok: false, reason: 'too-early', opens: opens };
+    if (T.anyTime && d.Contracts.seasonBounds(save, Y)) opens = d.Contracts.seasonBounds(save, Y).opening;
+    if (kind === '10-day' && !T.anyTime && d.Season.compareDates(date, opens) < 0) return { ok: false, reason: 'too-early', opens: opens };
     if (kind === '10-day' && prior >= T.maxPerTeam) return { ok: false, reason: 'ten-day-limit', prior: prior, limit: T.maxPerTeam };
     var term = termFor(save, teamId, kind, date);
     if (!term) return { ok: false, reason: 'phase' };
@@ -1683,7 +1708,7 @@
     var count = roster(save, teamId).length + sheetLoad(save, teamId).count, limit = rosterMax(save);
     if (kind === 'hardship') {
       var hs = hardshipStatus(save, teamId, date);
-      if (!hs.available) return { ok: false, reason: 'no-injury-data' };
+      if (!hs.available) return { ok: false, reason: hs.reason || 'no-injury-data' };
       if (!hs.approval) return { ok: false, reason: 'no-hardship', qualifies: hs.qualifies, out: hs.out.length, needed: hs.needed };
       limit += hs.spots;
       if (count >= limit) return { ok: false, reason: 'hardship-full', limit: limit };
@@ -1692,9 +1717,9 @@
       if (count - (release ? 1 : 0) >= limit) return { ok: false, reason: 'roster-full' };
     }
     var exp = Number.isInteger(p.experience) ? p.experience : 0;
-    var total = d.Rules.proratedMinimum(exp, cap(save), term.days, term.seasonDays);
+    var total = d.Rules.proratedMinimum(exp, cap(save), term.days, term.seasonDays, save.league.rules);
     return { ok: true, kind: kind, term: term, total: total, capHit: total, prior: prior, number: kind === '10-day' ? prior + 1 : null,
-      minimum: d.Rules.minimumFor(exp, cap(save)), exception: 'minimum', limit: limit, opens: opens };
+      minimum: d.Rules.minimumFor(exp, cap(save), save.league.rules), exception: 'minimum', limit: limit, opens: opens };
   }
 
   /**
@@ -1797,7 +1822,7 @@
     var dm = demand(save, p, opts.line);
     if (!(salary >= dm.minimum)) return { ok: false, reason: 'below-minimum', minimum: dm.minimum };
     if (salary > dm.maximum) return { ok: false, reason: 'above-maximum', maximum: dm.maximum };
-    if (!(years >= 1 && years <= CONFIG.maxYears)) return { ok: false, reason: 'years' };
+    if (!(years >= 1 && years <= yearLimit(save, false))) return { ok: false, reason: 'years', maxYears: yearLimit(save, false) };
     var op = optionProblem(save, p, salary, years, opts.option);
     if (op) return { ok: false, reason: op };
     if (c.term.kind === 'hardship' && roster(save, teamId).length - hardshipDeals(save, teamId).length + 1 > rosterMax(save)) return { ok: false, reason: 'roster-full' };
@@ -1805,7 +1830,7 @@
     var payroll = (d.Contracts.teamPayroll(save, teamId) || 0) - y.capHit + d.Contracts.earnedTo(save, c, y, save.calendar.currentDate) + sheetLoad(save, teamId).salary;
     var room = cap(save) - payroll;
     if (salary <= room) return { ok: true, exception: 'cap-space', room: room };
-    if (salary <= dm.minimum && years <= CONFIG.minimumMaxYears) return { ok: true, exception: 'minimum', room: room };
+    if (salary <= dm.minimum && years <= minimumYears(save)) return { ok: true, exception: 'minimum', room: room };
     return { ok: false, reason: 'over-cap', room: room };
   }
   /** The offer for convertCheck: { salary, years, role?, option?, guarantee? } -> like offer() */
@@ -1814,6 +1839,7 @@
     var opt = terms.option === 'player' || terms.option === 'team' ? terms.option : null;
     var chk = convertCheck(save, teamId, playerId, terms.salary, terms.years, { option: opt });
     if (!chk.ok) return { accepted: false, reason: chk.reason };
+    if (guaranteeProblem(save, terms.guarantee)) return { accepted: false, reason: 'guarantee-off' };
     var p = roster(save, teamId).filter(function (q) { return q.id === playerId; })[0], dm = demand(save, p);
     var role = ROLE_LADDER.indexOf(terms.role) !== -1 ? terms.role : desiredRole(save, p), gt = guaranteeTerms(terms.guarantee);
     var ev = evaluate(save, teamId, p, terms.salary, terms.years, dm, role, p.id, opt, gt);
@@ -1865,7 +1891,7 @@
     var d = deps(), r = d.R.rng('fa-cpu10:' + seed(save) + ':' + teamId + ':' + p.id + ':' + (c.term.number || 'h'));
     var ahead = roster(save, teamId).filter(function (q) { return q.overall > p.overall; }).length;
     var useful = ahead < 12, a = r.next();
-    if (c.term.kind === '10-day' && (c.term.number || 1) < d.Rules.TEN_DAY.maxPerTeam && a < (useful ? 0.6 : 0.3)) {
+    if (c.term.kind === '10-day' && (c.term.number || 1) < d.Rules.tenDayTerms(save.league.rules).maxPerTeam && a < (useful ? 0.6 : 0.3)) {
       var chk = shortCheck(save, teamId, p.id, '10-day');
       if (chk.ok && shortReaction(save, teamId, p, '10-day').willing && signShort(save, teamId, p.id, chk, { batch: true })) { out.signed.push({ playerId: p.id, teamId: teamId, kind: '10-day' }); return; }
     }
@@ -1891,7 +1917,7 @@
     var d = deps(), out = { expired: [], signed: [] };
     if (!save.contracts || !Array.isArray(save.freeAgents)) return out;
     date = date || save.calendar.currentDate;
-    var force = !!(opts && opts.force), T = d.Rules.TEN_DAY, all = save.contracts.contracts;
+    var force = !!(opts && opts.force), T = d.Rules.tenDayTerms(save.league.rules), all = save.contracts.contracts;
     processHardship(save, date);
     Object.keys(all).map(function (id) { return all[id]; }).filter(function (c) { return c.status === 'active' && c.term; }).forEach(function (c) {
       var b = d.Contracts.seasonBounds(save, c.years[0].seasonYear);
@@ -2046,16 +2072,17 @@
    */
   function cpuStructure(save, teamId, p, dm, terms) {
     if (terms.years < 2 || terms.salary <= dm.minimum * 1.15) return null;
+    var FR = deps().FinRules, R0 = save.league.rules;
     var r = deps().R.rng('fa-cpuopt:' + seed(save) + ':' + save.calendar.seasonYear + ':' + teamId + ':' + p.id);
     var lev = leverage(save, p, dm), a = r.next();
-    if (lev >= 0.6) return a < 0.35 ? 'player' : null;
+    if (lev >= 0.6) return a < 0.35 && FR.optionAllowed(R0, 'player') ? 'player' : null;
     var list = roster(save, teamId).filter(function (q) { return q.id !== p.id; }).map(function (q) { return q.overall; }).sort(function (x, z) { return z - x; });
     var why = 0;
     if (p.age <= 23 && (p.potential || p.overall) - p.overall >= 6) why++;
     if (p.age >= 31) why++;
     if (list.length >= 9 && p.overall < list[8]) why++;
     if ((deps().Contracts.teamPayroll(save, teamId) || 0) + terms.salary > tax(save) * 0.95) why++;
-    return why && a < 0.2 + 0.12 * why ? 'team' : null;
+    return why && a < 0.2 + 0.12 * why && FR.optionAllowed(R0, 'team') ? 'team' : null;
   }
 
   /**
@@ -2088,6 +2115,7 @@
   function cpuTerms(save, teamId, p, dm, terms, room) {
     var base = cpuOptionTerms(save, teamId, p, dm, terms, room);
     var gt = cpuGuarantee(save, teamId, p, dm, terms), tries = gt.kind === 'full' ? [] : gt.kind === 'none' ? [gt, { kind: 'partial', pct: 0.5 }] : [gt];
+    tries = tries.filter(function (g) { return !guaranteeProblem(save, g); });   // only guarantee types the league allows
     for (var i = 0; i < tries.length; i++) {
       if (evaluate(save, teamId, p, base.salary, base.years, dm, null, null, base.option, tries[i]).accepted) return Object.assign(base, { guarantee: tries[i] });
     }
@@ -2186,7 +2214,7 @@
           var dm = demand(save, p, null), st = status(save, p), sheet = st.type === 'RFA' && st.rightsTeamId !== tid;
           var room = C - (d.Contracts.teamPayroll(save, tid) || 0) - held.salary;
           // another team's RFA: an offer sheet, with cap room only
-          var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : !sheet && dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, CONFIG.minimumMaxYears) } : null;
+          var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : !sheet && dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, minimumYears(save)) } : null;
           if (!terms) return;
           var value = p.overall + (p.age <= 23 ? 0.3 * (p.potential - p.overall) : 0);
           if (!best || value > best.value) best = { p: p, terms: terms, value: value, dm: dm, room: room, sheet: sheet };
@@ -2212,7 +2240,7 @@
       var pickP = pool(save).filter(function (p) { var st = status(save, p); return !onWaivers(p) && !sheetOf(p) && (st.type !== 'RFA' || st.rightsTeamId === uid); })
         .sort(function (a, b) { return b.overall - a.overall; })[0];
       if (!pickP) { var gen = generate(save, 1, 'supplemental'); save.freeAgents = save.freeAgents.concat(gen); out.generated += gen.length; pickP = gen[0]; }
-      var mn = d.Rules.minimumFor(pickP.experience || 0, C);
+      var mn = d.Rules.minimumFor(pickP.experience || 0, C, save.league.rules);
       if (!sign(save, uid, pickP.id, mn, 1, { date: date, startSeason: Y, batch: true, eventKey: 'fa-floor:' + Y + ':' + pickP.id })) break;
       out.userSigned.push(pickP.id); changed[uid] = true;
     }
@@ -2222,7 +2250,7 @@
       if (need <= 0) return;
       var add = generate(save, need, 'supplemental');
       save.freeAgents = save.freeAgents.concat(add); out.generated += add.length;
-      add.forEach(function (p) { var m = d.Rules.minimumFor(p.experience || 0, C); if (sign(save, tid, p.id, m, 1, { date: date, startSeason: Y, batch: true })) { out.signed++; changed[tid] = true; } });
+      add.forEach(function (p) { var m = d.Rules.minimumFor(p.experience || 0, C, save.league.rules); if (sign(save, tid, p.id, m, 1, { date: date, startSeason: Y, batch: true })) { out.signed++; changed[tid] = true; } });
     });
     save.teams.forEach(function (t) { fixLineup(save, t.id, t.id !== save.userTeamId && !!changed[t.id]); });
     if (save.morale) d.Morale.ensure(save);
@@ -2239,7 +2267,7 @@
     overview: overview, canSign: canSign, affordable: affordable, evaluate: evaluate, offer: offer, salaries: salaries, sign: sign, release: release, trimRosters: trimRosters,
     available: available, upcoming: upcoming, ROLE_LADDER: ROLE_LADDER, roleLabel: roleLabel, desiredRole: desiredRole,
     roleReaction: roleReaction, roleFit: roleFit, expiring: expiring, extensionCheck: extensionCheck, extensionOffer: extensionOffer,
-    extensionSalaries: extensionSalaries, extensionDemand: extensionDemand, optionProblem: optionProblem, optionReaction: optionReaction, leverage: leverage,
+    extensionSalaries: extensionSalaries, extensionDemand: extensionDemand, optionProblem: optionProblem, guaranteeProblem: guaranteeProblem, contractYearLimit: contractYearLimit, optionReaction: optionReaction, leverage: leverage,
     agentFor: agentFor, agents: agents, agentOpening: agentOpening, agentRoleLine: agentRoleLine, agentOptionLine: agentOptionLine, cpuStructure: cpuStructure,
     waiverList: waiverList, claimCheck: claimCheck, placeClaim: placeClaim, waiverOrder: waiverOrder, processWaivers: processWaivers,
     guaranteeTerms: guaranteeTerms, guaranteeReaction: guaranteeReaction, agentGuaranteeLine: agentGuaranteeLine, cpuGuarantee: cpuGuarantee,

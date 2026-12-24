@@ -78,6 +78,8 @@
   else root.HDContracts = api;
 })(typeof self !== 'undefined' ? self : this, function (R, Season, Rules, Tx) {
   'use strict';
+  // the league's Financial Rules (scripts/financial-rules.js), looked up when used
+  function FinRules() { return typeof module === 'object' && module.exports ? require('./financial-rules.js') : self.HDFinancialRules; }
 
   var STORE_VERSION = 2;          // v2: history moved to the transaction log
   var STATUSES = ['active', 'expired', 'waived', 'bought-out', 'terminated', 'retired'];
@@ -336,21 +338,22 @@
       // Second-round / undrafted rookie: two-year minimum, second year non-guaranteed
       c.type = 'minimum';
       c.signedDate = Season.addDays(Season.dates(S - 1).freeAgency, 15);
-      c.years.push(makeYear(S, Rules.minimumFor(0, C)));
-      var y2 = makeYear(S + 1, Rules.minimumFor(1, C));
-      y2.guarantee = 'none'; y2.guaranteeDate = Season.dates(S + 1).guarantee;
+      c.years.push(makeYear(S, Rules.minimumFor(0, C, save.league.rules)));
+      var y2 = makeYear(S + 1, Rules.minimumFor(1, C, save.league.rules));
+      if (FinRules().guaranteeAllowed(save.league.rules, 'none')) { y2.guarantee = 'none'; y2.guaranteeDate = Season.dates(S + 1).guarantee; }
       c.years.push(y2);
     } else {
       // Veteran deal signed `k` seasons ago (never before the player's career,
       // and for first-round picks, never during the rookie-scale years)
       var age = p.age;
       var L = age <= 26 ? r.int(3, 5) : age <= 30 ? r.int(2, 4) : age <= 33 ? r.int(1, 3) : r.int(1, 2);
+      L = Math.min(L, FinRules().maxYears(save.league.rules, true));            // the league's maximum length (Financial Rules)
       var maxK = Math.min(L - 1, firstRound ? exp - Rules.ROOKIE.YEARS : exp);
       var k = maxK > 0 ? r.int(0, maxK) : 0;
       var ovrAtSign = p.overall, ageAtSign = age;
       for (var j = 0; j < k; j++) { ageAtSign -= 1; ovrAtSign -= yearlyChange(ageAtSign); }
       var expAtSign = exp - k;
-      var minS = Rules.minimumFor(expAtSign, C), maxS = Rules.maximumFor(expAtSign, C);
+      var minS = Rules.minimumFor(expAtSign, C, save.league.rules), maxS = Rules.maximumFor(expAtSign, C, save.league.rules);
       var market = C * marketShare(ovrAtSign) * Math.exp(r.normal() * 0.12);
       var first = Math.round(market);
       var startSeason = S - k;
@@ -362,17 +365,22 @@
       c.startSeason = startSeason;
       c.signedDate = Season.addDays(Season.dates(startSeason - 1).freeAgency, r.int(6, 28));
       for (var n = 0; n < L; n++) {
-        var amount = c.type === 'minimum' ? Rules.minimumFor(expAtSign + n, C) : Math.round(first * Math.pow(1 + Rules.RAISE, n));
+        var amount = c.type === 'minimum' ? Rules.minimumFor(expAtSign + n, C, save.league.rules) : Math.round(first * Math.pow(1 + Rules.raiseOf(save.league.rules), n));
         c.years.push(makeYear(startSeason + n, amount));
       }
       var last = c.years[c.years.length - 1];
       if (c.years.length >= 2 && c.type !== 'minimum') {
-        if (r.chance(ovrAtSign >= 85 ? 0.35 : 0.12)) { last.option = 'player'; last.optionStatus = 'pending'; last.optionDeadline = optionDeadlineFor(last.seasonYear); }
-        else if (r.chance(ovrAtSign < 75 ? 0.12 : 0.04)) { last.option = 'team'; last.optionStatus = 'pending'; last.optionDeadline = optionDeadlineFor(last.seasonYear); }
+        // (the same draws whatever the rules; a structure the league doesn't allow is left off)
+        var FRr = save.league.rules, FRm = FinRules();
+        if (r.chance(ovrAtSign >= 85 ? 0.35 : 0.12)) { if (FRm.optionAllowed(FRr, 'player')) { last.option = 'player'; last.optionStatus = 'pending'; last.optionDeadline = optionDeadlineFor(last.seasonYear); } }
+        else if (r.chance(ovrAtSign < 75 ? 0.12 : 0.04)) { if (FRm.optionAllowed(FRr, 'team')) { last.option = 'team'; last.optionStatus = 'pending'; last.optionDeadline = optionDeadlineFor(last.seasonYear); } }
         else if (ovrAtSign < 70 && r.chance(0.4)) {
-          if (r.chance(0.5)) { last.guarantee = 'partial'; last.guaranteedAmount = Math.round(last.salary * 0.5); }
-          else last.guarantee = 'none';
-          last.guaranteeDate = Season.dates(last.seasonYear).guarantee;
+          var gk = r.chance(0.5) ? 'partial' : 'none';
+          if (FRm.guaranteeAllowed(FRr, gk)) {
+            last.guarantee = gk;
+            if (gk === 'partial') last.guaranteedAmount = Math.round(last.salary * 0.5);
+            last.guaranteeDate = Season.dates(last.seasonYear).guarantee;
+          }
         }
       }
       if (ovrAtSign >= 82 && c.type !== 'minimum' && r.chance(0.25)) c.clauses.tradeBonusPct = 15;
@@ -409,7 +417,7 @@
       // maximum). A team that still can't reach the band stays outside it.
       function bounds(c) {
         var g = c._gen;
-        var minS = Rules.minimumFor(g.expAtSign, C), maxS = Rules.maximumFor(g.expAtSign, C);
+        var minS = Rules.minimumFor(g.expAtSign, C, save.league.rules), maxS = Rules.maximumFor(g.expAtSign, C, save.league.rules);
         return [Math.max(minS, Math.min(maxS, g.market * 0.5)), Math.max(minS, Math.min(maxS, g.market * 1.8)), minS, maxS];
       }
       for (var pass = 0; pass < 8; pass++) {
@@ -431,7 +439,7 @@
           g.first = first;
           c.type = first >= b[3] ? 'maximum' : first <= b[2] ? 'minimum' : 'veteran';
           c.years.forEach(function (y, n) {
-            y.salary = c.type === 'minimum' ? Rules.minimumFor(g.expAtSign + n, C) : Math.round(first * Math.pow(1 + Rules.RAISE, n));
+            y.salary = c.type === 'minimum' ? Rules.minimumFor(g.expAtSign + n, C, save.league.rules) : Math.round(first * Math.pow(1 + Rules.raiseOf(save.league.rules), n));
             y.capHit = y.salary;
             if (y.guarantee === 'partial') y.guaranteedAmount = Math.round(y.salary * 0.5);
           });
