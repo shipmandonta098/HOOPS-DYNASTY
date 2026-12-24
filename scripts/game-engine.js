@@ -507,6 +507,8 @@
       rng: hashSeed('custom:' + spec.seed + ':' + spec.id),
       rules: { periods: 4, periodSec: qMin * 60, otSec: Number(R.otSeconds) || 300, shotClock: Number(R.shotClock) || 24, orbReset: 14, foulLimit: Number(R.foulLimit) || 6, bonus: 5, foulRate: Number(R.foulRate) || 1,
         intentional: R.intentionalFouls === false ? 0 : 1 },
+      // All-Star injury risk (scripts/all-star-rules.js gameRules): a share of the regular-season in-game rate; absent or 0 = none
+      asInj: Number(R.injuries) > 0 ? Number(R.injuries) : undefined,
       teams: spec.teams.map(function (t) {
         return { id: t.id, abbr: t.abbr, name: t.name, logo: t.logo, color: t.color, home: false, coach: t.coach || { pace: 98, off: 1, def: 1, tov: 1 }, tired: 0,
           players: t.players.map(function (p, i) {
@@ -535,7 +537,7 @@
     if (snap.v >= 3) teams.forEach(function (t, ti) { t.players.forEach(function (p, pi) { p.ti = ti; p.pi = pi; }); });
     var R = snap.rules;
     return {
-      v: snap.v, gameId: snap.gameId, seasonYear: snap.seasonYear, phase: snap.phase, date: snap.date, rng: snap.rng,
+      v: snap.v, gameId: snap.gameId, seasonYear: snap.seasonYear, phase: snap.phase, date: snap.date, rng: snap.rng, asInj: snap.asInj || 0,
       rules: { periods: R.periods, periodSec: R.periodSec, otSec: R.otSec, shotClock: R.shotClock, orbReset: R.orbReset, foulLimit: R.foulLimit, bonus: R.bonus, foulRate: R.foulRate || 1,
         intentional: R.intentional !== 0 },
       teams: teams,
@@ -2146,8 +2148,9 @@
   }
   function injuryCheck(st, sec) {
     if (!(sec > 0)) return;
-    var V = P.v14, rate = V.rate[st.phase === 'preseason' ? 'preseason' : st.phase === 'regular' ? 'regular' : 'playoffs'];
-    if (st.phase === 'all-star' || !rate) return;
+    var V = P.v14, rate = V.rate[st.phase === 'preseason' ? 'preseason' : st.phase === 'regular' || st.phase === 'all-star' ? 'regular' : 'playoffs'];
+    if (st.phase === 'all-star') { if (!st.asInj) return; rate *= st.asInj; }    // All-Star injury risk: off unless the snapshot asks
+    if (!rate) return;
     var hurt = false;
     for (var t = 0; t < 2; t++) {
       st.on[t].slice().forEach(function (i) {

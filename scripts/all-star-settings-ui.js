@@ -9,14 +9,21 @@
    season with a slider, or a fixed date; break length), Host City (rotating /
    random / manual with the franchise city) and All-Star Summary (problems,
    the projected break and event days for the season the settings shape, and
-   when changes apply). Everything but the enable switch is hidden while
-   All-Star Weekend is off. Nothing is saved by adjusting a field.
+   when changes apply), All-Star Game (players per team, MVP award, quarter
+   and overtime length — the Game Rules unless overridden —, defensive
+   intensity, injury risk) and Team Assignment (By Conference / Team Captains
+   / Balanced / Random — By Conference is disabled, with the reason, when the
+   league's conferences can't supply two teams: HDAllStarRules
+   .conferenceUnavailable — and consecutive-year coaches). Everything but the
+   enable switch is hidden while All-Star Weekend is off. Nothing is saved by
+   adjusting a field.
 
    HDAllStarSettingsUI.build(opts) -> { sections: [Element], values(), set(rules), refresh() -> { errors },
                                        showErrors(errors), focusError() }
      opts.prefix        unique id prefix
      opts.rules         initial rule values
-     opts.teams()       the league's teams (host cities)
+     opts.teams()       the league's teams (host cities; conferences when opts.conferences is absent)
+     opts.conferences() optional: the league's conferences [{ id, name, teamIds }]
      opts.allRules()    every rule in the form now (season length, dates, calendar format)
      opts.year()        the season the settings shape (projection); default 2025
      opts.timing()      optional text: when changes take effect
@@ -32,10 +39,11 @@
   function R() { return window.HDAllStarRules; }
   function Sn() { return window.HDSeason; }
 
-  var KEYS = window.HDAllStarRules.KEYS.slice();
+  var KEYS = window.HDAllStarRules.ALL_KEYS.slice();
+  var SEG_KEYS = ['allStarBreak', 'allStarTiming', 'allStarHost', 'allStarFormat', 'allStarCoachRepeat', 'allStarMvp', 'allStarDefense', 'allStarInjuryRisk'];
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var DAYS_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  var DEFAULT_TEXT = 'All-Star defaults filled in: All-Star Weekend on, 65% of the regular season, a 5-day break, rotating host cities.';
+  var DEFAULT_TEXT = 'All-Star defaults filled in: All-Star Weekend on, 65% of the regular season, a 5-day break, rotating host cities, 12 players per team by conference, the Game Rules’ quarter length, relaxed defense, no injury risk.';
   function pad(n) { return String(n).padStart(2, '0'); }
 
   function build(opts) {
@@ -98,6 +106,24 @@
       });
     }
     fillHosts(r0.allStarHostTeam);
+    // All-Star Game: players per team, quarter and overtime length (the Game Rules unless overridden)
+    function numSelect(k, from, to, unit, value, league) {
+      var sel = el('select', { class: 'hd-select', id: fid(k), 'data-as': k, 'aria-describedby': fid(k) + '-hint ' + fid(k) + '-error' });
+      if (league) sel.appendChild(el('option', { value: 'league', text: 'Game Rules', 'data-as-league': '', selected: String(value) === 'league' }));
+      for (var i = from; i <= to; i++) sel.appendChild(el('option', { value: String(i), text: i + ' ' + (i === 1 ? unit.replace(/s$/, '') : unit) + (i === AR.DEFAULTS[k] ? ' (default)' : ''), selected: String(i) === String(value) }));
+      nodes[k] = sel;
+      return sel;
+    }
+    numSelect('allStarRoster', AR.LIMITS.allStarRoster.min, AR.LIMITS.allStarRoster.max, 'players', r0.allStarRoster);
+    numSelect('allStarQuarter', AR.LIMITS.allStarQuarter.min, AR.LIMITS.allStarQuarter.max, 'minutes', r0.allStarQuarter, true);
+    numSelect('allStarOvertime', AR.LIMITS.allStarOvertime.min, AR.LIMITS.allStarOvertime.max, 'minutes', r0.allStarOvertime, true);
+    function conferences() {
+      if (opts.conferences) return opts.conferences() || [];
+      var F = window.HDFranchises, by = {}, out = [];
+      teams().forEach(function (t) { if (!t.conference) return; if (!by[t.conference]) { by[t.conference] = { id: t.conference, name: null, teamIds: [] }; out.push(by[t.conference]); } by[t.conference].teamIds.push(t.id); });
+      out.forEach(function (c) { var f = F && F.CONFERENCES ? F.CONFERENCES.filter(function (x) { return x.id === c.id; })[0] : null; c.name = f ? f.name : c.id; });
+      return out;
+    }
 
     var problems = el('div', { class: 'sch-problems', 'aria-live': 'polite' });
     var summaryBox = el('div', { class: 'sch-summary as-summary' });
@@ -120,6 +146,20 @@
         seg('allStarHost', 'Host City Selection', r0.allStarHost),
         field('allStarHostTeam', 'Host Franchise City', el('div', { class: 'hd-select-wrap' }, [nodes.allStarHostTeam]), 'The All-Star Weekend is held in this city’s arena. You don’t need to control the franchise.')
       ]),
+      el('section', { class: 'hd-panel gs-panel sch-panel as-panel', 'aria-labelledby': fid('h-game'), 'data-as-needs': 'on' }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-game'), text: 'All-Star Game' }),
+        field('allStarRoster', 'Players per Team', el('div', { class: 'hd-select-wrap' }, [nodes.allStarRoster])),
+        seg('allStarMvp', 'All-Star Game MVP', r0.allStarMvp),
+        field('allStarQuarter', 'Quarter Length', el('div', { class: 'hd-select-wrap' }, [nodes.allStarQuarter])),
+        field('allStarOvertime', 'Overtime Length', el('div', { class: 'hd-select-wrap' }, [nodes.allStarOvertime])),
+        seg('allStarDefense', 'Defensive Intensity', r0.allStarDefense),
+        seg('allStarInjuryRisk', 'Injury Risk', r0.allStarInjuryRisk)
+      ]),
+      el('section', { class: 'hd-panel gs-panel sch-panel as-panel', 'aria-labelledby': fid('h-teams'), 'data-as-needs': 'on' }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-teams'), text: 'Team Assignment' }),
+        seg('allStarFormat', 'All-Star Team Format', r0.allStarFormat),
+        seg('allStarCoachRepeat', 'Same Coach in Consecutive Years', r0.allStarCoachRepeat)
+      ]),
       el('section', { class: 'hd-panel gs-panel sch-panel as-panel ds-wide', 'aria-labelledby': fid('h-sum') }, [
         el('h3', { class: 'hd-eyebrow', id: fid('h-sum'), text: 'All-Star Summary' }),
         problems, summaryBox, timing
@@ -131,12 +171,15 @@
       return {
         allStarBreak: radio('allStarBreak'), allStarTiming: radio('allStarTiming'), allStarPct: nodes.allStarPct.value.trim(),
         allStarDate: pad(nodes.allStarDateMonth.value) + '-' + pad(nodes.allStarDateDay.value),
-        allStarBreakDays: nodes.allStarBreakDays.value, allStarHost: radio('allStarHost'), allStarHostTeam: nodes.allStarHostTeam.value
+        allStarBreakDays: nodes.allStarBreakDays.value, allStarHost: radio('allStarHost'), allStarHostTeam: nodes.allStarHostTeam.value,
+        allStarRoster: nodes.allStarRoster.value, allStarFormat: radio('allStarFormat'), allStarCoachRepeat: radio('allStarCoachRepeat'), allStarMvp: radio('allStarMvp'),
+        allStarInjuryRisk: radio('allStarInjuryRisk'), allStarQuarter: nodes.allStarQuarter.value, allStarOvertime: nodes.allStarOvertime.value, allStarDefense: radio('allStarDefense')
       };
     }
     function set(r) {
       var x = Object.assign({}, AR.DEFAULTS, r || {});
-      ['allStarBreak', 'allStarTiming', 'allStarHost'].forEach(function (k) { setRadio(k, x[k]); });
+      SEG_KEYS.forEach(function (k) { setRadio(k, x[k]); });
+      ['allStarRoster', 'allStarQuarter', 'allStarOvertime'].forEach(function (k) { nodes[k].value = String(x[k]); });
       nodes.allStarPct.value = String(x.allStarPct); nodes.allStarPctRange.value = String(x.allStarPct);
       var md = /^(\d{2})-(\d{2})$/.exec(x.allStarDate || '') || [null, '02', '15'];
       nodes.allStarDateMonth.value = String(Number(md[1])); fillDays(Number(md[2]));
@@ -168,11 +211,25 @@
       sections[1].querySelector('[data-as-hint="allStarDate"]').textContent = 'The All-Star Game’s date every season. The whole break must fit inside the regular season.';
       var L = AR.layout(Number(raw.allStarBreakDays) || AR.DEFAULTS.allStarBreakDays);
       sections[1].querySelector('[data-as-hint="allStarBreakDays"]').textContent = 'Calendar days with no regular-season games. Rising Stars on day ' + (L.rising + 1) + ', the competitions on day ' + (L.contests + 1) + ', the All-Star Game on day ' + (L.game + 1) + '; players not taking part rest.';
-      // errors: the rules, the host against the league, the break against the season calendar
+      // All-Star Game: the Game Rules the overrides fall back on; who's eligible for what
+      var gq = Number(v.quarterMinutes) || 12, go = Number(v.overtimeMinutes) || 5;
+      nodes.allStarQuarter.querySelector('[data-as-league]').textContent = 'Game Rules (' + gq + ' min)';
+      nodes.allStarOvertime.querySelector('[data-as-league]').textContent = 'Game Rules (' + go + ' min)';
+      var n = Number(raw.allStarRoster) || AR.DEFAULTS.allStarRoster;
+      sections[3].querySelector('[data-as-hint="allStarRoster"]').textContent = '5 starters and ' + (n - 5) + ' reserves on each team, all different players. Starters are voted in by fans (50%), players (25%) and media (25%); the coaches choose the reserves.';
+      sections[3].querySelector('[data-as-hint="allStarQuarter"]').textContent = raw.allStarQuarter === 'league' ? 'The league’s Game Rules: 4 × ' + gq + ' minutes.' : '4 × ' + raw.allStarQuarter + ' minutes for the All-Star Game only.';
+      sections[3].querySelector('[data-as-hint="allStarOvertime"]').textContent = raw.allStarOvertime === 'league' ? 'The league’s Game Rules: ' + go + '-minute overtime periods.' : raw.allStarOvertime + '-minute overtime periods for the All-Star Game only.';
+      var league = { conferences: conferences(), teams: teams(), rosterSize: Number(v.rosterSize) || Dy.DEFAULT_RULES.rosterSize };
+      var why = AR.conferenceUnavailable(v, league), confInput = sections[4].querySelector('input[name="' + fid('allStarFormat') + '"][value="conference"]');
+      if (confInput) { confInput.disabled = !!why; confInput.parentNode.classList.toggle('is-disabled', !!why); confInput.parentNode.title = why || ''; }
+      if (why) sections[4].querySelector('[data-as-hint="allStarFormat"]').textContent = (AR.OPTIONS.allStarFormat[raw.allStarFormat] ? AR.OPTIONS.allStarFormat[raw.allStarFormat].detail + ' ' : '') + 'Not available here: ' + why;
+      // errors: the rules, the host against the league, the selection against the league, the break against the season calendar
       var errs = {}, warns = [], cal = null;
       Object.keys(check.errors).forEach(function (k) { if (KEYS.indexOf(k) !== -1) errs[k] = check.errors[k]; });
       var hp = AR.hostProblem(v, teams());
       if (hp && !errs.allStarHostTeam) errs.allStarHostTeam = hp;
+      var sp = !errs.allStarRoster && !errs.allStarFormat ? AR.selectionProblem(v, league) : null;
+      if (sp) errs[sp.key] = sp.text;
       if (on && !Object.keys(errs).length && window.HDSchedule && teams().length >= 2) {
         try {
           var an = window.HDSchedule.analyze(teams(), v, opts.year ? opts.year() : 2025);
@@ -193,6 +250,9 @@
         dl.appendChild(row('Timing', sum[0]));
         dl.appendChild(row('Break', sum[1]));
         dl.appendChild(row('Host', sum[2].replace(/^Host: /, '')));
+        var fmtLabel = AR.OPTIONS.allStarFormat[v.allStarFormat] ? AR.OPTIONS.allStarFormat[v.allStarFormat].label : '—';
+        dl.appendChild(row('All-Star Game', (Number(v.allStarRoster) || '—') + ' players per team · ' + fmtLabel +
+          ' · 4 × ' + (raw.allStarQuarter === 'league' ? gq : raw.allStarQuarter) + ' min · ' + AR.valueLabel('allStarDefense', raw.allStarDefense) + ' defense · injuries ' + (raw.allStarInjuryRisk === 'on' ? 'possible (reduced risk)' : 'off') + ' · MVP ' + (raw.allStarMvp === 'on' ? 'awarded' : 'not awarded')));
         var a = cal && cal.allStar;
         if (a) {
           var D0 = Sn().daysBetween(cal.opening, a.start), Dall = Sn().daysBetween(cal.opening, cal.finale) + 1;

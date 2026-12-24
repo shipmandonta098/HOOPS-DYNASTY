@@ -19,6 +19,7 @@ var F = require('../data/franchises.js');
 var D = require('../scripts/dynasty.js');
 var G = require('../scripts/game-sim.js');
 var CS = require('../scripts/career-stats.js');
+var AS = require('../scripts/all-star.js');
 var RP = require('../scripts/retired-players.js');
 
 var fails = 0;
@@ -116,13 +117,13 @@ var champPlayers = Object.keys(save.careerStats.players).filter(function (pid) {
 ok(champPlayers.length >= 7 && champPlayers.every(function (pid) { return (RP.honors(save, pid).CHAMP || []).join() === String(Y); }), 'every playoff player of the champion has the championship (' + champPlayers.length + ')');
 var asR = save.allStar && save.allStar.seasons[Y] && save.allStar.seasons[Y].rosters;
 if (asR) {
-  var asIds = asR.east.concat(asR.west);
+  var asIds = AS.selectedIn(save.allStar.seasons[Y]);                // every selection: starters, reserves, replacements, withdrawn
   ok(asIds.length >= 20 && asIds.every(function (pid) { return (RP.honors(save, pid).AS || []).join() === String(Y); }), 'every All-Star selection is an All-Star honor (' + asIds.length + ')');
   ok(save.players.concat(save.retiredPlayers, save.freeAgents || []).filter(function (p) { return RP.honors(save, p.id).AS; }).length === asIds.length, 'no other player has one');
 } else ok(false, 'All-Star rosters exist for the season');
 var nonChamp = save.players.filter(function (p) { return p.teamId !== champ && champPlayers.indexOf(p.id) === -1; })[0];
 ok(nonChamp && !RP.honors(save, nonChamp.id).CHAMP, 'a player of another team has none');
-var winners = Object.keys(allAwards).concat(champPlayers).concat(asR ? asR.east.concat(asR.west) : []).filter(function (x, i, a) { return a.indexOf(x) === i; });
+var winners = Object.keys(allAwards).concat(champPlayers).concat(asR ? AS.selectedIn(save.allStar.seasons[Y]) : []).filter(function (x, i, a) { return a.indexOf(x) === i; });
 var mism = [];
 winners.forEach(function (pid) {
   var a = RP.accolades(save, pid), H = RP.honors(save, pid), n = function (code) { return (H[code] || []).length; };
