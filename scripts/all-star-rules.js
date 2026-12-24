@@ -41,7 +41,7 @@
      allStarRoster      8..15                players per All-Star team (5 starters + reserves; default 12)
      allStarFormat      'conference' | 'captains' | 'balanced' | 'random'
                                              conference: needs exactly two conferences with enough
-                                             players (formatProblem); a league that loses that structure
+                                             players (conferenceUnavailable; selectionProblem also checks the roster against the league); a league that loses that structure
                                              selects league-wide (balanced) and says so
      allStarCoachRepeat 'prevent' | 'allow'  the same head coach in consecutive All-Star Games
      allStarMvp         'on' | 'off'         All-Star Game MVP award
@@ -49,6 +49,8 @@
      allStarQuarter     'league' | 1..12     quarter length (regulation = 4 quarters); 'league' = the Game Rules
      allStarOvertime    'league' | 1..5      overtime length
      allStarDefense     'relaxed' | 'moderate' | 'competitive'   exhibition intensity (STYLES)
+   gameRules(rules) -> the All-Star Game's engine rules: quarter / overtime length, nobody fouls out,
+     foul rate and coach style from the intensity, injuries = INJURY_SHARE of the regular rate when on
    ========================================================================== */
 (function (root, factory) {
   'use strict';

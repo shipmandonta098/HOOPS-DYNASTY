@@ -110,7 +110,7 @@
     function numSelect(k, from, to, unit, value, league) {
       var sel = el('select', { class: 'hd-select', id: fid(k), 'data-as': k, 'aria-describedby': fid(k) + '-hint ' + fid(k) + '-error' });
       if (league) sel.appendChild(el('option', { value: 'league', text: 'Game Rules', 'data-as-league': '', selected: String(value) === 'league' }));
-      for (var i = from; i <= to; i++) sel.appendChild(el('option', { value: String(i), text: i + ' ' + unit + (i === AR.DEFAULTS[k] ? ' (default)' : ''), selected: String(i) === String(value) }));
+      for (var i = from; i <= to; i++) sel.appendChild(el('option', { value: String(i), text: i + ' ' + (i === 1 ? unit.replace(/s$/, '') : unit) + (i === AR.DEFAULTS[k] ? ' (default)' : ''), selected: String(i) === String(value) }));
       nodes[k] = sel;
       return sel;
     }
@@ -222,7 +222,7 @@
       var league = { conferences: conferences(), teams: teams(), rosterSize: Number(v.rosterSize) || Dy.DEFAULT_RULES.rosterSize };
       var why = AR.conferenceUnavailable(v, league), confInput = sections[4].querySelector('input[name="' + fid('allStarFormat') + '"][value="conference"]');
       if (confInput) { confInput.disabled = !!why; confInput.parentNode.classList.toggle('is-disabled', !!why); confInput.parentNode.title = why || ''; }
-      if (why) sections[4].querySelector('[data-as-hint="allStarFormat"]').textContent = (AR.OPTIONS.allStarFormat[raw.allStarFormat] ? AR.OPTIONS.allStarFormat[raw.allStarFormat].detail + ' ' : '') + 'By Conference isn’t available: ' + why.charAt(0).toLowerCase() + why.slice(1);
+      if (why) sections[4].querySelector('[data-as-hint="allStarFormat"]').textContent = (AR.OPTIONS.allStarFormat[raw.allStarFormat] ? AR.OPTIONS.allStarFormat[raw.allStarFormat].detail + ' ' : '') + 'Not available here: ' + why;
       // errors: the rules, the host against the league, the selection against the league, the break against the season calendar
       var errs = {}, warns = [], cal = null;
       Object.keys(check.errors).forEach(function (k) { if (KEYS.indexOf(k) !== -1) errs[k] = check.errors[k]; });

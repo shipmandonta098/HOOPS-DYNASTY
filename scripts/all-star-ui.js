@@ -178,6 +178,7 @@
   function gameLines(save, ro) {
     if (!ro.teams) ro = AS().upgradeRosters(save, ro, save.calendar.seasonYear);
     var rep = {}, out = [];
+    function names(ids) { return ids.map(function (id) { return pname(save, id); }).join(', ') || '—'; }
     (ro.selections || []).forEach(function (x) { if (x.role === 'replacement') rep[x.playerId] = x.for; });
     if (ro.note) out.push(['Format', ro.note]);
     ro.teams.forEach(function (t) {
@@ -200,13 +201,13 @@
       el('p', { class: 'wl-note', text: (v.status === 'open' ? 'Current returns; rosters are announced ' + dom.gameDate(v.announce) + '. ' : 'Final vote. ') +
         'Starters: fans 50%, players 25%, media 25% (ranks in each vote; lower is better).' })];
     v.pools.forEach(function (pl) {
-      kids.push(el('table', { class: 'as-votes' }, [
+      kids.push(el('div', { class: 'as-votes-wrap', tabindex: '0', role: 'region', 'aria-label': pl.name + ' voting results' }, [el('table', { class: 'as-votes' }, [
         el('caption', { text: pl.name }),
-        el('thead', null, el('tr', null, ['#', 'Player', 'Pos', 'Fans', 'Players', 'Media', 'Score'].map(function (h) { return el('th', { scope: 'col', text: h }); }))),
+        el('thead', null, [el('tr', null, ['#', 'Player', 'Pos', 'Fans', 'Players', 'Media', 'Score'].map(function (h) { return el('th', { scope: 'col', text: h }); }))]),
         el('tbody', null, pl.rows.slice(0, 15).map(function (r) {
           return el('tr', null, [r.rank, pname(save, r.id), r.pos || '—', r.fanRank, r.playerRank, r.mediaRank, r.score.toFixed(2)].map(function (c, i) { return el(i === 1 ? 'th' : 'td', i === 1 ? { scope: 'row', text: String(c) } : { text: String(c) }); }))
         }))
-      ]));
+      ])]));
     });
     return el('details', { class: 'as-rosters' }, kids);
   }

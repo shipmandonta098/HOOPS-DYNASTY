@@ -2,13 +2,73 @@
    HOOPS DYNASTY — All-Star Weekend
    Friday:   Rising Stars Challenge (Rookies vs. Sophomores)  — engine game
    Saturday: Skills Challenge · 3-Point Contest · Slam Dunk Contest
-   Sunday:   All-Star Game (East vs. West)                     — engine game
+   Sunday:   All-Star Game                                    — engine game
 
-   Rosters are chosen from this season's stats (when there are any) and
-   ratings, then frozen. Games use the one game engine with exhibition
-   settings (faster pace, lighter defense, no foul-outs); contests are
-   simulated from the relevant ratings and tendencies. Nothing here counts
-   toward career stats, standings or records.
+   All-Star Game selection (Settings › All-Star: HDAllStarRules game keys):
+     timeline   voting opens CONFIG.votingDays before the announcement (not
+                before opening night), the first returns halfway (news: each
+                pool's fan-vote leader), rosters announced CONFIG.announceDays
+                before the weekend and then frozen; until then voting() shows
+                live returns from today's numbers and nothing is saved
+     performance  this season's regular-season numbers only (HDAwards
+                playerContext / poolStats): production, efficiency weighted
+                by shot volume, PER, Win Shares, BPM, minutes, team results;
+                shrunk for small samples; candidates need CONFIG.sample games
+                (a share of the games teams have played) and minutes, looser
+                when too few qualify; ratings only fill in before any games
+     the vote   fans (performance first; career accomplishments, market size
+                and franchise fan hype — real save data, never invented
+                popularity), players and media each rank the candidates;
+                the score is 50% fan rank + 25% player + 25% media (lower is
+                better). Only ranks and the weighted score are shown and
+                stored — there are no invented vote counts
+     starters   by the vote: two backcourt + three frontcourt per team
+     reserves   the coaches' vote (performance + a little team success),
+                position quotas then wildcards, skipping players already
+                ruled out of the game
+     pools      By Conference: each conference votes for its own team (named
+                from the league's conference names). Team Captains / Balanced
+                / Random: one league-wide vote for 10 starters and the
+                reserves, then split — captains (the top two vote-getters)
+                snake-draft by merit and position ("Team <last name>"),
+                Balanced evens out performance, scoring, playmaking, defense
+                and positions, Random is a seeded shuffle that keeps a
+                playable five ("Team Red" / "Team Blue"). When the league's
+                conferences can't supply two teams, Balanced is used and the
+                reason recorded (formatNote)
+     coaches    the head coach of the best record in each conference (or the
+                two best league-wide); with 'prevent', last season's All-Star
+                coaches are passed over when anyone else is eligible
+     withdrawals a selected player out injured on game day (or off every
+                roster) withdraws but keeps the selection; the replacement
+                (coaches' order, same pool, same position group when
+                possible) joins the reserves, and a withdrawn starter's spot
+                goes to the team's best-voted reserve; checked daily until the
+                game (news: "X will miss the All-Star Game due to injury. Y
+                has been named as his replacement.")
+     a first career selection is only claimed when the league's records
+     cover the player's whole career
+
+   rosters = { version: 2, chosenOn, format, note, roster,
+     votes: { date, pools: [{ key, name, rows: [{ id, teamId, pos, fanRank, playerRank, mediaRank, score, rank }] }] },
+     teams: [{ key, name, abbr, color, conference, captainId, coach: { coachId, teamId, name, record }, starters, reserves }],
+     selections: [{ playerId, team, role: 'starter' | 'reserve' | 'replacement', for?, teamId, first }],
+     withdrawals: [{ playerId, team, date, reason, injury, replacementId, promotedId }],
+     rising, three, dunk, skills }
+   Older records (east / west id lists, starters first) are upgraded by
+   upgradeRosters (dynasty migration 64 -> 65).
+
+   The games use the one game engine with exhibition settings: the All-Star
+   Game's quarter / overtime length (the league's Game Rules unless
+   overridden), defensive intensity (pace and effort) and injury risk (off by
+   default; on = a reduced share of the regular-season in-game rate) come
+   from HDAllStarRules.gameRules; nobody fouls out; playing time is balanced
+   (starters a little more). Nothing here counts toward season or career
+   stats, standings or records; fatigue follows actual minutes (HDEnergy).
+   MVP (when on): the best Game Score (HDAwards.gameScore) plus
+   CONFIG.mvpWinBonus for the winning team, recorded on the career
+   (ASMVP) and in the news. Contests are simulated from the relevant ratings
+   and tendencies.
 
    save.allStar = { version, seasons: { Y: { host, rosters, results: { key: result } } } }
 
