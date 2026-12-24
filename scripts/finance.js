@@ -78,7 +78,8 @@
     var config = (finances && finances.config) || DEFAULT_CONFIG;
     var pay = typeof rosterOrPayroll === 'number' ? rosterOrPayroll : Array.isArray(rosterOrPayroll) ? payroll(rosterOrPayroll) : null;
     var status = 'unavailable';
-    if (pay != null) status = pay > config.luxuryTax ? 'taxpayer' : pay > config.salaryCap ? 'over-cap' : 'under-cap';
+    // Financial Rules: no taxpayers without a tax, nobody over a cap that doesn't exist
+    if (pay != null) status = pay > config.luxuryTax && config.taxEnabled !== false ? 'taxpayer' : pay > config.salaryCap && config.capType !== 'none' ? 'over-cap' : 'under-cap';
     return {
       payroll: pay,
       salaryCap: config.salaryCap,

@@ -562,8 +562,10 @@
   function payrollStatus(save, id) {
     var C = deps().Contracts, pay = C && save.contracts ? C.teamPayroll(save, id) : null, c = cfg(save), floor = salaryFloor(save);
     if (pay == null) return { payroll: null, salaryFloor: floor, salaryCap: c.salaryCap, luxuryTax: c.luxuryTax, flags: [] };
-    var flags = [pay < floor ? 'below-floor' : 'above-floor', pay > c.salaryCap ? 'over-cap' : 'under-cap'];
-    if (pay > c.luxuryTax) flags.push('over-tax');
+    // Financial Rules: no cap flag without a cap ('hard' marks a hard cap), no tax flag without a tax
+    var flags = [pay < floor ? 'below-floor' : 'above-floor'];
+    if (c.capType !== 'none') flags.push(pay > c.salaryCap ? (c.capType === 'hard' ? 'over-hard-cap' : 'over-cap') : 'under-cap');
+    if (pay > c.luxuryTax && c.taxEnabled !== false) flags.push('over-tax');
     return { payroll: pay, salaryFloor: floor, floorDiff: pay - floor, salaryCap: c.salaryCap, capSpace: c.salaryCap - pay, luxuryTax: c.luxuryTax,
       taxDiff: pay - c.luxuryTax, taxBill: deps().Finance.taxBill(pay, c), flags: flags };
   }

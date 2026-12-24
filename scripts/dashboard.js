@@ -190,7 +190,7 @@
       el('div', { class: 'db-gauge-track', role: 'img',
         'aria-label': f.payroll == null
           ? 'Payroll unavailable. Salary cap ' + Fn.money(f.salaryCap) + ', luxury tax ' + Fn.money(f.luxuryTax) + '.'
-          : 'Payroll ' + Fn.money(f.payroll) + (ps ? ' against a ' + Fn.money(ps.salaryFloor) + ' salary floor,' : ' against') + ' a ' + Fn.money(f.salaryCap) + ' cap and ' + Fn.money(f.luxuryTax) + ' tax line.' }, [
+          : 'Payroll ' + Fn.money(f.payroll) + (ps ? ' against a ' + Fn.money(ps.salaryFloor) + ' minimum payroll,' : ' against') + ' a ' + Fn.money(f.salaryCap) + ' cap and ' + Fn.money(f.luxuryTax) + ' tax line.' }, [
         f.payroll == null ? null : el('span', { class: 'db-gauge-fill is-' + f.taxStatus, style: { width: pctOf(f.payroll) + '%' } }),
         ps ? el('span', { class: 'db-gauge-mark is-floor', style: { left: pctOf(ps.salaryFloor) + '%' } }) : null,
         el('span', { class: 'db-gauge-mark', style: { left: pctOf(f.salaryCap) + '%' } }),
@@ -215,13 +215,13 @@
     var chips = null;
     if (ps) {
       var diff = function (v) { return v == null ? '—' : (v >= 0 ? '+' : '−') + Fn.money(Math.abs(v)).replace('−', ''); };
-      rows.splice(1, 0, ['Salary Floor', Fn.money(ps.salaryFloor)], ['Above / Below Floor', diff(ps.floorDiff)]);
+      rows.splice(1, 0, ['Minimum Payroll', Fn.money(ps.salaryFloor)], ['Above / Below Minimum', diff(ps.floorDiff)]);
       rows.splice(6, 0, ['Over / Under Tax Line', diff(ps.taxDiff)]);
       var mix = K && save.contracts && K.payrollMix ? K.payrollMix(save, c.team.id) : null;
       if (mix && (mix.nonGuaranteedCount || mix.partialCount)) rows.splice(1, 0, ['Not Yet Guaranteed', Fn.money(mix.unguaranteed) + ' · ' + [mix.partialCount ? mix.partialCount + ' PG' : null, mix.nonGuaranteedCount ? mix.nonGuaranteedCount + ' NG' : null].filter(Boolean).join(', ')]);
       if (mix && mix.tenDayCount) rows.splice(1, 0, ['10-Day Contracts', Fn.money(mix.tenDay) + ' · ' + mix.tenDayCount + (mix.tenDayCount === 1 ? ' player' : ' players') + (mix.hardshipCount ? ', ' + mix.hardshipCount + ' hardship' : '')]);
-      var CHIP = { 'below-floor': ['Below Salary Floor', 'is-bad'], 'above-floor': ['Above Salary Floor', 'is-good'], 'under-cap': ['Under Salary Cap', 'is-good'],
-        'over-cap': ['Over Salary Cap', 'is-warn'], 'over-tax': ['Above Luxury Tax Threshold', 'is-bad'] };
+      var CHIP = { 'below-floor': ['Below Minimum Payroll', 'is-bad'], 'above-floor': ['Above Minimum Payroll', 'is-good'], 'under-cap': ['Under Salary Cap', 'is-good'],
+        'over-cap': ['Over Salary Cap', 'is-warn'], 'over-hard-cap': ['Over Hard Cap', 'is-bad'], 'over-tax': ['Above Luxury Tax Threshold', 'is-bad'] };
       chips = ps.flags.length ? el('ul', { class: 'db-chips', 'aria-label': 'Payroll status' }, ps.flags.map(function (k) {
         return el('li', { class: 'db-chip ' + CHIP[k][1], text: CHIP[k][0] });
       })) : null;
