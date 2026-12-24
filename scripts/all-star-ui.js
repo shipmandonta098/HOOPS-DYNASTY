@@ -314,7 +314,7 @@
   function statusText(save, ev) {
     if (ev.done) return summary(save, ev) || 'Final';
     if (ev.inProgress) return 'In progress';
-    return ev.playable ? 'Today' : dom.gameDate(ev.date);
+    return ev.playable ? 'Today' : 'Upcoming';
   }
   // a contest's rounds as ranked tables, the champion in gold
   function roundsTable(save, res) {
@@ -444,7 +444,7 @@
     var rec = save.allStar.seasons[Y] || { results: {} }, ro = rec.rosters || null, h = AS().host(save, Y), dt = AS().dates(save, Y);
     // the overview: host, dates, the events and their controls
     var nav = el('label', { class: 'asv-season' }, [el('span', { text: 'Season ' }), el('span', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', 'data-asv-season': '' }, years.map(function (y) { return el('option', { value: String(y), selected: y === Y, text: seasonLabel(y) }); }))])]);
-    var facts = [['Host city', h ? h.city : '—'], ['Arena', h && h.arena ? h.arena : '—'], ['Dates', dt ? dom.gameDate(dt.friday) + ' – ' + dom.gameDate(dt.sunday, true) : '—']];
+    var facts = [['Host city', h ? h.city : '—'], ['Arena', h && h.arena ? h.arena : '—'], ['Dates', dt ? dom.gameDate(dt.friday) + ' – ' + dom.gameDate(dt.sunday) : '—']];
     var evs = isCur ? AS().events(save, Y) : [];
     var evList = isCur && evs.length ? el('ul', { class: 'asv-events' }, evs.map(function (ev) {
       var btns = [];
@@ -469,6 +469,7 @@
       !isCur && !dt ? el('p', { class: 'wl-note', text: 'This season’s schedule is no longer kept; results are shown as recorded.' }) : null
     ], nav);
     var vb = votingBlock(save, Y);
+    if (vb && vb.tagName === 'DETAILS') vb.open = true;              // its own panel: shown open
     var nodes = [overview, rosterPanel(save, Y, ro), asPanel('voting', 'Voting Results', [vb || note('No votes were recorded.')]),
       contestPanel(save, Y, 'skills', isCur), contestPanel(save, Y, 'three', isCur), contestPanel(save, Y, 'dunk', isCur),
       gamePanel(save, Y, isCur), resultsPanel(save, Y), recordsPanel(save)];
