@@ -241,19 +241,28 @@
 
   /**
    * Hands the league's overall values to teams: best values first, each to
-   * a team chosen with probability by strength x type x open slots.
+   * a team chosen with probability by strength x type x open slots (at most MAX_ELITE_PER_TEAM
+   * values of ELITE+ and MAX_GOOD_PER_TEAM of GOOD+ per team, and every team at least one GOOD+
+   * value when the league has one per team).
    * @returns { teamId: [overall, ...] }
    */
   function allocate(rng, teams, sizes, profiles) {
     var T = C.TEAMS;
     var total = teams.reduce(function (s, t) { return s + sizes[t.id]; }, 0);
     var values = drawOveralls(rng, total).sort(function (a, b) { return b - a; });
-    var rosters = {}, open = {}, elite = {};
-    teams.forEach(function (t) { rosters[t.id] = []; open[t.id] = sizes[t.id]; elite[t.id] = 0; });
+    var rosters = {}, open = {}, elite = {}, good = {};
+    teams.forEach(function (t) { rosters[t.id] = []; open[t.id] = sizes[t.id]; elite[t.id] = 0; good[t.id] = 0; });
+    var GOOD = T.GOOD || Infinity, MAXG = T.MAX_GOOD_PER_TEAM || Infinity;
+    var goodLeft = values.filter(function (v) { return v >= GOOD; }).length;
     values.forEach(function (v) {
+      // every team gets at least one GOOD+ value: once the ones left only just cover the teams
+      // without one, only those teams can take them
+      var without = v >= GOOD ? teams.filter(function (t) { return !good[t.id] && open[t.id] > 0; }) : [];
+      var needy = without.length && goodLeft <= without.length ? without.map(function (t) { return t.id; }) : null;
+      if (v >= GOOD) goodLeft--;
       var pull = T.LOW_PULL + (T.HIGH_PULL - T.LOW_PULL) * clamp((v - T.PULL_FROM) / (T.PULL_TO - T.PULL_FROM), 0, 1);
       var entries = teams.filter(function (t) {
-        return open[t.id] > 0 && !(v >= T.ELITE && elite[t.id] >= T.MAX_ELITE_PER_TEAM);
+        return open[t.id] > 0 && !(v >= T.ELITE && elite[t.id] >= T.MAX_ELITE_PER_TEAM) && !(v >= GOOD && good[t.id] >= MAXG) && (!needy || needy.indexOf(t.id) !== -1);
       }).map(function (t) {
         var pr = profiles[t.id];
         var ty = T.TYPES[pr.type];
@@ -267,6 +276,7 @@
       rosters[id].push(v);
       open[id]--;
       if (v >= T.ELITE) elite[id]++;
+      if (v >= GOOD) good[id]++;
     });
     return rosters;
   }

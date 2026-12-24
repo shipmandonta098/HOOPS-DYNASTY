@@ -185,6 +185,9 @@
     // pull of team strength for a player of overall v: lerp(LOW_PULL, HIGH_PULL)
     LOW_PULL: 0.15, HIGH_PULL: 1.25, PULL_FROM: 60, PULL_TO: 92,
     ELITE: 88, MAX_ELITE_PER_TEAM: 3,
+    // no team starts with more than this many players allotted 80+ (elite included): without it the
+    // strongest franchises soaked up 10–14 of the league's ~80 and a third of the teams got none
+    GOOD: 80, MAX_GOOD_PER_TEAM: 6,
     TYPES: {
       // weight multipliers per type: elite (>= ELITE), good (78..ELITE-1)
       'contender':   { elite: 1.6, good: 1.3 },
