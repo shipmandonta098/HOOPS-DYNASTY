@@ -82,8 +82,15 @@
     if (sd) return sd.tenDay;
     return (seasonYear + 1) + '-' + String(TEN_DAY.opens.month).padStart(2, '0') + '-' + String(TEN_DAY.opens.day).padStart(2, '0');
   }
-  function proratedMinimum(exp, cap, days, seasonDays) {
-    return Math.round(minimumFor(exp, cap) * Math.max(0, days) / Math.max(1, seasonDays));
+  function proratedMinimum(exp, cap, days, seasonDays, rules) {
+    return Math.round(minimumFor(exp, cap, rules) * Math.max(0, days) / Math.max(1, seasonDays));
+  }
+  /** Annual raise for multi-year deals (a fraction). */
+  function raiseOf(rules) { return rules && FR() ? FR().raise(rules) : RAISE; }
+  /** 10-day terms: { on, days, games, maxPerTeam, anyTime } */
+  function tenDayTerms(rules) {
+    var t = rules && FR() ? FR().tenDay(rules) : { on: true, days: TEN_DAY.days, maxPerTeam: TEN_DAY.maxPerTeam, anyTime: false };
+    return { on: t.on, days: t.days, games: TEN_DAY.games, maxPerTeam: t.maxPerTeam, anyTime: t.anyTime };
   }
 
   /* Hardship exceptions (NBA-style defaults; league rules hardshipPlayers /
@@ -95,8 +102,15 @@
   var HARDSHIP = { players: 4, games: 3, days: 14, maxSpots: 3,
     ranges: { players: [2, 8], games: [1, 10], days: [3, 42] } };
 
-  function minimumFor(exp, cap) { return Math.round(cap * MINIMUM[Math.max(0, Math.min(MINIMUM.length - 1, exp))]); }
-  function maximumFor(exp, cap) {
+  /* League Financial Rules (scripts/financial-rules.js): pass the league's rules and the minimum,
+     maximum, raise and 10-day terms follow them; without rules, the classic values below. */
+  function FR() { return typeof module === 'object' && module.exports ? require('../scripts/financial-rules.js') : (typeof HDFinancialRules !== 'undefined' ? HDFinancialRules : null); }   // eslint-disable-line no-undef
+  function minimumFor(exp, cap, rules) {
+    if (rules && FR()) return FR().minimumFor(rules, exp, cap);
+    return Math.round(cap * MINIMUM[Math.max(0, Math.min(MINIMUM.length - 1, exp))]);
+  }
+  function maximumFor(exp, cap, rules) {
+    if (rules && FR()) return FR().maximumFor(rules, exp, cap);
     for (var i = 0; i < MAXIMUM.length; i++) if (exp >= MAXIMUM[i].minExp) return Math.round(cap * MAXIMUM[i].share);
     return Math.round(cap * MAXIMUM[MAXIMUM.length - 1].share);
   }
@@ -115,6 +129,7 @@
     MINIMUM: MINIMUM, MAXIMUM: MAXIMUM, SUPERMAX: SUPERMAX, ROOKIE: ROOKIE, RAISE: RAISE, PAYDAYS: PAYDAYS, TYPES: TYPES,
     minimumFor: minimumFor, maximumFor: maximumFor, rookieScale: rookieScale, freeAgencyStatus: freeAgencyStatus,
     GUARANTEE_DATE: GUARANTEE_DATE, GUARANTEE_KINDS: GUARANTEE_KINDS, PARTIAL_RANGE: PARTIAL_RANGE, guaranteeDate: guaranteeDate,
-    TEN_DAY: TEN_DAY, tenDayOpens: tenDayOpens, proratedMinimum: proratedMinimum, HARDSHIP: HARDSHIP
+    TEN_DAY: TEN_DAY, tenDayOpens: tenDayOpens, proratedMinimum: proratedMinimum, HARDSHIP: HARDSHIP,
+    raiseOf: raiseOf, tenDayTerms: tenDayTerms
   };
 });

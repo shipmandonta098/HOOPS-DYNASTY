@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 58;
+  var SCHEMA_VERSION = 59;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -87,6 +87,7 @@
       playoffFormat: dep('HDPlayoffFormat', './playoff-format.js'),
       personnel: dep('HDPersonnel', './personnel.js'),
       draftRules: dep('HDDraftRules', './draft-rules.js'),
+      financialRules: dep('HDFinancialRules', './financial-rules.js'),
       energy: dep('HDEnergy', './energy.js'),
       teams: dep('HDTeams', './teams.js'),
       playerAttributes: dep('HDPlayerAttributes', './player-attributes.js'),
@@ -259,8 +260,9 @@
       'custom': { label: 'Custom Distribution', detail: 'Men and women in the share you choose. Gender never affects an owner’s wealth, personality or traits.' }
     },
     femalePct: { min: 0, max: 100 },
-    salaryCap: { min: 50000000, max: 500000000 },
-    luxuryTax: { min: 50000000, max: 600000000 },
+    // Financial Rules (scripts/financial-rules.js holds every range and the validation)
+    salaryCap: { min: 1000000, max: 2000000000 },
+    luxuryTax: { min: 1000000, max: 3000000000 },
     // Schedule (scripts/schedule.js) — used when a season's schedule is generated
     enablePreseason: { 'off': { label: 'Off', detail: 'No exhibition games: the season opens on opening night.' }, 'on': { label: 'On', detail: 'Exhibition games before opening night; they never count toward records or regular-season stats.' } },
     preseasonGames: [2, 3, 4, 5, 6, 8],     // quick picks; any whole number 1–20
@@ -296,7 +298,9 @@
   // Schedule rules that are a choice from a list (validated generically)
   var SCHEDULE_CHOICES = ['calendarFormat', 'enablePreseason', 'scheduleFormat', 'backToBacks', 'seasonCalendar', 'allStarBreak', 'holidayGames', 'travelOptimization', 'densityRules'];
 
-  var DEFAULT_RULES = Object.freeze({
+  // Financial Rules defaults for a new dynasty (scripts/financial-rules.js; existing saves keep theirs: migration 58)
+  var FIN = (isNode ? require('./financial-rules.js') : (typeof self !== 'undefined' ? self : this).HDFinancialRules);
+  var DEFAULT_RULES = Object.freeze(Object.assign({
     seasonGames: 82,
     divisionGames: 16,
     conferenceGames: 36,
@@ -365,8 +369,8 @@
     coachFemalePct: 10,
     ownerGender: 'custom',
     ownerFemalePct: 15,
-    salaryCap: 141000000,
-    luxuryTax: 171300000,
+    salaryCap: FIN.DEFAULTS.salaryCap,
+    luxuryTax: FIN.DEFAULTS.luxuryTax,
     enablePreseason: 'off',
     preseasonGames: 4,
     quarterMinutes: 12,
@@ -380,7 +384,7 @@
     holidayGames: 'on',
     travelOptimization: 'on',
     densityRules: 'modern'
-  });
+  }, (function () { var o = {}; FIN.NEW_KEYS.forEach(function (k) { o[k] = FIN.DEFAULTS[k]; }); return o; })()));
 
   var RIVALRY_RULES = ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay', 'rivalryAttendance', 'rivalryNews', 'rivalryTicker'];
 
@@ -499,14 +503,10 @@
     if (!Number.isInteger(v.rosterSize) || v.rosterSize < o.rosterSize.min || v.rosterSize > o.rosterSize.max) {
       errors.rosterSize = 'Roster size must be ' + o.rosterSize.min + '–' + o.rosterSize.max + ' players.';
     }
-    if (!isFinite(v.salaryCap) || v.salaryCap < o.salaryCap.min || v.salaryCap > o.salaryCap.max) {
-      errors.salaryCap = 'Salary cap must be between $' + o.salaryCap.min / 1e6 + 'M and $' + o.salaryCap.max / 1e6 + 'M.';
-    }
-    if (!isFinite(v.luxuryTax) || v.luxuryTax < o.luxuryTax.min || v.luxuryTax > o.luxuryTax.max) {
-      errors.luxuryTax = 'Luxury tax line must be between $' + o.luxuryTax.min / 1e6 + 'M and $' + o.luxuryTax.max / 1e6 + 'M.';
-    } else if (!errors.salaryCap && v.luxuryTax <= v.salaryCap) {
-      errors.luxuryTax = 'The luxury tax line must be above the salary cap.';
-    }
+    // Financial Rules (HDFinancialRules.validate: the cap, the threshold and every contract regulation)
+    var fr = deps().financialRules.validate(input, DEFAULT_RULES);
+    Object.keys(fr.values).forEach(function (k) { v[k] = fr.values[k]; });
+    Object.keys(fr.errors).forEach(function (k) { errors[k] = fr.errors[k]; });
     return { valid: Object.keys(errors).length === 0, errors: errors, values: v };
   }
 
@@ -553,8 +553,8 @@
       players: personnelText(r, 'players'),
       coaches: personnelText(r, 'coaches'),
       owners: personnelText(r, 'owners'),
-      salaryCap: '$' + (r.salaryCap / 1e6).toFixed(1) + 'M',
-      luxuryTax: '$' + (r.luxuryTax / 1e6).toFixed(1) + 'M'
+      salaryCap: FIN.moneyLabel(r.salaryCap),
+      luxuryTax: FIN.moneyLabel(r.luxuryTax)
     };
   }
 
@@ -577,7 +577,7 @@
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES)
     .concat(['playerGender', 'playerFemalePct', 'coachGender', 'coachFemalePct', 'ownerGender', 'ownerFemalePct'])
-    .concat(DRAFT_RULES);
+    .concat(DRAFT_RULES).concat(FIN.NEW_KEYS);
   var RULE_TIMING = Object.freeze({
     seasonGames: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
     enablePreseason: 'schedule', preseasonGames: 'schedule', openingDate: 'schedule', endDate: 'schedule', seasonCalendar: 'schedule',
@@ -617,7 +617,13 @@
     // prospect generation: read when the next class is generated (a class already revealed never changes)
     draftMinAge: 'anytime', draftMaxAge: 'anytime', draftClassSize: 'anytime', draftClassCustom: 'anytime', draftQuality: 'anytime',
     // pick trading and the Stepien rule are checked trade by trade; the rookie scale at each signing
-    pickTrading: 'anytime', pickProtections: 'anytime', pickSwaps: 'anytime', stepienRule: 'anytime', rookieScale: 'anytime', rookieYears: 'anytime', rookieOptionYears: 'anytime', laterRoundYears: 'anytime'
+    pickTrading: 'anytime', pickProtections: 'anytime', pickSwaps: 'anytime', stepienRule: 'anytime', rookieScale: 'anytime', rookieYears: 'anytime', rookieOptionYears: 'anytime', laterRoundYears: 'anytime',
+    // Financial Rules: a season's money rules are fixed once it starts (hardship is checked day by day)
+    taxMode: 'next-season', taxRate: 'next-season', taxBracketSize: 'next-season', taxRates: 'next-season',
+    minSalaryMode: 'next-season', minSalary: 'next-season', minSalaryPct: 'next-season', maxSalaryMode: 'next-season', maxSalaryPct: 'next-season', maxSalary: 'next-season',
+    maxYears: 'next-season', maxYearsOwn: 'next-season', maxRaise: 'next-season', partialGuarantees: 'next-season', nonGuaranteed: 'next-season',
+    playerOptions: 'next-season', teamOptions: 'next-season', tenDay: 'next-season', tenDayDays: 'next-season', tenDayMax: 'next-season', tenDayOpens: 'next-season',
+    hardship: 'anytime', hardshipMaxSpots: 'anytime'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
@@ -625,7 +631,13 @@
     divisionGames: 'Division games', conferenceGames: 'Conference games', scheduleFormat: 'Automatic opponent format', enablePreseason: 'Preseason',
     preseasonGames: 'Preseason games', openingDate: 'Opening date', endDate: 'Regular-season ending date', seasonCalendar: 'Automatic season window',
     calendarFormat: 'Calendar format', tradeDeadline: 'Trade deadline', tradeDeadlineMode: 'Trade deadline method', tradeDeadlinePct: 'Trade deadline (share of the season)', tradeDeadlineDate: 'Trade deadline date',
-    difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax line',
+    difficulty: 'Difficulty', rosterSize: 'Roster size', salaryCap: 'Salary cap', luxuryTax: 'Luxury tax threshold',
+    taxMode: 'Luxury tax method', taxRate: 'Luxury tax multiplier', taxBracketSize: 'Luxury tax bracket size', taxRates: 'Luxury tax bracket rates',
+    minSalaryMode: 'Minimum salary method', minSalary: 'Minimum salary', minSalaryPct: 'Minimum salary (share of cap)', maxSalaryMode: 'Maximum salary method',
+    maxSalaryPct: 'Maximum salary (share of cap)', maxSalary: 'Maximum salary', maxYears: 'Maximum contract length', maxYearsOwn: 'Maximum length re-signing own players',
+    maxRaise: 'Maximum annual raise', partialGuarantees: 'Partially guaranteed contracts', nonGuaranteed: 'Non-guaranteed contracts', playerOptions: 'Player options',
+    teamOptions: 'Team options', tenDay: '10-day contracts', tenDayDays: '10-day contract length', tenDayMax: '10-day contracts per player and team', tenDayOpens: '10-day signing window',
+    hardship: 'Hardship exceptions', hardshipMaxSpots: 'Hardship roster spots',
     quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
     hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out',
     tradePickYears: 'Tradable future drafts',
@@ -713,7 +725,7 @@
       case 'draftMinAge': case 'draftMaxAge': case 'draftClassSize': case 'draftClassCustom': case 'draftQuality': case 'pickTrading': case 'pickProtections': case 'pickSwaps': case 'stepienRule': case 'rookieScale':
       case 'rookieYears': case 'rookieOptionYears': case 'laterRoundYears':
         return deps().draftRules.valueLabel(key, value);
-      default: return '$' + (value / 1e6).toFixed(1) + 'M';
+      default: return FIN.KEYS.indexOf(key) !== -1 ? FIN.valueLabel(key, value) : '$' + (value / 1e6).toFixed(1) + 'M';
     }
   }
 
@@ -732,8 +744,10 @@
   // Effects of a rule taking effect on the rest of the save
   function applyRuleEffects(save, key, oldValue, value) {
     var x = deps();
-    if ((key === 'salaryCap' || key === 'luxuryTax') && save.finances && save.finances.config) {
-      save.finances.config[key] = value;
+    // the season's cap, threshold and tax method (HDFinance.taxBill reads save.finances.config)
+    if (/^(salaryCap|luxuryTax|taxMode|taxRate|taxBracketSize|taxRates)$/.test(key) && save.finances && save.finances.config) {
+      var fc = x.financialRules.financeConfig(Object.assign({}, save.league.rules, (function () { var o = {}; o[key] = value; return o; })()));
+      ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates'].forEach(function (k) { save.finances.config[k] = fc[k]; });
     }
     // the draft-pick book follows the horizon (picks already traded keep their owner)
     if (key === 'tradePickYears' && x.trades && save.teams) x.trades.ensure(save);
@@ -1049,8 +1063,8 @@
     playoffSplit: function (v) { return v === 'on' ? 'playoffs seeded by conference' : 'league-wide playoff seeding'; },
     playoffReseed: function (v) { return v === 'on' ? 'reseeding after every playoff round' : 'a fixed playoff bracket'; },
     rosterSize: function (v) { return v + '-player rosters'; },
-    salaryCap: function (v) { return 'a $' + (v / 1e6).toFixed(1) + 'M salary cap'; },
-    luxuryTax: function (v) { return 'a $' + (v / 1e6).toFixed(1) + 'M luxury tax line'; },
+    salaryCap: function (v) { return 'a ' + FIN.moneyLabel(v) + ' salary cap'; },
+    luxuryTax: function (v) { return 'a ' + FIN.moneyLabel(v) + ' luxury tax threshold'; },
     quarterMinutes: function (v) { return v + '-minute quarters (' + 4 * v + '-minute games)'; },
     overtimeMinutes: function (v) { return v + '-minute overtime periods'; }
   };
@@ -1686,7 +1700,7 @@
     }
 
     if (!save.stats) save.stats = { season: x.stats.initSeason(save.calendar.seasonYear, save.teams, save.players) };
-    if (!save.finances) save.finances = x.finance.initFinances(save.calendar.seasonYear, { salaryCap: rules.salaryCap, luxuryTax: rules.luxuryTax });
+    if (!save.finances) save.finances = x.finance.initFinances(save.calendar.seasonYear, x.financialRules.financeConfig(rules));
     if (!save.calendar.currentDate) save.calendar.currentDate = defaultDate(save.calendar.seasonYear, save.calendar.phase);
     if (!save.onboarding) save.onboarding = { ownerIntroCompleted: false, completedAt: null };
     return save;
@@ -1733,8 +1747,8 @@
         seriesLength: 7,
         difficulty: DEFAULT_RULES.difficulty,
         rosterSize: DEFAULT_RULES.rosterSize,
-        salaryCap: typeof cfg.salaryCap === 'number' ? cfg.salaryCap : DEFAULT_RULES.salaryCap,
-        luxuryTax: typeof cfg.luxuryTax === 'number' ? cfg.luxuryTax : DEFAULT_RULES.luxuryTax
+        salaryCap: typeof cfg.salaryCap === 'number' ? cfg.salaryCap : FIN.LEGACY.salaryCap,
+        luxuryTax: typeof cfg.luxuryTax === 'number' ? cfg.luxuryTax : FIN.LEGACY.luxuryTax
       };
       s.schemaVersion = 4;
       return s;
@@ -2258,6 +2272,17 @@
       var r = s.league && s.league.rules;
       if (r) ['rookieYears', 'rookieOptionYears', 'laterRoundYears'].forEach(function (k) { if (r[k] === undefined) r[k] = DEFAULT_RULES[k]; });
       s.schemaVersion = 58;
+      return s;
+    },
+    // 58 -> 59: Financial Rules. An existing dynasty gets the rules it was already playing with
+    // (FIN.LEGACY: progressive tax, minimum 0.82% of the cap, maximum by experience); its cap and
+    // threshold stay. The season's finance config records its tax method.
+    58: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) FIN.NEW_KEYS.forEach(function (k) { if (r[k] === undefined) r[k] = FIN.LEGACY[k]; });
+      var c = s.finances && s.finances.config;
+      if (c && c.taxMode === undefined) { c.taxMode = 'progressive'; c.taxRate = 1.5; }
+      s.schemaVersion = 59;
       return s;
     }
   };

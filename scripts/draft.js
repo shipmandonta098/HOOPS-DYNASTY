@@ -94,13 +94,13 @@
       Tendencies: require('./player-tendencies.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
       Tx: require('./transactions.js'), FA: require('./free-agency.js'), Trades: require('./trades.js'), Schedule: require('./schedule.js'),
       Standings: require('./standings.js'), News: require('./news.js'), CareerStats: require('./career-stats.js'), Roster: require('./roster.js'),
-      Expansion: require('./expansion.js'), DRules: require('./draft-rules.js'), Prot: require('./pick-protections.js')
+      Expansion: require('./expansion.js'), DRules: require('./draft-rules.js'), FinRules: require('./financial-rules.js'), Prot: require('./pick-protections.js')
     } : {
       R: root.HDRandom, Season: root.HDSeason, Ratings: root.HDPlayerRatings, Personnel: root.HDPersonnel, Portraits: root.HDPortraits, Identity: root.HDPlayerIdentity,
       Bio: root.HDPlayerBio, Morale: root.HDMorale, Mental: root.HDPlayerMental, Tendencies: root.HDTendencies, Contracts: root.HDContracts,
       Rules: root.HDContractRules, Tx: root.HDTransactions, FA: root.HDFreeAgency, Trades: root.HDTrades, Schedule: root.HDSchedule,
       Standings: root.HDStandings, News: root.HDNews, CareerStats: root.HDCareerStats, Roster: root.HDRoster, Expansion: root.HDExpansion,
-      DRules: root.HDDraftRules, Prot: root.HDPickProtections
+      DRules: root.HDDraftRules, FinRules: root.HDFinancialRules, Prot: root.HDPickProtections
     };
   });
   if (node) module.exports = api;
@@ -741,7 +741,7 @@
     var names = {}; var t = teamById(save, teamId); if (t) names[teamId] = t.fullName;
     if (rules(save).rookieScale === 'off') {
       var dm = d.FA.demand(save, p, null), yrs = [], amt = dm.salary;
-      for (var k = 0; k < dm.years; k++) { yrs.push(Math.min(dm.maximum, amt)); amt = Math.round(amt * (1 + Rules.RAISE)); }
+      for (var k = 0; k < dm.years; k++) { yrs.push(Math.min(dm.maximum, amt)); amt = Math.round(amt * (1 + Rules.raiseOf(save.league.rules))); }
       return K.sign(save, p.id, yrs, { teamId: teamId, date: date, startSeason: D, type: dm.isMinimum ? 'minimum' : 'veteran',
         eventKey: 'draft-signing:' + D + ':' + p.id, teamNames: names });
     }
@@ -758,10 +758,10 @@
       return c;
     }
     var later = d.DRules.rookieTerms(save.league.rules).laterYears, mins = [];
-    for (var m = 0; m < later; m++) mins.push(Rules.minimumFor(m, cap));
+    for (var m = 0; m < later; m++) mins.push(Rules.minimumFor(m, cap, save.league.rules));
     var c2 = K.sign(save, p.id, mins, { teamId: teamId, date: date, startSeason: D, type: 'minimum',
       eventKey: 'draft-signing:' + D + ':' + p.id, teamNames: names });
-    if (c2) c2.years.slice(1).forEach(function (y) { y.guarantee = 'none'; y.guaranteedAmount = null; y.guaranteeDate = Rules.guaranteeDate(y.seasonYear); });
+    if (c2 && d.FinRules && d.FinRules.guaranteeAllowed(save.league.rules, 'none')) c2.years.slice(1).forEach(function (y) { y.guarantee = 'none'; y.guaranteedAmount = null; y.guaranteeDate = Rules.guaranteeDate(y.seasonYear); });
     return c2;
   }
 

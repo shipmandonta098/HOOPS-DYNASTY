@@ -106,20 +106,6 @@
       ]);
     }
 
-    function moneyField(key, label, hint) {
-      return el('div', { class: 'hd-field gss-field', 'data-field': key }, [
-        el('label', { class: 'hd-label', for: id + '-' + key, text: label }),
-        el('div', { class: 'nd-money' }, [
-          el('span', { 'aria-hidden': 'true', text: '$' }),
-          el('input', { class: 'hd-input', id: id + '-' + key, type: 'text', inputmode: 'decimal', maxlength: '6', 'data-rule': key + 'M', value: (next[key] / 1e6).toFixed(1), 'aria-describedby': id + '-' + key + '-error' }),
-          el('span', { 'aria-hidden': 'true', text: 'M' })
-        ]),
-        hint ? el('p', { class: 'hd-hint', text: hint }) : null,
-        el('p', { class: 'hd-error', id: id + '-' + key + '-error', 'data-error': key }),
-        lockNote(key)
-      ]);
-    }
-
     // A starting franchise rivalry set by the league (recorded as such; it then grows or cools like any other)
     function seedField() {
       var RV = window.HDRivalries;
@@ -165,18 +151,6 @@
         el('h2', { class: 'hd-eyebrow', id: id + '-h-length', text: 'Game Length' }),
         selectField('quarterMinutes', 'Quarter Length', O.quarterMinutes.map(function (n) { return { value: n, label: n + ' minutes' + (n === Dy.DEFAULT_RULES.quarterMinutes ? ' (standard)' : '') }; })),
         selectField('overtimeMinutes', 'Overtime Length', O.overtimeMinutes.map(function (n) { return { value: n, label: n + ' minutes' + (n === Dy.DEFAULT_RULES.overtimeMinutes ? ' (standard)' : '') }; }))
-      ]),
-      el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-fin' }, [
-        el('h2', { class: 'hd-eyebrow', id: id + '-h-fin', text: 'Finances' }),
-        moneyField('salaryCap', 'Salary Cap'),
-        moneyField('luxuryTax', 'Luxury Tax Threshold', 'Teams with payroll above this line pay luxury tax.')
-      ]),
-      el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-hardship' }, [
-        el('h2', { class: 'hd-eyebrow', id: id + '-h-hardship', text: 'Hardship Exception' }),
-        el('p', { class: 'hd-hint', text: 'A team qualifies for temporary roster spots when enough players are out with injuries or illness. Rest, fatigue and day-to-day knocks don’t count.' }),
-        selectField('hardshipPlayers', 'Players Out', range(O.hardshipPlayers).map(function (n) { return { value: n, label: n + ' players' + (n === Dy.DEFAULT_RULES.hardshipPlayers ? ' (standard)' : '') }; })),
-        selectField('hardshipGames', 'Consecutive Games Missed (each)', range(O.hardshipGames).map(function (n) { return { value: n, label: n + (n === 1 ? ' game' : ' games') + (n === Dy.DEFAULT_RULES.hardshipGames ? ' (standard)' : '') }; })),
-        selectField('hardshipDays', 'Still Expected Out (each)', range(O.hardshipDays).filter(function (n) { return n % 7 === 0 || n === O.hardshipDays.min || n === Dy.DEFAULT_RULES.hardshipDays || n === next.hardshipDays; }).map(function (n) { return { value: n, label: n + ' days' + (n === Dy.DEFAULT_RULES.hardshipDays ? ' (standard)' : '') }; }))
       ]),
       el('section', { class: 'hd-panel gs-panel', 'aria-labelledby': id + '-h-hof' }, [
         el('h2', { class: 'hd-eyebrow', id: id + '-h-hof', text: 'Hall of Fame' }),
@@ -305,6 +279,26 @@
       el('div', { class: 'nd-rules-grid gss-grid ds-grid' }, ds.sections)
     ]));
 
+    /* --- Financial Rules (scripts/financial-settings-ui.js) ------------------------- */
+    var FSU = window.HDFinancialSettingsUI;
+    var fs = FSU.build({
+      prefix: id + '-fs', rules: next, save: save, lockNote: lockNote,
+      rosterSize: function () { return parseInt(rosterInput.value, 10) || next.rosterSize; },
+      timing: function () {
+        return inSeason ? 'The cap, tax and contract rules are fixed for the ' + save.calendar.seasonLabel + ' season: changes take effect in ' + nextLabel + '. Hardship exception changes apply immediately. Contracts already signed and tax already assessed never change.'
+          : 'Changes apply immediately (no regular-season games yet this season). Contracts already signed never change.';
+      },
+      onChange: function () { if (typeof refresh === 'function' && initial != null) refresh('fs'); }
+    });
+    form.appendChild(el('div', { class: 'gss-category', 'aria-labelledby': id + '-h-fin' }, [
+      el('div', { class: 'gss-category-head' }, [
+        el('h2', { class: 'gss-category-title', id: id + '-h-fin', text: 'Financial Rules' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-fs-defaults': '', text: 'Restore financial defaults' })
+      ]),
+      el('p', { class: 'gss-category-sub', text: 'The salary cap, luxury tax, contract regulations and exceptions. The summary and payroll preview update as you change things; nothing changes until you save.' }),
+      el('div', { class: 'nd-rules-grid gss-grid fs-grid' }, fs.sections)
+    ]));
+
     var status = el('p', { class: 'gss-status', role: 'status', 'aria-live': 'polite' });
     var dirtyNote = el('span', { class: 'gss-dirty', hidden: true, text: 'Unsaved changes' });
     var saveBtn = el('button', { class: 'hd-btn is-primary', type: 'submit', disabled: true, text: 'Save changes' });
@@ -331,11 +325,11 @@
       var v = {};
       form.querySelectorAll('[data-rule]').forEach(function (inp) {
         var k = inp.getAttribute('data-rule');
-        if (SSU.KEYS.indexOf(k) !== -1 || DSU.KEYS.indexOf(k) !== -1) return;
+        if (SSU.KEYS.indexOf(k) !== -1 || DSU.KEYS.indexOf(k) !== -1 || FSU.KEYS.indexOf(k) !== -1) return;
         if (inp.type === 'radio') { if (inp.checked) v[k] = inp.value; }
         else v[k] = inp.value;
       });
-      return Object.assign(v, sched.values(), pf.values(), ps.values(), ds.values());
+      return Object.assign(v, sched.values(), pf.values(), ps.values(), ds.values(), fs.values());
     }
     var initial = null;
     initial = JSON.stringify(Dy.validateRules(values()).values);
@@ -345,7 +339,7 @@
     function refresh(from) {
       if (!inRefresh) {
         inRefresh = true;
-        try { if (from !== 'sched') sched.refresh(); if (from !== 'pf') pf.refresh(); if (from !== 'ds') ds.refresh(); } finally { inRefresh = false; }
+        try { if (from !== 'sched') sched.refresh(); if (from !== 'pf') pf.refresh(); if (from !== 'ds') ds.refresh(); if (from !== 'fs') fs.refresh(); } finally { inRefresh = false; }
       }
       var check = Dy.validateRules(values());
       var v = check.values;
@@ -434,6 +428,11 @@
         status.textContent = DSU.DEFAULT_TEXT + ' Save to apply them.';
         return;
       }
+      if (b.hasAttribute('data-fs-defaults')) {
+        fs.set(Dy.DEFAULT_RULES);
+        status.textContent = FSU.DEFAULT_TEXT + ' Save to apply them.';
+        return;
+      }
       if (b.hasAttribute('data-pf-defaults')) {
         pf.set(PSU.defaults());
         status.textContent = PSU.DEFAULT_TEXT + ' Save to apply it.';
@@ -445,13 +444,12 @@
         pf.set(d);
         ps.set(d);
         ds.set(d);
+        fs.set(d);
         form.querySelector('[data-rule="difficulty"][value="' + d.difficulty + '"]').checked = true;
         rosterInput.value = String(d.rosterSize);
-        form.querySelector('[data-rule="salaryCapM"]').value = (d.salaryCap / 1e6).toFixed(1);
-        form.querySelector('[data-rule="luxuryTaxM"]').value = (d.luxuryTax / 1e6).toFixed(1);
         form.querySelector('[data-rule="quarterMinutes"]').value = String(d.quarterMinutes);
         form.querySelector('[data-rule="overtimeMinutes"]').value = String(d.overtimeMinutes);
-        ['hardshipPlayers', 'hardshipGames', 'hardshipDays', 'hofWait', 'hofStandard', 'hofTiming'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"]').value = String(d[k]); });
+        ['hofWait', 'hofStandard', 'hofTiming'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"]').value = String(d[k]); });
         form.querySelector('[data-rule="hofEnabled"][value="' + d.hofEnabled + '"]').checked = true;
         ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay', 'rivalryAttendance', 'rivalryNews', 'rivalryTicker'].forEach(function (k) { form.querySelector('[data-rule="' + k + '"][value="' + d[k] + '"]').checked = true; });
         showErrors({});
@@ -481,13 +479,14 @@
       e.preventDefault();
       if (busy) return;
       var check = refresh();
-      var sr = sched.refresh(), pr = pf.refresh(), dr = ds.refresh();
-      if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length || Object.keys(dr.errors).length) {
+      var sr = sched.refresh(), pr = pf.refresh(), dr = ds.refresh(), fr = fs.refresh();
+      if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length || Object.keys(dr.errors).length || Object.keys(fr.errors).length) {
         showErrors(Object.assign({}, check.errors, sr.errors));
         pf.showErrors(pr.errors);
         ps.showErrors(check.errors);
         ds.showErrors(Object.assign({}, check.errors, dr.errors));
-        if (pf.focusError() || ds.focusError()) return;
+        fs.showErrors(Object.assign({}, check.errors, fr.errors));
+        if (pf.focusError() || ds.focusError() || fs.focusError()) return;
         var first = form.querySelector('[aria-invalid="true"]');
         if (first) first.focus();
         return;
@@ -510,7 +509,8 @@
         pf.showErrors(res.errors);
         ps.showErrors(res.errors);
         ds.showErrors(res.errors);
-        if (pf.focusError() || ds.focusError()) return;
+        fs.showErrors(res.errors);
+        if (pf.focusError() || ds.focusError() || fs.focusError()) return;
         var bad = form.querySelector('#' + id + '-' + Object.keys(res.errors)[0]);
         if (bad) bad.focus();
         return;
@@ -518,6 +518,7 @@
       showErrors({});
       ps.showErrors({});
       ds.showErrors({});
+      fs.showErrors({});
       persist(copy, summary(res, copy));
     });
 

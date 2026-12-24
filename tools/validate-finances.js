@@ -34,7 +34,7 @@ console.log('A new dynasty');
 ok(D.validateDynasty(save).valid, 'valid save');
 var T = save.finances.teams;
 ok(save.teams.every(function (t) { return T[t.id] && FF.isValidTeam(T[t.id]); }), 'every team has a finance record');
-ok(save.teams.every(function (t) { return T[t.id].cash === FF.MODEL.openingCash[t.marketSize || 'medium']; }), 'opening cash by market');
+ok(save.teams.every(function (t) { return T[t.id].cash === Math.round(FF.MODEL.openingCash[t.marketSize || 'medium'] * save.finances.config.salaryCap / FF.MODEL.baseCap); }), 'opening cash by market (scaled to the cap)');
 ok(save.teams.every(function (t) { return T[t.id].hype >= 5 && T[t.id].hype <= 95; }), 'hype in range');
 ok(save.teams.every(function (t) { var p = T[t.id].ticketPrice; return p >= rg.min && p <= rg.max && p === FF.recommendedPrice(save, t.id); }), 'prices in range ($' + rg.min + '–$' + rg.max + ')');
 var hypes = save.teams.map(function (t) { return T[t.id].hype; });

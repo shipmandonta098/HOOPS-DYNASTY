@@ -196,7 +196,7 @@
       ['Free agency', faText]
     ];
     if (c.term) {
-      rows.splice(3, 0, ['Term', dateLabel(c.term.start) + ' – ' + dateLabel(c.term.end) + (c.term.number ? ' · 10-day contract ' + c.term.number + ' of ' + Rules().TEN_DAY.maxPerTeam + ' with this team' : '')]);
+      rows.splice(3, 0, ['Term', dateLabel(c.term.start) + ' – ' + dateLabel(c.term.end) + (c.term.number ? ' · 10-day contract ' + c.term.number + ' of ' + Rules().tenDayTerms(save.league.rules).maxPerTeam + ' with this team' : '')]);
       rows = rows.filter(function (r) { return r[0] !== 'Free agency' && r[0] !== 'Seasons remaining' && r[0] !== 'Average annual value'; });
       rows.push(['After the term', 'Free agent on ' + dateLabel(S().addDays(c.term.end, 1)) + ' unless signed to another contract']);
     } else {

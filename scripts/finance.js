@@ -16,23 +16,25 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  // taxMode 'flat': (payroll − threshold) × taxRate; 'progressive': the brackets below.
+  // A season's values come from the league's Financial Rules (HDFinancialRules.financeConfig);
+  // a config without taxMode (saves before schema 59) is progressive.
   var DEFAULT_CONFIG = Object.freeze({
     currency: 'USD',
     salaryCap: 141000000,
     luxuryTax: 171300000,
+    taxMode: 'progressive',
+    taxRate: 1.5,
     // Incremental tax: rate per $1 over the line, for each $5M bracket;
     // brackets past the table add 0.5 each.
     taxBracketSize: 5000000,
     taxRates: [1.5, 1.75, 2.5, 3.25]
   });
 
-  // overrides: { salaryCap, luxuryTax } from the dynasty's league rules
+  // overrides: { salaryCap, luxuryTax, taxMode, taxRate, taxBracketSize, taxRates } (HDFinancialRules.financeConfig)
   function initFinances(seasonYear, overrides) {
     var config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-    if (overrides) {
-      if (typeof overrides.salaryCap === 'number') config.salaryCap = overrides.salaryCap;
-      if (typeof overrides.luxuryTax === 'number') config.luxuryTax = overrides.luxuryTax;
-    }
+    if (overrides) ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates'].forEach(function (k) { if (overrides[k] !== undefined) config[k] = overrides[k]; });
     return {
       seasonYear: seasonYear,
       config: config,
@@ -51,6 +53,7 @@
   function taxBill(pay, config) {
     var over = pay - config.luxuryTax;
     if (over <= 0) return 0;
+    if (config.taxMode === 'flat') return Math.round(over * config.taxRate);
     var bill = 0, bracket = 0;
     while (over > 0) {
       var amount = Math.min(over, config.taxBracketSize);
