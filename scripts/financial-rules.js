@@ -37,6 +37,28 @@
      tenDayOpens        'standard' | 'season'   from the league's 10-day date, or from opening night
      hardship           'on' | 'off'        hardship exceptions (HDDynasty keeps hardshipPlayers / Games / Days)
      hardshipMaxSpots   1..5                most temporary roster spots at once
+     capType            'soft' | 'hard' | 'none'
+                          soft: over the cap a team can still use Bird rights and the minimum exception
+                          hard: no signing, claim, extension or trade may take a payroll over the cap (an
+                                over-cap team may still shed salary); draft-night rookie contracts are the
+                                only exception, so the draft never breaks. A full roster at the minimum
+                                must fit under the cap.
+                          none: no cap limits on signings or trades; salaryCap stays the salary
+                                reference (maximums and minimums as a share of the cap, the rookie scale,
+                                every finance figure scaled to the cap)
+     minPayroll         $0..the cap         minimum payroll, checked on the final payroll when the season closes
+     minPayrollPenalty  'pay' | 'distribute' | 'warning'
+                          pay: a team below it pays the shortfall (expense "Minimum payroll penalty")
+                          distribute: the same, and the total is shared equally by the teams at or above it
+                          warning: a notice only
+     taxEnabled         'on' | 'off'        the luxury tax (off: nobody pays it; the threshold is kept)
+     tradeSalaryMatch   'on' | 'off'        soft cap: a team over the cap after a trade may take back at most
+     tradeMatchPct      100..200              this % of the salary it sends (plus a small pad)
+     budgets            'on' | 'off'        franchise budgets (scripts/team-ops.js: scouting, facilities,
+                                            medical). Off: every team runs Standard budgets for effect and
+                                            cost, and nobody can change them; staff still matter.
+     birdRights         'on' | 'off'        soft cap: re-signing your own free agent over the cap
+     minException       'on' | 'off'        soft cap: minimum contracts (and 10-day deals) over the cap
 
    Timing: every key is HDDynasty RULE_TIMING 'next-season' (changes in season wait for the
    next season; in the offseason or preseason they apply at once). Contracts already signed,
@@ -44,8 +66,13 @@
    are copied to save.finances.config (financeConfig) when they take effect.
 
    DEFAULTS are the values for a new dynasty; LEGACY are the values an existing save gets in
-   the migration, which reproduce the economy it was already playing (progressive tax, a
-   minimum of 0.82% of the cap, experience tiers for the maximum).
+   the migrations (58 -> 59, 59 -> 60), which reproduce the economy it was already playing
+   (progressive tax, a minimum of 0.82% of the cap, experience tiers for the maximum, a soft cap
+   with both exceptions, the 90%-of-the-cap salary floor shown as a warning only).
+
+   capFit(rules, cap, payroll, salary, { own, minimum }) is the one cap test every signing,
+   claim, extension and 10-day deal uses -> { ok, exception: 'cap-space' | 'bird-rights' |
+   'minimum' | 'no-cap', reason: 'over-cap' | 'hard-cap', room }.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -57,30 +84,39 @@
 
   var KEYS = ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates', 'minSalaryMode', 'minSalary', 'minSalaryPct',
     'maxSalaryMode', 'maxSalaryPct', 'maxSalary', 'maxYears', 'maxYearsOwn', 'maxRaise', 'partialGuarantees', 'nonGuaranteed',
-    'playerOptions', 'teamOptions', 'tenDay', 'tenDayDays', 'tenDayMax', 'tenDayOpens', 'hardship', 'hardshipMaxSpots'];
-  // the keys added with this module (salaryCap / luxuryTax are older)
+    'playerOptions', 'teamOptions', 'tenDay', 'tenDayDays', 'tenDayMax', 'tenDayOpens', 'hardship', 'hardshipMaxSpots',
+    'capType', 'minPayroll', 'minPayrollPenalty', 'taxEnabled', 'tradeSalaryMatch', 'tradeMatchPct', 'budgets', 'birdRights', 'minException'];
+  // the keys added with this module (salaryCap / luxuryTax are older); KEYS_59 came with schema 59, the rest with 60
   var NEW_KEYS = KEYS.filter(function (k) { return k !== 'salaryCap' && k !== 'luxuryTax'; });
+  var KEYS_59 = NEW_KEYS.slice(0, NEW_KEYS.indexOf('capType'));
+  var KEYS_60 = NEW_KEYS.slice(NEW_KEYS.indexOf('capType'));
   var DEFAULTS = Object.freeze({
     salaryCap: 150000000, luxuryTax: 168000000, taxMode: 'flat', taxRate: 150, taxBracketSize: 5000000, taxRates: '150,175,250,325',
     minSalaryMode: 'fixed', minSalary: 1200000, minSalaryPct: 80, maxSalaryMode: 'pct', maxSalaryPct: 35, maxSalary: 50000000,
     maxYears: 5, maxYearsOwn: 5, maxRaise: 5, partialGuarantees: 'on', nonGuaranteed: 'on', playerOptions: 'on', teamOptions: 'on',
-    tenDay: 'on', tenDayDays: 10, tenDayMax: 2, tenDayOpens: 'standard', hardship: 'on', hardshipMaxSpots: 3
+    tenDay: 'on', tenDayDays: 10, tenDayMax: 2, tenDayOpens: 'standard', hardship: 'on', hardshipMaxSpots: 3,
+    capType: 'soft', minPayroll: 95000000, minPayrollPenalty: 'pay', taxEnabled: 'on', tradeSalaryMatch: 'on', tradeMatchPct: 125,
+    budgets: 'on', birdRights: 'on', minException: 'on'
   });
   // what an existing dynasty was already playing with (the cap and threshold it has stay as they are)
   var LEGACY = Object.freeze({
     salaryCap: 141000000, luxuryTax: 171300000, taxMode: 'progressive', taxRate: 150, taxBracketSize: 5000000, taxRates: '150,175,250,325',
     minSalaryMode: 'pct', minSalary: 1200000, minSalaryPct: 82, maxSalaryMode: 'tiers', maxSalaryPct: 35, maxSalary: 50000000,
     maxYears: 5, maxYearsOwn: 5, maxRaise: 5, partialGuarantees: 'on', nonGuaranteed: 'on', playerOptions: 'on', teamOptions: 'on',
-    tenDay: 'on', tenDayDays: 10, tenDayMax: 2, tenDayOpens: 'standard', hardship: 'on', hardshipMaxSpots: 3
+    tenDay: 'on', tenDayDays: 10, tenDayMax: 2, tenDayOpens: 'standard', hardship: 'on', hardshipMaxSpots: 3,
+    capType: 'soft', minPayroll: null /* 90% of the dynasty's cap: read() */, minPayrollPenalty: 'warning', taxEnabled: 'on', tradeSalaryMatch: 'on', tradeMatchPct: 125,
+    budgets: 'on', birdRights: 'on', minException: 'on'
   });
-  var MONEY = ['salaryCap', 'luxuryTax', 'taxBracketSize', 'minSalary', 'maxSalary'];
+  function legacyFloor(cap) { return Math.round(cap * 0.9); }
+  var MONEY = ['salaryCap', 'luxuryTax', 'taxBracketSize', 'minSalary', 'maxSalary', 'minPayroll'];
   var LIMITS = {
     salaryCap: { min: 1000000, max: 2000000000 }, luxuryTax: { min: 1000000, max: 3000000000 },
     taxRate: { min: 0, max: 1000 }, taxBracketSize: { min: 100000, max: 100000000 },
     minSalary: { min: 10000, max: 50000000 }, minSalaryPct: { min: 1, max: 1000 },
     maxSalaryPct: { min: 5, max: 100 }, maxSalary: { min: 100000, max: 1000000000 },
     maxYears: { min: 1, max: 10 }, maxYearsOwn: { min: 1, max: 10 }, maxRaise: { min: 0, max: 25 },
-    tenDayDays: { min: 5, max: 30 }, tenDayMax: { min: 1, max: 5 }, hardshipMaxSpots: { min: 1, max: 5 }
+    tenDayDays: { min: 5, max: 30 }, tenDayMax: { min: 1, max: 5 }, hardshipMaxSpots: { min: 1, max: 5 },
+    minPayroll: { min: 0, max: 2000000000 }, tradeMatchPct: { min: 100, max: 200 }
   };
   var ONOFF = { on: { label: 'On' }, off: { label: 'Off' } };
   var OPTIONS = {
@@ -90,7 +126,14 @@
     maxSalaryMode: { pct: { label: 'Share of the cap' }, fixed: { label: 'Fixed amount' }, tiers: { label: 'By experience' }, none: { label: 'No maximum' } },
     partialGuarantees: ONOFF, nonGuaranteed: ONOFF, playerOptions: ONOFF, teamOptions: ONOFF, tenDay: ONOFF, hardship: ONOFF,
     tenDayOpens: { standard: { label: 'League 10-day date', detail: 'From the league’s 10-day date (January 5, or its equivalent in a single-calendar-year season).' },
-      season: { label: 'Opening night', detail: 'Any time in the regular season.' } }
+      season: { label: 'Opening night', detail: 'Any time in the regular season.' } },
+    capType: { soft: { label: 'Soft cap', detail: 'Over the cap, teams can still re-sign their own players (Bird rights), sign minimum contracts and make salary-matched trades.' },
+      hard: { label: 'Hard cap', detail: 'No signing, claim, extension or trade may take a payroll over the cap; a team already over it can only shed salary. Draft-night rookie contracts are the one exception.' },
+      none: { label: 'No cap', detail: 'Any team can sign anyone it can afford and trade freely. The cap amount is kept as the salary reference for maximums, minimums, the rookie scale and the league’s finances.' } },
+    minPayrollPenalty: { pay: { label: 'Pay the difference', detail: 'A team whose final payroll is below the minimum pays the shortfall as a penalty when the season closes.' },
+      distribute: { label: 'Pay and distribute', detail: 'A team below the minimum pays the shortfall, and the total is shared equally by the teams at or above it.' },
+      warning: { label: 'Warning only', detail: 'Teams below the minimum are flagged; nobody pays anything.' } },
+    taxEnabled: ONOFF, tradeSalaryMatch: ONOFF, budgets: ONOFF, birdRights: ONOFF, minException: ONOFF
   };
   // veteran minimum scale (data/contract-rules.js MINIMUM, as multiples of the first-year minimum)
   var MINSCALE = [0.0082, 0.0132, 0.0148, 0.0153, 0.0159, 0.0172, 0.0185, 0.0198, 0.0211, 0.0212, 0.0235];
@@ -99,6 +142,7 @@
   function read(rules) {
     var r = rules || {}, out = {};
     KEYS.forEach(function (k) { out[k] = r[k] === undefined || r[k] === null ? LEGACY[k] : r[k]; });
+    if (out.minPayroll == null) out.minPayroll = legacyFloor(out.salaryCap);
     return out;
   }
   function parseRates(s) {
@@ -139,6 +183,25 @@
   /** 10-day terms: { on, days, maxPerTeam, anyTime } */
   function tenDay(rules) { var r = read(rules); return { on: r.tenDay === 'on', days: r.tenDayDays, maxPerTeam: r.tenDayMax, anyTime: r.tenDayOpens === 'season' }; }
   function hardship(rules) { var r = read(rules); return { on: r.hardship === 'on', maxSpots: r.hardshipMaxSpots }; }
+  function capType(rules) { return read(rules).capType; }
+  /** Trade salary matching: null when no matching applies (hard cap / no cap / off), else the ratio (1.25). */
+  function tradeMatch(rules) { var r = read(rules); return r.capType === 'soft' && r.tradeSalaryMatch === 'on' ? r.tradeMatchPct / 100 : null; }
+  function budgetsOn(rules) { return read(rules).budgets === 'on'; }
+
+  /**
+   * The one cap test (signings, claims, extensions, conversions, 10-day deals, offer sheets).
+   * cap: the season's cap; payroll: the team's committed payroll for the season concerned;
+   * opts.own: the team holds his Bird rights; opts.minimum: a minimum-salary deal.
+   */
+  function capFit(rules, cap, payroll, salary, opts) {
+    var r = read(rules), o = opts || {}, room = capOf(rules, cap) - (payroll || 0);
+    if (r.capType === 'none') return { ok: true, exception: 'no-cap', room: room };
+    if (salary <= room) return { ok: true, exception: 'cap-space', room: room };
+    if (r.capType === 'hard') return { ok: false, reason: 'hard-cap', room: room };
+    if (o.own && r.birdRights === 'on') return { ok: true, exception: 'bird-rights', room: room };
+    if (o.minimum && r.minException === 'on') return { ok: true, exception: 'minimum', room: room };
+    return { ok: false, reason: 'over-cap', room: room };
+  }
 
   /* --- luxury tax -------------------------------------------------------------------------------- */
 
@@ -146,12 +209,13 @@
   function financeConfig(rules) {
     var r = read(rules);
     return { salaryCap: r.salaryCap, luxuryTax: r.luxuryTax, taxMode: r.taxMode, taxRate: r.taxRate / 100,
-      taxBracketSize: r.taxBracketSize, taxRates: parseRates(r.taxRates).map(function (x) { return x / 100; }) };
+      taxBracketSize: r.taxBracketSize, taxRates: parseRates(r.taxRates).map(function (x) { return x / 100; }),
+      taxEnabled: r.taxEnabled !== 'off', capType: r.capType, minPayroll: r.minPayroll, minPayrollPenalty: r.minPayrollPenalty };
   }
   /** Tax on a payroll under these rules (the same arithmetic as HDFinance.taxBill on financeConfig). */
   function taxBill(rules, payroll) {
     var c = financeConfig(rules), over = payroll - c.luxuryTax;
-    if (!(over > 0)) return 0;
+    if (!(over > 0) || !c.taxEnabled) return 0;
     if (c.taxMode === 'flat') return Math.round(over * c.taxRate);
     var bill = 0, b = 0;
     while (over > 0) {
@@ -180,6 +244,7 @@
       if (MONEY.indexOf(k) !== -1) {
         var m = raw(k + 'M');
         v[k] = m !== undefined ? Math.round(int(m) * 1e6) : raw(k) !== undefined ? Math.round(int(r[k])) : B[k];
+        if (k === 'minPayroll' && v[k] == null) v[k] = legacyFloor(v.salaryCap);
       } else if (OPTIONS[k]) {
         v[k] = raw(k) !== undefined ? String(r[k]) : B[k];
         if (!has(OPTIONS[k], v[k])) e[k] = 'Choose an option.';
@@ -207,11 +272,17 @@
     range('tenDayDays', '10-day contracts must last ' + LIMITS.tenDayDays.min + '–' + LIMITS.tenDayDays.max + ' days.');
     range('tenDayMax', 'Allow 1–5 10-day contracts per player and team.');
     range('hardshipMaxSpots', 'Allow 1–5 temporary roster spots.');
+    range('minPayroll', 'The minimum payroll must be a whole-dollar amount from $0.');
+    if (!e.minPayroll && !e.salaryCap && v.minPayroll > v.salaryCap) e.minPayroll = 'The minimum payroll can’t be above the salary cap (' + moneyLabel(v.salaryCap) + ').';
+    range('tradeMatchPct', 'Salary matching must be 100%–200%.');
     // the highest veteran minimum must fit under the lowest maximum (a 0-season player's)
     if (!Object.keys(e).some(function (k) { return /^(salaryCap|minSalary|minSalaryPct|maxSalary|maxSalaryPct|minSalaryMode|maxSalaryMode)$/.test(k); })) {
       var topMin = minimumFor(v, 10, v.salaryCap), lowMax = maximumFor(v, 0, v.salaryCap);
       if (topMin > lowMax) e[v.minSalaryMode === 'fixed' ? 'minSalary' : 'minSalaryPct'] = 'The minimum salary is too high: a 10-season veteran’s minimum (' + moneyLabel(topMin) + ') is above the maximum salary for a newcomer (' + moneyLabel(lowMax) + ').';
       else if (minimumFor(v, 0, v.salaryCap) > v.salaryCap) e[v.minSalaryMode === 'fixed' ? 'minSalary' : 'minSalaryPct'] = 'The minimum salary can’t exceed the salary cap.';
+      // a hard cap must leave room for a full roster of first-year minimums
+      var n = Number.isInteger(int(r.rosterSize)) ? int(r.rosterSize) : 15;
+      if (!e.capType && v.capType === 'hard' && minimumFor(v, 0, v.salaryCap) * n > v.salaryCap) e.capType = 'A hard cap needs room for a full roster: ' + n + ' players at the minimum (' + moneyLabel(minimumFor(v, 0, v.salaryCap) * n) + ') cost more than the ' + moneyLabel(v.salaryCap) + ' cap.';
     }
     return { values: v, errors: e };
   }
@@ -219,8 +290,10 @@
   /** Valid but probably unintended (rosterSize: the league's). -> [text] */
   function warnings(rules, rosterSize) {
     var r = read(rules), out = [], n = rosterSize || 15, min = minimumFor(r, 0, r.salaryCap);
-    if (min * n > r.salaryCap) out.push('A ' + n + '-player roster at the minimum salary (' + moneyLabel(min * n) + ') costs more than the cap: every team will rely on the minimum-salary exception.');
-    if (r.luxuryTax === r.salaryCap) out.push('The luxury tax threshold equals the cap: any team over the cap pays tax.');
+    if (min * n > r.salaryCap && r.capType === 'soft') out.push('A ' + n + '-player roster at the minimum salary (' + moneyLabel(min * n) + ') costs more than the cap: every team will rely on the minimum-salary exception' + (r.minException === 'off' ? ', which is off.' : '.'));
+    if (r.luxuryTax === r.salaryCap && r.capType === 'soft' && r.taxEnabled === 'on') out.push('The luxury tax threshold equals the cap: any team over the cap pays tax.');
+    if (r.capType === 'hard' && r.taxEnabled === 'on') out.push('With a hard cap, only a team already over the cap when it took effect can reach the luxury tax line.');
+    if (r.minPayroll > r.salaryCap * 0.95 && r.capType === 'hard') out.push('The minimum payroll is within 5% of a hard cap: teams have almost no room between them.');
     if (r.tenDay === 'off' && r.hardship === 'on') out.push('Hardship exceptions add roster spots for hardship 10-day contracts, which are off: they can’t be used.');
     return out;
   }
@@ -240,16 +313,22 @@
   }
   /** -> [{ key, label, value }] */
   function summary(rules) {
-    var r = read(rules), ex = [];
-    ex.push('Bird rights (re-signing your own players)', 'Minimum-salary exception', 'Rookie scale');
+    var r = read(rules), ex = [], soft = r.capType === 'soft';
+    if (soft && r.birdRights === 'on') ex.push('Bird rights (re-signing your own players)');
+    if (soft && r.minException === 'on') ex.push('Minimum-salary exception');
+    ex.push('Rookie scale');
     if (r.hardship === 'on' && r.tenDay === 'on') ex.push('Hardship');
+    var tm = tradeMatch(r);
     var g = ['full'].concat(r.partialGuarantees === 'on' ? ['partial'] : [], r.nonGuaranteed === 'on' ? ['non-guaranteed'] : []);
     var o = [].concat(r.playerOptions === 'on' ? ['player'] : [], r.teamOptions === 'on' ? ['team'] : []);
     return [
-      { key: 'capType', label: 'Salary cap type', value: 'Soft cap' },
-      { key: 'cap', label: 'Salary cap', value: moneyLabel(r.salaryCap) },
-      { key: 'tax', label: 'Luxury tax threshold', value: moneyLabel(r.luxuryTax) },
-      { key: 'taxRate', label: 'Luxury tax', value: taxText(r) },
+      { key: 'capType', label: 'Salary cap type', value: OPTIONS.capType[r.capType].label },
+      { key: 'cap', label: r.capType === 'none' ? 'Salary reference (no cap)' : 'Salary cap', value: moneyLabel(r.salaryCap) },
+      { key: 'minPayroll', label: 'Minimum payroll', value: moneyLabel(r.minPayroll) + ' · ' + OPTIONS.minPayrollPenalty[r.minPayrollPenalty].label.toLowerCase() },
+      { key: 'tax', label: 'Luxury tax threshold', value: r.taxEnabled === 'on' ? moneyLabel(r.luxuryTax) : 'No luxury tax' },
+      { key: 'taxRate', label: 'Luxury tax', value: r.taxEnabled === 'on' ? taxText(r) : 'Off' },
+      { key: 'trades', label: 'Trade salary matching', value: tm ? Math.round(tm * 100) + '% of outgoing salary for teams over the cap' : r.capType === 'hard' ? 'None (payrolls must stay under the hard cap)' : 'None' },
+      { key: 'budgets', label: 'Franchise budgets', value: r.budgets === 'on' ? 'On' : 'Off (every team at Standard)' },
       { key: 'min', label: 'Minimum salary', value: minText(r) + ' (veteran minimums higher)' },
       { key: 'max', label: 'Maximum salary', value: maxText(r) },
       { key: 'years', label: 'Maximum contract length', value: r.maxYears + ' seasons (re-signing own players: ' + r.maxYearsOwn + ')' },
@@ -263,7 +342,8 @@
   /** Hypothetical payroll against these rules (changes nothing). -> { payroll, capSpace, overCap, overTax, tax } */
   function preview(rules, payroll) {
     var r = read(rules), p = Math.max(0, Math.round(payroll || 0));
-    return { payroll: p, capSpace: r.salaryCap - p, overCap: Math.max(0, p - r.salaryCap), overTax: Math.max(0, p - r.luxuryTax), tax: taxBill(r, p) };
+    return { payroll: p, capSpace: r.salaryCap - p, overCap: Math.max(0, p - r.salaryCap), overTax: Math.max(0, p - r.luxuryTax), tax: taxBill(r, p),
+      floorShortfall: Math.max(0, r.minPayroll - p), penalty: r.minPayrollPenalty === 'warning' ? 0 : Math.max(0, r.minPayroll - p) };
   }
   function valueLabel(key, v) {
     if (MONEY.indexOf(key) !== -1) return moneyLabel(Number(v));
@@ -276,13 +356,14 @@
     if (key === 'tenDayDays') return v + ' days';
     if (key === 'tenDayMax') return v + (Number(v) === 1 ? ' contract' : ' contracts');
     if (key === 'hardshipMaxSpots') return v + (Number(v) === 1 ? ' spot' : ' spots');
+    if (key === 'tradeMatchPct') return v + '% of outgoing salary';
     return (OPTIONS[key] && OPTIONS[key][v] && OPTIONS[key][v].label) || String(v);
   }
 
   return {
-    KEYS: KEYS, NEW_KEYS: NEW_KEYS, DEFAULTS: DEFAULTS, LEGACY: LEGACY, MONEY: MONEY, LIMITS: LIMITS, OPTIONS: OPTIONS,
+    KEYS: KEYS, NEW_KEYS: NEW_KEYS, KEYS_59: KEYS_59, KEYS_60: KEYS_60, legacyFloor: legacyFloor, DEFAULTS: DEFAULTS, LEGACY: LEGACY, MONEY: MONEY, LIMITS: LIMITS, OPTIONS: OPTIONS,
     read: read, validate: validate, warnings: warnings, summary: summary, preview: preview, valueLabel: valueLabel,
     minimumFor: minimumFor, maximumFor: maximumFor, maxYears: maxYears, raise: raise, guaranteeAllowed: guaranteeAllowed, optionAllowed: optionAllowed,
-    tenDay: tenDay, hardship: hardship, financeConfig: financeConfig, taxBill: taxBill, parseRates: parseRates, moneyLabel: moneyLabel
+    tenDay: tenDay, hardship: hardship, capType: capType, tradeMatch: tradeMatch, budgetsOn: budgetsOn, capFit: capFit, financeConfig: financeConfig, taxBill: taxBill, parseRates: parseRates, moneyLabel: moneyLabel
   };
 });

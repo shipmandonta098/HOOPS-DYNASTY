@@ -68,10 +68,13 @@
    Legality (validate), from the league rules and the contracts:
      · roster: no team over the roster maximum (unless it isn't growing) or under
        CONFIG.rosterFloor (8, the game's roster floor)
-     · salary matching: a team over the cap after the trade may take back at most
-       125% of the salary it sends out plus 0.07% of the cap (~$100K); under the cap
-       after the trade, anything fits (cap hits of the current season, next season
-       once the Finals are over)
+     · salary (Financial Rules, capProblem; cap hits of the current season, next season
+       once the Finals are over):
+         soft cap with matching on: a team over the cap after the trade may take back at
+         most tradeMatchPct (125% by default) of the salary it sends out plus 0.07% of the
+         cap (~$100K); under the cap after the trade, anything fits
+         hard cap: no team may end over the cap unless its payroll went down
+         no cap, or matching off: no salary rule
      · contracts: no-trade clauses; 10-day contracts can't be traded; a player
        signed as a free agent can't be traded for CONFIG.signedWaitDays (90) days;
        after the Finals, deals ending that season can't be traded
@@ -138,12 +141,12 @@
     return node ? {
       R: require('./random.js'), Season: require('./season.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
       FA: require('./free-agency.js'), Schedule: require('./schedule.js'), Roster: require('./roster.js'), Rotations: require('./rotations.js'),
-      Morale: require('./morale.js'), Finance: require('./finance.js'), Injuries: require('./injuries.js'), Dynasty: require('./dynasty.js'),
+      Morale: require('./morale.js'), Finance: require('./finance.js'), FinRules: require('./financial-rules.js'), Injuries: require('./injuries.js'), Dynasty: require('./dynasty.js'),
       Draft: require('./draft.js'), DRules: require('./draft-rules.js'), Prot: require('./pick-protections.js'),
       GMO: require('./gm-office.js')
     } : {
       R: root.HDRandom, Season: root.HDSeason, Contracts: root.HDContracts, Rules: root.HDContractRules, FA: root.HDFreeAgency,
-      Schedule: root.HDSchedule, Roster: root.HDRoster, Rotations: root.HDRotations, Morale: root.HDMorale, Finance: root.HDFinance,
+      Schedule: root.HDSchedule, Roster: root.HDRoster, Rotations: root.HDRotations, Morale: root.HDMorale, Finance: root.HDFinance, FinRules: root.HDFinancialRules,
       Injuries: root.HDInjuries, Dynasty: root.HDDynasty, Draft: root.HDDraft, DRules: root.HDDraftRules, Prot: root.HDPickProtections, GMO: root.HDGMOffice
     };
   });
@@ -212,6 +215,7 @@
     'roster-full': 'would go over the roster maximum.',
     'roster-min': 'would drop below the roster minimum.',
     'salary-match': 'is over the cap after the trade and would take back more than 125% of the salary it sends out (plus $100K).',
+    'hard-cap': 'would go over the hard cap: under a hard cap a trade can’t take a payroll over the cap (or raise one already over it).',
     'stepien': 'would be left without a first-round pick in two consecutive future drafts.',
     'picks-off': 'can’t be traded: draft pick trading is off (League Rules › Draft & Lottery).',
     'draft-off': 'can’t be traded: the rookie draft is off (League Rules › Draft & Lottery).',
@@ -389,6 +393,9 @@
     var C = { save: save, cap: cap(save), tax: taxLine(save), baseYear: ph === 'offseason' ? Y + 1 : Y, offseason: ph === 'offseason',
       f0: f0, daysLeft: daysLeft, prog: prog, nextDraft: nextDraft(save), years: pickYears(save), draft: draftRules(save), rosterMax: save.league.rules.rosterSize,
       difficulty: save.league.rules.difficulty || 'pro', lines: {}, vals: {} };
+    // Financial Rules: cap type and salary matching (null: no matching)
+    C.capType = d.FinRules ? d.FinRules.capType(save.league.rules) : 'soft';
+    C.match = d.FinRules ? d.FinRules.tradeMatch(save.league.rules) : CONFIG.match.pct;
     C.finCfg = Object.assign({}, d.Finance.DEFAULT_CONFIG || {}, save.finances && save.finances.config || {}, { salaryCap: C.cap, luxuryTax: C.tax });
     if (!C.finCfg.taxRates) C.finCfg.taxRates = [1.5, 1.75, 2.5, 3.25];
     if (!C.finCfg.taxBracketSize) C.finCfg.taxBracketSize = 5000000;
@@ -932,7 +939,8 @@
       var nm = cityOf(teamById(save, tid));
       if (ra > C.rosterMax && ra > rb) err('roster-full', 'The ' + nm + ' ' + ISSUES['roster-full'], { teamId: tid });
       if (ra < CONFIG.rosterFloor && ra < rb) err('roster-min', 'The ' + nm + ' ' + ISSUES['roster-min'] + ' (' + CONFIG.rosterFloor + ')', { teamId: tid });
-      if (after > C.cap && salaryIn > salaryOut * CONFIG.match.pct + C.cap * CONFIG.match.padShare) err('salary-match', 'The ' + nm + ' ' + ISSUES['salary-match'], { teamId: tid });
+      var cp = capProblem(C, before, after, salaryIn, salaryOut);
+      if (cp) err(cp, 'The ' + nm + ' ' + (cp === 'salary-match' ? matchText(C) : ISSUES[cp]), { teamId: tid });
       if (stepien(save, tid, assets, C)) err('stepien', 'The ' + nm + ' ' + ISSUES.stepien, { teamId: tid });
     });
     return { ok: !errors.length, errors: errors, teams: summary };
@@ -1183,6 +1191,18 @@
     if (!opts.noPicks) A.picks.forEach(function (x) { if (!x.issue && !excludeIds[x.pick.id]) out.push({ kind: 'pick', id: x.pick.id, pick: x.pick }); });
     return out;
   }
+  // The cap rule a team's side of a trade breaks, or null. Soft cap: over the cap afterwards, it may
+  // take back at most C.match × what it sends (+ a pad); hard cap: no payroll over the cap after a
+  // trade unless it went down; no cap or matching off: nothing.
+  function capProblem(C, before, after, salaryIn, salaryOut) {
+    if (C.capType === 'hard') return after > C.cap && after > before ? 'hard-cap' : null;
+    if (C.match == null) return null;
+    return after > C.cap && salaryIn > salaryOut * C.match + C.cap * CONFIG.match.padShare ? 'salary-match' : null;
+  }
+  function matchText(C) {
+    var pad = Math.round(C.cap * CONFIG.match.padShare / 1000) * 1000;
+    return 'is over the cap after the trade and would take back more than ' + Math.round((C.match || CONFIG.match.pct) * 100) + '% of the salary it sends out (plus $' + Math.round(pad / 1000) + 'K).';
+  }
   function salaryFor(save, a, C) { return a.kind === 'player' ? salaryOf(save, a.player || playerById(save, a.id), C.baseYear) : 0; }
   function quickLegal(save, C, seller, buyer, target, pkg, info) {
     // rosters and salary matching from cached sums (Stepien and the rest: in validate)
@@ -1190,13 +1210,12 @@
     var sOut = info.targetSalary, bOut = pkg.reduce(function (s, a) { return s + a.salary; }, 0);
     var sAfter = info.sellerPay - sOut + bOut, bAfter = info.buyerPay - bOut + sOut;
     var sRoster = info.sellerRoster - tIn + pIn, bRoster = info.buyerRoster - pIn + tIn;
-    var pad = C.cap * CONFIG.match.padShare;
     if (sRoster > C.rosterMax && sRoster > info.sellerRoster) return false;
     if (bRoster > C.rosterMax && bRoster > info.buyerRoster) return false;
     var floorS = info.sellerUser ? CONFIG.rosterFloor : CONFIG.cpuRosterFloor, floorB = CONFIG.cpuRosterFloor;
     if (sRoster < Math.min(floorS, info.sellerRoster) || bRoster < Math.min(floorB, info.buyerRoster)) return false;
-    if (sAfter > C.cap && bOut > sOut * CONFIG.match.pct + pad) return false;
-    if (bAfter > C.cap && sOut > bOut * CONFIG.match.pct + pad) return false;
+    if (capProblem(C, info.sellerPay, sAfter, bOut, sOut)) return false;
+    if (capProblem(C, info.buyerPay, bAfter, sOut, bOut)) return false;
     return true;
   }
 
@@ -1251,7 +1270,7 @@
     cands.sort(function (a, b) { return (b.vs - b.vb) - (a.vs - a.vb); });
     var keep = cands.slice(0, 12);
     // salary matching: the players whose pay sits nearest the target's (alone or as a pair), plus the biggest contracts
-    var mid = tSal / ((1 + CONFIG.match.pct) / 2);
+    var mid = tSal / ((1 + (C.match || CONFIG.match.pct)) / 2);
     cands.filter(function (a) { return a.kind === 'player'; }).sort(function (a, b) { return Math.abs(a.salary - mid) - Math.abs(b.salary - mid); }).slice(0, 3)
       .concat(cands.filter(function (a) { return a.kind === 'player'; }).sort(function (a, b) { return Math.abs(a.salary - mid / 2) - Math.abs(b.salary - mid / 2); }).slice(0, 2))
       .concat(cands.slice().sort(function (a, b) { return b.salary - a.salary; }).slice(0, 2))

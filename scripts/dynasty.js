@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 59;
+  var SCHEMA_VERSION = 60;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -623,7 +623,9 @@
     minSalaryMode: 'next-season', minSalary: 'next-season', minSalaryPct: 'next-season', maxSalaryMode: 'next-season', maxSalaryPct: 'next-season', maxSalary: 'next-season',
     maxYears: 'next-season', maxYearsOwn: 'next-season', maxRaise: 'next-season', partialGuarantees: 'next-season', nonGuaranteed: 'next-season',
     playerOptions: 'next-season', teamOptions: 'next-season', tenDay: 'next-season', tenDayDays: 'next-season', tenDayMax: 'next-season', tenDayOpens: 'next-season',
-    hardship: 'anytime', hardshipMaxSpots: 'anytime'
+    hardship: 'anytime', hardshipMaxSpots: 'anytime',
+    capType: 'next-season', minPayroll: 'next-season', minPayrollPenalty: 'next-season', taxEnabled: 'next-season',
+    tradeSalaryMatch: 'next-season', tradeMatchPct: 'next-season', budgets: 'next-season', birdRights: 'next-season', minException: 'next-season'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
@@ -638,6 +640,9 @@
     maxRaise: 'Maximum annual raise', partialGuarantees: 'Partially guaranteed contracts', nonGuaranteed: 'Non-guaranteed contracts', playerOptions: 'Player options',
     teamOptions: 'Team options', tenDay: '10-day contracts', tenDayDays: '10-day contract length', tenDayMax: '10-day contracts per player and team', tenDayOpens: '10-day signing window',
     hardship: 'Hardship exceptions', hardshipMaxSpots: 'Hardship roster spots',
+    capType: 'Salary cap type', minPayroll: 'Minimum payroll', minPayrollPenalty: 'Minimum payroll penalty', taxEnabled: 'Luxury tax',
+    tradeSalaryMatch: 'Trade salary matching', tradeMatchPct: 'Trade salary matching (%)', budgets: 'Franchise budgets',
+    birdRights: 'Bird rights exception', minException: 'Minimum-salary exception',
     quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
     hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out',
     tradePickYears: 'Tradable future drafts',
@@ -741,13 +746,15 @@
     return sizes;
   }
 
+  var FINANCE_CONFIG_KEYS = ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates', 'taxEnabled', 'capType', 'minPayroll', 'minPayrollPenalty'];
+
   // Effects of a rule taking effect on the rest of the save
   function applyRuleEffects(save, key, oldValue, value) {
     var x = deps();
     // the season's cap, threshold and tax method (HDFinance.taxBill reads save.finances.config)
-    if (/^(salaryCap|luxuryTax|taxMode|taxRate|taxBracketSize|taxRates)$/.test(key) && save.finances && save.finances.config) {
+    if (/^(salaryCap|luxuryTax|taxMode|taxRate|taxBracketSize|taxRates|taxEnabled|capType|minPayroll|minPayrollPenalty)$/.test(key) && save.finances && save.finances.config) {
       var fc = x.financialRules.financeConfig(Object.assign({}, save.league.rules, (function () { var o = {}; o[key] = value; return o; })()));
-      ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates'].forEach(function (k) { save.finances.config[k] = fc[k]; });
+      FINANCE_CONFIG_KEYS.forEach(function (k) { save.finances.config[k] = fc[k]; });
     }
     // the draft-pick book follows the horizon (picks already traded keep their owner)
     if (key === 'tradePickYears' && x.trades && save.teams) x.trades.ensure(save);
@@ -2279,10 +2286,26 @@
     // threshold stay. The season's finance config records its tax method.
     58: function (s) {
       var r = s.league && s.league.rules;
-      if (r) FIN.NEW_KEYS.forEach(function (k) { if (r[k] === undefined) r[k] = FIN.LEGACY[k]; });
+      if (r) FIN.KEYS_59.forEach(function (k) { if (r[k] === undefined) r[k] = FIN.LEGACY[k]; });
       var c = s.finances && s.finances.config;
       if (c && c.taxMode === undefined) { c.taxMode = 'progressive'; c.taxRate = 1.5; }
       s.schemaVersion = 59;
+      return s;
+    },
+    // 59 -> 60: Financial Rules, cap and payroll. An existing dynasty keeps a soft cap with both
+    // exceptions, the luxury tax, 125% trade matching and budgets; its minimum payroll is the
+    // salary floor it already had (90% of its cap), as a warning only (it never cost anything).
+    59: function (s) {
+      var r = s.league && s.league.rules, c = s.finances && s.finances.config;
+      if (r) {
+        FIN.KEYS_60.forEach(function (k) { if (r[k] === undefined && k !== 'minPayroll') r[k] = FIN.LEGACY[k]; });
+        if (r.minPayroll === undefined) {
+          var cap = c && typeof c.salaryCap === 'number' ? c.salaryCap : r.salaryCap, pct = c && typeof c.salaryFloorPct === 'number' ? c.salaryFloorPct : 0.9;
+          r.minPayroll = Math.round(cap * pct);
+        }
+      }
+      if (c && r) { var fc = FIN.financeConfig(r); ['taxEnabled', 'capType', 'minPayroll', 'minPayrollPenalty'].forEach(function (k) { if (c[k] === undefined) c[k] = fc[k]; }); }
+      s.schemaVersion = 60;
       return s;
     }
   };

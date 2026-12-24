@@ -401,12 +401,15 @@
 
   /**
    * Team payrolls land in a realistic band (cap floor 90% of the cap to a
-   * little over the tax line): veteran / max deals on each team are scaled
-   * together, still clamped to each player's minimum and maximum.
+   * little over the tax line; under a hard cap, at most 97% of the cap): veteran /
+   * max deals on each team are scaled together, still clamped to each player's
+   * minimum and maximum (within [0.5x, 1.8x] of market; a hard cap lets a deal fall
+   * to the rule minimum, so every team starts under it).
    */
   function balanceTeams(save, list, ctx) {
     var C = ctx.cap;
     var tax = (save.finances && save.finances.config && save.finances.config.luxuryTax) || C * 1.215;
+    var FR = FinRules(), hard = !!(FR && FR.capType(save.league.rules) === 'hard');
     var byTeam = {};
     list.forEach(function (c) { (byTeam[c.teamId] = byTeam[c.teamId] || []).push(c); });
     Object.keys(byTeam).forEach(function (teamId) {
@@ -418,11 +421,14 @@
       function bounds(c) {
         var g = c._gen;
         var minS = Rules.minimumFor(g.expAtSign, C, save.league.rules), maxS = Rules.maximumFor(g.expAtSign, C, save.league.rules);
-        return [Math.max(minS, Math.min(maxS, g.market * 0.5)), Math.max(minS, Math.min(maxS, g.market * 1.8)), minS, maxS];
+        // a hard cap: a deal may drop as far as the rule minimum so every team fits under it
+        return [hard ? minS : Math.max(minS, Math.min(maxS, g.market * 0.5)), Math.max(minS, Math.min(maxS, g.market * 1.8)), minS, maxS];
       }
-      for (var pass = 0; pass < 8; pass++) {
+      for (var pass = 0; pass < (hard ? 16 : 8); pass++) {
         var raw = team.reduce(function (sum, c) { var y = yearFor(c, ctx.seasonYear); return sum + (y ? y.salary : 0); }, 0);
         if (target == null) target = Math.max(0.88 * C, Math.min(1.06 * tax, 1.1 * C + (raw - 1.1 * C) * 0.35));
+        // a hard cap (Financial Rules): every team starts under it, with a little room
+        if (pass === 0 && hard) target = Math.min(target, 0.97 * C);
         if (Math.abs(raw - target) < C * 0.01) break;
         var up = raw < target;
         var scalable = team.filter(function (c) {
@@ -432,7 +438,7 @@
         });
         var base = scalable.reduce(function (sum, c) { return sum + yearFor(c, ctx.seasonYear).salary; }, 0);
         if (!base) break;
-        var f = Math.max(0.5, Math.min(1.8, 1 + (target - raw) / base));
+        var f = Math.max(hard ? 0.05 : 0.5, Math.min(1.8, 1 + (target - raw) / base));
         scalable.forEach(function (c) {
           var g = c._gen, b = bounds(c);
           var first = Math.round(Math.max(b[0], Math.min(b[1], g.first * f)));

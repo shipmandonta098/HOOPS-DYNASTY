@@ -134,7 +134,7 @@
     function breakdown(title, keys, values, total, cls) {
       return el('table', { class: 'tf-table tf-break ' + cls }, [
         el('caption', { class: 'tf-cap', text: title }),
-        el('tbody', null, keys.map(function (k) {
+        el('tbody', null, keys.filter(function (k) { return F.RARE.indexOf(k) === -1 || values[k]; }).map(function (k) {
           return el('tr', null, [el('th', { scope: 'row', text: F.LABELS[k] }), el('td', { text: usd(values[k] || 0) }),
             el('td', { class: 'tf-share', text: total ? pct((values[k] || 0) / total) : '—' })]);
         })),
@@ -149,20 +149,23 @@
       el('h3', { class: 'tf-h3', text: 'Still to come this season (not yet paid)' }),
       tiles([
         ['Remaining player salaries', usd(m.obligations.salaryRemaining), null, null, 'Paid twice a month, November through April'],
-        ['Estimated luxury tax', m.obligations.taxEstimate ? usd(m.obligations.taxEstimate) : m.obligations.taxEstimate === 0 ? 'None' : '—', null, null, 'Charged when the season closes, on the payroll then']
+        ['Estimated luxury tax', save.finances.config.taxEnabled === false ? 'No luxury tax' : m.obligations.taxEstimate ? usd(m.obligations.taxEstimate) : m.obligations.taxEstimate === 0 ? 'None' : '—', null, null, 'Charged when the season closes, on the payroll then'],
+        m.obligations.floorEstimate ? ['Estimated minimum payroll penalty', usd(m.obligations.floorEstimate), null, 'is-bad', 'Your payroll is below the league minimum; charged when the season closes, on the payroll then'] : null
       ], 'tf-oblig')
     ]));
 
     /* --- 5. Payroll Overview (+ thresholds) / League Rules --- */
     var c = window.HDDashboard.context(save), cfg = save.finances.config;
+    var CAPTYPE = { soft: 'Soft cap', hard: 'Hard cap', none: 'No cap' }, PEN = { pay: 'Below it: pay the difference', distribute: 'Below it: pay the difference, shared by the rest', warning: 'Warning only' };
+    var taxOff = cfg.taxEnabled === false, flat = cfg.taxMode === 'flat';
     root.appendChild(el('div', { class: 'tf-pair' }, [
       window.HDDashboard.panels.finances(save, c, { title: 'Payroll Overview', detailed: true }),
       panel('League Rules · ' + save.calendar.seasonLabel, 'tf-rules', [tiles([
-        ['Salary floor', money(F.salaryFloor(save)), null, null, Math.round((cfg.salaryFloorPct || 0.9) * 100) + '% of the cap'],
-        ['Salary cap', money(cfg.salaryCap)],
-        ['Luxury tax threshold', money(cfg.luxuryTax)],
-        ['Tax brackets', money(cfg.taxBracketSize) + ' increments'],
-        ['Tax rates', cfg.taxRates.map(function (r) { return '$' + r.toFixed(2); }).join(' · ') + ' per $1']
+        ['Minimum payroll', money(F.salaryFloor(save)), null, null, typeof cfg.minPayroll === 'number' ? PEN[F.floorPenaltyMode(save)] : Math.round((cfg.salaryFloorPct || 0.9) * 100) + '% of the cap'],
+        [cfg.capType === 'none' ? 'Salary reference' : 'Salary cap', money(cfg.salaryCap), null, null, CAPTYPE[cfg.capType || 'soft']],
+        ['Luxury tax threshold', taxOff ? 'No luxury tax' : money(cfg.luxuryTax)],
+        taxOff ? null : flat ? ['Tax rate', '$' + Number(cfg.taxRate).toFixed(2) + ' per $1 over'] : ['Tax brackets', money(cfg.taxBracketSize) + ' increments'],
+        taxOff || flat ? null : ['Tax rates', cfg.taxRates.map(function (r) { return '$' + r.toFixed(2); }).join(' · ') + ' per $1']
       ])])
     ]));
     if (opts.teamContracts) root.appendChild(opts.teamContracts(save, c.team));
