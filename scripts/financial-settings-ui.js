@@ -42,7 +42,7 @@
   function F() { return window.HDFinancialRules; }
 
   var KEYS = window.HDFinancialRules.KEYS.concat(['hardshipPlayers', 'hardshipGames', 'hardshipDays']);
-  var SEGS = ['capType', 'minPayrollEnabled', 'capGrowthMode', 'capGrowthScale', 'minPayrollPenalty', 'tradeSalaryMatch', 'budgets', 'taxEnabled', 'birdRights', 'minException', 'taxMode', 'minSalaryMode', 'partialGuarantees', 'nonGuaranteed', 'playerOptions', 'teamOptions', 'tenDay', 'tenDayOpens', 'hardship'];
+  var SEGS = ['capType', 'minPayrollEnabled', 'capGrowthMode', 'capGrowthScale', 'revenueSharing', 'taxDistribution', 'minPayrollPenalty', 'tradeSalaryMatch', 'budgets', 'taxEnabled', 'birdRights', 'minException', 'taxMode', 'minSalaryMode', 'partialGuarantees', 'nonGuaranteed', 'playerOptions', 'teamOptions', 'tenDay', 'tenDayOpens', 'hardship'];
   var SELECTS = ['maxSalaryMode', 'maxYears', 'maxYearsOwn', 'maxRaise', 'tenDayDays', 'tenDayMax', 'hardshipMaxSpots', 'hardshipPlayers', 'hardshipGames', 'hardshipDays'];
   var MONEY = ['salaryCap', 'luxuryTax', 'taxBracketSize', 'minSalary', 'maxSalary', 'minPayroll'];
 
@@ -132,6 +132,15 @@
         input('taxBracketSize', 'Bracket Size', '$', 'M', 6, 'Each bracket above the threshold.'),
         input('taxRates', 'Bracket Rates', '×', null, 40, 'Tax per $1 in each bracket, separated by commas (1–8 brackets). Brackets past the list add 0.5 each.')
       ]),
+      el('section', { class: 'hd-panel gs-panel sch-panel fs-panel fs-wide', 'aria-labelledby': fid('h-sharing') }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-sharing'), text: 'Revenue Sharing' }),
+        el('div', { class: 'fs-row' }, [
+          seg('revenueSharing', 'Revenue Sharing', 'Settled when each season closes.'),
+          input('revenueSharePct', 'Share of Local Revenue', null, '%', 3, 'Each team pays this share of its local revenue (tickets, concessions, merchandise, sponsorship, local broadcasting) into a pool split equally among all teams, 10–100%.'),
+          seg('taxDistribution', 'Luxury Tax Collected')
+        ]),
+        el('p', { class: 'hd-hint', text: 'The national broadcast deal and the playoff gate are never shared. Big markets pay in, small markets come out ahead: the league as a whole neither gains nor loses money.' })
+      ]),
       el('section', { class: 'hd-panel gs-panel sch-panel fs-panel fs-wide', 'aria-labelledby': fid('h-budgets') }, [
         el('h3', { class: 'hd-eyebrow', id: fid('h-budgets'), text: 'Franchise Budgets' }),
         seg('budgets', 'Franchise Budgets', 'Scouting, facilities and medical budgets in the GM Office. Off: every team runs Standard budgets.'),
@@ -212,6 +221,7 @@
       var tr = num(nodes.taxRate.value), mp = num(nodes.minSalaryPct.value), xp = num(nodes.maxSalaryPct.value), tm = num(nodes.tradeMatchPct.value);
       ['capGrowthPct', 'capGrowthMin', 'capGrowthMax'].forEach(function (k) { var g = num(String(nodes[k].value).replace('−', '-')); v[k] = isNaN(g) ? nodes[k].value : Math.round(g * 100); });
       v.tradeMatchPct = isNaN(tm) ? nodes.tradeMatchPct.value : tm;
+      var rs = num(nodes.revenueSharePct.value); v.revenueSharePct = isNaN(rs) ? nodes.revenueSharePct.value : rs;
       v.taxRate = isNaN(tr) ? nodes.taxRate.value : Math.round(tr * 100);
       v.minSalaryPct = isNaN(mp) ? nodes.minSalaryPct.value : Math.round(mp * 100);
       v.maxSalaryPct = isNaN(xp) ? nodes.maxSalaryPct.value : xp;
@@ -229,6 +239,7 @@
       nodes.minSalaryPct.value = dec(x.minSalaryPct, 100);
       nodes.maxSalaryPct.value = String(x.maxSalaryPct);
       nodes.tradeMatchPct.value = String(x.tradeMatchPct);
+      nodes.revenueSharePct.value = String(x.revenueSharePct);
       ['capGrowthPct', 'capGrowthMin', 'capGrowthMax'].forEach(function (k) { nodes[k].value = dec(x[k], 100); });
       nodes.taxRates.value = FR.parseRates(x.taxRates).map(function (h) { return dec(h, 100); }).join(', ');
       if (!nodes.preview.value) nodes.preview.value = m(you != null ? you : x.salaryCap);
@@ -250,6 +261,7 @@
       show(nodes.tradeSalaryMatchField, softCap); show(nodes.tradeMatchPctField, softCap && raw.tradeSalaryMatch === 'on');
       var floorOn = raw.minPayrollEnabled !== 'off', gm = raw.capGrowthMode;
       show(nodes.minPayrollField, floorOn); show(nodes.minPayrollPenaltyField, floorOn);
+      show(nodes.revenueSharePctField, raw.revenueSharing !== 'off'); show(nodes.taxDistributionField, taxOn);
       show(nodes.capGrowthPctField, gm === 'fixed'); show(nodes.capGrowthMinField, gm === 'random'); show(nodes.capGrowthMaxField, gm === 'random'); show(nodes.capGrowthScaleField, gm !== 'none');
       sections.forEach(function (sec) { sec.querySelectorAll('[data-fs-soft]').forEach(function (n) { n.hidden = !softCap; }); });
       nodes.capNote.textContent = softCap ? '' : raw.capType === 'hard' ? 'Hard cap: Bird rights and the minimum exception don’t apply. Every deal must fit under the cap.' : 'No cap: there’s no cap to be over, so Bird rights and the minimum exception aren’t needed.';
@@ -353,5 +365,5 @@
   }
 
   window.HDFinancialSettingsUI = { build: build, KEYS: KEYS,
-    DEFAULT_TEXT: 'Financial defaults filled in: a $150M soft cap, a $95M minimum payroll, a $168M luxury tax line taxed at ×1.5, 125% trade salary matching, franchise budgets on, a $1.2M minimum salary, a maximum of 35% of the cap, contracts up to 5 seasons with 5% raises, no annual cap growth, and every contract type and exception on.' };
+    DEFAULT_TEXT: 'Financial defaults filled in: a $150M soft cap, a $95M minimum payroll, a $168M luxury tax line taxed at ×1.5, 125% trade salary matching, franchise budgets on, a $1.2M minimum salary, a maximum of 35% of the cap, contracts up to 5 seasons with 5% raises, no annual cap growth, revenue sharing at 50% with the luxury tax going to non-taxpayers, and every contract type and exception on.' };
 })();

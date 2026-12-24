@@ -7,7 +7,8 @@
      B presets: every preset valid and recognized; a low-budget league scales everything it
        generates (contracts, maximums, the rookie scale, budgets, opening cash)
      C rollover pieces: applyCapGrowth idempotent, a scheduled cap wins, contracts untouched,
-       news story, migration 60 -> 61, minimum payroll off
+       news story, migrations 60 -> 61 and 61 -> 62, minimum payroll off; revenue sharing (zero-sum,
+       50% of local revenue, small markets gain), luxury tax distribution, closing cash, projection
      D (default; --quick skips) several played seasons with 4% growth: the cap compounds, every
        season has its rule record and news story, signed contracts never move, payrolls track
        the cap (no runaway contract inflation), luxury tax payers stay a minority; franchises in the
@@ -137,6 +138,52 @@ console.log('C) rollover pieces, migration, minimum payroll off');
   ok(mig.finances.config.minPayrollEnabled === true && mig.league.financeHistory[mig.calendar.seasonYear] && mig.league.financeHistory[mig.calendar.seasonYear].rules.salaryCap === mig.league.rules.salaryCap,
     'the season in progress gets its financial rule record');
   ok(D.validateDynasty(mig).valid, 'the migrated save is valid');
+  // migration 61 -> 62: revenue sharing on for existing dynasties
+  var o62 = make('mig62'); o62.schemaVersion = 61;
+  FR.KEYS_62.forEach(function (k2) { delete o62.league.rules[k2]; delete o62.league.financeHistory[o62.calendar.seasonYear].rules[k2]; });
+  delete o62.finances.config.revenueSharePct; delete o62.finances.config.taxDistribution;
+  var m62 = D.migrate(o62);
+  ok(m62.schemaVersion === D.SCHEMA_VERSION && m62.league.rules.revenueSharing === 'on' && m62.league.rules.revenueSharePct === 50 && m62.league.rules.taxDistribution === 'on' &&
+    m62.finances.config.revenueSharePct === 50 && m62.finances.config.taxDistribution === true && m62.league.financeHistory[m62.calendar.seasonYear].rules.revenueSharePct === 50 && D.validateDynasty(m62).valid,
+    'migration 61 \u2192 62: revenue sharing (50%) and the tax distribution turn on; the season\u2019s rule record gains them');
+
+  // revenue sharing at the close: zero-sum, each pays its share of local revenue, the pool split equally
+  function closeWith(rules) {
+    var x = make('share', rules), Yx = x.calendar.seasonYear, k = x.finances.config.salaryCap / 141e6, before = {};
+    FF.ensure(x);
+    x.teams.forEach(function (t, i) {
+      var r = x.finances.teams[t.id].seasons[Yx];
+      r.paydays = 12;
+      var add = { tickets: 30e6 + i * 3e6, concessions: 15e6 + i * 4e5, merchandise: 5e6 + i * 8e5, sponsorship: 14e6 + i * 1.6e6, broadcast: Math.round(75e6 * k) + 10e6 + i * 1e6, playoffs: i % 3 ? 0 : 9e6 };
+      Object.keys(add).forEach(function (key) { r.revenue[key] = (r.revenue[key] || 0) + add[key]; x.finances.teams[t.id].cash += add[key]; });
+    });
+    x.teams.forEach(function (t) { before[t.id] = x.finances.teams[t.id].cash; });
+    FF.closeSeason(x, x.calendar.currentDate);
+    return { s: x, Y: Yx, before: before, rows: x.teams.map(function (t) { return x.finances.teams[t.id].seasons[Yx]; }) };
+  }
+  function tot(rows, side, key) { return rows.reduce(function (a, r) { return a + (r[side][key] || 0); }, 0); }
+  var sh = closeWith({}), rs = sh.rows;
+  var ins = rs.map(function (r) { return r.revenue.sharingIn || 0; });
+  ok(tot(rs, 'revenue', 'sharingIn') === tot(rs, 'expenses', 'sharingOut') && tot(rs, 'revenue', 'sharingIn') > 0 && Math.max.apply(0, ins) - Math.min.apply(0, ins) <= 1,
+    'revenue sharing is zero-sum: ' + M(tot(rs, 'expenses', 'sharingOut')) + ' paid in, split equally (shares within $1)');
+  var natOk = rs.every(function (r) {
+    var nat = Math.round(75e6 * sh.s.finances.config.salaryCap / 141e6), loc = r.revenue.tickets + r.revenue.concessions + r.revenue.merchandise + r.revenue.sponsorship + r.revenue.broadcast - nat;
+    return r.localRevenue === loc && r.revenue.sharingIn - r.expenses.sharingOut === r.sharingNet && r.expenses.sharingOut === Math.round(loc * 0.5) && r.sharePct === 50;
+  });
+  ok(natOk, 'each team pays 50% of its local revenue (not the national deal, not the playoff gate)');
+  var lo = rs.reduce(function (a, r) { return r.localRevenue < a.localRevenue ? r : a; }), hi = rs.reduce(function (a, r) { return r.localRevenue > a.localRevenue ? r : a; });
+  ok(lo.sharingNet > 0 && hi.sharingNet < 0, 'the smallest local market comes out ahead (' + M(lo.sharingNet) + '), the biggest pays in (' + M(hi.sharingNet) + ')');
+  var taxTot = rs.reduce(function (a, r) { return a + r.taxPaid; }, 0), recv = rs.filter(function (r) { return !r.taxPaid; });
+  ok(taxTot === 0 ? tot(rs, 'revenue', 'taxShare') === 0 : tot(rs, 'revenue', 'taxShare') === taxTot && recv.every(function (r) { return r.taxShare > 0; }) && rs.every(function (r) { return !r.taxPaid || !r.taxShare; }),
+    'the luxury tax (' + M(taxTot) + ', ' + (rs.length - recv.length) + ' payers) is split among the ' + recv.length + ' teams that paid none');
+  ok(sh.s.teams.every(function (t, i) { var r = rs[i]; return r.closingCash === sh.before[t.id] - r.taxPaid - (r.floorPenalty || 0) - r.expenses.sharingOut + r.revenue.sharingIn + (r.revenue.taxShare || 0); }),
+    'closing cash = cash before the close − tax − minimum payroll penalty − sharing paid + sharing received + tax share');
+  var off2 = closeWith({ revenueSharing: 'off', taxDistribution: 'off' }).rows;
+  ok(off2.every(function (r) { return !r.revenue.sharingIn && !r.expenses.sharingOut && !r.revenue.taxShare && r.sharePct === 0; }), 'revenue sharing and the tax distribution off: nothing moves');
+  var nd = make('proj');
+  FF.ensure(nd);
+  var pj = FF.sharingProjection(nd, nd.userTeamId);
+  ok(pj && pj.pct === 50 && typeof pj.net === 'number' && pj.net === pj['in'] + pj.taxShare - pj.out, 'the Finances tab projection uses the same plan on the books so far');
   // minimum payroll off
   var off = make('off', { minPayrollEnabled: 'off', minPayroll: 140000000, minPayrollPenalty: 'pay' }), Yo = off.calendar.seasonYear;
   FF.ensure(off);

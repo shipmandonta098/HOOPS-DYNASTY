@@ -151,7 +151,14 @@
         ['Remaining player salaries', usd(m.obligations.salaryRemaining), null, null, 'Paid twice a month, November through April'],
         ['Estimated luxury tax', save.finances.config.taxEnabled === false ? 'No luxury tax' : m.obligations.taxEstimate ? usd(m.obligations.taxEstimate) : m.obligations.taxEstimate === 0 ? 'None' : '—', null, null, 'Charged when the season closes, on the payroll then'],
         m.obligations.floorEstimate ? ['Estimated minimum payroll ' + (F.floorPenaltyMode(save) === 'distribute' ? 'shortfall' : 'penalty'), usd(m.obligations.floorEstimate), null, 'is-bad',
-          'Your payroll is below the league minimum; charged when the season closes, on the payroll then' + (F.floorPenaltyMode(save) === 'distribute' ? ', and paid to your players' : '')] : null
+          'Your payroll is below the league minimum; charged when the season closes, on the payroll then' + (F.floorPenaltyMode(save) === 'distribute' ? ', and paid to your players' : '')] : null,
+        (function () {
+          var sp = !m.closed && F.sharingProjection ? F.sharingProjection(save, user) : null;
+          if (!sp) return null;
+          var parts = [].concat(!sp.pct ? [] : sp.local ? ['pay ' + usd(sp.out) + ' (' + sp.pct + '% of ' + usd(sp.local) + ' local revenue)', 'receive ' + usd(sp['in'])] : ['no local revenue booked yet'],
+            save.finances.config.taxDistribution && save.finances.config.taxEnabled !== false ? ['luxury tax share ' + usd(sp.taxShare)] : []);
+          return ['Estimated revenue sharing', (sp.net > 0 ? '+' : '') + usd(sp.net), null, tone(sp.net), 'Settled when the season closes; so far: ' + parts.join(', ')];
+        })()
       ], 'tf-oblig')
     ]));
 

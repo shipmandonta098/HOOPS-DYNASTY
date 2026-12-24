@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 61;
+  var SCHEMA_VERSION = 62;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -626,7 +626,8 @@
     hardship: 'anytime', hardshipMaxSpots: 'anytime',
     capType: 'next-season', minPayroll: 'next-season', minPayrollPenalty: 'next-season', taxEnabled: 'next-season',
     tradeSalaryMatch: 'next-season', tradeMatchPct: 'next-season', budgets: 'next-season', birdRights: 'next-season', minException: 'next-season',
-    minPayrollEnabled: 'next-season', capGrowthMode: 'next-season', capGrowthPct: 'next-season', capGrowthMin: 'next-season', capGrowthMax: 'next-season', capGrowthScale: 'next-season'
+    minPayrollEnabled: 'next-season', capGrowthMode: 'next-season', capGrowthPct: 'next-season', capGrowthMin: 'next-season', capGrowthMax: 'next-season', capGrowthScale: 'next-season',
+    revenueSharing: 'next-season', revenueSharePct: 'next-season', taxDistribution: 'next-season'
   });
   var RULE_LABELS = Object.freeze({
     seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
@@ -646,6 +647,7 @@
     birdRights: 'Bird rights exception', minException: 'Minimum-salary exception',
     minPayrollEnabled: 'Minimum payroll', capGrowthMode: 'Annual cap growth', capGrowthPct: 'Annual cap growth rate', capGrowthMin: 'Cap growth range (low)',
     capGrowthMax: 'Cap growth range (high)', capGrowthScale: 'Thresholds follow cap growth',
+    revenueSharing: 'Revenue sharing', revenueSharePct: 'Revenue sharing (share of local revenue)', taxDistribution: 'Luxury tax distribution',
     quarterMinutes: 'Quarter length', overtimeMinutes: 'Overtime length',
     hardshipPlayers: 'Hardship: players out', hardshipGames: 'Hardship: games missed', hardshipDays: 'Hardship: days still out',
     tradePickYears: 'Tradable future drafts',
@@ -749,13 +751,13 @@
     return sizes;
   }
 
-  var FINANCE_CONFIG_KEYS = ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates', 'taxEnabled', 'capType', 'minPayroll', 'minPayrollPenalty', 'minPayrollEnabled'];
+  var FINANCE_CONFIG_KEYS = ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates', 'taxEnabled', 'capType', 'minPayroll', 'minPayrollPenalty', 'minPayrollEnabled', 'revenueSharePct', 'taxDistribution'];
 
   // Effects of a rule taking effect on the rest of the save
   function applyRuleEffects(save, key, oldValue, value) {
     var x = deps();
     // the season's cap, threshold and tax method (HDFinance.taxBill reads save.finances.config)
-    if (/^(salaryCap|luxuryTax|taxMode|taxRate|taxBracketSize|taxRates|taxEnabled|capType|minPayroll|minPayrollPenalty|minPayrollEnabled)$/.test(key) && save.finances && save.finances.config) {
+    if (/^(salaryCap|luxuryTax|taxMode|taxRate|taxBracketSize|taxRates|taxEnabled|capType|minPayroll|minPayrollPenalty|minPayrollEnabled|revenueSharing|revenueSharePct|taxDistribution)$/.test(key) && save.finances && save.finances.config) {
       var fc = x.financialRules.financeConfig(Object.assign({}, save.league.rules, (function () { var o = {}; o[key] = value; return o; })()));
       FINANCE_CONFIG_KEYS.forEach(function (k) { save.finances.config[k] = fc[k]; });
     }
@@ -2378,6 +2380,18 @@
       if (c && c.minPayrollEnabled === undefined) c.minPayrollEnabled = true;
       if (r && s.calendar && Number.isInteger(s.calendar.seasonYear) && !(s.league.financeHistory && s.league.financeHistory[s.calendar.seasonYear])) recordFinanceSeason(s);
       s.schemaVersion = 61;
+      return s;
+    },
+    // 61 -> 62: revenue sharing and luxury tax distribution, on for existing dynasties too (LEGACY =
+    // the defaults: a balance fix, small markets couldn't afford a payroll near the cap); the
+    // season in progress settles them when it closes. Its rule record gains the keys.
+    61: function (s) {
+      var r = s.league && s.league.rules, c = s.finances && s.finances.config;
+      if (r) FIN.KEYS_62.forEach(function (k) { if (r[k] === undefined) r[k] = FIN.LEGACY[k]; });
+      if (c && r) { var fc = FIN.financeConfig(r); if (c.revenueSharePct === undefined) c.revenueSharePct = fc.revenueSharePct; if (c.taxDistribution === undefined) c.taxDistribution = fc.taxDistribution; }
+      var h = r && s.calendar && s.league.financeHistory && s.league.financeHistory[s.calendar.seasonYear];
+      if (h && h.rules) FIN.KEYS_62.forEach(function (k) { if (h.rules[k] === undefined) h.rules[k] = r[k]; });
+      s.schemaVersion = 62;
       return s;
     }
   };

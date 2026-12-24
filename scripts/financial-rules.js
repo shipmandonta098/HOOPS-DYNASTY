@@ -73,6 +73,15 @@
                                             Off: only the cap moves (the threshold is kept at least the cap,
                                             the minimum payroll at most the cap).
                           Next cap = round(cap × (1 + rate / 10000)) to the nearest $1,000 ($100 under $1M).
+     revenueSharing     'on' | 'off'        revenue sharing, settled when the season closes (HDFranchiseFinance
+                                            closeSeason): every team pays revenueSharePct of its local revenue
+     revenueSharePct    10..100               (tickets, concessions, merchandise, sponsorship, local broadcasting;
+                                            not the national broadcast deal or the playoff gate) into a pool
+                                            split equally among all teams. Zero-sum across the league.
+     taxDistribution    'on' | 'off'        the luxury tax collected is split equally among the teams that paid
+                                            none (off: it leaves the league)
+                          Schema 62 gives existing dynasties the defaults (on, 50%, on): a fix for small markets
+                          that couldn't afford a payroll near the cap.
                           Contracts already signed never change. A season whose cap the user set for it
                           (a scheduled salaryCap change) doesn't grow. Revenue-based growth isn't offered:
                           the game's revenue is itself scaled to the cap, so it would only feed back on itself.
@@ -108,12 +117,14 @@
     'maxSalaryMode', 'maxSalaryPct', 'maxSalary', 'maxYears', 'maxYearsOwn', 'maxRaise', 'partialGuarantees', 'nonGuaranteed',
     'playerOptions', 'teamOptions', 'tenDay', 'tenDayDays', 'tenDayMax', 'tenDayOpens', 'hardship', 'hardshipMaxSpots',
     'capType', 'minPayroll', 'minPayrollPenalty', 'taxEnabled', 'tradeSalaryMatch', 'tradeMatchPct', 'budgets', 'birdRights', 'minException',
-    'minPayrollEnabled', 'capGrowthMode', 'capGrowthPct', 'capGrowthMin', 'capGrowthMax', 'capGrowthScale'];
+    'minPayrollEnabled', 'capGrowthMode', 'capGrowthPct', 'capGrowthMin', 'capGrowthMax', 'capGrowthScale',
+    'revenueSharing', 'revenueSharePct', 'taxDistribution'];
   // the keys added with this module (salaryCap / luxuryTax are older); KEYS_59 came with schema 59, the rest with 60
   var NEW_KEYS = KEYS.filter(function (k) { return k !== 'salaryCap' && k !== 'luxuryTax'; });
   var KEYS_59 = NEW_KEYS.slice(0, NEW_KEYS.indexOf('capType'));
   var KEYS_60 = NEW_KEYS.slice(NEW_KEYS.indexOf('capType'), NEW_KEYS.indexOf('minPayrollEnabled'));
-  var KEYS_61 = NEW_KEYS.slice(NEW_KEYS.indexOf('minPayrollEnabled'));
+  var KEYS_61 = NEW_KEYS.slice(NEW_KEYS.indexOf('minPayrollEnabled'), NEW_KEYS.indexOf('revenueSharing'));
+  var KEYS_62 = NEW_KEYS.slice(NEW_KEYS.indexOf('revenueSharing'));
   var DEFAULTS = Object.freeze({
     salaryCap: 150000000, luxuryTax: 168000000, taxMode: 'flat', taxRate: 150, taxBracketSize: 5000000, taxRates: '150,175,250,325',
     minSalaryMode: 'fixed', minSalary: 1200000, minSalaryPct: 80, maxSalaryMode: 'pct', maxSalaryPct: 35, maxSalary: 50000000,
@@ -121,7 +132,8 @@
     tenDay: 'on', tenDayDays: 10, tenDayMax: 2, tenDayOpens: 'standard', hardship: 'on', hardshipMaxSpots: 3,
     capType: 'soft', minPayroll: 95000000, minPayrollPenalty: 'pay', taxEnabled: 'on', tradeSalaryMatch: 'on', tradeMatchPct: 125,
     budgets: 'on', birdRights: 'on', minException: 'on',
-    minPayrollEnabled: 'on', capGrowthMode: 'none', capGrowthPct: 300, capGrowthMin: 0, capGrowthMax: 500, capGrowthScale: 'on'
+    minPayrollEnabled: 'on', capGrowthMode: 'none', capGrowthPct: 300, capGrowthMin: 0, capGrowthMax: 500, capGrowthScale: 'on',
+    revenueSharing: 'on', revenueSharePct: 50, taxDistribution: 'on'
   });
   // what an existing dynasty was already playing with (the cap and threshold it has stay as they are)
   var LEGACY = Object.freeze({
@@ -131,7 +143,8 @@
     tenDay: 'on', tenDayDays: 10, tenDayMax: 2, tenDayOpens: 'standard', hardship: 'on', hardshipMaxSpots: 3,
     capType: 'soft', minPayroll: null /* 90% of the dynasty's cap: read() */, minPayrollPenalty: 'warning', taxEnabled: 'on', tradeSalaryMatch: 'on', tradeMatchPct: 125,
     budgets: 'on', birdRights: 'on', minException: 'on',
-    minPayrollEnabled: 'on', capGrowthMode: 'none', capGrowthPct: 300, capGrowthMin: 0, capGrowthMax: 500, capGrowthScale: 'on'
+    minPayrollEnabled: 'on', capGrowthMode: 'none', capGrowthPct: 300, capGrowthMin: 0, capGrowthMax: 500, capGrowthScale: 'on',
+    revenueSharing: 'on', revenueSharePct: 50, taxDistribution: 'on'
   });
   function legacyFloor(cap) { return Math.round(cap * 0.9); }
   var MONEY = ['salaryCap', 'luxuryTax', 'taxBracketSize', 'minSalary', 'maxSalary', 'minPayroll'];
@@ -143,7 +156,8 @@
     maxYears: { min: 1, max: 10 }, maxYearsOwn: { min: 1, max: 10 }, maxRaise: { min: 0, max: 25 },
     tenDayDays: { min: 5, max: 30 }, tenDayMax: { min: 1, max: 5 }, hardshipMaxSpots: { min: 1, max: 5 },
     minPayroll: { min: 0, max: 2000000000 }, tradeMatchPct: { min: 100, max: 200 },
-    capGrowthPct: { min: -1000, max: 2000 }, capGrowthMin: { min: -1000, max: 2000 }, capGrowthMax: { min: -1000, max: 2000 }
+    capGrowthPct: { min: -1000, max: 2000 }, capGrowthMin: { min: -1000, max: 2000 }, capGrowthMax: { min: -1000, max: 2000 },
+    revenueSharePct: { min: 10, max: 100 }
   };
   var ONOFF = { on: { label: 'On' }, off: { label: 'Off' } };
   var OPTIONS = {
@@ -165,7 +179,11 @@
       fixed: { label: 'Fixed rate', detail: 'The cap changes by the same percentage every offseason.' },
       random: { label: 'Random range', detail: 'Each offseason the cap changes by a percentage drawn from your range.' } },
     capGrowthScale: { on: { label: 'Scale with the cap', detail: 'The tax threshold, minimum payroll, tax brackets and any fixed minimum or maximum salary change by the same factor.' },
-      off: { label: 'Keep as set', detail: 'Only the cap changes.' } }
+      off: { label: 'Keep as set', detail: 'Only the cap changes.' } },
+    revenueSharing: { on: { label: 'On', detail: 'When the season closes, every team pays a share of its local revenue into a pool split equally among all teams.' },
+      off: { label: 'Off', detail: 'Every team keeps all of its local revenue.' } },
+    taxDistribution: { on: { label: 'To non-taxpayers', detail: 'The luxury tax collected is split equally among the teams that paid none.' },
+      off: { label: 'Leaves the league', detail: 'Tax payments go nowhere.' } }
   };
   // Built-in financial environments: every key set (DEFAULTS plus the preset's own values)
   function preset(label, detail, v) { return Object.freeze({ label: label, detail: detail, values: Object.freeze(Object.assign({}, DEFAULTS, v)) }); }
@@ -296,7 +314,8 @@
     return { salaryCap: r.salaryCap, luxuryTax: r.luxuryTax, taxMode: r.taxMode, taxRate: r.taxRate / 100,
       taxBracketSize: r.taxBracketSize, taxRates: parseRates(r.taxRates).map(function (x) { return x / 100; }),
       taxEnabled: r.taxEnabled !== 'off', capType: r.capType, minPayroll: r.minPayroll, minPayrollPenalty: r.minPayrollPenalty,
-      minPayrollEnabled: r.minPayrollEnabled !== 'off' };
+      minPayrollEnabled: r.minPayrollEnabled !== 'off', revenueSharePct: r.revenueSharing === 'on' ? r.revenueSharePct : 0,
+      taxDistribution: r.taxDistribution === 'on' };
   }
   /** Tax on a payroll under these rules (the same arithmetic as HDFinance.taxBill on financeConfig). */
   function taxBill(rules, payroll) {
@@ -363,6 +382,7 @@
     range('tradeMatchPct', 'Salary matching must be 100%–200%.');
     ['capGrowthPct', 'capGrowthMin', 'capGrowthMax'].forEach(function (k) { range(k, 'Annual cap growth must be −10% to +20%, in steps of 0.01%.'); });
     if (!e.capGrowthMin && !e.capGrowthMax && v.capGrowthMin > v.capGrowthMax) e.capGrowthMax = 'The top of the growth range can’t be below the bottom.';
+    range('revenueSharePct', 'Revenue sharing must be 10%–100% of local revenue, in whole percents.');
     // the highest veteran minimum must fit under the lowest maximum (a 0-season player's)
     if (!Object.keys(e).some(function (k) { return /^(salaryCap|minSalary|minSalaryPct|maxSalary|maxSalaryPct|minSalaryMode|maxSalaryMode)$/.test(k); })) {
       var topMin = minimumFor(v, 10, v.salaryCap), lowMax = maximumFor(v, 0, v.salaryCap);
@@ -406,6 +426,10 @@
     var g = r.capGrowthMode === 'fixed' ? signedPct(r.capGrowthPct) + ' a season' : signedPct(r.capGrowthMin) + ' to ' + signedPct(r.capGrowthMax) + ' a season (random)';
     return g + (r.capGrowthScale === 'on' ? ', thresholds scale with the cap' : ', thresholds kept as set');
   }
+  function sharingText(r) {
+    var a = r.revenueSharing === 'on' ? r.revenueSharePct + '% of local revenue pooled and split equally' : 'Off';
+    return a + (r.taxEnabled === 'on' ? (r.taxDistribution === 'on' ? '; luxury tax to non-taxpayers' : '; luxury tax leaves the league') : '');
+  }
   function signedPct(h) { return (h > 0 ? '+' : h < 0 ? '−' : '') + pctLabel(Math.abs(h)); }
   /** -> [{ key, label, value }] */
   function summary(rules) {
@@ -424,6 +448,7 @@
       { key: 'tax', label: 'Luxury tax threshold', value: r.taxEnabled === 'on' ? moneyLabel(r.luxuryTax) : 'No luxury tax' },
       { key: 'taxRate', label: 'Luxury tax', value: r.taxEnabled === 'on' ? taxText(r) : 'Off' },
       { key: 'trades', label: 'Trade salary matching', value: tm ? Math.round(tm * 100) + '% of outgoing salary for teams over the cap' : r.capType === 'hard' ? 'None (payrolls must stay under the hard cap)' : 'None' },
+      { key: 'sharing', label: 'Revenue sharing', value: sharingText(r) },
       { key: 'budgets', label: 'Franchise budgets', value: r.budgets === 'on' ? 'On' : 'Off (every team at Standard)' },
       { key: 'min', label: 'Minimum salary', value: minText(r) + ' (veteran minimums higher)' },
       { key: 'max', label: 'Maximum salary', value: maxText(r) },
@@ -460,7 +485,7 @@
   }
 
   return {
-    KEYS: KEYS, NEW_KEYS: NEW_KEYS, KEYS_59: KEYS_59, KEYS_60: KEYS_60, KEYS_61: KEYS_61, PRESETS: PRESETS, presetOf: presetOf,
+    KEYS: KEYS, NEW_KEYS: NEW_KEYS, KEYS_59: KEYS_59, KEYS_60: KEYS_60, KEYS_61: KEYS_61, KEYS_62: KEYS_62, PRESETS: PRESETS, presetOf: presetOf,
     growthRate: growthRate, grow: grow, roundMoney: roundMoney, minPayrollOn: minPayrollOn, signedPct: signedPct, legacyFloor: legacyFloor, DEFAULTS: DEFAULTS, LEGACY: LEGACY, MONEY: MONEY, LIMITS: LIMITS, OPTIONS: OPTIONS,
     read: read, validate: validate, warnings: warnings, summary: summary, preview: preview, valueLabel: valueLabel,
     minimumFor: minimumFor, maximumFor: maximumFor, maxYears: maxYears, raise: raise, guaranteeAllowed: guaranteeAllowed, optionAllowed: optionAllowed,
