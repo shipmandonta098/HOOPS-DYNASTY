@@ -46,6 +46,11 @@
    comes from results and mandates (HDGMOffice), so meeting them unlocks budget; at each new
    season a budget above the cap is cut back to it. CPU budgets follow the owner's spending.
 
+   FRANCHISE BUDGETS RULE (HDFinancialRules budgets, save.league.rules.budgets): 'off' runs every
+   team at Standard in all three categories, for the sim effects and the cost, and setBudget
+   refuses ('budgets-off'). The stored levels are kept, so turning budgets back on restores them.
+   Staff, their salaries and their effects are unchanged either way.
+
    STAFF: contracts of 3 seasons. Hiring a candidate replaces the current holder (fired);
    firing pays the rest of the contract at once (a staff expense). In the final season a
    contract can be extended 2 seasons (+5%). At each new season expired staff leave (CPU teams
@@ -203,11 +208,15 @@
   /* --- reading --------------------------------------------------------------------------------- */
 
   function rec(save, teamId) { var st = save.teamOps; return st && st.teams[teamId] || null; }
+  function budgetsOn(save) { return !(save.league && save.league.rules && save.league.rules.budgets === 'off'); }
+  var STANDARD = { scouting: 3, facilities: 3, medical: 3 };
+  // the budget levels in force (Standard everywhere when the league has budgets off)
+  function levels(save, teamId) { var r = rec(save, teamId); return r && budgetsOn(save) ? r.budget : STANDARD; }
   function holder(save, teamId, role) { var r = rec(save, teamId), id = r && r[role]; return id ? save.teamOps.staff[id] || null : null; }
   function view(s) { return s ? Object.assign({ name: fullName(s), traitLabel: TRAITS[s.role][s.trait].label, traitEffect: TRAITS[s.role][s.trait].effect }, s) : null; }
 
   function effects(save, teamId) {
-    var E = CONFIG.effects, r = rec(save, teamId), b = r ? r.budget : { scouting: 3, facilities: 3, medical: 3 };
+    var E = CONFIG.effects, b = levels(save, teamId);
     var tr = holder(save, teamId, 'trainer'), sc = holder(save, teamId, 'scout');
     function norm(rating) { return clamp(((rating == null ? CONFIG.rating.vacant : rating) - 35) / 60, 0, 1); }
     var lvl = function (c) { return (b[c] - 1) / 4; };
@@ -250,7 +259,8 @@
   function budgetCost(save, teamId) {
     var r = rec(save, teamId), out = { total: 0 };
     if (!r) return out;
-    CATEGORIES.forEach(function (c) { out[c] = levelCost(save, c, r.budget[c]); out.total += out[c]; });
+    var b = levels(save, teamId);
+    CATEGORIES.forEach(function (c) { out[c] = levelCost(save, c, b[c]); out.total += out[c]; });
     return out;
   }
   function standardBudgetCost(save) { return CATEGORIES.reduce(function (t, c) { return t + levelCost(save, c, CONFIG.defaultLevel); }, 0); }
@@ -260,7 +270,7 @@
   function of(save, teamId) {
     var r = rec(save, teamId);
     if (!r) return null;
-    return { scout: view(holder(save, teamId, 'scout')), trainer: view(holder(save, teamId, 'trainer')), budget: Object.assign({}, r.budget), cap: cap(save, teamId),
+    return { scout: view(holder(save, teamId, 'scout')), trainer: view(holder(save, teamId, 'trainer')), budget: Object.assign({}, levels(save, teamId)), budgetsOn: budgetsOn(save), cap: cap(save, teamId),
       approval: approvalOf(save, teamId), staffPayroll: staffPayroll(save, teamId), budgetCost: budgetCost(save, teamId), effects: effects(save, teamId) };
   }
   function candidates(save, role) {
@@ -337,6 +347,7 @@
     teamId = teamId || save.userTeamId;
     var r = rec(save, teamId);
     if (!r || CATEGORIES.indexOf(category) === -1 || !Number.isInteger(level) || level < 1 || level > 5) return { ok: false, reason: 'invalid' };
+    if (!budgetsOn(save)) return { ok: false, reason: 'budgets-off' };
     var c = cap(save, teamId);
     if (level > c && level > r.budget[category]) return { ok: false, reason: 'owner-cap', cap: c };
     if (r.budget[category] === level) return { ok: true, changed: false };
@@ -386,5 +397,5 @@
   return { VERSION: VERSION, ROLES: ROLES, ROLE_LABELS: ROLE_LABELS, CATEGORIES: CATEGORIES, CATEGORY_LABELS: CATEGORY_LABELS, LEVELS: LEVELS, TRAITS: TRAITS, CONFIG: CONFIG,
     ensure: ensure, isValid: isValid, of: of, effects: effects, injuryRisk: injuryRisk, recoveryFactor: recoveryFactor, energyFactor: energyFactor, scouted: scouted,
     candidates: candidates, hire: hire, fire: fire, extend: extend, canExtend: canExtend, setBudget: setBudget, cap: cap,
-    staffPayroll: staffPayroll, budgetCost: budgetCost, levelCost: levelCost, standardBudgetCost: standardBudgetCost, remaining: remaining, onNewSeason: onNewSeason };
+    staffPayroll: staffPayroll, budgetCost: budgetCost, levelCost: levelCost, standardBudgetCost: standardBudgetCost, budgetsOn: budgetsOn, remaining: remaining, onNewSeason: onNewSeason };
 });

@@ -31,10 +31,11 @@
     taxRates: [1.5, 1.75, 2.5, 3.25]
   });
 
-  // overrides: { salaryCap, luxuryTax, taxMode, taxRate, taxBracketSize, taxRates } (HDFinancialRules.financeConfig)
+  // overrides: HDFinancialRules.financeConfig (cap, threshold, tax method, plus taxEnabled, capType,
+  // minPayroll and minPayrollPenalty from schema 60; a config without taxEnabled taxes as before)
   function initFinances(seasonYear, overrides) {
     var config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-    if (overrides) ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates'].forEach(function (k) { if (overrides[k] !== undefined) config[k] = overrides[k]; });
+    if (overrides) ['salaryCap', 'luxuryTax', 'taxMode', 'taxRate', 'taxBracketSize', 'taxRates', 'taxEnabled', 'capType', 'minPayroll', 'minPayrollPenalty'].forEach(function (k) { if (overrides[k] !== undefined) config[k] = overrides[k]; });
     return {
       seasonYear: seasonYear,
       config: config,
@@ -52,7 +53,7 @@
 
   function taxBill(pay, config) {
     var over = pay - config.luxuryTax;
-    if (over <= 0) return 0;
+    if (over <= 0 || config.taxEnabled === false) return 0;
     if (config.taxMode === 'flat') return Math.round(over * config.taxRate);
     var bill = 0, bracket = 0;
     while (over > 0) {
@@ -77,7 +78,8 @@
     var config = (finances && finances.config) || DEFAULT_CONFIG;
     var pay = typeof rosterOrPayroll === 'number' ? rosterOrPayroll : Array.isArray(rosterOrPayroll) ? payroll(rosterOrPayroll) : null;
     var status = 'unavailable';
-    if (pay != null) status = pay > config.luxuryTax ? 'taxpayer' : pay > config.salaryCap ? 'over-cap' : 'under-cap';
+    // Financial Rules: no taxpayers without a tax, nobody over a cap that doesn't exist
+    if (pay != null) status = pay > config.luxuryTax && config.taxEnabled !== false ? 'taxpayer' : pay > config.salaryCap && config.capType !== 'none' ? 'over-cap' : 'under-cap';
     return {
       payroll: pay,
       salaryCap: config.salaryCap,

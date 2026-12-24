@@ -3,7 +3,9 @@
    revenue, expenses and cash (no DOM)
 
    Stored in save.finances (next to config, scripts/finance.js):
-     config.salaryFloorPct          minimum payroll as a share of the cap (0.9)
+     config.salaryFloorPct          minimum payroll as a share of the cap (0.9; saves before schema 60)
+     config.minPayroll              the season's minimum payroll in dollars (Financial Rules; replaces the share)
+     config.minPayrollPenalty       'pay' | 'distribute' | 'warning' (closeSeason)
      config.tickets { min, max }    the ticket slider's range (scaled to the cap)
      teams: { [teamId]: {
        cash          franchise cash (carries over between seasons)
@@ -14,8 +16,10 @@
      } }
      Season = {
        seasonYear, trackedFrom (first date tracked), openingCash, hypeStart, closed,
-       revenue:  { tickets, merchandise, sponsorship, broadcast, concessions, playoffs },
-       expenses: { salaries, dead, tax, staff, arena, travel, operations },
+       revenue:  { tickets, merchandise, sponsorship, broadcast, concessions, playoffs, floorShare },
+       expenses: { salaries, dead, tax, staff, arena, travel, operations, floor },
+       (floor: the minimum payroll penalty; floorShare: a share of the league's penalties under
+        'distribute'. Both booked when the season closes, on the final payroll.)
        homeGames, attendance, sellouts, capacityTotal, ticketRevenue, priceSum   (regular-season home games)
        playoffHomeGames, playoffAttendance,
        paydays   paydays already booked (HDContracts.paydays: 12 a season)
@@ -109,10 +113,13 @@
     openingCash: { small: 125000000, medium: 175000000, large: 250000000 },
     defaultCapacity: 18000
   };
-  var REVENUE = ['tickets', 'concessions', 'playoffs', 'broadcast', 'sponsorship', 'merchandise'];
-  var EXPENSES = ['salaries', 'dead', 'tax', 'staff', 'arena', 'travel', 'operations'];
+  var REVENUE = ['tickets', 'concessions', 'playoffs', 'broadcast', 'sponsorship', 'merchandise', 'floorShare'];
+  var EXPENSES = ['salaries', 'dead', 'tax', 'floor', 'staff', 'arena', 'travel', 'operations'];
+  // ledger lines shown only when they hold money (most teams never see them)
+  var RARE = ['floorShare', 'floor'];
   var LABELS = {
     tickets: 'Ticket sales', concessions: 'Concessions & arena', playoffs: 'Playoff gate', broadcast: 'Broadcasting', sponsorship: 'Sponsorship', merchandise: 'Merchandise',
+    floorShare: 'Minimum payroll distribution', floor: 'Minimum payroll penalty',
     salaries: 'Player salaries', dead: 'Dead money (waived players)', tax: 'Luxury tax', staff: 'Coaching & support staff', arena: 'Arena operations', travel: 'Travel', operations: 'Front office & operations'
   };
   var HYPE_TIERS = [[90, 'Extremely High'], [80, 'High'], [65, 'Strong'], [50, 'Moderate'], [35, 'Low'], [0, 'Very Low']];
@@ -126,7 +133,12 @@
   function capacity(save, id) { var t = teamById(save, id); return t && t.arena && t.arena.capacity > 0 ? t.arena.capacity : MODEL.defaultCapacity; }
   function roster(save, id) { return (save.players || []).filter(function (p) { return p.teamId === id; }); }
   function hypeLabel(v) { for (var i = 0; i < HYPE_TIERS.length; i++) if (v >= HYPE_TIERS[i][0]) return HYPE_TIERS[i][1]; return 'Very Low'; }
-  function salaryFloor(save) { var c = cfg(save); return Math.round(c.salaryCap * (typeof c.salaryFloorPct === 'number' ? c.salaryFloorPct : MODEL.salaryFloorPct)); }
+  function salaryFloor(save) {
+    var c = cfg(save);
+    if (typeof c.minPayroll === 'number') return c.minPayroll;
+    return Math.round(c.salaryCap * (typeof c.salaryFloorPct === 'number' ? c.salaryFloorPct : MODEL.salaryFloorPct));
+  }
+  function floorPenaltyMode(save) { var m = cfg(save).minPayrollPenalty; return m === 'pay' || m === 'distribute' ? m : 'warning'; }
   function ticketRange(save) { var c = cfg(save).tickets || MODEL.tickets, k = scale(save); return { min: Math.round(c.min * k), max: Math.round(c.max * k) }; }
 
   /* --- storage ------------------------------------------------------------------------ */
@@ -424,12 +436,27 @@
     var ranks = attendanceRanks(save, Y), sch = save.schedule && save.schedule.seasons && save.schedule.seasons[Y];
     var seeds = sch && sch.postseason && sch.postseason.seeds ? Object.keys(sch.postseason.seeds).reduce(function (a, k) { return a.concat(sch.postseason.seeds[k] || []); }, []) : [];
     var champ = sch && sch.postseason ? sch.postseason.champion : null, H = MODEL.hype, L = H.legacy;
+    // the minimum payroll, on the final payroll of every team still open
+    var floor = salaryFloor(save), mode = floorPenaltyMode(save), pays = {}, open = [], pot = 0;
+    (save.teams || []).forEach(function (t) {
+      var s = seasonRec(save, t.id, Y);
+      if (!s || s.closed) return;
+      var payroll = d.Contracts && save.contracts ? d.Contracts.teamPayroll(save, t.id) : null;
+      pays[t.id] = payroll; open.push(t.id);
+      if (payroll != null && mode !== 'warning' && payroll < floor) pot += floor - payroll;
+    });
+    var receivers = mode === 'distribute' && pot > 0 ? open.filter(function (id) { return pays[id] != null && pays[id] >= floor; }) : [];
     (save.teams || []).forEach(function (t) {
       var s = seasonRec(save, t.id, Y), rec = teamRec(save, t.id);
       if (!s || s.closed) return;
-      var payroll = d.Contracts && save.contracts ? d.Contracts.teamPayroll(save, t.id) : null;
+      var payroll = pays[t.id];
       var tax = payroll == null ? 0 : d.Finance.taxBill(payroll, cfg(save));
       book(save, t.id, 'expenses', 'tax', tax);
+      var penalty = payroll != null && mode !== 'warning' && payroll < floor ? floor - payroll : 0;
+      book(save, t.id, 'expenses', 'floor', penalty);
+      // equal whole-dollar shares; the leftover dollars go to the first teams in league order
+      var ri = receivers.indexOf(t.id), share = ri === -1 ? 0 : Math.floor(pot / receivers.length) + (ri < pot % receivers.length ? 1 : 0);
+      book(save, t.id, 'revenue', 'floorShare', share);
       var inPlayoffs = seeds.indexOf(t.id) !== -1;
       var won = sch && sch.series ? sch.series.filter(function (x) { return x.winnerId === t.id; }).length : 0;
       rec.legacy = clamp((rec.legacy || 0) + (inPlayoffs ? L.playoffs + won * L.series : L.missed) + (champ === t.id ? L.title : 0), L.min, L.max);
@@ -440,7 +467,8 @@
         closed: true, wins: row ? row.w : null, losses: row ? row.l : null, hype: r2(rec.hype),
         avgAttendance: s.homeGames ? Math.round(s.attendance / s.homeGames) : null, attendanceRank: ranks[t.id] || null,
         avgPrice: s.homeGames ? Math.round(s.priceSum / s.homeGames) : null, closingCash: rec.cash, payroll: payroll,
-        salaryFloor: salaryFloor(save), salaryCap: cfg(save).salaryCap, luxuryTax: cfg(save).luxuryTax, taxPaid: tax,
+        salaryFloor: floor, salaryCap: cfg(save).salaryCap, luxuryTax: cfg(save).luxuryTax, taxPaid: tax,
+        belowFloor: payroll != null && payroll < floor, floorPenalty: penalty, floorShare: share, floorMode: mode,
         playoffs: inPlayoffs, champion: champ === t.id
       });
       delete s.games;
@@ -457,7 +485,7 @@
    * Everything the Finances tab shows for a team and season (current season: live).
    * -> { seasonYear, wins, losses, revenue{}, expenses{}, totalRevenue, totalExpenses, net, cash,
    *      openingCash, hype, hypeLabel, hypeParts, attendance{ capacity, avg, rank, occupancy, total, sellouts, homeGames },
-   *      tickets{ price, recommended, range, projection, revenue }, obligations{ salaryRemaining, taxEstimate }, trackedFrom, partial }
+   *      tickets{ price, recommended, range, projection, revenue }, obligations{ salaryRemaining, taxEstimate, floorEstimate }, trackedFrom, partial }
    */
   function summary(save, id, Y) {
     ensure(save);
@@ -492,7 +520,8 @@
       tickets: { price: t.ticketPrice, recommended: recommendedPrice(save, id), range: rg, projection: s.closed ? null : projection(save, id, t.ticketPrice),
         revenue: s.revenue.tickets, avgPrice: s.homeGames ? Math.round(s.priceSum / s.homeGames) : null },
       payroll: payroll,
-      obligations: { salaryRemaining: s.closed ? 0 : remaining, taxEstimate: s.closed ? null : payroll == null ? null : deps().Finance.taxBill(payroll, cfg(save)) },
+      obligations: { salaryRemaining: s.closed ? 0 : remaining, taxEstimate: s.closed ? null : payroll == null ? null : deps().Finance.taxBill(payroll, cfg(save)),
+        floorEstimate: s.closed || payroll == null ? null : floorPenaltyMode(save) === 'warning' ? 0 : Math.max(0, salaryFloor(save) - payroll) },
       trackedFrom: s.trackedFrom, partial: !!(s.trackedFrom && seasonStart(save, Y) && deps().Season.compareDates(s.trackedFrom, seasonStart(save, Y)) > 0)
     };
   }
@@ -533,8 +562,10 @@
   function payrollStatus(save, id) {
     var C = deps().Contracts, pay = C && save.contracts ? C.teamPayroll(save, id) : null, c = cfg(save), floor = salaryFloor(save);
     if (pay == null) return { payroll: null, salaryFloor: floor, salaryCap: c.salaryCap, luxuryTax: c.luxuryTax, flags: [] };
-    var flags = [pay < floor ? 'below-floor' : 'above-floor', pay > c.salaryCap ? 'over-cap' : 'under-cap'];
-    if (pay > c.luxuryTax) flags.push('over-tax');
+    // Financial Rules: no cap flag without a cap ('hard' marks a hard cap), no tax flag without a tax
+    var flags = [pay < floor ? 'below-floor' : 'above-floor'];
+    if (c.capType !== 'none') flags.push(pay > c.salaryCap ? (c.capType === 'hard' ? 'over-hard-cap' : 'over-cap') : 'under-cap');
+    if (pay > c.luxuryTax && c.taxEnabled !== false) flags.push('over-tax');
     return { payroll: pay, salaryFloor: floor, floorDiff: pay - floor, salaryCap: c.salaryCap, capSpace: c.salaryCap - pay, luxuryTax: c.luxuryTax,
       taxDiff: pay - c.luxuryTax, taxBill: deps().Finance.taxBill(pay, c), flags: flags };
   }
@@ -549,7 +580,7 @@
   }
 
   return {
-    MODEL: MODEL, LABELS: LABELS, REVENUE: REVENUE, EXPENSES: EXPENSES, HYPE_TIERS: HYPE_TIERS,
+    MODEL: MODEL, LABELS: LABELS, REVENUE: REVENUE, EXPENSES: EXPENSES, RARE: RARE, floorPenaltyMode: floorPenaltyMode, HYPE_TIERS: HYPE_TIERS,
     ensure: ensure, hypeLabel: hypeLabel, hypeTarget: hypeTarget, hypeParts: hypeParts, salaryFloor: salaryFloor, ticketRange: ticketRange,
     capacity: capacity, demandShare: demandShare, projection: projection, recommendedPrice: recommendedPrice, setTicketPrice: setTicketPrice,
     recordGame: recordGame, accrue: accrue, closeSeason: closeSeason, attendanceRanks: attendanceRanks, summary: summary, history: history,

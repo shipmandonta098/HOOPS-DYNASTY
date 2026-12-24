@@ -154,7 +154,8 @@
       kids.push(el('div', { class: 'gm-staff' }, O.ROLES.map(function (role) { return staffSlot(role, me[role]); })));
       if (state.hiring) kids.push(candidateList(state.hiring, me[state.hiring]));
       kids.push(el('h3', { class: 'hd-eyebrow gm-sub-title', text: 'Operational budget' }));
-      kids.push(el('p', { class: 'gm-sub', text: 'Your owner approves budgets up to ' + O.LEVELS[me.cap - 1] + ' at ' + Math.round(me.approval) + '% approval (55% unlocks High, 75% Elite). Cutting is always allowed; at a new season anything above the cap is cut back to it.' }));
+      kids.push(el('p', { class: 'gm-sub', text: me.budgetsOn === false ? 'Franchise budgets are off in this league’s Financial Rules: every team runs Standard budgets.'
+        : 'Your owner approves budgets up to ' + O.LEVELS[me.cap - 1] + ' at ' + Math.round(me.approval) + '% approval (55% unlocks High, 75% Elite). Cutting is always allowed; at a new season anything above the cap is cut back to it.' }));
       kids.push(el('ul', { class: 'gm-budget' }, O.CATEGORIES.map(function (c) {
         var lv = me.budget[c];
         return el('li', { class: 'gm-budget-row' }, [
@@ -163,9 +164,9 @@
             el('span', { class: 'gm-budget-cost', text: money(O.levelCost(save, c, lv)) + ' a year' })
           ]),
           el('div', { class: 'gm-seg gm-levels', role: 'radiogroup', 'aria-label': O.CATEGORY_LABELS[c] + ' budget' }, O.LEVELS.map(function (name, i) {
-            var L = i + 1, on = L === lv, locked = L > me.cap && L > lv;
+            var L = i + 1, on = L === lv, off = me.budgetsOn === false, locked = off || (L > me.cap && L > lv);
             return el('button', { class: 'gm-seg-btn' + (on ? ' is-on' : ''), type: 'button', role: 'radio', 'aria-checked': String(on), 'data-gm-budget': c + ':' + L, disabled: locked,
-              title: locked ? 'Needs more owner approval' : money(O.levelCost(save, c, L)) + ' a year', text: name });
+              title: off ? 'Franchise budgets are off' : locked ? 'Needs more owner approval' : money(O.levelCost(save, c, L)) + ' a year', text: name });
           }))
         ]);
       })));

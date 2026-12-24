@@ -74,6 +74,8 @@
     'ten-day-off': '10-day contracts are turned off in this league.',
     'hardship-off': 'Hardship exceptions are turned off in this league.',
     'over-cap': 'Not enough cap space. Over the cap you can only offer the minimum (up to 2 years).',
+    'over-cap-nomin': 'Not enough cap space, and this league has no minimum-salary exception (Settings → Financial Rules).',
+    'hard-cap': 'This deal would put your payroll over the hard cap. Under a hard cap every signing must fit.',
     'roster-size': 'You can’t release a player below the roster minimum.',
     'option-length': 'Options need a contract of at least 2 years.',
     'option-minimum': 'Options aren’t available on minimum contracts.',
@@ -95,7 +97,13 @@
   var CONTRACT_TYPES = [['standard', 'Standard contract'], ['10-day', '10-day contract'], ['hardship', 'Hardship 10-day contract']];
   var GUARANTEES = [['full', 'Fully guaranteed'], ['partial', 'Partially guaranteed'], ['none', 'Non-guaranteed']];
   var GTD_SAYS = { secure: ['Appreciated', 'meets'], tolerates: ['Acceptable', 'open'], hesitant: ['Hesitant', 'reluctant'], opposed: ['Opposed', 'reluctant'], refuses: ['Won’t accept', 'no'] };
-  var EXCEPTIONS = { 'cap-space': 'Fits under the cap', 'bird-rights': 'Bird rights (your own free agent): the cap doesn’t apply', 'minimum': 'Minimum exception: allowed over the cap' };
+  var EXCEPTIONS = { 'cap-space': 'Fits under the cap', 'bird-rights': 'Bird rights (your own free agent): the cap doesn’t apply', 'minimum': 'Minimum exception: allowed over the cap', 'no-cap': 'No salary cap in this league' };
+  // the over-cap text depends on the league's minimum exception (HDFinancialRules)
+  function capReason(save, key) {
+    if (key !== 'over-cap') return key;
+    var R = window.HDFinancialRules && window.HDFinancialRules.read(save.league.rules);
+    return R && R.minException === 'off' ? 'over-cap-nomin' : key;
+  }
 
   var state = null;
   function defaults(save) {
@@ -368,7 +376,7 @@
 
     // Players on waivers: other teams' releases can be claimed (worst record has priority);
     // the claim is decided when he clears. Your own releases are listed for reference.
-    var CLAIM_WHY = { 'roster-full': 'Your roster is full', 'over-cap': 'Not enough cap space for {his} salary', 'own-player': 'You released {him}' };
+    var CLAIM_WHY = { 'roster-full': 'Your roster is full', 'over-cap': 'Not enough cap space for {his} salary', 'hard-cap': '{His} salary would put you over the hard cap', 'own-player': 'You released {him}' };
     function drawWaivers() {
       var Y = save.calendar.seasonYear, K = window.HDContracts;
       var list = FA().waiverList(save).filter(function (p) {
@@ -467,13 +475,14 @@
       var r = FA().sheets(save, user).filter(function (x) { return x.player.id === pid; })[0];
       if (!r) return;
       var p = r.player, from = teamOf(save, r.teamId), fromName = from ? from.city + ' ' + from.name : 'the other team';
-      var ask = match ? confirmBox('Match the offer sheet?', 'You keep ' + name(p) + ' on the sheet’s terms: ' + money(r.sheet.salary) + ', ' + r.years.structure + ' (' + money(r.years.total) + ' total). Bird rights: the cap doesn’t apply.', 'Match', null, 'is-primary')
+      var capNote = window.HDFinancialRules && window.HDFinancialRules.read(save.league.rules).capType === 'soft' && window.HDFinancialRules.read(save.league.rules).birdRights === 'on' ? ' Bird rights: the cap doesn’t apply.' : '';
+      var ask = match ? confirmBox('Match the offer sheet?', 'You keep ' + name(p) + ' on the sheet’s terms: ' + money(r.sheet.salary) + ', ' + r.years.structure + ' (' + money(r.years.total) + ' total).' + capNote, 'Match', null, 'is-primary')
         : confirmBox('Let ' + name(p) + ' go?', Pn().pronoun(p, 'subject', { cap: true }) + ' sign' + Pn().verb(p, 's', '') + ' with the ' + fromName + ' on the sheet’s terms, and you lose ' + Pn().pronoun(p, 'possessive') + ' rights.', 'Let ' + Pn().pronoun(p, 'object') + ' go');
       ask.then(function (yes) {
         if (!yes) return;
         var copy = window.HDDynasty.editableCopy(save);
         var res = FA().respondSheet(copy, pid, match);
-        if (!res.ok) { msgHost.textContent = reasonFor(REASONS, res.reason, p) || 'That couldn’t be done.'; return; }
+        if (!res.ok) { msgHost.textContent = reasonFor(REASONS, capReason(save, res.reason), p) || 'That couldn’t be done.'; return; }
         window.HDSaves.update(copy).then(function () {
           save = copy; rowsCache = null;
           if (ctx && ctx.replaceSave) ctx.replaceSave(copy);
@@ -728,7 +737,7 @@
         tdWill.className = 'fa-sat-label is-' + (rx.willing ? 'open' : 'no');
         var left = ov.capSpace - (base.capHit || 0);
         after.textContent = money(left); after.className = left >= 0 ? 'is-good' : 'is-bad';
-        via.textContent = chk.ok ? 'Minimum exception: a 10-day contract doesn’t need cap room.' + (t.kind === 'hardship' ? ' Uses a temporary hardship roster spot; the cap and tax still count it.' : '') : reasonFor(REASONS, chk.reason, p) || '';
+        via.textContent = chk.ok ? (chk.exception === 'minimum' ? 'Minimum exception: a 10-day contract doesn’t need cap room.' : EXCEPTIONS[chk.exception] || '') + (t.kind === 'hardship' ? ' Uses a temporary hardship roster spot; the cap and tax still count it.' : '') : reasonFor(REASONS, capReason(save, chk.reason), p) || '';
         via.className = 'fa-via ' + (chk.ok ? 'is-good' : 'is-bad');
         warnList.textContent = '';
         if (t.releaseId && t.kind === '10-day') {
@@ -747,7 +756,7 @@
         if (releaseField) releaseField.hidden = tk === 'hardship';
         var tc = typeChecks[tk === 'standard' ? '10-day' : tk];
         typeNote.textContent = !canType ? '' : tk !== 'standard' ? '' : ['10-day', 'hardship'].map(function (k) {
-          var c = typeChecks[k]; return c && !c.ok && c.reason !== 'agent-refuses' ? (k === 'hardship' ? 'Hardship 10-day: ' : '10-day: ') + (reasonFor(REASONS, c.reason, p) || c.reason) : null;
+          var c = typeChecks[k]; return c && !c.ok && c.reason !== 'agent-refuses' ? (k === 'hardship' ? 'Hardship 10-day: ' : '10-day: ') + (reasonFor(REASONS, capReason(save, c.reason), p) || c.reason) : null;
         }).filter(Boolean).join(' ');
         void tc;
         armed = false; submit.textContent = sheet ? 'Make offer sheet' : 'Make offer';
@@ -824,8 +833,8 @@
           warnList.appendChild(li(name(rq) + ' is released only if ' + Pn().pronoun(p, 'subject') + ' accept' + Pn().verb(p, 's', '') + '' + (dead ? '; ' + money(dead) + ' (guaranteed or already earned) stays owed.' : '.'), 'is-note'));
         }
         if (conv && chk.ok) warnList.appendChild(li(Pn().fill('{His} 10-day contract ends when {he} sign{s}; it counts only what {he} {has} earned so far.', p), 'is-note'));
-        via.textContent = chk.ok ? (ext ? 'Bird rights: re-signing your own player isn’t limited by the cap.' : EXCEPTIONS[chk.exception] +
-          (sheet ? '. Offer sheet: the ' + (rights ? rights.city + ' ' + rights.name : 'team with ' + Pn().pronoun(p, 'possessive') + ' rights') + ' get ' + FA().CONFIG.sheetDays + ' days to match; your roster spot and cap room are held until then.' : '')) : reasonFor(REASONS, chk.reason, p) || '';
+        via.textContent = chk.ok ? (ext ? (chk.exception === 'bird-rights' ? 'Bird rights: re-signing your own player isn’t limited by the cap.' : EXCEPTIONS[chk.exception] || '') : EXCEPTIONS[chk.exception] +
+          (sheet ? '. Offer sheet: the ' + (rights ? rights.city + ' ' + rights.name : 'team with ' + Pn().pronoun(p, 'possessive') + ' rights') + ' get ' + FA().CONFIG.sheetDays + ' days to match; your roster spot and cap room are held until then.' : '')) : reasonFor(REASONS, capReason(save, chk.reason), p) || '';
         via.className = 'fa-via ' + (chk.ok ? 'is-good' : 'is-bad');
         submit.disabled = !chk.ok;
       }
@@ -941,7 +950,7 @@
         var short = t.kind !== 'standard';
         var res = short ? FA().shortOffer(copy, user, p.id, { kind: t.kind, releaseId: t.kind === '10-day' ? t.releaseId : null })
           : ext ? FA().extensionOffer(copy, user, p.id, t) : conv ? FA().convertOffer(copy, user, p.id, t) : FA().offer(copy, user, p.id, t);
-        if (!res.accepted && res.reason !== 'rejected') { reply.textContent = reasonFor(REASONS, res.reason, p) || 'The offer couldn’t be made.'; return; }
+        if (!res.accepted && res.reason !== 'rejected') { reply.textContent = reasonFor(REASONS, capReason(save, res.reason), p) || 'The offer couldn’t be made.'; return; }
         submit.disabled = true;
         window.HDSaves.update(copy).then(function () {
           save = copy; rowsCache = null;

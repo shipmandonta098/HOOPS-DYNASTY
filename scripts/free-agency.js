@@ -112,10 +112,19 @@
    exercised; his roster is topped up to CONFIG.userRosterFloor with 1-year
    minimum deals if expirations left it short.
 
+   FINANCIAL RULES (HDFinancialRules.capFit, through fit()): every signing, claim, 10-day deal,
+   conversion, extension, offer sheet and sheet match passes the league's cap test. Soft cap:
+   cap room, Bird rights (own players, if on) or the minimum exception (if on); offer sheets
+   need cap room. Hard cap: the payroll after the deal must fit under the cap, no exceptions
+   (an extension is tested on next season's payroll). No cap: no limit. CPU teams pick only
+   terms the rules allow (cpuPayable) and, with no cap, spend at a player's ask up to the tax
+   line (cpuLine). Exempt so a roster stays playable: the user's CONFIG.userRosterFloor top-up
+   and generated minimum players up to CONFIG.hardCapRosterFloor.
+
    Extensions (expiring / extensionCheck / extensionOffer): during a
    contract's final season the user negotiates with his own player in the
    same dialog: the deal starts next season (HDContracts.extend), Bird rights
-   (no cap or roster check), his demand moved by morale (HDMorale
+   (no roster check; the cap rules above apply), his demand moved by morale (HDMorale
    contractOutlook: a home discount when happy, more when not; an unhappy
    player may refuse to talk and test free agency). Same decision, refusals,
    counter and role promise as a free-agent offer.
@@ -152,7 +161,8 @@
     maxRejections: 4,
     cooldownDays: 7,
     waiverDays: 2,                  // a released player under contract can be claimed for this long
-    userRosterFloor: 8,             // at the rollover the user's roster is topped up to this with 1-year minimum deals
+    userRosterFloor: 8,
+    hardCapRosterFloor: 13,         // under a hard cap, generated minimum players fill a CPU roster only as far as the cap allows, but always to this             // at the rollover the user's roster is topped up to this with 1-year minimum deals
     // in-season CPU moves (cpuMoves): daily chance a team with an open spot fills it, daily chance a
     // full team looks for an upgrade; buyouts happen once per eligible player, at this chance, on a
     // seeded day within buyoutWindow days after the trade deadline
@@ -191,6 +201,24 @@
   function roster(save, teamId) { return (save.players || []).filter(function (p) { return p.teamId === teamId; }); }
   function cap(save) { return (save.finances && save.finances.config && save.finances.config.salaryCap) || save.league.rules.salaryCap; }
   function tax(save) { return (save.finances && save.finances.config && save.finances.config.luxuryTax) || save.league.rules.luxuryTax; }
+  // Financial Rules cap test (HDFinancialRules.capFit: cap type, Bird rights and minimum exceptions)
+  function fit(save, payroll, salary, opts) { return deps().FinRules.capFit(save.league.rules, cap(save), payroll, salary, opts); }
+  // How far a CPU team spends on free agents at their ask: the cap; with no cap, the tax line
+  // (or 20% over the salary reference when there's no tax)
+  function cpuLine(save) {
+    var R = deps().FinRules.read(save.league.rules);
+    if (R.capType !== 'none') return cap(save);
+    return R.taxEnabled === 'on' ? tax(save) : Math.round(cap(save) * 1.2);
+  }
+  // The terms a CPU team can pay a free agent: his ask within its spending line, or the minimum
+  // (not on an offer sheet) when he asks for about that; null if the cap rules allow neither
+  function cpuPayable(save, payroll, dm, sheet) {
+    if (dm.salary <= cpuLine(save) - payroll && fit(save, payroll, dm.salary, {}).ok) return { salary: dm.salary, years: dm.years };
+    if (!sheet && dm.salary <= dm.minimum * 1.15 && fit(save, payroll, dm.minimum, { minimum: true }).ok) return { salary: dm.minimum, years: Math.min(dm.years, minimumYears(save)) };
+    return null;
+  }
+  // Can the rights team keep its restricted free agent on the sheet's terms? (Bird rights; a hard cap needs room)
+  function matchFits(save, rightsId, s) { return fit(save, (deps().Contracts.teamPayroll(save, rightsId) || 0) + sheetLoad(save, rightsId).salary, s.salary, { own: true }).ok; }
   function rosterMax(save) { return save.league.rules.rosterSize; }
   // Financial Rules (scripts/financial-rules.js): contract length, guarantee and option limits
   function yearLimit(save, own) { return deps().FinRules.maxYears(save.league.rules, own); }
@@ -706,8 +734,8 @@
   /**
    * Can `teamId` sign this free agent at these terms? -> { ok, reason, exception, room }
    * opts: { releaseId (waived first), line (cached statLine), ignoreRoster, option ('player'|'team') }
-   * reasons: 'not-available' | 'on-waivers' | 'sheet-pending' | 'roster-full' | 'below-minimum' | 'above-maximum' | 'years' | 'over-cap' | 'cooldown' | 'sheet-option'
-   * exception: 'cap-space' | 'minimum' | 'bird-rights'
+   * reasons: 'not-available' | 'on-waivers' | 'sheet-pending' | 'roster-full' | 'below-minimum' | 'above-maximum' | 'years' | 'over-cap' | 'hard-cap' | 'cooldown' | 'sheet-option'
+   * exception: 'cap-space' | 'minimum' | 'bird-rights' | 'no-cap'   (HDFinancialRules.capFit)
    * sheet: true for another team's restricted free agent: the deal is an offer sheet his
    * team can match (cap room or the minimum only, no options; rightsTeamId says who decides).
    * Roster spots and cap room tied up in the team's own pending offer sheets count as used.
@@ -734,12 +762,12 @@
     var op = optionProblem(save, p, salary, years, opts.option);
     if (op) return { ok: false, reason: op };
     var payroll = (deps().Contracts.teamPayroll(save, teamId) || 0) + held.salary + (release ? releaseDelta(save, release) : 0);
-    var room = cap(save) - payroll, extra = sheet ? { sheet: true, rightsTeamId: st.rightsTeamId } : {};
-    function yes(exc) { return Object.assign({ ok: true, exception: exc, room: room }, extra); }
-    if (salary <= room) return yes('cap-space');
-    if (ownRights) return yes('bird-rights');
-    if (salary <= dm.minimum && years <= minimumYears(save)) return yes('minimum');
-    return Object.assign({ ok: false, reason: 'over-cap', room: room }, extra);
+    var extra = sheet ? { sheet: true, rightsTeamId: st.rightsTeamId } : {};
+    // an offer sheet needs cap room (no exceptions), whatever the cap type
+    var f = fit(save, payroll, salary, sheet ? {} : { own: ownRights, minimum: salary <= dm.minimum && years <= minimumYears(save) });
+    if (f.ok && sheet && f.exception !== 'cap-space' && f.exception !== 'no-cap') f = { ok: false, reason: 'over-cap', room: f.room };
+    if (f.ok) return Object.assign({ ok: true, exception: f.exception, room: f.room }, extra);
+    return Object.assign({ ok: false, reason: f.reason, room: f.room }, extra);
   }
 
   /**
@@ -944,10 +972,11 @@
     if (!w.contract) return { ok: false, reason: 'not-on-waivers' };
     var held = sheetLoad(save, teamId);
     if (!(opts && opts.ignoreRoster) && roster(save, teamId).length + held.count >= rosterMax(save)) return { ok: false, reason: 'roster-full', salary: w.salary, contract: w.contract };
-    var room = cap(save) - (deps().Contracts.teamPayroll(save, teamId) || 0) - held.salary;
+    var payroll = (deps().Contracts.teamPayroll(save, teamId) || 0) + held.salary;
     var min = deps().Rules.minimumFor(p.experience || 0, cap(save), save.league.rules);
-    if (w.salary > room && w.salary > min) return { ok: false, reason: 'over-cap', salary: w.salary, contract: w.contract, room: room };
-    return { ok: true, salary: w.salary, contract: w.contract, room: room };
+    var f = fit(save, payroll, w.salary, { minimum: w.salary <= min });
+    if (!f.ok) return { ok: false, reason: f.reason, salary: w.salary, contract: w.contract, room: f.room };
+    return { ok: true, salary: w.salary, contract: w.contract, room: f.room };
   }
   /** The user's claim (resolved when he clears; priority goes to the worst record). */
   function placeClaim(save, teamId, playerId, on) {
@@ -1083,6 +1112,7 @@
     var d = deps(), s = p.fa.sheet, rightsId = status(save, p).rightsTeamId, Y = save.calendar.seasonYear;
     delete p.fa.sheet;
     if (!rightsId) match = false;
+    if (match && !matchFits(save, rightsId, s)) match = false;
     var names = {}; [s.teamId, rightsId].forEach(function (id) { var t = teamById(save, id); if (t) names[id] = t.fullName; });
     if (match) {
       if (roster(save, rightsId).length >= rosterMax(save)) {
@@ -1106,6 +1136,7 @@
     var p = inPool(save, playerId), s = sheetOf(p);
     if (!s || status(save, p).rightsTeamId !== save.userTeamId) return { ok: false, reason: 'no-sheet' };
     if (match && roster(save, save.userTeamId).length + sheetLoad(save, save.userTeamId).count >= rosterMax(save)) return { ok: false, reason: 'roster-full' };
+    if (match && !matchFits(save, save.userTeamId, s)) return { ok: false, reason: deps().FinRules.capType(save.league.rules) === 'hard' ? 'hard-cap' : 'over-cap' };
     var res = settleSheet(save, p, !!match, save.calendar.currentDate);
     if (save.morale) deps().Morale.ensureState(save);
     return { ok: res.signed, result: res, reason: res.signed ? null : 'not-available' };
@@ -1205,7 +1236,7 @@
   // The free agent a CPU team would sign now, at terms it can pay (cap room at his ask, or the
   // minimum when he asks for about that), as in the offseason refill. -> { p, terms, value, dm, room } | null
   function cpuTarget(save, teamId, minOverall, noSheets) {
-    var d = deps(), room = cap(save) - (d.Contracts.teamPayroll(save, teamId) || 0) - sheetLoad(save, teamId).salary, best = null;
+    var d = deps(), payroll = (d.Contracts.teamPayroll(save, teamId) || 0) + sheetLoad(save, teamId).salary, room = cpuLine(save) - payroll, best = null;
     var a = appeal(save, teamId), win = a >= 0.55, rebuild = a < 0.45;
     pool(save).forEach(function (p) {
       if (onWaivers(p) || sheetOf(p) || p.overall < minOverall) return;
@@ -1216,7 +1247,7 @@
       if (talk && talk.until && d.Season.compareDates(save.calendar.currentDate, talk.until) < 0) return;
       var dm = demand(save, p, null);
       // another team's RFA only with cap room, on an offer sheet his team can match
-      var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : !sheet && dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, minimumYears(save)) } : null;
+      var terms = cpuPayable(save, payroll, dm, sheet);
       if (!terms) return;
       // a winning team wants help now; the rest also weigh upside, and a losing one passes on veterans
       var value = p.overall + (!win && p.age <= 23 ? 0.3 * ((p.potential || p.overall) - p.overall) : 0) - (rebuild ? Math.max(0, p.age - 28) : 0);
@@ -1321,8 +1352,9 @@
       }
       if (!best) return;
       if (cut && !release(save, tid, cut.id, { date: date }).released) return;
-      var room = cap(save) - (d.Contracts.teamPayroll(save, tid) || 0);
-      var terms = best.terms.salary <= room || best.terms.salary <= best.dm.minimum ? best.terms : null;
+      var pay2 = d.Contracts.teamPayroll(save, tid) || 0, room = cpuLine(save) - pay2;
+      var isMin = best.terms.salary <= best.dm.minimum;
+      var terms = (best.terms.salary <= room || isMin) && fit(save, pay2, best.terms.salary, { minimum: isMin }).ok ? best.terms : null;
       if (!terms) return;                                    // the cut's dead money ate the room
       var ct = cpuTerms(save, tid, best.p, best.dm, terms, Math.max(0, room - terms.salary));
       if (sign(save, tid, best.p.id, ct.salary, ct.years, { option: ct.option, guarantee: ct.guarantee, date: date, batch: true, eventKey: 'fa-signing:' + Y + ':' + best.p.id + ':' + tid })) {
@@ -1485,7 +1517,8 @@
     });
   }
   /**
-   * Can this extension be offered? Your own player (Bird rights: the cap doesn't apply),
+   * Can this extension be offered? Your own player (Bird rights under a soft cap; a hard cap,
+   * or Bird rights turned off, needs room under the cap on next season's payroll),
    * contract ending this season, legal salary / years / option, talks not on hold.
    * -> { ok, reason, until }
    */
@@ -1503,7 +1536,9 @@
     if (!(years >= 1 && years <= yearLimit(save, true))) return { ok: false, reason: 'years', maxYears: yearLimit(save, true) };
     var op = optionProblem(save, p, salary, years, opts.option);
     if (op) return { ok: false, reason: op };
-    return { ok: true, exception: 'bird-rights' };
+    // next season's payroll (his expiring deal is off it) against the cap rules: Bird rights, or room
+    var f = fit(save, deps().Contracts.teamPayroll(save, teamId, save.calendar.seasonYear + 1) || 0, salary, { own: true });
+    return f.ok ? { ok: true, exception: f.exception } : { ok: false, reason: f.reason, room: f.room };
   }
   /** The year-by-year schedule of an extension (it starts next season). */
   function extensionSalaries(save, p, salary, years, option, guarantee) {
@@ -1681,7 +1716,8 @@
    * ('hardship') deal today? -> { ok, reason, kind, term, total, capHit, prior, number, opens, limit }
    * reasons: 'not-available' | 'on-waivers' | 'sheet-pending' | 'rfa' | 'cooldown' | 'phase' | 'too-early' |
    * 'ten-day-limit' | 'into-postseason' | 'roster-full' | 'no-injury-data' | 'no-hardship' | 'hardship-full'
-   * The money is always the prorated minimum (the minimum exception: no cap room needed).
+   * The money is always the prorated minimum: under a soft cap the minimum exception needs no
+   * room; a hard cap (or the exception turned off) needs room for it ('hard-cap' / 'over-cap').
    */
   function shortCheck(save, teamId, playerId, kind, opts) {
     opts = opts || {};
@@ -1718,8 +1754,11 @@
     }
     var exp = Number.isInteger(p.experience) ? p.experience : 0;
     var total = d.Rules.proratedMinimum(exp, cap(save), term.days, term.seasonDays, save.league.rules);
+    // Financial Rules: the minimum exception (soft cap) or room for the prorated amount (hard cap, or the exception off)
+    var f = fit(save, (d.Contracts.teamPayroll(save, teamId) || 0) + sheetLoad(save, teamId).salary, total, { minimum: true });
+    if (!f.ok) return { ok: false, reason: f.reason, room: f.room, total: total };
     return { ok: true, kind: kind, term: term, total: total, capHit: total, prior: prior, number: kind === '10-day' ? prior + 1 : null,
-      minimum: d.Rules.minimumFor(exp, cap(save), save.league.rules), exception: 'minimum', limit: limit, opens: opens };
+      minimum: d.Rules.minimumFor(exp, cap(save), save.league.rules), exception: f.exception, limit: limit, opens: opens };
   }
 
   /**
@@ -1828,10 +1867,8 @@
     if (c.term.kind === 'hardship' && roster(save, teamId).length - hardshipDeals(save, teamId).length + 1 > rosterMax(save)) return { ok: false, reason: 'roster-full' };
     var y = c.years[0];
     var payroll = (d.Contracts.teamPayroll(save, teamId) || 0) - y.capHit + d.Contracts.earnedTo(save, c, y, save.calendar.currentDate) + sheetLoad(save, teamId).salary;
-    var room = cap(save) - payroll;
-    if (salary <= room) return { ok: true, exception: 'cap-space', room: room };
-    if (salary <= dm.minimum && years <= minimumYears(save)) return { ok: true, exception: 'minimum', room: room };
-    return { ok: false, reason: 'over-cap', room: room };
+    var f = fit(save, payroll, salary, { minimum: salary <= dm.minimum && years <= minimumYears(save) });
+    return f.ok ? { ok: true, exception: f.exception, room: f.room } : { ok: false, reason: f.reason, room: f.room };
   }
   /** The offer for convertCheck: { salary, years, role?, option?, guarantee? } -> like offer() */
   function convertOffer(save, teamId, playerId, terms) {
@@ -2178,7 +2215,8 @@
       if (p.age >= 33) keep *= 0.7;
       var dm = demand(save, p, null);
       if ((d.Contracts.teamPayroll(save, p.teamId) || 0) + dm.salary > tax(save)) keep *= 0.6;
-      if (r.chance(keep)) {
+      // the cap rules must allow it (Bird rights, or room under a hard cap): otherwise he walks
+      if (r.chance(keep) && fit(save, d.Contracts.teamPayroll(save, p.teamId) || 0, dm.salary, { own: true }).ok) {
         var ct = cpuTerms(save, p.teamId, p, dm, { salary: dm.salary, years: dm.years }, Math.max(0, tax(save) - (d.Contracts.teamPayroll(save, p.teamId) || 0) - dm.salary));
         var s2 = salaries(save, p, ct.salary, ct.years, ct.option), o2 = null;
         if (s2.option) { o2 = {}; o2[ct.years - 1] = s2.option; }
@@ -2212,9 +2250,9 @@
         pool(save).forEach(function (p) {
           if (sheetOf(p)) return;
           var dm = demand(save, p, null), st = status(save, p), sheet = st.type === 'RFA' && st.rightsTeamId !== tid;
-          var room = C - (d.Contracts.teamPayroll(save, tid) || 0) - held.salary;
+          var pay = (d.Contracts.teamPayroll(save, tid) || 0) + held.salary, room = cpuLine(save) - pay;
           // another team's RFA: an offer sheet, with cap room only
-          var terms = dm.salary <= room ? { salary: dm.salary, years: dm.years } : !sheet && dm.salary <= dm.minimum * 1.15 ? { salary: dm.minimum, years: Math.min(dm.years, minimumYears(save)) } : null;
+          var terms = cpuPayable(save, pay, dm, sheet);
           if (!terms) return;
           var value = p.overall + (p.age <= 23 ? 0.3 * (p.potential - p.overall) : 0);
           if (!best || value > best.value) best = { p: p, terms: terms, value: value, dm: dm, room: room, sheet: sheet };
@@ -2250,7 +2288,12 @@
       if (need <= 0) return;
       var add = generate(save, need, 'supplemental');
       save.freeAgents = save.freeAgents.concat(add); out.generated += add.length;
-      add.forEach(function (p) { var m = d.Rules.minimumFor(p.experience || 0, C, save.league.rules); if (sign(save, tid, p.id, m, 1, { date: date, startSeason: Y, batch: true })) { out.signed++; changed[tid] = true; } });
+      add.forEach(function (p) {
+        var m = d.Rules.minimumFor(p.experience || 0, C, save.league.rules);
+        // a hard cap: only what fits, except to keep CONFIG.hardCapRosterFloor players (a playable roster)
+        if (roster(save, tid).length >= CONFIG.hardCapRosterFloor && !fit(save, (d.Contracts.teamPayroll(save, tid) || 0) + sheetLoad(save, tid).salary, m, { minimum: true }).ok) return;
+        if (sign(save, tid, p.id, m, 1, { date: date, startSeason: Y, batch: true })) { out.signed++; changed[tid] = true; }
+      });
     });
     save.teams.forEach(function (t) { fixLineup(save, t.id, t.id !== save.userTeamId && !!changed[t.id]); });
     if (save.morale) d.Morale.ensure(save);

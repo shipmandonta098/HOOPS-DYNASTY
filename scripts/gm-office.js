@@ -663,9 +663,10 @@
   /** Payroll, cap and tax status of the user's team. */
   function capSnapshot(save) {
     var uid = save.userTeamId, pay = payrollOf(save, uid), cap = capOf(save), tax = taxOf(save);
-    var status = pay > tax ? 'taxpayer' : pay > cap ? 'over-cap' : 'under-cap';
+    var fc = (save.finances && save.finances.config) || {}, taxOn = fc.taxEnabled !== false, capOn = fc.capType !== 'none';
+    var status = pay > tax && taxOn ? 'taxpayer' : pay > cap && capOn ? 'over-cap' : 'under-cap';
     return { payroll: pay, cap: cap, tax: tax, capSpace: cap - pay, taxRoom: tax - pay, status: status,
-      label: { taxpayer: 'Taxpayer', 'over-cap': 'Over the cap · under the tax', 'under-cap': 'Under the cap' }[status] };
+      label: { taxpayer: 'Taxpayer', 'over-cap': taxOn ? 'Over the cap · under the tax' : 'Over the cap', 'under-cap': capOn ? 'Under the cap' : 'No salary cap' }[status] };
   }
   /** The user's trading block players (for the carousel) and pending incoming offers. */
   function blockSnapshot(save) {

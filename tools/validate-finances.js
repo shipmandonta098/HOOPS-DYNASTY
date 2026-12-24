@@ -103,7 +103,7 @@ ok(rv.length === save.teams.length && rv.every(function (r, i) { return r === i 
 console.log('Payroll status');
 var allOk = save.teams.every(function (t) {
   var s = FF.payrollStatus(save, t.id), c = save.finances.config, pay = K.teamPayroll(save, t.id);
-  return s.payroll === pay && s.salaryFloor === Math.round(c.salaryCap * 0.9) && s.floorDiff === pay - s.salaryFloor && s.capSpace === c.salaryCap - pay &&
+  return s.payroll === pay && s.salaryFloor === (typeof c.minPayroll === 'number' ? c.minPayroll : Math.round(c.salaryCap * 0.9)) && s.floorDiff === pay - s.salaryFloor && s.capSpace === c.salaryCap - pay &&
     s.taxDiff === pay - c.luxuryTax && s.taxBill === Fin.taxBill(pay, c) &&
     (s.flags.indexOf('below-floor') !== -1) === (pay < s.salaryFloor) && (s.flags.indexOf('over-cap') !== -1) === (pay > c.salaryCap) && (s.flags.indexOf('over-tax') !== -1) === (pay > c.luxuryTax);
 });
@@ -119,7 +119,7 @@ var Y2 = save.calendar.seasonYear, taxOk = true, carry = true, reset = true;
 save.teams.forEach(function (t) {
   var r = save.finances.teams[t.id], s = r.seasons[Y];
   if (!s.closed || s.taxPaid !== Fin.taxBill(s.payroll, save.finances.config) || s.expenses.tax !== s.taxPaid) taxOk = false;
-  if (s.closingCash !== cashEnd[t.id] - s.taxPaid || (r.seasons[Y2] && r.seasons[Y2].openingCash !== s.closingCash)) carry = false;
+  if (s.closingCash !== cashEnd[t.id] - s.taxPaid - (s.floorPenalty || 0) + (s.floorShare || 0) || (r.seasons[Y2] && r.seasons[Y2].openingCash !== s.closingCash)) carry = false;
   if (r.seasons[Y2] && (sum(r.seasons[Y2].revenue) !== 0 || r.seasons[Y2].homeGames !== 0)) reset = false;
 });
 ok(taxOk, 'luxury tax booked once, at the close, on the final payroll (' + save.teams.filter(function (t) { return save.finances.teams[t.id].seasons[Y].taxPaid > 0; }).length + ' taxpayers)');
