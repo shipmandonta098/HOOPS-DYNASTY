@@ -105,7 +105,8 @@
     'retirement-announced': T('Retirement Announced', 'retirement', false, false),
     'retired': T('Retired', 'retirement', true, true),
     'unretired': T('Returned from Retirement', 'retirement', false, false),
-    'entered-coaching': T('Entered Coaching', 'retirement', true, false)
+    'entered-coaching': T('Entered Coaching', 'retirement', true, false),
+    'passed-away': T('Passed Away', 'roster', true, true)
   };
 
   /* --- small helpers ---------------------------------------------------------- */
@@ -419,6 +420,10 @@
       case 'retired':
         s.push(txt('Retired from professional basketball' + (from ? '' : '.')));
         if (from) { s.push(txt(' as a member of ')); team(from); s.push(txt('.')); }
+        break;
+      case 'passed-away':
+        s.push(txt('Passed away' + (from ? ' as a member of ' : '.')));
+        if (from) { team(from); s.push(txt('. ' + cap(his) + ' contract ended; salary earned through that date was paid.')); }
         break;
       case 'entered-coaching':
         s.push(txt('Began a coaching career; joined the pool of available coaches.'));

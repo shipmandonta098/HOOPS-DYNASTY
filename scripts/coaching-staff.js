@@ -327,6 +327,37 @@
     return { done: true, interim: interim, owed: owed };
   }
 
+  /**
+   * A coach passed away (scripts/deaths.js): the job ends on that date (no payout, not a firing).
+   * A head coach's best assistant becomes interim head coach, as when a coach is fired.
+   * -> { done, interim }
+   */
+  function vacate(save, coachId, date) {
+    var s = store(save), c = s.items[coachId];
+    if (!c || c.status === 'deceased') return { done: false };
+    date = date || save.calendar.currentDate;
+    var teamId = c.teamId, employed = c.status === 'employed', isHead = employed && s.byTeam[teamId] === c.id, interim = null;
+    closeStint(c, date);
+    c.status = 'deceased'; c.teamId = null; c.contract = null; c.interim = false; c.deceased = { date: date };
+    if (employed && !isHead) s.assistantsByTeam[teamId] = (s.assistantsByTeam[teamId] || []).filter(function (id) { return id !== c.id; });
+    if (isHead) {
+      interim = interimCandidate(save, teamId);
+      if (interim) {
+        s.assistantsByTeam[teamId] = s.assistantsByTeam[teamId].filter(function (id) { return id !== interim.id; });
+        interim.interim = true;
+        s.byTeam[teamId] = interim.id;
+        interim.career.push({ teamId: teamId, teamName: teamName(save, teamId), role: 'Interim Head Coach', from: date, to: null });
+        note(interim, date, 'Named interim head coach of the ' + teamName(save, teamId) + '.');
+      } else {
+        // no assistant on staff: the best available head coach takes over
+        delete s.byTeam[teamId];
+        var pool = available(save).filter(function (x) { return x.role !== 'assistant'; }).sort(function (a, b) { return C().overall(b) - C().overall(a) || (a.id < b.id ? -1 : 1); });
+        if (pool[0]) hireHead(save, teamId, pool[0].id, date, 3);
+      }
+    }
+    return { done: true, interim: interim };
+  }
+
   /** Extend a contract by `years` (1–5) with a raise. -> boolean */
   function extend(save, coachId, years, date) {
     var c = save.coaches && save.coaches.items[coachId];
@@ -494,7 +525,7 @@
     ASSISTANTS_PER_TEAM: ASSISTANTS_PER_TEAM, RATINGS: RATINGS, RATING_KEYS: RATING_KEYS, RATING_GROUPS: RATING_GROUPS, TRAITS: TRAITS,
     POOL: POOL, ensure: ensure, onNewSeason: onNewSeason, assistants: assistants, staff: staff, available: available, overall: overall, assistantOverall: assistantOverall,
     roleLabel: roleLabel, yearsLeft: yearsLeft, remainingOwed: remainingOwed, interimCandidate: interimCandidate, loyaltyModifier: loyaltyModifier,
-    terminate: terminate, extend: extend, hireHead: hireHead, hireAssistant: hireAssistant,
+    terminate: terminate, vacate: vacate, extend: extend, hireHead: hireHead, hireAssistant: hireAssistant,
     moraleEffects: moraleEffects, developmentBonus: developmentBonus, teachingModifier: teachingModifier, autoSimManager: autoSimManager,
     scoutingReport: scoutingReport, recruitingBoost: recruitingBoost, money: money, isValid: isValid
   };

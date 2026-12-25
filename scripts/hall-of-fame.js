@@ -48,7 +48,7 @@
      it reaches the threshold. No quota: a class can have many players or none.
      Members: members[id] = { classYear, date, tier }. Classes: classes[C] =
      { year, date, inductees[], considered, seen }. ballot[id] = first eligible class.
-     News: the class (or that nobody reached the standard) and every inductee;
+     News: the class (or that nobody reached the standard) and every inductee (a player who passed away is inducted "posthumously": scripts/deaths.js; death itself never qualifies anyone);
      no story when nobody was on the ballot (a young league).
 
    STORE save.hallOfFame = { version, done{C: date}, classes{C}, members{id}, ballot{id} }
@@ -401,7 +401,7 @@
       var p = ev.player, lastTeam = p.retirement && p.retirement.teamId;
       N.record(save, { type: 'story', key: 'hof:' + C + ':' + p.id, date: date, seasonYear: save.calendar.seasonYear, data: {
         category: 'award', importance: ev.tier === 'exceptional' ? 3 : 2, teamIds: lastTeam ? [lastTeam] : [], playerIds: [p.id],
-        headline: fullName(p) + ' inducted into the Hall of Fame.', body: summary(save, p, ev)
+        headline: fullName(p) + (p.deceased ? ' inducted into the Hall of Fame posthumously.' : ' inducted into the Hall of Fame.'), body: summary(save, p, ev)
       } });
     });
   }

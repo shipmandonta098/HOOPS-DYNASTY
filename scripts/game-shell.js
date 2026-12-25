@@ -914,7 +914,8 @@
       retirementReport();
     }
 
-    // The season's retirement report (scripts/retirement-ui.js), then the newest Hall of Fame class
+    // A memorial notification for significant deaths (scripts/memorial-ui.js), the season's retirement
+    // report (scripts/retirement-ui.js), then the newest Hall of Fame class
     // (scripts/hall-of-fame-ui.js): each shown once, then marked seen in the save
     var announcing = false;
     function retirementReport() {
@@ -922,7 +923,16 @@
       announcing = true;
       var rt = window.HDRetirement, rtUI = window.HDRetirementUI;
       var rep = rt && rtUI ? rt.pendingReport(save) : null, shown = save;
-      var first = !rep ? Promise.resolve() : rtUI.showReport(save).then(function () {
+      // a significant death (scripts/deaths.js, scripts/memorial-ui.js) comes first, once
+      var X = window.HDDeaths, memUI = window.HDMemorialUI;
+      var memorial = X && memUI && X.pendingNotice(save).length ? memUI.show(save).then(function (ids) {
+        if (!ids || save !== shown) return;
+        var copy = D().editableCopy(save);
+        X.markSeen(copy, ids);
+        return window.HDSaves.update(copy).then(function () { if (save === shown) { save = copy; shown = copy; } });
+      }) : Promise.resolve();
+      var first = memorial.then(function () { return !rep || save !== shown ? null : rtUI.showReport(save); }).then(function (r) {
+        if (!r) return;
         if (save !== shown) return;                       // another dynasty, or the save moved on meanwhile
         var copy = D().editableCopy(save);
         rt.markSeen(copy, rep.seasonYear);

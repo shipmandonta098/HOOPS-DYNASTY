@@ -517,7 +517,7 @@
     var ok = Object.keys(s.items).every(function (id) {
       var c = s.items[id];
       return c && c.id === id && typeof c.firstName === 'string' && typeof c.lastName === 'string' && Season.isValidDate(c.birthDate) &&
-        (c.status === 'employed' || c.status === 'available') && c.attributes &&
+        (c.status === 'employed' || c.status === 'available' || c.status === 'deceased') && c.attributes &&
         KEYS.every(function (k) { return Number.isInteger(c.attributes[k]) && c.attributes[k] >= 1 && c.attributes[k] <= 100; }) &&
         SPECIALTIES[c.specialty] && Array.isArray(c.relatives) && Array.isArray(c.career) && Array.isArray(c.asExecutive) &&
         (c.asPlayer === null || typeof c.asPlayer === 'object');

@@ -346,7 +346,7 @@
         var facts = [
           age != null ? 'Age ' + age : null,
           team ? team.fullName : null,
-          m.status ? STATUS[m.status] || '—' : 'Unavailable'
+          q && q.deceased ? 'Deceased' : m.status ? STATUS[m.status] || '—' : 'Unavailable'
         ].filter(Boolean);
         return el('li', { class: 'pp-family-row' }, [
           el('span', { class: 'pp-family-rel', text: m.relation }),
@@ -468,7 +468,7 @@
               // Player Comparisons (a draft prospect's OVR / POT there are your scouts' read, as here)
               window.HDPlayerCompareUI && window.HDPlayerCompareUI.canOpen() ? el('button', { class: 'hd-btn is-quiet pp-compare', type: 'button', 'data-pp-compare': player.id, text: 'Compare' }) : null
             ]),
-            el('p', { class: 'pp-sub', text: player.retired ? window.HDRoster.POSITION_NAMES[player.position] + ' · Retired ' + dateLabel(player.retiredDate)
+            el('p', { class: 'pp-sub', text: player.retired ? window.HDRoster.POSITION_NAMES[player.position] + (player.deceased && player.retirement && player.retirement.deceased ? ' · Deceased ' + dateLabel(player.deceased.date) : ' · Retired ' + dateLabel(player.retiredDate))
               : player.prospect ? 'Draft prospect · ' + player.prospect.year + ' Draft · ' + window.HDRoster.POSITION_NAMES[player.position] + (window.HDDraft ? ' · ' + window.HDDraft.background(player) : '')
               : '#' + player.jerseyNumber + ' · ' + window.HDRoster.POSITION_NAMES[player.position] + (starterAt ? ' · Starter' : ' · Bench') }),
             window.HDHallOfFameUI && player.retired ? window.HDHallOfFameUI.profileLine(save, player) : null,

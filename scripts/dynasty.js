@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 69;
+  var SCHEMA_VERSION = 70;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -123,6 +123,7 @@
       hallOfFame: dep('HDHallOfFame', './hall-of-fame.js'),
       family: dep('HDFamily', './family.js'),
       maternity: dep('HDMaternity', './maternity.js'),
+      deaths: dep('HDDeaths', './deaths.js'),
       compareSaved: dep('HDPlayerCompareSaved', './player-compare-saved.js'),
       rivalries: dep('HDRivalries', './rivalries.js')
     };
@@ -769,7 +770,8 @@
       case 'tendPace': case 'tendThree': case 'tendThreeAcc': case 'tendTwoAcc': case 'tendFtAcc': case 'tendBlock': case 'tendSteal': case 'tendTurnover':
       case 'tendOrb': case 'tendFoul': case 'tendAssist': case 'tendMid': case 'tendInside': case 'tendDunk': case 'tendFastBreak': case 'tendIso': return TZM.valueLabel(key, value);
       case 'lifeSiblingRate': case 'lifeChildRate': case 'lifePregnancy': case 'lifePregnancyRate': case 'lifeMaternityLeave': case 'lifeLeaveMin': case 'lifeLeaveMax':
-      case 'lifeRecoveryMin': case 'lifeRecoveryMax': case 'lifeSalaryProtection': case 'lifeReplacements': case 'lifeCapRelief': return LIFE.valueLabel(key, value);
+      case 'lifeRecoveryMin': case 'lifeRecoveryMax': case 'lifeSalaryProtection': case 'lifeReplacements': case 'lifeCapRelief':
+      case 'deathEvents': case 'deathRate': case 'deathPlayers': case 'deathRetired': case 'deathCoaches': case 'deathOwners': return LIFE.valueLabel(key, value);
       case 'allStarHostTeam': if (!value) return '—'; var ht = deps().teams && deps().teams.defaultLeague().filter(function (t) { return t.id === value; })[0]; return ht ? ht.city : 'the chosen franchise city';
       case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
       case 'expansionPerYear': return value + (value === 1 ? ' franchise' : ' franchises');
@@ -1557,6 +1559,31 @@
       traits: base ? base.traits : { ambition: 60, patience: 60, spending: 55 },
       portrait: portrait
     };
+  }
+
+  /**
+   * Ownership succession after an owner passes away (scripts/deaths.js): a new principal owner, gender
+   * from the Owners setting, who keeps the franchise's personality, traits, objectives and the GM's
+   * standing (confidence). Seeded by team and date, so it never changes on reload.
+   */
+  function successorOwner(save, t, old, date) {
+    if (!t || !old) return null;
+    var x = deps(), seed = seedOf(save), rules = save.league.rules || DEFAULT_RULES, P = x.personnel, used = {};
+    var gender = P.genderFor(x.random.rng('owner-successor-gender:' + seed + ':' + t.id + ':' + date), P.share(rules, 'owners'));
+    (save.players || []).forEach(function (p) { if (p.firstName) used[x.playerIdentity.fold(x.playerIdentity.fullName(p))] = true; });
+    (save.owners || []).forEach(function (o) { used[x.playerIdentity.fold(o.name)] = true; });
+    var idn = x.playerIdentity.generateIdentity({ id: 'owner-' + t.id + '-' + date, age: 55, gender: gender }, seed + ':owner-successor:' + date, { usShare: 0.85, used: used });
+    var portrait = x.portraits.generate('owner:' + seed + ':' + t.id + ':' + date, { older: true, female: gender === 'F' });
+    if (old.portrait && old.portrait.attire != null) portrait.attire = old.portrait.attire;
+    var o = JSON.parse(JSON.stringify(old));
+    o.id = 'own-' + t.id + '-' + String(date).replace(/-/g, '');
+    o.gender = gender;
+    o.name = x.playerIdentity.fullName(idn);
+    o.title = ownerTitle(old.title || 'Principal Owner', gender);
+    o.portrait = portrait;
+    o.welcomeMessage = null;
+    o.succeeded = { ownerId: old.id, name: old.name, date: date };
+    return o;
   }
 
   /**
@@ -2466,6 +2493,14 @@
       s.schemaVersion = 62;
       return s;
     },
+    // 69 -> 70: tragic death events (scripts/deaths.js) take their defaults: off, 0.02% a year when turned on,
+    // active and retired players, coaches and owners eligible. Nothing happens until the user turns them on.
+    69: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) LIFE.DEATH_KEYS.forEach(function (k) { if (r[k] === undefined) r[k] = LIFE.DEFAULTS[k]; });
+      s.schemaVersion = 70;
+      return s;
+    },
     // 68 -> 69: pregnancy and maternity leave (scripts/maternity.js) take their defaults (on, 1% a year, leave
     // 180–365 days, recovery 30–120, 100% pay, replacements and cap relief on). No event exists before this
     // version, and the first roll is for the day after the save is next played.
@@ -2817,6 +2852,7 @@
     req(!deps().hallOfFame || deps().hallOfFame.isValid(d.hallOfFame), 'Invalid Hall of Fame data.');
     req(!deps().family || deps().family.isValid(d.family), 'Invalid family data.');
     req(!deps().maternity || deps().maternity.isValid(d.maternity), 'Invalid maternity data.');
+    req(!deps().deaths || deps().deaths.isValid(d.deaths), 'Invalid death event data.');
     req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
     req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
     req(d.pregameSnapshots === undefined || deps().snapshots.isValid(d.pregameSnapshots), 'Invalid pregame snapshots.');
@@ -3117,7 +3153,7 @@
     archiveRosters: archiveRosters,
     splitArchive: splitArchive,
     joinArchive: joinArchive,
-    editableCopy: editableCopy,
+    editableCopy: editableCopy, successorOwner: successorOwner,
     defaultDate: defaultDate,
     nextSeasonCalendar: nextSeasonCalendar,
     summarize: summarize,
