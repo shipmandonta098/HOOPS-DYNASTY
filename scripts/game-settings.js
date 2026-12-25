@@ -368,6 +368,20 @@
       el('div', { class: 'nd-rules-grid gss-grid lf-grid' }, lf.sections)
     ]));
 
+    /* --- League Events (scripts/life-settings-ui.js, group 'league') ------------------------ */
+    var le = LFU.build({
+      group: 'league', prefix: id + '-le', rules: next, save: save,
+      onChange: function () { if (typeof refresh === 'function' && initial != null) refresh('le'); }
+    });
+    form.appendChild(el('div', { class: 'gss-category', 'aria-labelledby': id + '-h-league-events' }, [
+      el('div', { class: 'gss-category-head' }, [
+        el('h2', { class: 'gss-category-title', id: id + '-h-league-events', text: 'League Events' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-le-defaults': '', text: 'Restore league event defaults' })
+      ]),
+      el('p', { class: 'gss-category-sub', text: 'Rare events that touch the whole league. Nothing changes until you save.' }),
+      el('div', { class: 'nd-rules-grid gss-grid lf-grid' }, le.sections)
+    ]));
+
     var status = el('p', { class: 'gss-status', role: 'status', 'aria-live': 'polite' });
     var dirtyNote = el('span', { class: 'gss-dirty', hidden: true, text: 'Unsaved changes' });
     var saveBtn = el('button', { class: 'hd-btn is-primary', type: 'submit', disabled: true, text: 'Save changes' });
@@ -398,7 +412,7 @@
         if (inp.type === 'radio') { if (inp.checked) v[k] = inp.value; }
         else v[k] = inp.value;
       });
-      return Object.assign(v, sched.values(), pf.values(), asg.values(), ps.values(), ds.values(), fs.values(), tz.values(), lf.values());
+      return Object.assign(v, sched.values(), pf.values(), asg.values(), ps.values(), ds.values(), fs.values(), tz.values(), lf.values(), le.values());
     }
     var initial = null;
     initial = JSON.stringify(Dy.validateRules(values()).values);
@@ -408,7 +422,7 @@
     function refresh(from) {
       if (!inRefresh) {
         inRefresh = true;
-        try { if (from !== 'sched') sched.refresh(); if (from !== 'pf') pf.refresh(); if (from !== 'as') asg.refresh(); if (from !== 'ds') ds.refresh(); if (from !== 'fs') fs.refresh(); if (from !== 'tz') tz.refresh(); if (from !== 'lf') lf.refresh(); } finally { inRefresh = false; }
+        try { if (from !== 'sched') sched.refresh(); if (from !== 'pf') pf.refresh(); if (from !== 'as') asg.refresh(); if (from !== 'ds') ds.refresh(); if (from !== 'fs') fs.refresh(); if (from !== 'tz') tz.refresh(); if (from !== 'lf') lf.refresh(); if (from !== 'le') le.refresh(); } finally { inRefresh = false; }
       }
       var check = Dy.validateRules(values());
       var v = check.values;
@@ -508,6 +522,11 @@
         status.textContent = TZU.DEFAULT_TEXT + ' Save to apply them.';
         return;
       }
+      if (b.hasAttribute('data-le-defaults')) {
+        le.set(Dy.DEFAULT_RULES);
+        refresh('le');
+        status.textContent = LFU.LEAGUE_DEFAULT_TEXT + ' Save to apply them.';
+      }
       if (b.hasAttribute('data-lf-defaults')) {
         lf.set(Dy.DEFAULT_RULES);
         refresh('lf');
@@ -534,6 +553,7 @@
         fs.set(d);
         tz.set(d);
         lf.set(d);
+        le.set(d);
         form.querySelector('[data-rule="difficulty"][value="' + d.difficulty + '"]').checked = true;
         rosterInput.value = String(d.rosterSize);
         form.querySelector('[data-rule="quarterMinutes"]').value = String(d.quarterMinutes);
@@ -568,8 +588,8 @@
       e.preventDefault();
       if (busy) return;
       var check = refresh();
-      var sr = sched.refresh(), pr = pf.refresh(), ar = asg.refresh(), dr = ds.refresh(), fr = fs.refresh(), tr = tz.refresh(), lr = lf.refresh();
-      if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length || Object.keys(ar.errors).length || Object.keys(dr.errors).length || Object.keys(fr.errors).length || Object.keys(tr.errors).length || Object.keys(lr.errors).length) {
+      var sr = sched.refresh(), pr = pf.refresh(), ar = asg.refresh(), dr = ds.refresh(), fr = fs.refresh(), tr = tz.refresh(), lr = lf.refresh(), ler = le.refresh();
+      if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length || Object.keys(ar.errors).length || Object.keys(dr.errors).length || Object.keys(fr.errors).length || Object.keys(tr.errors).length || Object.keys(lr.errors).length || Object.keys(ler.errors).length) {
         showErrors(Object.assign({}, check.errors, sr.errors));
         pf.showErrors(pr.errors);
         asg.showErrors(Object.assign({}, check.errors, ar.errors));
@@ -578,7 +598,8 @@
         fs.showErrors(Object.assign({}, check.errors, fr.errors));
         tz.showErrors(Object.assign({}, check.errors, tr.errors));
         lf.showErrors(Object.assign({}, check.errors, lr.errors));
-        if (pf.focusError() || asg.focusError() || ds.focusError() || fs.focusError() || tz.focusError() || lf.focusError()) return;
+        le.showErrors(Object.assign({}, check.errors, ler.errors));
+        if (pf.focusError() || asg.focusError() || ds.focusError() || fs.focusError() || tz.focusError() || lf.focusError() || le.focusError()) return;
         var first = form.querySelector('[aria-invalid="true"]');
         if (first) first.focus();
         return;
@@ -605,7 +626,8 @@
         fs.showErrors(res.errors);
         tz.showErrors(res.errors);
         lf.showErrors(res.errors);
-        if (asg.focusError() || pf.focusError() || ds.focusError() || fs.focusError() || tz.focusError() || lf.focusError()) return;
+        le.showErrors(res.errors);
+        if (asg.focusError() || pf.focusError() || ds.focusError() || fs.focusError() || tz.focusError() || lf.focusError() || le.focusError()) return;
         var bad = form.querySelector('#' + id + '-' + Object.keys(res.errors)[0]);
         if (bad) bad.focus();
         return;
@@ -617,6 +639,7 @@
       fs.showErrors({});
       tz.showErrors({});
       lf.showErrors({});
+      le.showErrors({});
       persist(copy, summary(res, copy));
     });
 

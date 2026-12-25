@@ -37,6 +37,19 @@
                                          is still owed and paid)
    The leave settings are copied onto each pregnancy when it is announced, so a
    change applies to later events and never rewrites an active leave.
+
+   Tragic death events (Settings › League Events; scripts/deaths.js):
+     deathEvents      'on' | 'off' (off)  rare tragic deaths
+     deathRate        0..5 (0.02)    % chance per eligible person per year (rolled
+                                     as a daily share of it). 0 = none.
+     deathPlayers     'on' | 'off' (on)  active players (rosters and free agents)
+     deathRetired     'on' | 'off' (on)  retired players (up to CONFIG.retiredAgeMax
+                                     in deaths.js: ordinary age-related mortality
+                                     is not modeled)
+     deathCoaches     'on' | 'off' (on)  employed head and assistant coaches
+     deathOwners      'on' | 'off' (on)  team owners
+   Every person in Hoops Dynasty is fictional (generated, or the fictional
+   catalogs in data/), so no real individual is ever eligible.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -50,19 +63,24 @@
   var TYPES = Object.freeze({
     lifeSiblingRate: 'rate', lifeChildRate: 'rate', lifePregnancy: 'toggle', lifePregnancyRate: 'rate', lifeMaternityLeave: 'toggle',
     lifeLeaveMin: 'days', lifeLeaveMax: 'days', lifeRecoveryMin: 'days', lifeRecoveryMax: 'days', lifeSalaryProtection: 'pct',
-    lifeReplacements: 'toggle', lifeCapRelief: 'toggle'
+    lifeReplacements: 'toggle', lifeCapRelief: 'toggle',
+    deathEvents: 'toggle', deathRate: 'rate', deathPlayers: 'toggle', deathRetired: 'toggle', deathCoaches: 'toggle', deathOwners: 'toggle'
   });
   var KEYS = Object.keys(TYPES);
   var FAMILY_KEYS = ['lifeSiblingRate', 'lifeChildRate'];
-  var MATERNITY_KEYS = KEYS.filter(function (k) { return FAMILY_KEYS.indexOf(k) === -1; });
+  var DEATH_KEYS = ['deathEvents', 'deathRate', 'deathPlayers', 'deathRetired', 'deathCoaches', 'deathOwners'];
+  var MATERNITY_KEYS = KEYS.filter(function (k) { return FAMILY_KEYS.indexOf(k) === -1 && DEATH_KEYS.indexOf(k) === -1; });
   var DEFAULTS = Object.freeze({ lifeSiblingRate: 2, lifeChildRate: 2, lifePregnancy: 'on', lifePregnancyRate: 1, lifeMaternityLeave: 'on',
-    lifeLeaveMin: 180, lifeLeaveMax: 365, lifeRecoveryMin: 30, lifeRecoveryMax: 120, lifeSalaryProtection: 100, lifeReplacements: 'on', lifeCapRelief: 'on' });
+    lifeLeaveMin: 180, lifeLeaveMax: 365, lifeRecoveryMin: 30, lifeRecoveryMax: 120, lifeSalaryProtection: 100, lifeReplacements: 'on', lifeCapRelief: 'on',
+    deathEvents: 'off', deathRate: 0.02, deathPlayers: 'on', deathRetired: 'on', deathCoaches: 'on', deathOwners: 'on' });
   var LIMITS = Object.freeze({ lifeSiblingRate: [0, 100], lifeChildRate: [0, 100], lifePregnancyRate: [0, 100],
-    lifeLeaveMin: [30, 730], lifeLeaveMax: [30, 730], lifeRecoveryMin: [0, 365], lifeRecoveryMax: [0, 365], lifeSalaryProtection: [0, 100] });
+    lifeLeaveMin: [30, 730], lifeLeaveMax: [30, 730], lifeRecoveryMin: [0, 365], lifeRecoveryMax: [0, 365], lifeSalaryProtection: [0, 100], deathRate: [0, 5] });
   var LABELS = Object.freeze({ lifeSiblingRate: 'Sibling Rate', lifeChildRate: 'Child Rate', lifePregnancy: 'Pregnancy Events',
     lifePregnancyRate: 'Annual Pregnancy Rate', lifeMaternityLeave: 'Maternity Leave', lifeLeaveMin: 'Maternity leave minimum',
     lifeLeaveMax: 'Maternity leave maximum', lifeRecoveryMin: 'Postpartum recovery minimum', lifeRecoveryMax: 'Postpartum recovery maximum',
-    lifeSalaryProtection: 'Maternity Salary Protection', lifeReplacements: 'Temporary Roster Replacements', lifeCapRelief: 'Maternity Salary Cap Relief' });
+    lifeSalaryProtection: 'Maternity Salary Protection', lifeReplacements: 'Temporary Roster Replacements', lifeCapRelief: 'Maternity Salary Cap Relief',
+    deathEvents: 'Tragic Death Events', deathRate: 'Annual Tragic Death Rate', deathPlayers: 'Active players', deathRetired: 'Retired players',
+    deathCoaches: 'Coaches', deathOwners: 'Owners' });
   var HELP = Object.freeze({
     lifeSiblingRate: 'Chance that each newly generated player (draft prospects and generated free agents) is the brother, sister, half-sibling or twin of a player already in this league’s history. 0% turns it off.',
     lifeChildRate: 'Chance that each newly generated player is the son or daughter of a current or former player in this league. The parent was at least 18 at the birth. 0% turns it off.',
@@ -73,7 +91,10 @@
     lifeRecovery: 'Postpartum recovery is the last part of the leave, in calendar days.',
     lifeSalaryProtection: 'Share of the player’s salary paid during the leave. 100% = full pay.',
     lifeReplacements: 'During the leave, the team can sign a temporary replacement through the hardship exception (needs hardship exceptions and 10-day contracts on in Financial Rules).',
-    lifeCapRelief: 'During the leave, the player’s cap hit doesn’t count toward the team’s cap room. The salary is still owed and paid, and the luxury tax and minimum payroll still use the full payroll.'
+    lifeCapRelief: 'During the leave, the player’s cap hit doesn’t count toward the team’s cap room. The salary is still owed and paid, and the luxury tax and minimum payroll still use the full payroll.',
+    deathEvents: 'Rare, unexpected deaths of fictional league personnel. Off by default. Stories are respectful and never describe circumstances.',
+    deathRate: 'Chance per eligible person per year (not per game or per day). Events are spread across the calendar.',
+    deathPopulation: 'Who can be affected. Retired players are eligible up to age 75: this is a rare tragic event, not age-related mortality, which the game doesn’t model.'
   });
 
   function num(v) { return typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v.trim().replace(/%$/, '')) : NaN; }
@@ -137,6 +158,6 @@
     return !isFinite(x) ? '—' : TYPES[k] === 'days' ? Math.round(x) + ' days' : TYPES[k] === 'pct' ? Math.round(x) + '%' : fmt(x);
   }
 
-  return { KEYS: KEYS, FAMILY_KEYS: FAMILY_KEYS, MATERNITY_KEYS: MATERNITY_KEYS, TYPES: TYPES, DEFAULTS: DEFAULTS, LIMITS: LIMITS, LABELS: LABELS, HELP: HELP,
+  return { KEYS: KEYS, FAMILY_KEYS: FAMILY_KEYS, MATERNITY_KEYS: MATERNITY_KEYS, DEATH_KEYS: DEATH_KEYS, TYPES: TYPES, DEFAULTS: DEFAULTS, LIMITS: LIMITS, LABELS: LABELS, HELP: HELP,
     normalize: normalize, validate: validate, chance: chance, daily: daily, expected: expected, valueLabel: valueLabel };
 });

@@ -83,7 +83,8 @@
     'clutch':          'Clutch Plays',
     'team-milestone':  'Team Milestones',
     'rivalry':         'Rivalries',
-    'personal':        'Personal News'      // publicly announced life events (scripts/maternity.js); the All feed only
+    'personal':        'Personal News',     // publicly announced life events (scripts/maternity.js); the All feed only
+    'memorial':        'In Memoriam'        // passings, tributes and moments of silence (scripts/deaths.js); the All feed only
   });
 
   // News Feed categories (the tab's filters) and which item categories feed them

@@ -30,9 +30,10 @@
     return el('section', { class: 'pp-section', 'aria-labelledby': 'cp-bio-title' }, [
       el('h3', { class: 'hd-eyebrow pp-section-title', id: 'cp-bio-title', text: 'Bio' }),
       el('dl', { class: 'pp-bio' }, [
-        row('Role', window.HDStaff && c.role ? window.HDStaff.roleLabel(c) + (team ? ', ' + team.fullName : '') : team ? 'Head Coach, ' + team.fullName : 'Available coach'),
+        row('Role', c.status === 'deceased' ? 'Deceased' : window.HDStaff && c.role ? window.HDStaff.roleLabel(c) + (team ? ', ' + team.fullName : '') : team ? 'Head Coach, ' + team.fullName : 'Available coach'),
         row('Born', el('time', { datetime: c.birthDate, text: dateLabel(c.birthDate) })),
-        row('Age', String(window.HDSeason.ageOn(c.birthDate, save.calendar.currentDate))),
+        c.status === 'deceased' && c.deceased ? row('Died', el('time', { datetime: c.deceased.date, text: dateLabel(c.deceased.date) + ' (age ' + window.HDSeason.ageOn(c.birthDate, c.deceased.date) + ')' }))
+          : row('Age', String(window.HDSeason.ageOn(c.birthDate, save.calendar.currentDate))),
         row('Birthplace', window.HDPlayerIdentity.birthplaceLabel(c)),
         row('Nationality', el('span', { class: 'pp-country' }, [el('span', { class: 'hd-flag', html: window.HDFlags.svg(c.nationality) }), el('span', { text: Bio.countryName(c.nationality) })])),
         row('College', c.college || el('span', { class: 'pp-none', 'aria-label': 'No college', text: '—' })),
@@ -260,7 +261,7 @@
         dom.portrait(c.portrait, { className: 'pp-portrait' }),
         el('div', { class: 'pp-ident' }, [
           el('p', { class: 'hd-eyebrow pp-team' }, [team ? el('img', { src: team.logo, alt: '', width: 18, height: 18 }) : null,
-            el('span', { text: team ? team.fullName : 'Available' })]),
+            el('span', { text: team ? team.fullName : c.status === 'deceased' ? 'Deceased' : 'Available' })]),
           el('h2', { class: 'pp-name', id: 'pp-name', tabindex: '-1', text: C().fullName(c) }),
           el('p', { class: 'pp-sub', text: label + (isAssistantView ? (c.assistant.traits.length ? ' · ' + c.assistant.traits.map(function (t) { return St().TRAITS[t].label; }).join(' · ') : '') : ' · ' + C().summary(c)) })
         ]),

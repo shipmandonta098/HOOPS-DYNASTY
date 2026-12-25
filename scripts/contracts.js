@@ -12,7 +12,7 @@
      }
 
      Contract = {
-       id, playerId, type, status,                  // 'active' | 'expired' | 'waived' | 'bought-out' | 'terminated' | 'retired'
+       id, playerId, type, status,                  // 'active' | 'expired' | 'waived' | 'bought-out' | 'terminated' | 'retired' (endReason 'deceased': endForDeath)
        signingTeamId, signingTeamName,              // franchise that signed it (name as of signing)
        teamId,                                      // franchise currently responsible
        signedDate,                                  // in-game ISO date, or null when unknown (before the league)
@@ -758,6 +758,18 @@
       contract: c, from: c.teamId, date: date, meta: reason === 'retired' ? { forfeited: remainingGuaranteed(c, save.calendar.seasonYear) } : {} });
     return true;
   }
+  /** A player passed away (scripts/deaths.js): the active deal ends on that date. Salary earned through
+   *  then was paid on its paydays; nothing further is owed or counted on the cap. Not a retirement. */
+  function endForDeath(save, playerId, date) {
+    var c = activeContract(save, playerId), p = playerById(save, playerId);
+    if (c) {
+      c.status = 'terminated'; c.endReason = 'deceased';
+      record(save, { type: 'passed-away', key: 'passed-away:' + playerId, contract: c, from: c.teamId, date: date, meta: { unpaid: remainingGuaranteed(c, save.calendar.seasonYear) } });
+      return true;
+    }
+    record(save, { type: 'passed-away', key: 'passed-away:' + playerId, playerId: playerId, from: p ? p.teamId : null, date: date });
+    return true;
+  }
   function retire(save, playerId, date) {
     var c = activeContract(save, playerId);
     if (c) return terminate(save, c.id, date, 'retired');
@@ -1087,7 +1099,7 @@
     terms: terms,
     waive: waive,
     terminate: terminate,
-    retire: retire,
+    retire: retire, endForDeath: endForDeath,
     onNewSeason: onNewSeason,
     teamPayroll: teamPayroll,
     careerEarnings: careerEarnings,

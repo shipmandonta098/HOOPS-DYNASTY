@@ -150,6 +150,7 @@
   /* --- status ------------------------------------------------------------------- */
 
   function stageOn(e, date) {
+    if (e.cancelled && cmp(date, e.cancelled) >= 0) return null;     // the player passed away (scripts/deaths.js)
     if (cmp(date, e.announced) < 0 || cmp(date, e.ready) >= 0) return null;
     if (!e.leave) return cmp(date, e.birth) < 0 ? 'expecting' : null;
     if (cmp(date, e.leave.start) < 0) return 'expecting';
@@ -286,6 +287,7 @@
       (save.retiredPlayers || []).filter(function (p) { return p.id === id; })[0] || null;
   }
   function advance(save, e, date) {
+    if (e.cancelled) return;
     if (cmp(date, e.ready) >= 0 && e.born && (!e.leave || e.news.cleared)) return;
     var p = findPlayer(save, e.playerId);
     if (!e.born && cmp(date, e.birth) >= 0) {

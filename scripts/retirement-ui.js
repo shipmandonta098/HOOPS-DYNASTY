@@ -36,6 +36,14 @@
   function statusLine(save, p) {
     if (!p) return null;
     var r = p.retirement;
+    if (p.deceased) {
+      // passed away (scripts/deaths.js): not a retirement, though the archive keeps the record
+      var dx = [Sn().formatDate(p.deceased.date, 'long')];
+      if (typeof p.deceased.age === 'number') dx.push('age ' + p.deceased.age);
+      if (r && r.deceased) { if (r.teamName) dx.push('with the ' + r.teamName); }
+      else if (p.retiredDate) dx.push('retired ' + Sn().formatDate(p.retiredDate, 'long') + (r && r.teamName ? ', last with the ' + r.teamName : ''));
+      return el('p', { class: 'rt-status' }, [el('span', { class: 'rt-tag is-deceased', text: 'Deceased' }), el('span', { text: dx.join(' · ') })]);
+    }
     if (p.retired) {
       var bits = ['Retired'];
       if (p.retiredDate) bits.push(Sn().formatDate(p.retiredDate, 'long'));

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   HOOPS DYNASTY — Player Life Events settings (shared by Settings › Player
+   HOOPS DYNASTY — Player Life Events and League Events settings (shared by Settings › Player
    Life Events and New Dynasty › League Rules). Rendering only: the rules
    are validated by HDDynasty.validateRules (HDLifeRules.validate) and the
    families themselves live in scripts/family.js.
@@ -19,8 +19,16 @@
    their values are kept and saved. Settings adds the notice that a change
    applies to pregnancies announced from then on.
 
+   League Events (opts.group 'league'; Settings › League Events and New
+   Dynasty): Tragic Death Events (off by default); with them on, the Annual
+   Tragic Death Rate with the expected events a year (today's eligible people
+   in Settings; per 1,000 eligible people in New Dynasty) and the Eligible
+   Population (active players, retired players, coaches, owners). Settings adds
+   the notice that changes apply from now on.
+
    HDLifeSettingsUI.build(opts) -> { sections, values(), set(rules), refresh() -> { errors },
                                      showErrors(errors), focusError(), KEYS }
+     opts.group       'life' (default: families, pregnancy & maternity) | 'league'
      opts.prefix      unique id prefix
      opts.rules       initial rule values
      opts.classSize(rules)  new players per draft class for the estimate
@@ -34,10 +42,12 @@
   var el = dom.el;
   function L() { return window.HDLifeRules; }
 
+  var LEAGUE_DEFAULT_TEXT = 'League Events defaults filled in (tragic death events off; 0.02% a year when on, for active and retired players, coaches and owners).';
   var DEFAULT_TEXT = 'Player Life Events defaults filled in (Sibling Rate 2%, Child Rate 2%; pregnancy events on at 1% a year, maternity leave 180–365 days with 30–120 days of postpartum recovery, 100% salary protection, replacements and cap relief on).';
 
   function build(opts) {
-    var LR = L(), pre = opts.prefix, nodes = {};
+    var LR = L(), pre = opts.prefix, nodes = {}, league = opts.group === 'league';
+    var KEYS = league ? LR.DEATH_KEYS : LR.KEYS.filter(function (k) { return LR.DEATH_KEYS.indexOf(k) === -1; });
     var r0 = LR.normalize(Object.assign({}, window.HDDynasty.DEFAULT_RULES, opts.rules || {}));
 
     function unit(k) { return LR.TYPES[k] === 'days' ? 'days' : '%'; }
@@ -57,7 +67,7 @@
         n.est, n.error
       ]);
     }
-    function toggle(k) {
+    function toggle(k, short) {
       var fid = pre + '-' + k, n = nodes[k] = {};
       n.input = el('select', { class: 'hd-select', id: fid, 'data-life': k, 'aria-describedby': fid + '-help ' + fid + '-error' },
         [['on', 'On'], ['off', 'Off']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
@@ -67,7 +77,7 @@
       return n.wrap = el('div', { class: 'hd-field lf-field' }, [
         el('label', { class: 'hd-label', for: fid, text: LR.LABELS[k] }),
         el('div', { class: 'hd-select-wrap lf-select' }, [n.input]),
-        el('p', { class: 'hd-hint', id: fid + '-help', text: LR.HELP[k] + ' Default: ' + (LR.DEFAULTS[k] === 'on' ? 'On.' : 'Off.') }),
+        el('p', { class: 'hd-hint', id: fid + '-help', text: (short ? '' : LR.HELP[k] + ' ') + 'Default: ' + (LR.DEFAULTS[k] === 'on' ? 'On.' : 'Off.') }),
         n.error
       ]);
     }
@@ -80,14 +90,32 @@
       ]);
     }
 
-    var panel = el('section', { class: 'hd-panel gs-panel lf-panel', 'aria-labelledby': pre + '-fam-h' }, [
+    var deathBox, sections;
+    if (league) {
+      var popHelp = pre + '-pop-help';
+      sections = [el('section', { class: 'hd-panel gs-panel lf-panel', 'aria-labelledby': pre + '-death-h' }, [
+        el('h3', { class: 'hd-eyebrow', id: pre + '-death-h', text: 'Tragic Death Events' }),
+        el('p', { class: 'hd-hint', text: 'Career statistics, records, family ties and Hall of Fame eligibility are always kept; honors are never automatic.' }),
+        toggle('deathEvents'),
+        deathBox = el('div', { class: 'lf-dep' }, [
+          field('deathRate'),
+          el('fieldset', { class: 'lf-pair', 'aria-describedby': popHelp }, [
+            el('legend', { class: 'hd-label', text: 'Eligible Population' }),
+            el('p', { class: 'hd-hint', id: popHelp, text: LR.HELP.deathPopulation + ' Every person in Hoops Dynasty is fictional.' }),
+            el('div', { class: 'lf-pair-fields' }, [toggle('deathPlayers', true), toggle('deathRetired', true), toggle('deathCoaches', true), toggle('deathOwners', true)])
+          ])
+        ]),
+        opts.save ? el('p', { class: 'lf-notice', text: 'Changes apply from now on. Past events and memorials never change.' }) : null
+      ])];
+    }
+    var panel = league ? null : el('section', { class: 'hd-panel gs-panel lf-panel', 'aria-labelledby': pre + '-fam-h' }, [
       el('h3', { class: 'hd-eyebrow', id: pre + '-fam-h', text: 'Families' }),
       el('p', { class: 'hd-hint', text: 'Each rate is the chance per newly generated player, rolled once when the player is created. Relatives share a surname, nationality and background; ratings, potential and position are never inherited.' }),
       field('lifeSiblingRate'), field('lifeChildRate'),
       opts.save ? el('p', { class: 'lf-notice', text: 'Changes apply to players generated from now on. Families already on record never change.' }) : null
     ]);
     var leaveBox, pregBox;
-    var mat = el('section', { class: 'hd-panel gs-panel lf-panel', 'aria-labelledby': pre + '-mat-h' }, [
+    var mat = league ? null : el('section', { class: 'hd-panel gs-panel lf-panel', 'aria-labelledby': pre + '-mat-h' }, [
       el('h3', { class: 'hd-eyebrow', id: pre + '-mat-h', text: 'Pregnancy & Maternity' }),
       el('p', { class: 'hd-hint', text: 'Pregnancy is never treated as an injury: it has its own availability statuses and stays off the injury report. Ratings, potential, contract value, trade value and morale are never changed by it.' }),
       toggle('lifePregnancy'),
@@ -104,7 +132,8 @@
       ]),
       opts.save ? el('p', { class: 'lf-notice', text: 'Changes apply to pregnancies announced from now on. Active leaves keep the terms they started with.' }) : null
     ]);
-    [panel, mat].forEach(function (pn) {
+    if (!league) sections = [panel, mat];
+    sections.forEach(function (pn) {
       pn.addEventListener('input', function () { refresh(); if (opts.onChange) opts.onChange(); });
       pn.addEventListener('change', function (e) { if (e.target.tagName === 'SELECT') { refresh(); if (opts.onChange) opts.onChange(); } });
       pn.addEventListener('click', function (e) {
@@ -117,11 +146,26 @@
       });
     });
 
-    function values() { var v = {}; LR.KEYS.forEach(function (k) { v[k] = nodes[k].input.value.trim().replace(/%$/, ''); }); return v; }
+    function values() { var v = {}; KEYS.forEach(function (k) { v[k] = nodes[k].input.value.trim().replace(/%$/, ''); }); return v; }
+
+    function refreshLeague(v, errs) {
+      deathBox.hidden = v.deathEvents !== 'on';
+      var est = nodes.deathRate.est, x = Number(v.deathRate), X = window.HDDeaths;
+      if (errs.deathRate) { est.textContent = ''; return; }
+      if (x === 0) { est.textContent = 'Off: no events.'; return; }
+      var c = opts.save && X ? X.eligibleCounts(opts.save, null, v) : null;
+      if (c) {
+        var e = x / 100 * c.total;
+        est.textContent = c.total ? 'About ' + fmt2(e) + ' a year among the ' + c.total + ' eligible people today (' + c.player + ' players, ' + c.retired + ' retired players, ' + c.coach + ' coaches, ' + c.owner + ' owners): '
+          + (e > 0 ? 'one every ' + fmt(1 / e) + ' years on average.' : 'none expected.') : 'Nobody is eligible: turn on at least one group.';
+      } else est.textContent = 'About ' + fmt2(x * 10) + ' a year for every 1,000 eligible people (a long-run average).';
+    }
+    function fmt2(n) { return n >= 10 ? String(Math.round(n)) : n >= 1 ? String(Math.round(n * 10) / 10) : String(Math.round(n * 100) / 100); }
 
     function refresh() {
       var v = values(), errs = {}, size = opts.classSize ? opts.classSize(Object.assign({}, opts.rules || {}, v)) : null;
-      LR.validate(v).forEach(function (e) { errs[e.key] = e.message; });
+      LR.validate(v).forEach(function (e) { if (KEYS.indexOf(e.key) !== -1) errs[e.key] = e.message; });
+      if (league) { refreshLeague(v, errs); return { errors: errs }; }
       // conditional visibility: hidden fields keep (and save) their values
       pregBox.hidden = v.lifePregnancy !== 'on';
       leaveBox.hidden = v.lifeMaternityLeave !== 'on';
@@ -148,31 +192,33 @@
 
     function showErrors(errors) {
       errors = errors || {};
-      LR.KEYS.forEach(function (k) {
+      KEYS.forEach(function (k) {
         var m = errors[k] || '';
         nodes[k].error.textContent = m;
         if (m) nodes[k].input.setAttribute('aria-invalid', 'true'); else nodes[k].input.removeAttribute('aria-invalid');
       });
     }
     function focusError() {
-      for (var i = 0; i < LR.KEYS.length; i++) {
-        var n = nodes[LR.KEYS[i]];
+      for (var i = 0; i < KEYS.length; i++) {
+        var n = nodes[KEYS[i]];
         if (n.input.getAttribute('aria-invalid') !== 'true') continue;
-        pregBox.hidden = false; if (LR.KEYS[i] !== 'lifeMaternityLeave' && LR.MATERNITY_KEYS.indexOf(LR.KEYS[i]) > 2) leaveBox.hidden = false;   // never focus a hidden field
+        // never focus a hidden field
+        if (league) { if (KEYS[i] !== 'deathEvents') deathBox.hidden = false; }
+        else if (LR.MATERNITY_KEYS.indexOf(KEYS[i]) !== -1) { pregBox.hidden = false; if (KEYS[i] !== 'lifeMaternityLeave' && LR.MATERNITY_KEYS.indexOf(KEYS[i]) > 2) leaveBox.hidden = false; }
         n.input.focus(); return true;
       }
       return false;
     }
     function set(rules) {
       var r = LR.normalize(rules);
-      LR.KEYS.forEach(function (k) { nodes[k].input.value = String(r[k]); });
+      KEYS.forEach(function (k) { nodes[k].input.value = String(r[k]); });
       showErrors({});
       refresh();
     }
 
     refresh();
-    return { sections: [panel, mat], values: values, set: set, refresh: refresh, showErrors: showErrors, focusError: focusError, KEYS: LR.KEYS };
+    return { sections: sections, values: values, set: set, refresh: refresh, showErrors: showErrors, focusError: focusError, KEYS: KEYS };
   }
 
-  window.HDLifeSettingsUI = { build: build, DEFAULT_TEXT: DEFAULT_TEXT };
+  window.HDLifeSettingsUI = { build: build, DEFAULT_TEXT: DEFAULT_TEXT, LEAGUE_DEFAULT_TEXT: LEAGUE_DEFAULT_TEXT };
 })();

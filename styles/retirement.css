@@ -19,7 +19,7 @@
   color: var(--text-soft);
   white-space: nowrap;
 }
-.rt-tag.is-retired { color: var(--text); }
+.rt-tag.is-retired, .rt-tag.is-deceased { color: var(--text); }
 .wt-id-text .rt-tag { align-self: flex-start; margin-top: 0.15rem; }
 .rt-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; margin: 0.35rem 0 0; font-size: 0.8125rem; color: var(--text-soft); }
 
@@ -44,3 +44,11 @@
 @media (max-width: 480px) {
   .rt-ann-head { flex-direction: column; align-items: flex-start; }
 }
+
+/* Memorial notification (scripts/memorial-ui.js): quiet, no accent colors */
+.mem-dialog { max-width: 34rem; }
+.mem-title { margin: 0.25rem 0 0.75rem; font-size: 1.5rem; color: var(--text); }
+.mem-list { display: grid; gap: 1rem; }
+.mem-name { margin: 0; font-size: 1.0625rem; color: var(--text); }
+.mem-meta { margin: 0.15rem 0 0; color: var(--text-soft); font-size: 0.875rem; }
+.mem-plans { margin: 0.5rem 0 0; padding-left: 1.1rem; color: var(--text-soft); font-size: 0.875rem; line-height: 1.45; }
