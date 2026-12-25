@@ -7,3 +7,16 @@
 .lf-pct { font-weight: 700; color: var(--text-soft); }
 .lf-estimate { margin: 0.35rem 0 0; font-size: 0.8125rem; color: var(--text-soft); }
 .lf-notice { margin: 1rem 0 0; padding: 0.5rem 0.75rem; border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--surface-raised); font-size: 0.8125rem; color: var(--text-soft); }
+.lf-panel [hidden] { display: none !important; }
+.lf-dep { margin-left: 0; }
+.lf-select { max-width: 10rem; margin-top: 0.35rem; }
+.lf-pair { margin: 1rem 0 0; padding: 0; border: 0; min-width: 0; }
+.lf-pair > .hd-hint { margin-top: 0.25rem; }
+.lf-pair-fields { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.lf-pair-fields .lf-field { margin-top: 0.5rem; }
+
+/* Roster: Maternity Leave panel (scripts/game-shell.js, scripts/maternity.js) */
+.gs-mat-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.4rem; }
+.gs-mat-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; }
+.gs-mat-text { font-size: 0.875rem; color: var(--text-soft); }
+.gs-mat-note { margin: 0.6rem 0 0; font-size: 0.8125rem; color: var(--text-soft); }

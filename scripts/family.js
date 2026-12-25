@@ -3,16 +3,25 @@
    Sibling and parent–child ties between players, kept by permanent player
    id (never inferred from a surname), plus the family stories they produce.
 
-   Store: save.family = { version, links: [Link], done: { key: date } }
+   Store: save.family = { version, links: [Link], done: { key: date }, births?: [Birth] }
      Link = { id, type: 'sibling' | 'parent', a, b, kind?, since, source }
        sibling: a < b (ids sorted), kind 'full' | 'half' | 'twin'
        parent:  a = the parent, b = the child
        source:  'generated' (a life event below) | 'legacy' (an in-league
                 sibling pair from scripts/player-career.js, moved here by the
-                schema 68 migration)
+                schema 68 migration) | 'birth' (a recorded birth claimed by a
+                newly generated player, below)
      done:      generation passes already evaluated ('draft:2031', 'fa:…', and
                 'legacy' for the one-time conversion below):
                 a reload or a second call never rolls again.
+     Birth = { id, parentId, date, childId (null until a player is the child),
+               checked (the pass that looked at it, once the child was 19+) }
+                a child born to a player (scripts/maternity.js, recordBirth):
+                a family record, not a player. The first generation pass after
+                the child turns 19 looks once: CONFIG.birthProspect of the time,
+                a new player of that age in the class becomes the child (the
+                family's identity, the record's birth date); otherwise the child
+                never becomes a player. Not every child of a player turns pro.
 
    Generation (assign(save, list, passKey)): for each newly generated player
    (draft prospects, generated free agents), on the player's own seeded stream
@@ -27,7 +36,11 @@
         parent was 18+ at the birth; otherwise it's a half sibling).
      2. Child Rate: only when step 1 linked nobody (no conflicting ties). A
         parent born 18–45 (mothers) / 18–55 (fathers) years earlier, with at
-        most 4 children on record and no tie to the player already.
+        most 4 children on record and no tie to the player already. A parent
+        with recorded births is never picked: her children are the records
+        (no duplicate children).
+   Before both, recorded births whose child is now 19+ are looked at (Birth
+   above); a player who becomes such a child rolls nothing else.
    The new player then takes the family's identity: surname (the women's form
    where a tradition has one; a pairing whose surname has no such form is
    skipped), naming tradition, nationality and, for full siblings and
@@ -82,7 +95,9 @@
     maxChildren: 4,           // children already on record for a parent
     parentMin: 18, motherMax: 45, fatherMax: 55,
     halfShare: 0.25, twinShare: 0.25,
-    birthGapDays: 300         // children of the same parent / full siblings: born this far apart, or twins (same day)
+    birthGapDays: 300,        // children of the same parent / full siblings: born this far apart, or twins (same day)
+    birthAge: [19, 22],       // a recorded child is looked at once, at the first pass after turning 19 (not past 22)
+    birthProspect: 0.15       // … and becomes a player this share of the time
   };
   var DAY = 86400000;
 
@@ -98,10 +113,27 @@
     f.version = VERSION;
     return f;
   }
+  function births(save) { return save.family && Array.isArray(save.family.births) ? save.family.births : []; }
+  /** A child born to a player on `date` (scripts/maternity.js). Once per parent and date. -> Birth */
+  function recordBirth(save, parentId, date) {
+    var f = ensure(save), id = 'b:' + parentId + ':' + date;
+    if (!Array.isArray(f.births)) f.births = [];
+    var b = f.births.filter(function (x) { return x.id === id; })[0];
+    if (b) return b;
+    b = { id: id, parentId: parentId, date: date, childId: null, checked: null };
+    f.births.push(b);
+    return b;
+  }
+  /** The player's recorded children who are not players: [Birth] */
+  function birthRecords(save, pid) { return births(save).filter(function (b) { return b.parentId === pid && !b.childId; }); }
+  function hasBirths(save, pid) { return births(save).some(function (b) { return b.parentId === pid; }); }
   function links(save) { return save.family && Array.isArray(save.family.links) ? save.family.links : []; }
   function isValid(f) {
     if (f == null) return true;
     if (typeof f !== 'object' || !Array.isArray(f.links) || !f.done || typeof f.done !== 'object') return false;
+    if (f.births !== undefined && !(Array.isArray(f.births) && f.births.every(function (b) {
+      return b && typeof b.id === 'string' && typeof b.parentId === 'string' && typeof b.date === 'string' && (b.childId === null || typeof b.childId === 'string');
+    }))) return false;
     return f.links.every(function (l) {
       return l && typeof l.id === 'string' && typeof l.a === 'string' && typeof l.b === 'string' && l.a !== l.b &&
         (l.type === 'parent' || (l.type === 'sibling' && (l.kind === 'full' || l.kind === 'half' || l.kind === 'twin')));
@@ -230,7 +262,7 @@
   function pickParent(save, p, pool, rng, idx) {
     var r = rng.next();
     var cands = pool.filter(function (q) {
-      return q !== p && q.id !== p.id && !related(save, p.id, q.id) && parentFits(q, p) && spaced(p, childrenOf(save, q.id), idx) &&
+      return q !== p && q.id !== p.id && !related(save, p.id, q.id) && !hasBirths(save, q.id) && parentFits(q, p) && spaced(p, childrenOf(save, q.id), idx) &&
         childrenOf(save, q.id).length < CONFIG.maxChildren && surnameFor(q.nameOrigin, q.lastName, q.gender, p.gender) != null;
     });
     return cands.length ? cands[Math.floor(r * cands.length)] : null;
@@ -266,19 +298,40 @@
    * -> { ran, siblings, children, links: [Link] }
    */
   function assign(save, list, passKey, date) {
-    var f = ensure(save), out = { ran: false, siblings: 0, children: 0, links: [] };
+    var f = ensure(save), out = { ran: false, siblings: 0, children: 0, births: 0, links: [] };
     if (!list || !list.length || f.done[passKey]) return out;
     f.done[passKey] = date || (save.calendar && save.calendar.currentDate) || true;
     var rules = save.league && save.league.rules, sR = D().Rules.chance(rules, 'lifeSiblingRate'), cR = D().Rules.chance(rules, 'lifeChildRate');
     out.ran = true;
-    if (!sR && !cR) return out;
+    var waiting = when0(f, passKey) ? births(save).filter(function (b) { return !b.childId && !b.checked; }) : [];
+    if (!sR && !cR && !waiting.length) return out;
     var I = D().Identity, seed = D().R.seedOf(save) || 'family', when = f.done[passKey] === true ? null : f.done[passKey];
     var inList = {}, classIds = {};
     list.forEach(function (p) { inList[p.id] = true; classIds[p.id] = true; });
     var pool = people(save).filter(function (q) { return !inList[q.id]; }), used = {}, idx = index(save);
     list.forEach(function (p) { if (!idx[p.id]) idx[p.id] = { p: p, status: 'new' }; });     // the class isn't stored yet
     pool.concat(list).forEach(function (q) { if (q.firstName) used[I.fold(I.fullName(q))] = true; });
+    // recorded births whose child is now old enough: one look each, on the record's own stream
+    var claimed = {};
+    waiting.forEach(function (b) {
+      var age = D().Season.ageOn(b.date, when);
+      if (age == null || age < CONFIG.birthAge[0]) return;
+      b.checked = passKey;
+      var par = idx[b.parentId], r = D().R.rng('family-birth:' + seed + ':' + b.id);
+      if (age > CONFIG.birthAge[1] || !par || r.next() >= CONFIG.birthProspect) return;
+      var cands = list.filter(function (p) {
+        return !claimed[p.id] && p.age === age && !related(save, p.id, b.parentId) && surnameFor(par.p.nameOrigin, par.p.lastName, par.p.gender, p.gender) != null;
+      });
+      if (!cands.length) return;
+      var p = cands[Math.floor(r.next() * cands.length)];
+      if (!adopt(p, par.p, used, r, true)) return;
+      p.birthDate = b.date; p.age = age;
+      var l = addLink(save, 'parent', b.parentId, p.id, null, when, 'birth');
+      if (l) { b.childId = p.id; claimed[p.id] = true; out.links.push(l); out.births++; }
+    });
+    if (!sR && !cR) return out;
     list.forEach(function (p) {
+      if (claimed[p.id]) { pool.push(p); return; }
       var rng = D().R.rng('family:' + seed + ':' + p.id);
       var sib = rng.next() < sR, kid = rng.next() < cR, linked = false;
       if (sib) {
@@ -310,6 +363,8 @@
     });
     return out;
   }
+
+  function when0(f, passKey) { return f.done[passKey] && f.done[passKey] !== true; }
 
   /* --- legacy pairs (schema 68) ------------------------------------------------- */
 
@@ -480,6 +535,7 @@
     ensure: ensure, isValid: isValid, links: links, related: related, addLink: addLink,
     parentsOf: parentsOf, childrenOf: childrenOf, siblingLinks: siblingLinks, surnameFor: surnameFor,
     assign: assign, migrateLegacy: migrateLegacy, members: members, hasFamily: hasFamily, accomplishments: accomplishments, age: age, label: label,
-    prospectNews: prospectNews, drafted: drafted, afterGame: afterGame, hallOfFame: hallOfFame
+    prospectNews: prospectNews, drafted: drafted, afterGame: afterGame, hallOfFame: hallOfFame,
+    births: births, recordBirth: recordBirth, birthRecords: birthRecords, hasBirths: hasBirths
   };
 });

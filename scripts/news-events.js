@@ -223,6 +223,9 @@
     // basketball families: siblings as opponents, parent and child in the same game (scripts/family.js)
     var Fam = typeof module === 'object' && module.exports ? require('./family.js') : (typeof self !== 'undefined' ? self.HDFamily : null);
     if (Fam && save.family && save.family.links.length) Fam.afterGame(save, g, rec, ctx.lines);
+    // a player's first game back from maternity leave (scripts/maternity.js)
+    var Mat = typeof module === 'object' && module.exports ? require('./maternity.js') : (typeof self !== 'undefined' ? self.HDMaternity : null);
+    if (Mat && save.maternity && save.maternity.events.length) Mat.afterGame(save, g, ctx.lines);
   }
 
   /* clutch plays: from the engine's events (score after each event, period, clock) */

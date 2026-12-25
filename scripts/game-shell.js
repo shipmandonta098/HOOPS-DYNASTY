@@ -270,6 +270,30 @@
       var text = I.name(st.code, st.side) + ', ' + st.label;
       return el('span', { class: 'hd-inj-tag' + (st.dayToDay ? ' is-dtd' : ''), title: 'Injured: ' + text, 'aria-label': 'Injured: ' + text, text: st.dayToDay ? 'DTD' : 'OUT' });
     }
+    // Pregnancy and maternity (current season; scripts/maternity.js): a status tag, never the injury tag
+    var Mat = data.current && window.HDMaternity && save.maternity ? window.HDMaternity : null;
+    var MAT_TAG = { expecting: 'EXP', leave: 'LEAVE', recovery: 'LEAVE', returning: 'RTN' };
+    function monthYear(d) { var x = window.HDSeason.parseDate(d); return x ? window.HDSeason.MONTHS[x.month - 1] + ' ' + x.year : '—'; }
+    function matText(st) { return st.label + (st.out && st.returnDate ? ', expected back around ' + monthYear(st.returnDate) : st.stage === 'returning' ? ', minutes restriction' : ''); }
+    function maternityTag(p) {
+      var st = Mat ? Mat.status(save, p) : null;
+      if (!st) return null;
+      return el('span', { class: 'hd-mat-tag' + (st.out ? ' is-out' : ''), title: matText(st), 'aria-label': matText(st), text: MAT_TAG[st.stage] });
+    }
+    var matRows = Mat ? Mat.teamStatuses(save, team.id) : [];
+    if (matRows.length) {
+      body.appendChild(el('section', { class: 'hd-panel gs-panel gs-mat-panel', 'aria-labelledby': 'gs-mat-title' }, [
+        el('h3', { class: 'hd-eyebrow', id: 'gs-mat-title', text: 'Maternity Leave' }),
+        el('ul', { class: 'gs-mat-list' }, matRows.map(function (x) {
+          return el('li', { class: 'gs-mat-row' }, [
+            el('button', { class: 'gs-player-name pp-trigger', type: 'button', 'data-player-id': x.player.id, 'aria-haspopup': 'dialog', text: window.HDPlayerIdentity.fullName(x.player) }),
+            el('span', { class: 'hd-mat-tag' + (x.status.out ? ' is-out' : ''), text: MAT_TAG[x.status.stage] }),
+            el('span', { class: 'gs-mat-text', text: matText(x.status) })
+          ]);
+        })),
+        el('p', { class: 'gs-mat-note', text: 'Not injuries: players on maternity leave or in postpartum recovery are unavailable for games; Expecting and Returning players are available.' })
+      ]));
+    }
     var table = el('table', { class: 'gs-roster' }, [
       el('caption', { class: 'hd-visually-hidden', text: team.fullName + ' roster, ' + (season ? season.seasonLabel : '') }),
       el('thead', null, [el('tr', null, head.map(function (h) {
@@ -289,6 +313,7 @@
                 morale ? window.HDMoraleUI.icon(morale[p.id], { className: 'gs-morale' }) : null,
                 captainId === p.id ? el('span', { class: 'lr-c-badge', title: 'Team captain', 'aria-label': 'Team captain', text: 'C' }) : null,
                 injuryTag(p),
+                maternityTag(p),
                 data.current && window.HDRetirementUI ? window.HDRetirementUI.tag(save, p) : null
               ]),
               el('span', { class: 'gs-player-num', text: '#' + p.jerseyNumber + (starter ? ' · Starter ' + starter : ' · Bench') })

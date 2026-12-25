@@ -458,7 +458,8 @@
     // the final payrolls and tax bills first: revenue sharing and the tax distribution need every team's
     var open = (save.teams || []).filter(function (t) { var s = seasonRec(save, t.id, Y); return s && !s.closed; }), pays = {}, taxes = {};
     open.forEach(function (t) {
-      pays[t.id] = d.Contracts && save.contracts ? d.Contracts.teamPayroll(save, t.id) : null;
+      // the full payroll: maternity cap relief never reduces the tax or the minimum payroll (scripts/maternity.js)
+      pays[t.id] = d.Contracts && save.contracts ? d.Contracts.teamPayroll(save, t.id, null, { gross: true }) : null;
       taxes[t.id] = pays[t.id] == null ? 0 : d.Finance.taxBill(pays[t.id], cfg(save));
     });
     var shares = sharingPlan(save, open.map(function (t) { return t.id; }), taxes, Y);
@@ -536,7 +537,7 @@
     var ids = (save.teams || []).filter(function (t) { var s = seasonRec(save, t.id, Y); return s && !s.closed; }).map(function (t) { return t.id; });
     if (ids.indexOf(id) === -1) return null;
     var taxes = {};
-    ids.forEach(function (t) { var p = d.Contracts && save.contracts ? d.Contracts.teamPayroll(save, t) : null; taxes[t] = p == null ? 0 : d.Finance.taxBill(p, c); });
+    ids.forEach(function (t) { var p = d.Contracts && save.contracts ? d.Contracts.teamPayroll(save, t, null, { gross: true }) : null; taxes[t] = p == null ? 0 : d.Finance.taxBill(p, c); });
     var p = sharingPlan(save, ids, taxes, Y)[id];
     return Object.assign({ net: p['in'] + p.taxShare - p.out }, p);
   }

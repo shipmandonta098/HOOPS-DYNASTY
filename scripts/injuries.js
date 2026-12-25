@@ -14,6 +14,8 @@
      player.injuryHistory = [ same, newest last ]          (last HISTORY kept)
    An injured player is unavailable until returnDate: the game snapshot leaves
    him out (gameRoster) and an injured starter is replaced for that game only.
+   isOut / gameRoster also leave out players on maternity leave
+   (scripts/maternity.js), which is not an injury and has no injury record.
    Rates follow published NBA injury data (see CONFIG); checked by
    tools/validate-injuries.js.
    ========================================================================== */
@@ -135,7 +137,11 @@
     if (hi <= lo) hi = lo + 1;
     return 'out ' + lo + '–' + hi + (unit === 7 ? ' weeks' : ' months');
   }
-  function isOut(save, p, date) { return !!status(save, p, date); }
+  // Maternity leave (scripts/maternity.js) also keeps a player out of games, but it is not an injury:
+  // status() and the injury report never show it.
+  function maternity() { return typeof module === 'object' && module.exports ? require('./maternity.js') : (typeof self !== 'undefined' ? self.HDMaternity : null); }
+  function onLeave(save, p, date) { var M = save && save.maternity ? maternity() : null; return !!(M && M.isOut(save, p, date)); }
+  function isOut(save, p, date) { return !!status(save, p, date) || onLeave(save, p, date); }
 
   /* --- creating injuries ------------------------------------------------------------- */
 
@@ -223,7 +229,8 @@
     var all = save.players.filter(function (p) { return p.teamId === teamId; });
     var healthy = all.filter(function (p) { return !isOut(save, p, date); });
     if (healthy.length < 5) {
-      var hurt = all.filter(function (p) { return healthy.indexOf(p) === -1; }).sort(function (a, b) { return a.injury.returnDate < b.injury.returnDate ? -1 : 1; });
+      // the closest to returning from injury fill in; a player on maternity leave never does
+      var hurt = all.filter(function (p) { return healthy.indexOf(p) === -1 && p.injury && !onLeave(save, p, date); }).sort(function (a, b) { return a.injury.returnDate < b.injury.returnDate ? -1 : 1; });
       healthy = healthy.concat(hurt.slice(0, 5 - healthy.length));
     }
     var ids = {}; healthy.forEach(function (p) { ids[p.id] = p; });

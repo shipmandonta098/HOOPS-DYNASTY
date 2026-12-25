@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 68;
+  var SCHEMA_VERSION = 69;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -122,6 +122,7 @@
       retirement: dep('HDRetirement', './retirement.js'),
       hallOfFame: dep('HDHallOfFame', './hall-of-fame.js'),
       family: dep('HDFamily', './family.js'),
+      maternity: dep('HDMaternity', './maternity.js'),
       compareSaved: dep('HDPlayerCompareSaved', './player-compare-saved.js'),
       rivalries: dep('HDRivalries', './rivalries.js')
     };
@@ -767,7 +768,8 @@
       case 'allStarDate': return value ? monthDayLabel(value) : '—';
       case 'tendPace': case 'tendThree': case 'tendThreeAcc': case 'tendTwoAcc': case 'tendFtAcc': case 'tendBlock': case 'tendSteal': case 'tendTurnover':
       case 'tendOrb': case 'tendFoul': case 'tendAssist': case 'tendMid': case 'tendInside': case 'tendDunk': case 'tendFastBreak': case 'tendIso': return TZM.valueLabel(key, value);
-      case 'lifeSiblingRate': case 'lifeChildRate': return LIFE.valueLabel(key, value);
+      case 'lifeSiblingRate': case 'lifeChildRate': case 'lifePregnancy': case 'lifePregnancyRate': case 'lifeMaternityLeave': case 'lifeLeaveMin': case 'lifeLeaveMax':
+      case 'lifeRecoveryMin': case 'lifeRecoveryMax': case 'lifeSalaryProtection': case 'lifeReplacements': case 'lifeCapRelief': return LIFE.valueLabel(key, value);
       case 'allStarHostTeam': if (!value) return '—'; var ht = deps().teams && deps().teams.defaultLeague().filter(function (t) { return t.id === value; })[0]; return ht ? ht.city : 'the chosen franchise city';
       case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
       case 'expansionPerYear': return value + (value === 1 ? ' franchise' : ' franchises');
@@ -2464,12 +2466,21 @@
       s.schemaVersion = 62;
       return s;
     },
+    // 68 -> 69: pregnancy and maternity leave (scripts/maternity.js) take their defaults (on, 1% a year, leave
+    // 180–365 days, recovery 30–120, 100% pay, replacements and cap relief on). No event exists before this
+    // version, and the first roll is for the day after the save is next played.
+    68: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) LIFE.MATERNITY_KEYS.forEach(function (k) { if (r[k] === undefined) r[k] = LIFE.DEFAULTS[k]; });
+      s.schemaVersion = 69;
+      return s;
+    },
     // 67 -> 68: Player Life Events (scripts/life-rules.js) take their defaults (Sibling and Child Rate 2%), applied
     // only to players generated from now on. The in-league sibling pairs from scripts/player-career.js (relatives
     // with a playerId) become family links (scripts/family.js); fictional relatives stay in p.relatives.
     67: function (s) {
       var r = s.league && s.league.rules;
-      if (r) LIFE.KEYS.forEach(function (k) { if (r[k] === undefined) r[k] = LIFE.DEFAULTS[k]; });
+      if (r) LIFE.FAMILY_KEYS.forEach(function (k) { if (r[k] === undefined) r[k] = LIFE.DEFAULTS[k]; });
       if (deps().family) deps().family.migrateLegacy(s);   // once (family.done.legacy)
       s.schemaVersion = 68;
       return s;
@@ -2805,6 +2816,7 @@
     req(!deps().retirement || deps().retirement.isValid(d.retirement), 'Invalid retirement data.');
     req(!deps().hallOfFame || deps().hallOfFame.isValid(d.hallOfFame), 'Invalid Hall of Fame data.');
     req(!deps().family || deps().family.isValid(d.family), 'Invalid family data.');
+    req(!deps().maternity || deps().maternity.isValid(d.maternity), 'Invalid maternity data.');
     req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
     req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
     req(d.pregameSnapshots === undefined || deps().snapshots.isValid(d.pregameSnapshots), 'Invalid pregame snapshots.');

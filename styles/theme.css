@@ -249,3 +249,19 @@ html {
   border-color: color-mix(in srgb, var(--rating-below) 60%, transparent);
   background: color-mix(in srgb, var(--rating-below) 16%, transparent);
 }
+/* Maternity status tag: EXP / LEAVE / RTN, roster and player profile (scripts/maternity.js; not an injury) */
+.hd-mat-tag {
+  display: inline-block;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--text-soft) 45%, transparent);
+  border-radius: 0.25rem;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 0.625rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.hd-mat-tag.is-out { border-color: var(--text-soft); }

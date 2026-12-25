@@ -54,7 +54,8 @@ ok(P.fill('{He} go{es} on waivers; {His} call. {name} stays.', X) === 'They go o
 
 /* --- B) source scan --------------------------------------------------------------------------- */
 section('B) no hardcoded gendered pronouns in script text');
-var SKIP = { 'personnel.js': 1 };          // the pronoun table itself
+var SKIP = { 'personnel.js': 1,           // the pronoun table itself
+  'maternity.js': 1 };                      // pregnancy text: events exist only for women (HDMaternity.eligible requires gender 'F')
 var hits = [];
 fs.readdirSync(R + '/scripts').filter(function (f) { return /\.js$/.test(f) && !SKIP[f]; }).forEach(function (f) {
   var inBlock = false;

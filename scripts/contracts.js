@@ -80,6 +80,8 @@
   'use strict';
   // the league's Financial Rules (scripts/financial-rules.js), looked up when used
   function FinRules() { return typeof module === 'object' && module.exports ? require('./financial-rules.js') : self.HDFinancialRules; }
+  // maternity leave (scripts/maternity.js): salary protection and cap relief, looked up when used
+  function Maternity(save) { return save && save.maternity ? (typeof module === 'object' && module.exports ? require('./maternity.js') : self.HDMaternity) : null; }
 
   var STORE_VERSION = 2;          // v2: history moved to the transaction log
   var STATUSES = ['active', 'expired', 'waived', 'bought-out', 'terminated', 'retired'];
@@ -560,7 +562,14 @@
         var skip = Math.min(Rules.PAYDAYS - 1, days.filter(function (d) { return cmp(d, from) < 0; }).length);
         if (due <= skip) return;
         var target = Math.round(total * (due - skip) / (Rules.PAYDAYS - skip));
-        var pay = Math.max(0, target - (y.paid || 0));
+        // salary protection (scripts/maternity.js): a paycheck on a day of maternity leave pays its share;
+        // the rest is withheld (never earned)
+        var M = c.status === 'active' ? Maternity(save) : null;
+        if (M) for (var k = Math.max(skip, y.paydays || 0); k < due; k++) {
+          var share = M.payShare(save, c.playerId, days[k]);
+          if (share < 1) y.withheld = (y.withheld || 0) + Math.round(total / (Rules.PAYDAYS - skip) * (1 - share));
+        }
+        var pay = Math.max(0, target - (y.withheld || 0) - (y.paid || 0));
         var payer = c.status === 'active' ? c.teamId : (c.waivedBy || c.teamId);
         // a waived / bought-out deal's paychecks are dead money for the team that pays them
         addEarning(save, c.playerId, y.seasonYear, payer, pay, c.status === 'active' ? 'salary' : 'dead');
@@ -847,17 +856,19 @@
 
   /* --- league queries --------------------------------------------------------- */
 
-  // Cap charges for a team in a season: active contracts + dead money
-  function teamPayroll(save, teamId, seasonYear) {
+  // Cap charges for a team in a season: active contracts + dead money. Maternity cap relief
+  // (scripts/maternity.js): a player on leave today with relief in her terms is left out of the
+  // current season's cap payroll; opts.gross keeps her in (the luxury tax and minimum payroll).
+  function teamPayroll(save, teamId, seasonYear, opts) {
     var s = save.contracts;
     if (!s) return null;
     var season = seasonYear == null ? save.calendar.seasonYear : seasonYear;
-    var total = 0;
+    var total = 0, M = !(opts && opts.gross) && season === save.calendar.seasonYear ? Maternity(save) : null;
     Object.keys(s.contracts).forEach(function (id) {
       var c = s.contracts[id];
       if ((c.status === 'active' || (c.term && c.status === 'expired')) && c.teamId === teamId) {
         var y = yearFor(c, season);
-        if (y && isLive(y)) total += y.capHit;
+        if (y && isLive(y) && !(M && c.status === 'active' && M.capRelief(save, c.playerId, save.calendar.currentDate))) total += y.capHit;
       }
       (c.dead || []).forEach(function (d) { if (d.teamId === teamId && d.seasonYear === season) total += d.amount; });
     });

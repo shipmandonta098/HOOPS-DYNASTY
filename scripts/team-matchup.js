@@ -89,6 +89,9 @@
   function teamOf(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
   function nameOf(p) { var I = deps().Identity; return I && I.fullName ? I.fullName(p) : ((p.firstName || '') + ' ' + (p.lastName || '')).trim(); }
   function byDate(a, b) { var Sn = deps().Sn; return Sn.compareDates(a.date, b.date) || String(a.time || '').localeCompare(String(b.time || '')); }
+  function maternity() { return typeof module === 'object' && module.exports ? require('./maternity.js') : (typeof self !== 'undefined' ? self.HDMaternity : null); }
+  function leaveStatus(save, p, date) { var M = save.maternity ? maternity() : null; return M ? M.status(save, p, date) : null; }
+  function onLeave(save, p, date) { var s = leaveStatus(save, p, date); return !!(s && s.out); }
   function isOpen(g) { return g.status !== 'final' && g.status !== 'canceled'; }
   function competition(id) { return COMPETITIONS.filter(function (c) { return c.id === id; })[0] || COMPETITIONS[0]; }
   function windowOf(id) { return WINDOWS.filter(function (w) { return w.id === id; })[0] || WINDOWS[0]; }
@@ -383,9 +386,9 @@
     var lines = roster.map(function (p) {
       var ss = (b.c.players[p.id] || []).filter(function (s) { return s.seasonYear === Y && s.teamId === teamId && s.g > 0; });
       if (!ss.length) return null;
-      var L = d.CS.line(b.c, ss), inj = d.Inj.status(save, p, date);
+      var L = d.CS.line(b.c, ss), inj = d.Inj.status(save, p, date), ml = !inj && onLeave(save, p, date);
       return { id: p.id, name: nameOf(p), position: p.position, portrait: p.portrait || null, g: L.totals.g, pg: L.perGame, adv: L.advanced,
-        status: !inj ? 'available' : inj.dayToDay ? 'day-to-day' : 'out', injury: inj ? inj.label : null };
+        status: ml ? 'out' : !inj ? 'available' : inj.dayToDay ? 'day-to-day' : 'out', injury: ml ? 'Maternity leave' : inj ? inj.label : null };
     }).filter(Boolean);
     var maxG = lines.reduce(function (m, x) { return Math.max(m, x.g); }, 0), minG = Math.max(1, Math.floor(maxG * 0.3));
     var pool = lines.filter(function (x) { return x.g >= minG; });
@@ -407,11 +410,12 @@
     d.TC.POSITIONS.forEach(function (k) { if (lu.starters[k]) starters[lu.starters[k]] = k; });
     var roster = (save.players || []).filter(function (p) { return p.teamId === teamId; });
     var rows = roster.map(function (p) {
-      var inj = d.Inj.status(save, p, date), e = d.Energy.energyOf(p);
+      var inj = d.Inj.status(save, p, date), e = d.Energy.energyOf(p), ms = !inj ? leaveStatus(save, p, date) : null;
       return {
         id: p.id, name: nameOf(p), position: p.position, overall: p.overall,
-        status: !inj ? 'available' : inj.dayToDay ? 'day-to-day' : 'out',
+        status: ms && ms.out ? 'out' : !inj ? 'available' : inj.dayToDay ? 'day-to-day' : 'out',
         injury: inj ? { text: inj.text, label: inj.label, returnDate: inj.returnDate, seasonEnding: inj.seasonEnding } : null,
+        leave: ms && ms.out ? { label: ms.label, returnDate: ms.returnDate } : null,           // maternity leave: not an injury (scripts/maternity.js)
         energy: Math.round(e), tier: d.Energy.tier(e).label,
         minutes: lu.minutes[p.id] != null ? Math.round(lu.minutes[p.id]) : 0, starter: starters[p.id] || null
       };

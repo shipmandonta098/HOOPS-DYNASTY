@@ -44,6 +44,7 @@
   // the person's own pronouns (scripts/personnel.js; they/them when no gender is on record)
   function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
 
+  function matOut(save, p) { var M = typeof module === 'object' && module.exports ? require('./maternity.js') : (typeof self !== 'undefined' ? self.HDMaternity : null); return !!(M && M.isOut(save, p)); }
   var POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C'];
   var TOTAL = 240, MAX = 48;          // regulation 48-minute game; see gameMinutes(save)
   /** Regulation game length in minutes (custom quarter lengths: 4 × 10 = 40 → 200-minute pool). */
@@ -473,7 +474,7 @@
     var note = function (id, t) { (notes[id] = notes[id] || []).push(t); };
     var Inj = typeof module === 'object' && module.exports ? require('./injuries.js') : (typeof self !== 'undefined' ? self.HDInjuries : null);
     var avail = players.filter(function (p) { return !(Inj ? Inj.isOut(save, p) : false); });
-    players.filter(function (p) { return avail.indexOf(p) === -1; }).forEach(function (p) { var st = Inj && Inj.status(save, p); note(p.id, st ? 'Injured: ' + Inj.name(st.code, st.side) + ' (' + st.label + ').' : 'Unavailable.'); });
+    players.filter(function (p) { return avail.indexOf(p) === -1; }).forEach(function (p) { var st = Inj && Inj.status(save, p); note(p.id, st ? 'Injured: ' + Inj.name(st.code, st.side) + ' (' + st.label + ').' : save.maternity && matOut(save, p) ? 'Unavailable: maternity leave.' : 'Unavailable.'); });
     // the energy each player should carry into the next game
     avail.forEach(function (p) {
       var e = E ? E.energyOf(p) : 100;
@@ -490,6 +491,10 @@
     var lim = REC.size[ph], size = Math.max(lim[0], Math.min(lim[1], (coach ? Coaches().rotationSize(coach) : 9) + (ph === 'playoffs' ? -1 : ph === 'preseason' ? 2 : 0)));
     size = Math.min(size, order.length);
     var cap = Math.floor(G * REC.cap[ph]), raw = {};
+    // back from maternity leave (scripts/maternity.js): a minutes restriction that eases over the return window
+    var Mat = save.maternity ? (typeof module === 'object' && module.exports ? require('./maternity.js') : (typeof self !== 'undefined' ? self.HDMaternity : null)) : null, lim = {};
+    if (Mat) avail.forEach(function (p) { var m = Mat.minutesCap(save, p, G); if (m != null && m < cap) { lim[p.id] = m; note(p.id, 'Returning from maternity leave: minutes restriction (' + m + ').'); } });
+    var capOf = function (id) { return lim[id] != null ? lim[id] : cap; };
     order.forEach(function (p, i) {
       if (i >= size) { raw[p.id] = 0; return; }
       var m = REC.template[i] * (i < 5 ? REC.starterBoost[ph] : 1);
@@ -516,23 +521,23 @@
     for (var it = 0; it < 6; it++) {
       var free = ids.filter(function (id) { return !fixed[id]; }), sum = free.reduce(function (s, id) { return s + raw[id]; }, 0) || 1;
       var k = left / sum, capped = false;
-      free.forEach(function (id) { if (raw[id] * k > cap) { fixed[id] = cap; left -= cap; capped = true; } });
+      free.forEach(function (id) { if (raw[id] * k > capOf(id)) { fixed[id] = capOf(id); left -= capOf(id); capped = true; } });
       if (!capped) { free.forEach(function (id) { fixed[id] = raw[id] * k; }); break; }
     }
-    var exact = ids.map(function (id) { return { id: id, v: Math.min(cap, fixed[id] || 0) }; }), tot = 0;
+    var exact = ids.map(function (id) { return { id: id, v: Math.min(capOf(id), fixed[id] || 0) }; }), tot = 0;
     exact.forEach(function (x) { minutes[x.id] = Math.floor(x.v); tot += minutes[x.id]; });
     exact.sort(function (a, b) { return (b.v - Math.floor(b.v)) - (a.v - Math.floor(a.v)); });
-    for (var r = 0; tot < T.total && r < exact.length * 2; r++) { var x = exact[r % exact.length]; if (minutes[x.id] < cap) { minutes[x.id]++; tot++; } }
+    for (var r = 0; tot < T.total && r < exact.length * 2; r++) { var x = exact[r % exact.length]; if (minutes[x.id] < capOf(x.id)) { minutes[x.id]++; tot++; } }
     // positional coverage: if the plan can't field every position, shift minutes toward the gap
     var draft = { minutes: minutes, positions: rot.positions, units: rot.units };
     var cov = coverage(draft, G);
     for (var fix = 0; !cov.ok && fix < 12; fix++) {
       var posK = Object.keys(cov.shortage)[0];
-      var cand = avail.filter(function (p) { var ps = rot.positions[p.id] || {}; return (ps.primary === posK || ps.secondary === posK) && minutes[p.id] < cap; })
+      var cand = avail.filter(function (p) { var ps = rot.positions[p.id] || {}; return (ps.primary === posK || ps.secondary === posK) && minutes[p.id] < capOf(p.id); })
         .sort(function (a, b) { return value(b) - value(a); })[0];
       var donor = order.slice().reverse().filter(function (p) { var ps = rot.positions[p.id] || {}; return minutes[p.id] > 0 && ps.primary !== posK && ps.secondary !== posK; })[0];
       if (!cand || !donor) break;
-      var mv = Math.min(cov.shortage[posK], cap - minutes[cand.id], minutes[donor.id]);
+      var mv = Math.min(cov.shortage[posK], capOf(cand.id) - minutes[cand.id], minutes[donor.id]);
       minutes[cand.id] += mv; minutes[donor.id] -= mv;
       note(cand.id, 'More minutes to cover ' + posK + '.');
       cov = coverage(draft, G);

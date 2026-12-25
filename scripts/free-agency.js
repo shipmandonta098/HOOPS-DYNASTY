@@ -147,13 +147,13 @@
       Roster: require('./roster.js'), Ratings: require('./player-ratings.js'), Personnel: require('./personnel.js'), Portraits: require('./portraits.js'), Identity: require('./player-identity.js'),
       Bio: require('./player-bio.js'), Career: require('./player-career.js'), Morale: require('./morale.js'), Mental: require('./player-mental.js'),
       Tendencies: require('./player-tendencies.js'), CareerStats: require('./career-stats.js'), Tx: require('./transactions.js'), Schedule: require('./schedule.js'),
-      Staff: require('./coaching-staff.js'), News: require('./news.js')
+      Staff: require('./coaching-staff.js'), News: require('./news.js'), Maternity: require('./maternity.js')
     };
     return {
       R: root.HDRandom, Season: root.HDSeason, Rules: root.HDContractRules, FinRules: root.HDFinancialRules, Contracts: root.HDContracts, Roster: root.HDRoster, Ratings: root.HDPlayerRatings, Personnel: root.HDPersonnel,
       Portraits: root.HDPortraits, Identity: root.HDPlayerIdentity, Bio: root.HDPlayerBio, Career: root.HDPlayerCareer, Morale: root.HDMorale,
       Mental: root.HDPlayerMental, Tendencies: root.HDTendencies, CareerStats: root.HDCareerStats, Tx: root.HDTransactions, Schedule: root.HDSchedule,
-      Staff: root.HDStaff, News: root.HDNews
+      Staff: root.HDStaff, News: root.HDNews, Maternity: root.HDMaternity
     };
   });
   if (node) module.exports = api;
@@ -1693,14 +1693,18 @@
    * -> { available, reason?, qualifies, out: [playerIds], needed, eligibleSpots, approval, spots, used }
    * spots: extra roster spots the active approval allows; used: hardship deals on the roster.
    */
+  // Players on maternity leave whose terms allow a temporary replacement (scripts/maternity.js): each one
+  // qualifies her team for one temporary spot on her own, whatever the injury count
+  function maternityOut(save, teamId, date) { var M = deps().Maternity; return M && save.maternity ? M.replacementIds(save, teamId, date) : []; }
   function hardshipStatus(save, teamId, date) {
     date = date || save.calendar.currentDate;
-    var appr = activeApproval(save, teamId), used = hardshipDeals(save, teamId).length, R = hardshipRules(save);
-    if (!R.on) return { available: false, reason: 'hardship-off', qualifies: false, out: [], needed: R.players, eligibleSpots: 0, approval: appr, spots: 0, used: used };
-    if (!injuriesTracked(save)) return { available: false, reason: 'no-injury-data', qualifies: false, out: [], needed: R.players, eligibleSpots: 0, approval: appr, spots: 0, used: used };
-    var out = qualifyingOut(save, teamId, date), qualifies = out.length >= R.players;
-    return { available: true, qualifies: qualifies, out: out.map(function (p) { return p.id; }), needed: R.players,
-      eligibleSpots: qualifies ? Math.min(R.maxSpots, out.length - R.players + 1) : 0, approval: appr, spots: appr ? appr.spots : 0, used: used };
+    var appr = activeApproval(save, teamId), used = hardshipDeals(save, teamId).length, R = hardshipRules(save), mat = maternityOut(save, teamId, date);
+    if (!R.on) return { available: false, reason: 'hardship-off', qualifies: false, out: [], needed: R.players, eligibleSpots: 0, approval: appr, spots: 0, used: used, maternity: [] };
+    if (!injuriesTracked(save) && !mat.length) return { available: false, reason: 'no-injury-data', qualifies: false, out: [], needed: R.players, eligibleSpots: 0, approval: appr, spots: 0, used: used, maternity: [] };
+    var out = injuriesTracked(save) ? qualifyingOut(save, teamId, date) : [], hurt = out.length >= R.players;
+    var spots = Math.min(R.maxSpots, (hurt ? out.length - R.players + 1 : 0) + mat.length);
+    return { available: true, qualifies: hurt || mat.length > 0, out: out.map(function (p) { return p.id; }).concat(mat), needed: R.players,
+      eligibleSpots: spots, approval: appr, spots: appr ? appr.spots : 0, used: used, maternity: mat };
   }
   function notice(save, teamId, key, headline, playerId, date) {
     var d = deps();
@@ -1715,12 +1719,13 @@
     if (!hs.available) return { approved: false, reason: hs.reason };
     if (save.calendar.phase !== 'regular-season') return { approved: false, reason: 'phase' };
     if (!hs.qualifies) return { approved: false, reason: 'not-qualified', out: hs.out.length, needed: hs.needed };
-    if (hs.approval) { hs.approval.spots = Math.max(hs.approval.spots, hs.eligibleSpots); hs.approval.players = hs.out; return { approved: true, approval: hs.approval, spots: hs.approval.spots }; }
+    if (hs.approval) { hs.approval.spots = Math.max(hs.approval.spots, hs.eligibleSpots); hs.approval.players = hs.out; if (hs.maternity.length) hs.approval.maternity = hs.maternity.slice(); return { approved: true, approval: hs.approval, spots: hs.approval.spots }; }
     var list = hardshipStore(save).teams[teamId] = hardshipStore(save).teams[teamId] || [];
     var a = { id: 'hs-' + teamId + '-' + date, date: date, seasonYear: save.calendar.seasonYear, players: hs.out, spots: hs.eligibleSpots, signings: [], ended: null };
+    if (hs.maternity.length) a.maternity = hs.maternity.slice();          // a temporary replacement for maternity leave
     list.push(a);
-    d.Tx.log(save, { type: 'hardship-approved', key: 'hardship:' + a.id, date: date, toTeamIds: [teamId], meta: { spots: a.spots, players: a.players } });
-    notice(save, teamId, 'hardship-approved:' + a.id, 'Hardship exception approved: +' + a.spots + ' temporary roster spot' + (a.spots > 1 ? 's' : '') + ' for hardship 10-day signings.', null, date);
+    d.Tx.log(save, { type: 'hardship-approved', key: 'hardship:' + a.id, date: date, toTeamIds: [teamId], meta: { spots: a.spots, players: a.players, maternity: a.maternity || [] } });
+    notice(save, teamId, 'hardship-approved:' + a.id, (a.maternity ? 'Temporary roster exception approved (maternity leave)' : 'Hardship exception approved') + ': +' + a.spots + ' temporary roster spot' + (a.spots > 1 ? 's' : '') + ' for hardship 10-day signings.', null, date);
     return { approved: true, approval: a, spots: a.spots };
   }
   // Daily: an approval ends once the team no longer qualifies (players back); its hardship
@@ -1731,7 +1736,7 @@
       var a = activeApproval(save, tid);
       if (!a) return;
       var hs = hardshipStatus(save, tid, date);
-      if (hs.qualifies && save.calendar.phase === 'regular-season') { a.spots = Math.max(hs.eligibleSpots, 1); a.players = hs.out; return; }
+      if (hs.qualifies && save.calendar.phase === 'regular-season') { a.spots = Math.max(hs.eligibleSpots, 1); a.players = hs.out; if (hs.maternity.length) a.maternity = hs.maternity.slice(); return; }
       a.ended = date;
       deps().Tx.log(save, { type: 'hardship-ended', key: 'hardship-ended:' + a.id, date: date, toTeamIds: [tid], meta: { spots: a.spots } });
       notice(save, tid, 'hardship-ended:' + a.id, 'Hardship exception ended' + (hs.used ? ': current hardship 10-day deals run to the end of their term.' : '.'), null, date);
@@ -1742,7 +1747,7 @@
    * Can `teamId` sign this free agent to a 10-day ('10-day') or hardship 10-day
    * ('hardship') deal today? -> { ok, reason, kind, term, total, capHit, prior, number, opens, limit }
    * reasons: 'not-available' | 'on-waivers' | 'sheet-pending' | 'rfa' | 'cooldown' | 'phase' | 'too-early' |
-   * 'ten-day-limit' | 'into-postseason' | 'roster-full' | 'no-injury-data' | 'no-hardship' | 'hardship-full'
+   * 'ten-day-limit' | 'into-postseason' | 'roster-full' | 'no-injury-data' | 'no-hardship' | 'hardship-full' | 'on-leave'
    * The money is always the prorated minimum: under a soft cap the minimum exception needs no
    * room; a hard cap (or the exception turned off) needs room for it ('hard-cap' / 'over-cap').
    */
@@ -1755,6 +1760,8 @@
     if (!p) return { ok: false, reason: 'not-available' };
     if (onWaivers(p)) return { ok: false, reason: 'on-waivers' };
     if (sheetOf(p)) return { ok: false, reason: 'sheet-pending' };
+    // a 10-day deal is for immediate help: not for a player on maternity leave (scripts/maternity.js)
+    if (d.Maternity && save.maternity && d.Maternity.isOut(save, p, date)) return { ok: false, reason: 'on-leave' };
     var st = status(save, p);
     if (st.type === 'RFA' && st.rightsTeamId !== teamId) return { ok: false, reason: 'rfa' };
     var talk = store(save).talks[playerId + '|' + teamId];
@@ -1805,7 +1812,7 @@
     if (tenDayCount(save, teamId, p.id)) t += 0.05;
     var willing = lev < t;
     return { willing: willing, line: !willing ? voice(p, pick(save, p, 'ten-day-refuse', kind)) : kind === 'hardship'
-      ? 'My client is available to provide immediate assistance while your roster is dealing with injuries.'
+      ? 'My client is available to provide immediate assistance while your roster is short-handed.'
       : 'My client would prefer a longer commitment, but we’re willing to consider a short-term opportunity.' };
   }
 
@@ -1831,7 +1838,11 @@
     delete p.promise;                                       // no role promise on a 10-day deal
     if (p.condition) delete p.condition.expect;
     delete store(save).talks[playerId + '|' + teamId];
-    if (hard) { var a = activeApproval(save, teamId); if (a) a.signings.push(c.id); }
+    if (hard) {
+      var a = activeApproval(save, teamId); if (a) a.signings.push(c.id);
+      // signed while a teammate is on maternity leave: a temporary replacement (scripts/maternity.js)
+      if (d.Maternity && save.maternity) d.Maternity.replacementSigned(save, teamId, p, c.id, date);
+    }
     if (!opts.batch) { fixLineup(save, teamId, false); if (save.morale) d.Morale.ensureState(save); }
     return c;
   }
@@ -2005,12 +2016,15 @@
       if (tid !== save.userTeamId && !force && save.calendar.phase === 'regular-season') cpuAfterTenDay(save, tid, p, c, date, out);
     });
     // CPU hardship use: only with a real qualifying injury situation (you are told when you qualify)
-    if (!force && injuriesTracked(save) && save.calendar.phase === 'regular-season') {
+    // (or a player on maternity leave whose terms allow a temporary replacement)
+    if (!force && (injuriesTracked(save) || save.maternity) && save.calendar.phase === 'regular-season') {
       save.teams.forEach(function (t) {
         if (t.id === save.userTeamId) {
           var mineHs = hardshipStatus(save, t.id, date);
           if (mineHs.qualifies && !mineHs.approval) notice(save, t.id, 'hardship-eligible:' + save.calendar.seasonYear + ':' + mineHs.out.slice().sort().join(','),
-            'Your team qualifies for a hardship exception: ' + mineHs.out.length + ' players are out with injuries or illness. Request it from a free agent’s negotiation.', null, date);
+            mineHs.maternity.length && mineHs.out.length === mineHs.maternity.length
+              ? 'Your team qualifies for a temporary roster exception while ' + mineHs.maternity.length + (mineHs.maternity.length > 1 ? ' players are' : ' player is') + ' on maternity leave. Request it from a free agent’s negotiation.'
+              : 'Your team qualifies for a hardship exception: ' + mineHs.out.length + ' players are out' + (mineHs.maternity.length ? ' (injuries, illness or maternity leave)' : ' with injuries or illness') + '. Request it from a free agent’s negotiation.', null, date);
           return;
         }
         var hs = hardshipStatus(save, t.id, date);
