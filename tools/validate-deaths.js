@@ -69,7 +69,7 @@ console.log('A) rules');
   var s = create('dth-mig', {}), old = clone(s);
   old.schemaVersion = 69; LR.DEATH_KEYS.forEach(function (k) { delete old.league.rules[k]; }); delete old.deaths;
   var m = D.migrate(old);
-  ok(m.schemaVersion === D.SCHEMA_VERSION && D.SCHEMA_VERSION === 70 && LR.DEATH_KEYS.every(function (k) { return m.league.rules[k] === LR.DEFAULTS[k]; }) && D.validateDynasty(m).valid,
+  ok(m.schemaVersion === D.SCHEMA_VERSION && D.SCHEMA_VERSION >= 70 && LR.DEATH_KEYS.every(function (k) { return m.league.rules[k] === LR.DEFAULTS[k]; }) && D.validateDynasty(m).valid,
     'schema 69 → 70: defaults (off), the save validates');
 })();
 

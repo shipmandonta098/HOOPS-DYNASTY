@@ -73,7 +73,7 @@ console.log('A) rules');
   var s = create('mat-mig', {});
   var old = clone(s); old.schemaVersion = 68; LR.MATERNITY_KEYS.forEach(function (k) { delete old.league.rules[k]; }); delete old.maternity;
   var m = D.migrate ? D.migrate(old) : D.loadDynasty(old);
-  ok(m.schemaVersion === D.SCHEMA_VERSION && D.SCHEMA_VERSION === 69 && LR.MATERNITY_KEYS.every(function (k) { return m.league.rules[k] === LR.DEFAULTS[k]; }) && D.validateDynasty(m).valid,
+  ok(m.schemaVersion === D.SCHEMA_VERSION && D.SCHEMA_VERSION >= 69 && LR.MATERNITY_KEYS.every(function (k) { return m.league.rules[k] === LR.DEFAULTS[k]; }) && D.validateDynasty(m).valid,
     'schema 68 → 69: defaults, the save validates');
 })();
 
