@@ -94,13 +94,14 @@
       Tendencies: require('./player-tendencies.js'), Contracts: require('./contracts.js'), Rules: require('../data/contract-rules.js'),
       Tx: require('./transactions.js'), FA: require('./free-agency.js'), Trades: require('./trades.js'), Schedule: require('./schedule.js'),
       Standings: require('./standings.js'), News: require('./news.js'), CareerStats: require('./career-stats.js'), Roster: require('./roster.js'),
-      Expansion: require('./expansion.js'), DRules: require('./draft-rules.js'), FinRules: require('./financial-rules.js'), Prot: require('./pick-protections.js')
+      Expansion: require('./expansion.js'), DRules: require('./draft-rules.js'), FinRules: require('./financial-rules.js'), Prot: require('./pick-protections.js'),
+      Family: require('./family.js')
     } : {
       R: root.HDRandom, Season: root.HDSeason, Ratings: root.HDPlayerRatings, Personnel: root.HDPersonnel, Portraits: root.HDPortraits, Identity: root.HDPlayerIdentity,
       Bio: root.HDPlayerBio, Morale: root.HDMorale, Mental: root.HDPlayerMental, Tendencies: root.HDTendencies, Contracts: root.HDContracts,
       Rules: root.HDContractRules, Tx: root.HDTransactions, FA: root.HDFreeAgency, Trades: root.HDTrades, Schedule: root.HDSchedule,
       Standings: root.HDStandings, News: root.HDNews, CareerStats: root.HDCareerStats, Roster: root.HDRoster, Expansion: root.HDExpansion,
-      DRules: root.HDDraftRules, FinRules: root.HDFinancialRules, Prot: root.HDPickProtections
+      DRules: root.HDDraftRules, FinRules: root.HDFinancialRules, Prot: root.HDPickProtections, Family: root.HDFamily
     };
   });
   if (node) module.exports = api;
@@ -236,6 +237,8 @@
     d.Mental.addMissing(list, seed + ':draft');
     d.Tendencies.addMissing(list, seed + ':draft');
     list.forEach(function (p) { p.experience = 0; p.debut = null; p.relatives = []; p.prospect = { year: D }; });
+    // Player Life Events (scripts/family.js): siblings / sons and daughters of players in the league's history, once per class
+    if (d.Family) d.Family.assign(save, list, 'draft:' + D, today(save));
     // a new class replaces the previous one (that draft is complete: its players moved on)
     s.prospects = s.prospects.filter(function (p) { return p.prospect && p.prospect.year === D; }).concat(list);
     var y = s.years[D] = { year: D, status: 'scheduled', revealed: today(save), size: list.length, ids: list.map(function (p) { return p.id; }),
@@ -244,6 +247,7 @@
     if (!draftOn(save)) { y.status = 'skipped'; y.noDraft = true; }
     refreshBoard(save, D);
     newsClass(save, y);
+    if (d.Family) d.Family.prospectNews(save, list, { year: D, freeAgent: !draftOn(save) });
     return y;
   }
 
@@ -803,6 +807,7 @@
     signRookie(save, p, cur.ownerId, cur.round, cur.pick, D, date);
     if (save.morale && d.Morale.ensureState) d.Morale.ensureState(save);   // a starting morale on his new team
     newsPick(save, y, sel);
+    if (d.Family) d.Family.drafted(save, p, sel);
     if (y.selections.length >= y.order.length) finish(save);
     return { ok: true, selection: sel };
   }

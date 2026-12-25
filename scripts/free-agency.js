@@ -321,6 +321,9 @@
     d.Career.addCareers({ id: sd + ':fa', calendar: save.calendar, teams: save.teams, players: (save.players || []).concat(save.freeAgents || [], list) });
     // undrafted rookies skip the career pass (they already have a draft record): never played, no known relatives
     list.forEach(function (p) { if (p.debut === undefined) p.debut = null; if (!Array.isArray(p.relatives)) p.relatives = []; });
+    // Player Life Events (scripts/family.js): once per generated group
+    var Fam = typeof module === 'object' && module.exports ? require('./family.js') : self.HDFamily;
+    if (Fam && list.length) { Fam.assign(save, list, 'fa:' + sd + ':' + list[0].id, save.calendar.currentDate); Fam.prospectNews(save, list, { freeAgent: true }); }
     d.Morale.addPersonalities(list, sd);
     d.Mental.addMissing(list, sd);
     d.Tendencies.addMissing(list, sd);

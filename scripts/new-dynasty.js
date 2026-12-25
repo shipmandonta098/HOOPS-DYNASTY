@@ -287,6 +287,17 @@
       tzui.set(D.DEFAULT_RULES);
       if (leaguePresets) leaguePresets.refresh();
     });
+    // Player Life Events (scripts/life-settings-ui.js)
+    var lfui = window.HDLifeSettingsUI.build({
+      prefix: 'nd-lf', rules: D.DEFAULT_RULES,
+      classSize: function (r) {
+        var n = (typeof league !== 'undefined' && league ? league : window.HDTeams.defaultLeague()).length;
+        return window.HDDraftRules.classSize(Object.assign({}, typeof dsui !== 'undefined' && dsui ? dsui.values() : {}, r), n);
+      },
+      onChange: function () { if (leaguePresets) leaguePresets.refresh(); }
+    });
+    lfui.sections.forEach(function (sec) { $('[data-life-rules]').appendChild(sec); });
+    $('[data-lf-defaults]').addEventListener('click', function () { lfui.set(D.DEFAULT_RULES); if (leaguePresets) leaguePresets.refresh(); });
     // Financial Rules (scripts/financial-settings-ui.js)
     var fsui = window.HDFinancialSettingsUI.build({
       prefix: 'nd-fs', rules: D.DEFAULT_RULES,
@@ -320,7 +331,7 @@
         backToBacks: ruleEls.backToBacks.value,
         holidayGames: ruleEls.holidayGames.value,
         travelOptimization: ruleEls.travelOptimization.value, densityRules: ruleEls.densityRules.value
-      }, sched.values(), pfui.values(), typeof asui !== 'undefined' && asui ? asui.values() : {}, psui.values(), dsui.values(), typeof fsui !== 'undefined' && fsui ? fsui.values() : {}, typeof tzui !== 'undefined' && tzui ? tzui.values() : {});
+      }, sched.values(), pfui.values(), typeof asui !== 'undefined' && asui ? asui.values() : {}, psui.values(), dsui.values(), typeof fsui !== 'undefined' && fsui ? fsui.values() : {}, typeof tzui !== 'undefined' && tzui ? tzui.values() : {}, typeof lfui !== 'undefined' && lfui ? lfui.values() : {});
     }
     function setRules(r) {
       sched.set(r);
@@ -330,6 +341,7 @@
       dsui.set(r);
       fsui.set(r);
       tzui.set(r);
+      lfui.set(r);
       root.querySelector('input[name="nd-difficulty"][value="' + r.difficulty + '"]').checked = true;
       ruleEls.rosterSize.value = String(r.rosterSize);
       SCHED.forEach(function (x) { var v = r[x[0]] != null ? r[x[0]] : D.DEFAULT_RULES[x[0]]; ruleEls[x[0]].value = String(v); });
@@ -341,6 +353,7 @@
       if (typeof psui !== 'undefined' && psui) psui.showErrors(errors);
       if (typeof asui !== 'undefined' && asui) asui.showErrors(errors);
       if (typeof tzui !== 'undefined' && tzui) tzui.showErrors(errors);
+      if (typeof lfui !== 'undefined' && lfui) lfui.showErrors(errors);
       if (typeof dsui !== 'undefined' && dsui) dsui.showErrors(errors);
       if (typeof fsui !== 'undefined' && fsui) fsui.showErrors(errors);
       Object.keys(RULE_ERROR_INPUT).forEach(function (k) {
@@ -491,16 +504,17 @@
         inputs[firstBad].focus();
         return;
       }
-      var schedCheck = sched.refresh(), pfCheck = pfui.refresh(), asCheck = asui.refresh(), dsCheck = dsui.refresh(), fsCheck = fsui.refresh(), tzCheck = tzui.refresh();
-      if (!rules.valid || Object.keys(schedCheck.errors).length || Object.keys(pfCheck.errors).length || Object.keys(asCheck.errors).length || Object.keys(dsCheck.errors).length || Object.keys(fsCheck.errors).length || Object.keys(tzCheck.errors).length) {
+      var schedCheck = sched.refresh(), pfCheck = pfui.refresh(), asCheck = asui.refresh(), dsCheck = dsui.refresh(), fsCheck = fsui.refresh(), tzCheck = tzui.refresh(), lfCheck = lfui.refresh();
+      if (!rules.valid || Object.keys(schedCheck.errors).length || Object.keys(pfCheck.errors).length || Object.keys(asCheck.errors).length || Object.keys(dsCheck.errors).length || Object.keys(fsCheck.errors).length || Object.keys(tzCheck.errors).length || Object.keys(lfCheck.errors).length) {
         selectTab('rules');
         asui.showErrors(Object.assign({}, rules.errors, asCheck.errors));
         dsui.showErrors(Object.assign({}, rules.errors, dsCheck.errors));
         fsui.showErrors(Object.assign({}, rules.errors, fsCheck.errors));
         tzui.showErrors(Object.assign({}, rules.errors, tzCheck.errors));
+        lfui.showErrors(Object.assign({}, rules.errors, lfCheck.errors));
         var badKey = Object.keys(RULE_ERROR_INPUT).filter(function (k) { return rules.errors[k]; })[0];
         if (badKey) ruleEls[RULE_ERROR_INPUT[badKey]].focus();
-        else if (!sched.focusError() && !pfui.focusError() && !asui.focusError() && !dsui.focusError() && !fsui.focusError() && !tzui.focusError()) { var pb = root.querySelector('.ps-panel [aria-invalid="true"]'); if (pb) pb.focus(); }
+        else if (!sched.focusError() && !pfui.focusError() && !asui.focusError() && !dsui.focusError() && !fsui.focusError() && !tzui.focusError() && !lfui.focusError()) { var pb = root.querySelector('.ps-panel [aria-invalid="true"]'); if (pb) pb.focus(); }
         return;
       }
       options.navigate(2);

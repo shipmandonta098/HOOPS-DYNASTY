@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="styles/draft-settings.css">
   <link rel="stylesheet" href="styles/all-star-settings.css">
   <link rel="stylesheet" href="styles/tendencies-settings.css">
+  <link rel="stylesheet" href="styles/life-settings.css">
   <link rel="stylesheet" href="styles/financial-settings.css">
   <link rel="stylesheet" href="styles/load-dynasty.css">
   <link rel="stylesheet" href="styles/owner-welcome.css">
@@ -844,6 +845,15 @@
             <p class="gss-category-sub">The league’s basketball environment: pace, shot selection, shooting, and how often blocks, steals, turnovers, rebounds, fouls and assists happen. The game engine plays every possession under these settings from the first game.</p>
             <div class="nd-rules-grid gss-grid tz-grid" data-tendency-rules></div>
           </div>
+          <!-- Player Life Events: built by scripts/life-settings-ui.js (shared with Settings › Player Life Events) -->
+          <div class="gss-category nd-life" aria-labelledby="nd-life-title">
+            <div class="gss-category-head">
+              <h2 class="gss-category-title" id="nd-life-title">Player Life Events</h2>
+              <button class="hd-btn is-quiet" type="button" data-lf-defaults>Restore life event defaults</button>
+            </div>
+            <p class="gss-category-sub">Basketball families: how often new players arrive as the sibling, son or daughter of someone in the league’s history.</p>
+            <div class="nd-rules-grid gss-grid lf-grid" data-life-rules></div>
+          </div>
           <!-- Personnel & Generation: built by scripts/personnel-settings-ui.js (shared with Settings) -->
           <div class="gss-category nd-personnel" aria-labelledby="nd-personnel-title">
             <div class="gss-category-head">
@@ -1152,6 +1162,7 @@
   <script src="scripts/draft-rules.js"></script>
   <script src="scripts/financial-rules.js"></script>
   <script src="scripts/sim-tendencies.js"></script>
+  <script src="scripts/life-rules.js"></script>
   <script src="scripts/pick-protections.js"></script>
   <script src="scripts/injuries.js"></script>
   <script src="scripts/ratings.js"></script>
@@ -1180,6 +1191,7 @@
   <script src="scripts/roster.js"></script>
   <script src="scripts/player-bio.js"></script>
   <script src="scripts/player-career.js"></script>
+  <script src="scripts/family.js"></script>
   <script src="scripts/ownership.js"></script>
   <script src="scripts/stats.js"></script>
   <script src="scripts/finance.js"></script>
@@ -1277,6 +1289,7 @@
   <script src="scripts/all-star-settings-ui.js"></script>
   <script src="scripts/sim-test.js"></script>
   <script src="scripts/tendencies-settings-ui.js"></script>
+  <script src="scripts/life-settings-ui.js"></script>
   <script src="scripts/game-settings.js"></script>
   <script src="scripts/presets.js"></script>
   <script src="scripts/preset-store.js"></script>

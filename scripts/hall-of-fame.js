@@ -322,6 +322,8 @@
     inducted.forEach(function (ev) { h.members[ev.id] = { classYear: C, date: date, tier: ev.tier, firstEligible: h.ballot[ev.id] }; });
     h.done[C] = date;
     if (list.length) news(save, C, date, inducted);           // nobody on the ballot: no story
+    var Fam = typeof module === 'object' && module.exports ? require('./family.js') : (typeof self !== 'undefined' ? self.HDFamily : null);
+    if (Fam && inducted.length) Fam.hallOfFame(save, C, inducted.map(function (ev) { return ev.id; }), date);   // two generations (scripts/family.js)
     return { ran: true, inductees: inducted.map(function (ev) { return ev.id; }), considered: list.length };
   }
 

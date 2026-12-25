@@ -1,0 +1,9 @@
+/* Player Life Events settings (scripts/life-settings-ui.js) */
+.lf-grid .lf-panel { grid-column: 1 / -1; }
+.lf-field { margin-top: 1rem; }
+.lf-field-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.lf-num-wrap { display: inline-flex; align-items: center; gap: 0.35rem; margin-top: 0.35rem; }
+.lf-num { width: 5.5rem; text-align: center; font-variant-numeric: tabular-nums; }
+.lf-pct { font-weight: 700; color: var(--text-soft); }
+.lf-estimate { margin: 0.35rem 0 0; font-size: 0.8125rem; color: var(--text-soft); }
+.lf-notice { margin: 1rem 0 0; padding: 0.5rem 0.75rem; border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--surface-raised); font-size: 0.8125rem; color: var(--text-soft); }
