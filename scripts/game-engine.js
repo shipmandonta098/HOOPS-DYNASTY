@@ -196,6 +196,15 @@
   //    (transition unchanged), so about 101.5 possessions: FGA about 89.5, FTA about 21.3, turnovers
   //    about 13.2, points about 114; shooting percentages unchanged. Checked by tools/validate-pace.js.
   //    Versions 1–21 replay unchanged.
+  // League Simulation Tendencies (scripts/sim-tendencies.js; not a version: neutral settings draw the same numbers
+  //    and leave the snapshot as it was): the snapshot stores the non-neutral settings as tz, and each one scales a
+  //    probability the engine already computes, at one place — pace: half-court (and a little transition) possession
+  //    length, TZ; t3 / ins / mid: the play call's shares (shapeShots); a3 / a2: the final make chance; ft: free-throw
+  //    make chance; blk: block chance; tov: the pre-shot turnover roll, deflection chance, shot-clock and lane
+  //    violations; stl: the steal-or-dead-ball split of a live turnover (steals stay a subset of turnovers); orb: the
+  //    offensive share of each rebound; foul: shooting and non-shooting foul chances; ast: passing the ball on and
+  //    whether the pass created the look; dnk: a capable dunker's dunk chance; fb: transition after a live rebound or
+  //    steal (fastBreak, also by pace); iso: creators keep the ball and pull up more. Old snapshots have no tz.
   var VERSION = 22;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
@@ -299,6 +308,16 @@
     v22: { halfCourt: 0.97 }       // half-court possession length × this
   };
 
+  /* League Simulation Tendencies tuning (see tz()): pace scales a half-court possession's length by
+     (100 / pace) ^ paceHalf and transition by ^ paceTrans (the fixed parts of a possession — the ball in the air,
+     free throws, inbounds — don't scale, so the half-court part scales a little more than linearly); the fast-break
+     chance follows the pace by ^ paceFb, times the Fast Break Tendency. */
+  var TZ = { paceHalf: [1.6, 1.18], paceTrans: 0.5, paceFb: 0.5 };   // paceHalf: [slower than 100, faster]
+  function fastBreak(st, p) {
+    if (!tzOn(st, 'fb') && !tzOn(st, 'pace')) return p;
+    return clamp(p * tz(st, 'fb') * Math.pow(tz(st, 'pace') / 100, TZ.paceFb), 0, 0.95);
+  }
+
   /* --- Possession pipeline weights (version 2) ------------------------------------
      Stage 1 — Play creation (coach's Offensive System): the system rolls the
        possession's goal (three / rim / post / mid) and picks the target by
@@ -356,6 +375,28 @@
     return items[items.length - 1];
   }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  /* League Simulation Tendencies (scripts/sim-tendencies.js), stored in the snapshot as st.tz (only the
+     non-neutral ones). tz(st, k) is 1 (pace: 100) when unset, and every use below multiplies by it at
+     ONE place, so a neutral league plays exactly the calibrated engine and draws the same numbers. */
+  function tz(st, k) { var o = st.tz; return o && typeof o[k] === 'number' ? o[k] : k === 'pace' ? 100 : 1; }
+  function tzOn(st, k) { return !!(st.tz && typeof st.tz[k] === 'number'); }
+  // shape a play / zone call's weights: inside (rim, post or close) and midrange among the twos, then the
+  // three's share of the whole call × its multiplier (the twos fill the rest). w = { three, rim, mid, post | close | long }
+  function shapeShots(st, w, inside, mids) {
+    if (!st.tz) return w;
+    inside.forEach(function (k) { if (w[k] != null) w[k] *= tz(st, 'ins'); });
+    mids.forEach(function (k) { if (w[k] != null) w[k] *= tz(st, 'mid'); });
+    if (tzOn(st, 't3') || tzOn(st, 'ins') || tzOn(st, 'mid')) {
+      var two = 0, all3 = w.three, base = 0;
+      Object.keys(w).forEach(function (k) { if (k !== 'three' && k.charAt(0) !== '_') two += w[k]; });
+      // the three's share before the two-point settings moved the twos (its own setting decides it)
+      base = w.__base3 != null ? w.__base3 : all3 / (all3 + two || 1);
+      var s3 = Math.min(0.97, base * tz(st, 't3'));
+      w.three = two > 0 ? s3 / (1 - s3) * two : (s3 > 0 ? 1 : 0);
+    }
+    delete w.__base3;
+    return w;
+  }
 
   /* --- setup ---------------------------------------------------------------------- */
 
@@ -466,12 +507,17 @@
     var f = T && save.teamOps ? T.injuryRisk(save, teamId) : 1;
     return Math.round(f * 1000) / 1000;
   }
+  // league Simulation Tendencies (scripts/sim-tendencies.js): null when all neutral, so the snapshot is as before
+  function tendConfig(rules) {
+    var T = typeof module === 'object' && module.exports ? require('./sim-tendencies.js') : (typeof self !== 'undefined' ? self.HDSimTendencies : null);
+    return T ? T.engineConfig(rules) : null;
+  }
   function snapshot(save, game, opts) {
     opts = opts || {};
     var rules = save.league.rules || {};
     var qMin = quarterMinutes(rules);
     return {
-      v: VERSION, gameId: game.id, seasonYear: game.seasonYear, phase: game.phase, date: game.date,
+      v: VERSION, tz: tendConfig(rules) || undefined, gameId: game.id, seasonYear: game.seasonYear, phase: game.phase, date: game.date,
       rng: hashSeed('game:' + (save.seed != null && save.seed !== '' ? String(save.seed) : save.id) + ':' + game.id + ':' + (opts.seedSalt || '')),
       rules: { periods: 4, periodSec: qMin * 60, otSec: overtimeMinutes(rules) * 60, shotClock: Number(rules.shotClock) || 24, orbReset: 14, foulLimit: Number(rules.foulLimit) || 6, bonus: 5 },
       teams: [teamSide(save, game.awayId, false), teamSide(save, game.homeId, true)].map(function (t) {
@@ -538,6 +584,7 @@
     var R = snap.rules;
     return {
       v: snap.v, gameId: snap.gameId, seasonYear: snap.seasonYear, phase: snap.phase, date: snap.date, rng: snap.rng, asInj: snap.asInj || 0,
+      tz: snap.tz ? JSON.parse(JSON.stringify(snap.tz)) : undefined,
       rules: { periods: R.periods, periodSec: R.periodSec, otSec: R.otSec, shotClock: R.shotClock, orbReset: R.orbReset, foulLimit: R.foulLimit, bonus: R.bonus, foulRate: R.foulRate || 1,
         intentional: R.intentional !== 0 },
       teams: teams,
@@ -742,6 +789,7 @@
       mid: prof.shots.mid * 0.55, long: prof.shots.mid * 0.45, three: prof.shots.three * 1.35 };
     if (opts.lateClock) { w.long *= 1.4; w.three *= 1.3; w.rim *= 0.7; }
     if (st.v >= 21) w.three *= P.v21.three;
+    if (st.tz) { w.__base3 = w.three / (w.rim + w.close + w.mid + w.long + w.three); shapeShots(st, w, ['rim', 'close'], ['mid', 'long']); }
     var z = pickWeighted(st, Object.keys(w), function (k) { return w[k]; });
     if (z === 'three') {
       var corner = ten(sh, 'catchShoot') / 100 * 0.45;
@@ -755,10 +803,12 @@
     if (z === 'heave') return loc.d >= 60 ? 'full-court heave' : 'half-court heave';
     if (z === 'rim') {
       var canDunk = attr(sh, 'dunk') >= 60 && attr(sh, 'vertical') >= 50;
-      var dunk = canDunk && chance(st, clamp((attr(sh, 'dunk') - 50) / 60 + ten(sh, 'flashyDunk') / 250, 0.05, 0.85));
+      var dp = clamp((attr(sh, 'dunk') - 50) / 60 + ten(sh, 'flashyDunk') / 250, 0.05, 0.85);
+      if (tzOn(st, 'dnk')) dp = clamp(dp * tz(st, 'dnk'), 0, 0.95);                // league dunk tendency (only players who can dunk)
+      var dunk = canDunk && chance(st, dp);
       if (ctx.putback) return dunk ? 'putback dunk' : chance(st, 0.3) ? 'tip shot' : 'putback layup';
       if (ctx.transition) return dunk ? 'fast-break dunk' : 'fast-break layup';
-      if (ctx.alley && canDunk) return chance(st, 0.75) ? 'alley-oop dunk' : 'alley-oop layup';
+      if (ctx.alley && canDunk) return chance(st, tzOn(st, 'dnk') ? clamp(0.75 * tz(st, 'dnk'), 0, 0.95) : 0.75) ? 'alley-oop dunk' : 'alley-oop layup';
       if (dunk) return chance(st, ten(sh, 'drive') / 120) ? 'driving dunk' : 'standing dunk';
       var r = rand(st);
       return r < 0.45 ? 'driving layup' : r < 0.7 ? 'layup' : r < 0.85 ? 'reverse layup' : 'finger roll layup';
@@ -775,11 +825,13 @@
       if (ctx.kick && chance(st, P.v16.kickCatch[0] + P.v16.kickCatch[1] * ten(sh, 'catchShoot') / 100)) return 'catch-and-shoot jumper';
       var pull = 1 - ten(sh, 'catchShoot') / 100;
       var r2 = rand(st);
+      // league isolation: more of the jumpers are pulled up off the dribble; ball movement: more caught off a pass
+      var pullT = tzOn(st, 'iso') ? Math.min(0.6, pull * 0.55 * tz(st, 'iso')) : pull * 0.55, am = Math.min(1, tz(st, 'ast'));
       if (ctx.lateClock && chance(st, 0.4)) return chance(st, 0.5) ? 'fadeaway jumper' : 'contested jump shot';
-      if (r2 < pull * 0.55) return 'pull-up jump shot';
-      if (r2 < pull * 0.55 + 0.12 && ten(sh, 'iso') > 45) return z === 'long' ? 'stepback jumper' : 'fadeaway jumper';
-      if (r2 < 0.7) return z === 'mid' && sh.pos === 'C' ? 'turnaround jump shot' : chance(st, 0.5) ? 'catch-and-shoot jumper' : 'jump shot';
-      if (r2 < 0.82) return 'off-screen jumper';
+      if (r2 < pullT) return 'pull-up jump shot';
+      if (r2 < pullT + 0.12 && ten(sh, 'iso') > 45) return z === 'long' ? 'stepback jumper' : 'fadeaway jumper';
+      if (r2 < 0.7) return z === 'mid' && sh.pos === 'C' ? 'turnaround jump shot' : chance(st, 0.5 * am) ? 'catch-and-shoot jumper' : 'jump shot';
+      if (r2 < (am < 1 ? 0.7 + 0.12 * am : 0.82)) return 'off-screen jumper';
       return z === 'mid' ? 'running jumper' : 'jump shot';
     }
     if (z === 'corner3') return 'corner three-pointer';
@@ -787,8 +839,8 @@
     if (ctx.kick && chance(st, P.v16.kickCatch[0] + P.v16.kickCatch[1] * ten(sh, 'catchShoot') / 100)) return 'catch-and-shoot three-pointer';   // version 16
     var r3 = rand(st);
     if (ctx.lateClock && chance(st, 0.3)) return 'contested three-pointer';
-    if (r3 < ten(sh, 'catchShoot') / 140) return 'catch-and-shoot three-pointer';
-    if (r3 < 0.68) return 'three-point jump shot';
+    if (r3 < ten(sh, 'catchShoot') / 140 * Math.min(1, tz(st, 'ast'))) return 'catch-and-shoot three-pointer';
+    if (r3 < (tzOn(st, 'iso') ? clamp(1 - 0.32 * tz(st, 'iso'), 0.3, 0.98) : 0.68)) return 'three-point jump shot';
     if (ten(sh, 'iso') > 50 && r3 < 0.85) return 'stepback three-pointer';
     return 'pull-up three-pointer';
   }
@@ -862,7 +914,9 @@
     var sh = plr(st, t, shIdx), s = st.stats[t][shIdx];
     var lastMissed = false;
     for (var k = 1; k <= n; k++) {
-      var made = chance(st, ftChance(sh) * (clutchTime(st) ? 1 + (ment(sh, 'clutch') - 55) / 600 : 1));
+      var ftp = ftChance(sh) * (clutchTime(st) ? 1 + (ment(sh, 'clutch') - 55) / 600 : 1);
+      if (tzOn(st, 'ft')) ftp = clamp(ftp * tz(st, 'ft'), 0, 0.99);                  // league free-throw accuracy
+      var made = chance(st, ftp);
       s.fta++;
       if (made) { s.ft++; s.pts++; addPoints(st, t, 1, shIdx, {}); }
       emit(st, { t: 'ft', tm: t, p1: key(t, shIdx), r: made ? 1 : 0, pts: made ? 1 : 0, k: k + '/' + n + (label ? ' ' + label : ''), v: s.pts });
@@ -874,7 +928,7 @@
   function rebound(st, t) {
     // t = shooting team. -> { team, idx | null (team rebound) }
     if (chance(st, P.teamRebound)) {
-      var tt = chance(st, 0.7) ? 1 - t : t;
+      var tt = chance(st, tzOn(st, 'orb') ? clamp(1 - 0.3 * tz(st, 'orb'), 0.05, 1) : 0.7) ? 1 - t : t;
       st.extra.teamReb[tt]++;
       emit(st, { t: 'teamReb', tm: tt, k: tt === t ? 'offensive' : 'defensive' });
       return { team: tt, idx: null };
@@ -884,6 +938,7 @@
     }
     var o = strength(t, true), dd = strength(1 - t, false);
     var orbP = clamp(P.orb * Math.pow(o / dd, 1.4), 0.12, 0.4);
+    if (tzOn(st, 'orb')) orbP = clamp(orbP * tz(st, 'orb'), 0, 0.9);                // league offensive rebounding (the rest are defensive)
     var side = chance(st, orbP) ? t : 1 - t;
     var off = side === t;
     var POSW = st.v >= 18 ? P.v18.reb : { C: 1.7, PF: 1.45, SF: 1, SG: 0.75, PG: 0.62 };
@@ -1328,7 +1383,7 @@
       var mxj = mxAt ? mxAt[j] : null;                                              // version 8: the matchups at that moment
       var prim = matchup(st, t, ball, mxj), pdef = pass ? matchup(st, t, a, mxj) : null;     // the receiver's / ball handler's man; the passer's man
       if (prim == null) continue;
-      if (!chance(st, D.probability(rule, defView(st, d, prim), offView(st, t, a, ball), scheme))) continue;
+      if (!chance(st, D.probability(rule, defView(st, d, prim), offView(st, t, a, ball), scheme) * tz(st, 'tov'))) continue;   // league turnover tendency
       var thief = pickWeighted(st, st.on[d], function (i) { return D.defenderWeight(defView(st, d, i), i === prim ? 'receiver' : i === pdef ? 'passer' : 'help', rule); });
       return { j: j, i: thief, prim: prim, pdef: pdef, from: a, ball: ball, pass: pass, outcome: D.pickOutcome(function () { return rand(st); }) };
     }
@@ -1392,12 +1447,19 @@
   // the defense has it: turnover on the passer / ball handler, steal to the deflector (NBA scoring)
   function deflectionSteal(st, t, dx, recoverer, kind) {
     var d = 1 - t, D = Defl(), who = dx.from;
+    if (tzOn(st, 'stl') && tz(st, 'stl') < 1 && !chance(st, tz(st, 'stl'))) {
+      // league steal tendency under 1: the ball is knocked off the offense out of bounds instead (a turnover, no steal)
+      st.stats[t][who].tov++;
+      emit(st, { t: 'tov', tm: t, p1: key(t, who), k: 'out of bounds', v: st.stats[t][who].tov });
+      substitutions(st, t, 'dead ball'); substitutions(st, d, 'dead ball');
+      return changePossession(st, t, { deadBall: true, offTO: true });
+    }
     st.stats[t][who].tov++;
     emit(st, { t: 'tov', tm: t, p1: key(t, who), k: dx.pass ? 'bad pass' : 'lost ball', v: st.stats[t][who].tov });
     st.stats[d][dx.i].stl++;
     emit(st, { t: 'steal', tm: d, p1: key(d, dx.i), v: st.stats[d][dx.i].stl });
     var rp = plr(st, d, recoverer), speed = rp.a && typeof rp.a.speed === 'number' ? rp.a.speed : 50;
-    return changePossession(st, t, { live: true, offTO: true, transition: chance(st, D.transitionChance(kind, speed)), entry: { k: 'steal', i: recoverer } });
+    return changePossession(st, t, { live: true, offTO: true, transition: chance(st, fastBreak(st, D.transitionChance(kind, speed))), entry: { k: 'steal', i: recoverer } });
   }
 
   /* --- one possession ------------------------------------------------------------------- */
@@ -1506,6 +1568,7 @@
     }
     // possession length (transition is quicker), never past the shot clock or period
     var dur = st.ctx.transition ? between(st, 3, 8) : between(st, 7, 23) * (98 / pace) * (st.v >= 2 ? PLAYBOOK.durationScale : 1) * (st.v >= 22 ? P.v22.halfCourt : 1);
+    if (tzOn(st, 'pace')) dur *= Math.pow(100 / tz(st, 'pace'), st.ctx.transition ? TZ.paceTrans : TZ.paceHalf[tz(st, 'pace') < 100 ? 0 : 1]);   // league pace (the shot clock still caps it)
     if (resume != null) dur = Math.max(1, resume + 0.5);
     if (front) dur = Math.max(2, dur - 4);   // the set picks up where it stopped (the clock stops on the dead ball), not from scratch
     var lateClock = false, heave = false;
@@ -1525,12 +1588,13 @@
     var hp = plr(st, t, handler);
     var tovP = (st.v >= 6 ? P.v6.turnover : P.turnover) * offTeam.coach.tov * (1 + (60 - (attr(hp, 'ballHandling') + attr(hp, 'pass')) / 2) / 160) * (1 + (55 - ment(hp, 'iq')) / 300) *
       (1 + (avgTen(st, d, 'gamble') - 40) / 300 + (avgTen(st, d, 'onBallPressure') - 50) / 400);
+    if (tzOn(st, 'tov')) tovP *= tz(st, 'tov');                                       // league turnover tendency
     if (!heave && chance(st, tovP)) {
       run(st, Math.min(dur * between(st, 0.3, 0.9), st.clock));
       return turnover(st, t, handler);
     }
     // shot clock violation (rare)
-    if (!heave && st.clock > st.shotClock && chance(st, P.shotClockViolation)) {
+    if (!heave && st.clock > st.shotClock && chance(st, P.shotClockViolation * tz(st, 'tov'))) {
       run(st, st.shotClock);
       narrate(st, { end: 'violation' });
       st.stats[t][handler].tov++;
@@ -1538,7 +1602,7 @@
       return changePossession(st, t, { deadBall: true });
     }
     // non-shooting foul on the floor
-    if (!heave && chance(st, P.nonShootingFoul * P.foulRate * (st.rules.foulRate || 1))) {
+    if (!heave && chance(st, P.nonShootingFoul * P.foulRate * (st.rules.foulRate || 1) * tz(st, 'foul'))) {
       run(st, dur * between(st, 0.2, 0.7));
       var df = st.on[d][Math.floor(rand(st) * 5)];
       var defP = plr(st, d, df);
@@ -1655,14 +1719,16 @@
         return a + w * ((attr(p, 'steal') - 60) + 0.5 * (attr(p, lost ? 'perimeterDefense' : 'steal') - 60) + (ten(p, lost ? 'onBallPressure' : 'gamble') - 50) / 5);
       }, 0) / 6;
       var oScore = (attr(hp, lost ? 'ballHandling' : 'pass') - 60) + (ment(hp, 'iq') - 50) / 10;
-      if (chance(st, clamp(SV.base + SV.span * (dScore - oScore), SV.min, SV.max))) {
+      var stP = clamp(SV.base + SV.span * (dScore - oScore), SV.min, SV.max);
+      if (tzOn(st, 'stl')) stP = clamp(stP * tz(st, 'stl'), 0, 0.98);                 // league steal tendency: steal or dead ball, same turnover
+      if (chance(st, stP)) {
         var thief16 = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (s) {
           var p = plr(st, d, st.on[d][s]);
           return Math.pow(attr(p, 'steal') / 50, 2) * (0.5 + ten(p, lost ? 'onBallPressure' : 'gamble') / 80) * (st.on[d][s] === man ? (lost ? SV.strip : 1.5) : 1);
         })];
         st.stats[d][thief16].stl++; st.stats[d][thief16].defl++;
         emit(st, { t: 'steal', tm: d, p1: key(d, thief16), v: st.stats[d][thief16].stl });
-        return changePossession(st, t, { live: true, offTO: true, transition: chance(st, 0.55), entry: { k: 'steal', i: thief16 } });
+        return changePossession(st, t, { live: true, offTO: true, transition: chance(st, fastBreak(st, 0.55)), entry: { k: 'steal', i: thief16 } });
       }
     } else if (stealable && chance(st, st.v >= 7 ? P.v7.stealShare : st.v >= 6 ? P.v6.stealShare : P.stealShare)) {
       var thief = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, d, st.on[d][s]); return Math.pow(attr(p, 'steal') / 50, 2) * (0.5 + ten(p, 'gamble') / 80); })];
@@ -1719,10 +1785,12 @@
       if (ctx.afterKick) w[k] *= PLAYBOOK.situation.afterKick[k];
     });
     if (st.v >= 21) w.three *= P.v21.three;     // version 21: more threes (NBA share)
+    if (st.tz) { w.__base3 = w.three / (w.three + w.rim + w.post + w.mid); shapeShots(st, w, ['rim', 'post'], ['mid']); }   // league shot selection
     var play = pickWeighted(st, PLAYS, function (k) { return w[k]; });
     var slots = [0, 1, 2, 3, 4].filter(function (sl) { return st.on[t][sl] !== exclude; });
     var target = st.on[t][pickWeighted(st, slots, function (sl) {
       var i = st.on[t][sl], w8 = usage(st, t, i) * (positionFit(st, play, plr(st, t, i).pos) || 1);
+      if (tzOn(st, 'iso')) w8 *= Math.pow(Math.max(0.25, tz(st, 'iso')), creation(plr(st, t, i)) - 0.4);   // isolation: the creators get the call
       // version 16: a kick-out finds the shooters
       if (ctx.kicked && st.v >= 16 && (play === 'three' || play === 'mid')) w8 *= Math.pow(1 + P.v16.kickShooter * (attr(plr(st, t, i), play === 'three' ? 'threePoint' : 'midRange') - 60) / 30, 2);
       return w8;
@@ -1760,6 +1828,7 @@
       if (canReset) opts.reset = R.reset * (ten(p, 'passFirst') + ten(p, 'driveKick')) / 200 * (0.6 + (st.teams[t].coach.move == null ? 0.5 : st.teams[t].coach.move));
       if (canReset && st.v >= 16) opts.reset *= Math.pow(attr(p, 'pass') / P.v16.passing.pass, P.v16.resetPass);   // version 16: playmakers move it on
       if (canReset && st.v >= 18 && (call.play === 'rim' || call.play === 'mid')) opts.reset *= 1 - P.v18.resetCreate * creation(p);   // version 18: a creator called to attack keeps it
+      if (canReset && st.tz) opts.reset *= tz(st, 'ast') * Math.pow(Math.max(0.25, tz(st, 'iso')), -(0.4 + 0.6 * creation(p)));   // league ball movement / isolation
       if (call.play === 'rim' || call.play === 'post') opts.drawFoul = R.drawFoul * ten(p, 'rimAttack') / 100 * attr(p, 'strength') / 60;
       if (call.play === 'rim') opts.floater = R.floater * ten(p, 'floater') / 100;
       var act = pickWeighted(st, Object.keys(opts), function (k) { return opts[k]; });
@@ -1778,6 +1847,7 @@
     }
     function finish(target, play, act, penalty, forced) {
       var p2 = plr(st, t, target), zone, style = null, boost = 1;
+      if (play === 'three' && tzOn(st, 't3') && tz(st, 't3') === 0) play = 'mid';   // league three-point tendency 0: no threes, even a forced one
       if (act === 'drawFoul') { st.pb.drawFoul++; zone = 'rim'; boost = PLAYBOOK.drawFoulBoost; penalty += PLAYBOOK.drawFoulPenalty; }
       else if (act === 'floater') { st.pb.floater++; zone = 'close'; style = 'floater'; }
       else if (play === 'three') {
@@ -1864,6 +1934,7 @@
       else if (zone === 'corner3') pc = V.corner3;
       else pc = (V[zone] != null ? V[zone] : P.assisted[zone]) * f;
     }
+    if (tzOn(st, 'ast')) pc *= tz(st, 'ast');                                           // league assist tendency
     return chance(st, Math.min(0.98, pc)) ? pick() : null;
   }
 
@@ -1883,7 +1954,7 @@
     var passer = null, type;
     if (st.v >= 9) {
       // version 9: the look first (a lob is a designed play), then whether a pass created it
-      ctx.alley = zone === 'rim' && !ctx.putback && !ctx.heave && !ctx.transition && !(plan && plan.forced) && chance(st, P.assisted.rim * ASSIST.lob * lobFactor(st, sh));
+      ctx.alley = zone === 'rim' && !ctx.putback && !ctx.heave && !ctx.transition && !(plan && plan.forced) && chance(st, P.assisted.rim * ASSIST.lob * lobFactor(st, sh) * tz(st, 'ast'));
       if (st.v >= 16) ctx.kick = !!(plan && plan.kickFrom != null && plan.kickFrom !== shIdx && st.on[t].indexOf(plan.kickFrom) !== -1);
       type = shotType(st, sh, loc, ctx);
       passer = creditedPasser(st, t, shIdx, sh, zone, type, plan, ctx);
@@ -1914,10 +1985,14 @@
     var bk = st.v >= 12 ? blockers(st, t, d, shIdx, zone) : null;
     var blockP = bk ? Math.min(P.v12.cap, P.v12.base[zone] * bk.strength * (/dunk/.test(type) ? P.v12.dunk : 1) * (st.v >= 21 ? P.v21.block : 1))
       : P.block[zone] * avgBlock(st, d) * (/dunk/.test(type) ? 0.45 : 1);
+    if (tzOn(st, 'blk')) blockP = clamp(blockP * tz(st, 'blk'), 0, 0.6);              // league block tendency
     var blocked = chance(st, blockP);
-    var make = !blocked && chance(st, makeChance(st, t, sh, shIdx, loc, type, ctx) * (bk && P.v12.make[zone] ? P.v12.make[zone] : 1));
+    var mc = makeChance(st, t, sh, shIdx, loc, type, ctx) * (bk && P.v12.make[zone] ? P.v12.make[zone] : 1);
+    var acc = value === 3 ? 'a3' : 'a2';
+    if (tzOn(st, acc)) mc = clamp(mc * tz(st, acc), 0, 0.99);                          // league shooting accuracy (after difficulty)
+    var make = !blocked && chance(st, mc);
     // shooting foul (draw: strength, attacking style; fouler: discipline)
-    var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1) * (st.v >= 21 ? P.v21.foul : 1);
+    var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1) * (st.v >= 21 ? P.v21.foul : 1) * tz(st, 'foul');
     var fouled = !blocked && chance(st, foulP);
     var defIdx = guard(st, t, shIdx);
     // version 8: one defensive reaction that follows from what actually happened (before the shot line)
@@ -2003,13 +2078,13 @@
       return null;                                              // same team keeps it
     }
     var push = st.teams[1 - t].players[rb.idx != null ? rb.idx : 0];
-    var trans = rb.idx != null && chance(st, P.transition + ten(push, 'transition') / 500);
+    var trans = rb.idx != null && chance(st, fastBreak(st, P.transition + ten(push, 'transition') / 500));
     return changePossession(st, t, { live: true, transition: trans, entry: rb.idx == null ? { k: 'dead' } : { k: 'drb', i: rb.idx } });
   }
 
   function afterFreeThrows(st, t, lastMissed) {
     // version 13: an offensive player in the lane too early on the missed last free throw
-    if (st.v >= 13 && lastMissed && st.clock > 0.05 && chance(st, P.v13.lane)) {
+    if (st.v >= 13 && lastMissed && st.clock > 0.05 && chance(st, P.v13.lane * tz(st, 'tov'))) {
       var lv = st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return bigWeight(st, t, st.on[t][s]); })];
       st.stats[t][lv].tov++;
       emit(st, { t: 'tov', tm: t, p1: key(t, lv), k: 'lane violation', v: st.stats[t][lv].tov });

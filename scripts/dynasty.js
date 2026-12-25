@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 66;
+  var SCHEMA_VERSION = 67;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -143,6 +143,7 @@
 
   // All-Star Weekend rules (scripts/all-star-rules.js)
   var ASR = (isNode ? require('./all-star-rules.js') : (typeof self !== 'undefined' ? self : this).HDAllStarRules);
+  var TZM = (isNode ? require('./sim-tendencies.js') : (typeof self !== 'undefined' ? self : this).HDSimTendencies);
   var RULE_OPTIONS = Object.freeze({
     // Any whole number of regular-season games; these are just quick picks. HDSchedule.analyze checks
     // that a length fits the league's teams and calendar (every game needs two teams; density rules).
@@ -387,7 +388,7 @@
     holidayGames: 'on',
     travelOptimization: 'on',
     densityRules: 'modern'
-  }, (function () { var o = {}; FIN.NEW_KEYS.forEach(function (k) { o[k] = FIN.DEFAULTS[k]; }); ASR.NEW_KEYS.concat(ASR.GAME_KEYS).forEach(function (k) { o[k] = ASR.DEFAULTS[k]; }); return o; })()));
+  }, (function () { var o = {}; FIN.NEW_KEYS.forEach(function (k) { o[k] = FIN.DEFAULTS[k]; }); ASR.NEW_KEYS.concat(ASR.GAME_KEYS).forEach(function (k) { o[k] = ASR.DEFAULTS[k]; }); TZM.KEYS.forEach(function (k) { o[k] = TZM.DEFAULTS[k]; }); return o; })()));
 
   var RIVALRY_RULES = ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay', 'rivalryAttendance', 'rivalryNews', 'rivalryTicker'];
 
@@ -446,6 +447,12 @@
     });
     v.tradePickYears = input.tradePickYears != null && input.tradePickYears !== '' ? num(input.tradePickYears) : DEFAULT_RULES.tradePickYears;
     if (!Number.isInteger(v.tradePickYears) || v.tradePickYears < o.tradePickYears.min || v.tradePickYears > o.tradePickYears.max) errors.tradePickYears = 'Tradable future drafts must be ' + o.tradePickYears.min + '–' + o.tradePickYears.max + '.';
+    // Simulation Tendencies (HDSimTendencies): numbers in range; missing = the neutral default
+    var tzErr = {}; TZM.validate(input).forEach(function (e) { tzErr[e.key] = e.message; });
+    TZM.KEYS.forEach(function (k) {
+      if (tzErr[k]) errors[k] = tzErr[k];
+      else v[k] = input[k] != null && input[k] !== '' ? (function () { var o = {}; o[k] = input[k]; return TZM.normalize(o)[k]; })() : DEFAULT_RULES[k];
+    });
     // All-Star Weekend (HDAllStarRules.validate; the host franchise against the league: changeRules)
     var asv = ASR.validate(input);
     Object.keys(asv.values).forEach(function (k) { v[k] = asv.values[k]; });
@@ -584,8 +591,11 @@
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES)
     .concat(['playerGender', 'playerFemalePct', 'coachGender', 'coachFemalePct', 'ownerGender', 'ownerFemalePct'])
-    .concat(DRAFT_RULES).concat(FIN.NEW_KEYS).concat(ASR.KEYS).concat(ASR.GAME_KEYS);
-  var RULE_TIMING = Object.freeze({
+    .concat(DRAFT_RULES).concat(FIN.NEW_KEYS).concat(ASR.KEYS).concat(ASR.GAME_KEYS).concat(TZM.KEYS);
+  var RULE_TIMING = Object.freeze(Object.assign({
+    // Simulation Tendencies (scripts/sim-tendencies.js): the next game's pregame snapshot takes them, so a game in
+    // progress or finished never changes (each game stores the settings it was played under)
+  }, (function () { var o = {}; TZM.KEYS.forEach(function (k) { o[k] = 'anytime'; }); return o; })(), {
     // the All-Star Game's selection and rules: the next selection or game that hasn't happened (announced rosters
     // and played games never change; scripts/all-star.js)
     allStarRoster: 'anytime', allStarFormat: 'anytime', allStarCoachRepeat: 'anytime', allStarMvp: 'anytime', allStarInjuryRisk: 'anytime',
@@ -643,8 +653,8 @@
     tradeSalaryMatch: 'next-season', tradeMatchPct: 'next-season', budgets: 'next-season', birdRights: 'next-season', minException: 'next-season',
     minPayrollEnabled: 'next-season', capGrowthMode: 'next-season', capGrowthPct: 'next-season', capGrowthMin: 'next-season', capGrowthMax: 'next-season', capGrowthScale: 'next-season',
     revenueSharing: 'next-season', revenueSharePct: 'next-season', taxDistribution: 'next-season'
-  });
-  var RULE_LABELS = Object.freeze({
+  }));
+  var RULE_LABELS = Object.freeze(Object.assign({}, TZM.LABELS, {
     allStarBreak: ASR.LABELS.allStarBreak, allStarTiming: ASR.LABELS.allStarTiming, allStarPct: ASR.LABELS.allStarPct, allStarDate: ASR.LABELS.allStarDate,
     allStarBreakDays: ASR.LABELS.allStarBreakDays, allStarHost: ASR.LABELS.allStarHost, allStarHostTeam: ASR.LABELS.allStarHostTeam,
     allStarRoster: ASR.LABELS.allStarRoster, allStarFormat: ASR.LABELS.allStarFormat, allStarCoachRepeat: ASR.LABELS.allStarCoachRepeat, allStarMvp: ASR.LABELS.allStarMvp,
@@ -684,7 +694,7 @@
     lotteryEligibility: 'Lottery eligibility', lotteryBottom: 'Lottery: bottom teams', lotteryDraws: 'Lottery picks drawn', lotteryOdds: 'Custom lottery odds',
     draftMinAge: 'Minimum draft age', draftMaxAge: 'Maximum prospect age', draftClassSize: 'Draft class size', draftClassCustom: 'Draft class size (custom)',
     draftQuality: 'Draft class quality', pickTrading: 'Draft pick trading', pickProtections: 'Pick protections', pickSwaps: 'Pick swaps', stepienRule: 'Stepien Rule', rookieScale: 'Rookie salary scale', rookieYears: 'Rookie scale length', rookieOptionYears: 'Rookie team options', laterRoundYears: 'Later-round contract length'
-  });
+  }));
 
   // True while the regular season or playoffs are under way
   function seasonInProgress(save) {
@@ -748,6 +758,8 @@
       case 'allStarRoster': case 'allStarFormat': case 'allStarCoachRepeat': case 'allStarMvp': case 'allStarInjuryRisk': case 'allStarQuarter': case 'allStarOvertime': case 'allStarDefense':
       case 'allStarDunk': case 'allStarDunkN': case 'allStarThree': case 'allStarThreeN': case 'allStarSkills': case 'allStarSkillsN': return ASR.valueLabel(key, value);
       case 'allStarDate': return value ? monthDayLabel(value) : '—';
+      case 'tendPace': case 'tendThree': case 'tendThreeAcc': case 'tendTwoAcc': case 'tendFtAcc': case 'tendBlock': case 'tendSteal': case 'tendTurnover':
+      case 'tendOrb': case 'tendFoul': case 'tendAssist': case 'tendMid': case 'tendInside': case 'tendDunk': case 'tendFastBreak': case 'tendIso': return TZM.valueLabel(key, value);
       case 'allStarHostTeam': if (!value) return '—'; var ht = deps().teams && deps().teams.defaultLeague().filter(function (t) { return t.id === value; })[0]; return ht ? ht.city : 'the chosen franchise city';
       case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
       case 'expansionPerYear': return value + (value === 1 ? ' franchise' : ' franchises');
@@ -2440,6 +2452,14 @@
       var h = r && s.calendar && s.league.financeHistory && s.league.financeHistory[s.calendar.seasonYear];
       if (h && h.rules) FIN.KEYS_62.forEach(function (k) { if (h.rules[k] === undefined) h.rules[k] = r[k]; });
       s.schemaVersion = 62;
+      return s;
+    },
+    // 66 -> 67: Simulation Tendencies (scripts/sim-tendencies.js) take their neutral defaults (pace 100, every
+    // multiplier 1.00), which is the engine exactly as it played before; finished games keep their own snapshots.
+    66: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) TZM.KEYS.forEach(function (k) { if (r[k] === undefined) r[k] = TZM.DEFAULTS[k]; });
+      s.schemaVersion = 67;
       return s;
     },
     // 65 -> 66: All-Star competition rules (scripts/all-star-rules.js CONTESTS) take their defaults: every
