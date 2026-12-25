@@ -126,7 +126,8 @@
       (av.rest.backToBack === 'second' ? ' · second night of a back-to-back' : av.rest.backToBack === 'first' ? ' · first night of a back-to-back' : '') +
       (av.rest.road > 1 ? ' · game ' + av.rest.road + ' of a road trip' : '') : 'No game set';
     var rows = M().sortAvailability(av.rows, sort).map(function (r) {
-      var status = r.injury ? STATUS[r.status] + ': ' + r.injury.text.replace(/^(a|an) /, '') + ' (' + r.injury.label + (r.injury.seasonEnding ? '' : ', back ' + Sn().formatDate(r.injury.returnDate, 'medium')) + ')' : STATUS[r.status];
+      var status = r.leave ? STATUS[r.status] + ': ' + r.leave.label.toLowerCase() + ' (back ' + Sn().formatDate(r.leave.returnDate, 'medium') + ')'
+        : r.injury ? STATUS[r.status] + ': ' + r.injury.text.replace(/^(a|an) /, '') + ' (' + r.injury.label + (r.injury.seasonEnding ? '' : ', back ' + Sn().formatDate(r.injury.returnDate, 'medium')) + ')' : STATUS[r.status];
       return el('tr', { class: r.status !== 'available' ? 'is-out' : '' }, [
         el('th', { scope: 'row' }, [player(r.id, r.name), el('span', { class: 'tm-pos', text: ' ' + r.position })]),
         el('td', { class: 'tm-status is-' + r.status, text: status }),

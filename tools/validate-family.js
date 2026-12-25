@@ -225,7 +225,7 @@ old.schemaVersion = 67; delete old.family; delete old.league.rules.lifeSiblingRa
 var legacyPairs = 0;
 old.players.concat(old.freeAgents).forEach(function (p) { (p.relatives || []).forEach(function (r) { if (r.playerId && /^(Brother|Sister|Sibling)$/.test(r.relation)) legacyPairs++; }); });
 var mg = D.migrate(old);
-ok(mg.schemaVersion === D.SCHEMA_VERSION && D.SCHEMA_VERSION === 68 && mg.league.rules.lifeSiblingRate === 2 && mg.league.rules.lifeChildRate === 2, 'defaults filled, schema 68');
+ok(mg.schemaVersion === D.SCHEMA_VERSION && D.SCHEMA_VERSION >= 68 && mg.league.rules.lifeSiblingRate === 2 && mg.league.rules.lifeChildRate === 2, 'defaults filled, schema 68+');
 ok(mg.family.links.length === legacyPairs / 2 && mg.family.links.every(function (l) { return l.source === 'legacy' && l.kind === 'full'; }), 'legacy in-league sibling pairs become links (' + mg.family.links.length + ')');
 ok(D.validateDynasty(mg).valid && D.validateDynasty(D.migrate(JSON.parse(JSON.stringify(mg)))).valid, 'migrated save validates; migrating again changes nothing');
 

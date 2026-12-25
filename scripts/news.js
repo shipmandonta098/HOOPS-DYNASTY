@@ -82,7 +82,8 @@
     'league':          'League Office',
     'clutch':          'Clutch Plays',
     'team-milestone':  'Team Milestones',
-    'rivalry':         'Rivalries'
+    'rivalry':         'Rivalries',
+    'personal':        'Personal News'      // publicly announced life events (scripts/maternity.js); the All feed only
   });
 
   // News Feed categories (the tab's filters) and which item categories feed them

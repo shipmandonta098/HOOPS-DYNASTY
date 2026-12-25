@@ -31,9 +31,9 @@
       careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
       draft: require('./draft.js'), expansion: require('./expansion.js'), snapshots: require('./matchup-snapshots.js'), honors: require('./honors.js'),
-      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js'), rivalries: require('./rivalries.js'), development: require('./development.js'), retirement: require('./retirement.js'), hallOfFame: require('./hall-of-fame.js'), staff: require('./coaching-staff.js')
+      gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js'), rivalries: require('./rivalries.js'), development: require('./development.js'), retirement: require('./retirement.js'), hallOfFame: require('./hall-of-fame.js'), staff: require('./coaching-staff.js'), maternity: require('./maternity.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, snapshots: root.HDMatchupSnapshots, honors: root.HDHonors, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, rivalries: root.HDRivalries, development: root.HDDevelopment, retirement: root.HDRetirement, hallOfFame: root.HDHallOfFame, staff: root.HDStaff };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, snapshots: root.HDMatchupSnapshots, honors: root.HDHonors, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, rivalries: root.HDRivalries, development: root.HDDevelopment, retirement: root.HDRetirement, hallOfFame: root.HDHallOfFame, staff: root.HDStaff, maternity: root.HDMaternity };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -210,6 +210,9 @@
     if (d.standings) d.standings.syncLegacy(save);
     if (d.energy) d.energy.recover(save, today(save), travelFor(save, next));   // tonight's rest
     d.dynasty.advanceDate(save, next);
+    // pregnancy and maternity leave (scripts/maternity.js, own seeded streams; once per date): leaves that begin
+    // or end today, then the day's announcements — before the hardship checks below see who is out
+    if (d.maternity) d.maternity.process(save, next);
     if (d.rivalries && save.rivalries) {                                // trades between franchises; today's rivalry previews (scripts/rivalries.js)
       publishRivalries(save, d.rivalries.stories(save, d.rivalries.daily(save)));
       publishRivalries(save, d.rivalries.previews(save, next));

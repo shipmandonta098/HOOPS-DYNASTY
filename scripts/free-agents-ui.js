@@ -92,6 +92,7 @@
     'no-hardship': 'Your team doesn’t have an approved hardship exception.',
     'not-qualified': 'Your team doesn’t qualify for a hardship exception.',
     'hardship-full': 'Your hardship roster spots are all in use.',
+    'on-leave': '{He} {is} on maternity leave: a 10-day contract is for players who can play now.',
     'not-ten-day': '{He} {is} not on a 10-day contract with your team.'
   };
   var CONTRACT_TYPES = [['standard', 'Standard contract'], ['10-day', '10-day contract'], ['hardship', 'Hardship 10-day contract']];

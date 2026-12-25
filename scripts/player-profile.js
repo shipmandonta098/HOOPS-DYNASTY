@@ -292,6 +292,21 @@
       el('span', { text: I.name(st.code, st.side).replace(/^./, function (c) { return c.toUpperCase(); }) + ' · ' + st.label + (st.seasonEnding ? '' : ' · expected back ' + back) })
     ]);
   }
+  // Pregnancy and maternity status under the name (scripts/maternity.js; not an injury)
+  function maternityLine(save, player, current) {
+    var M = window.HDMaternity, st = current && M && save.maternity && !player.retired ? M.status(save, player) : null;
+    if (!st) return null;
+    var parts = [st.label];
+    if (st.out && st.returnDate) parts.push('expected back around ' + monthYear(st.returnDate));
+    if (st.stage === 'returning') parts.push('minutes restriction while regaining game conditioning');
+    return el('p', { class: 'pp-injury pp-maternity' }, [
+      el('span', { class: 'hd-mat-tag' + (st.out ? ' is-out' : ''), text: TAGS[st.stage] }),
+      el('span', { text: parts.join(' · ') })
+    ]);
+  }
+  var TAGS = { expecting: 'EXP', leave: 'LEAVE', recovery: 'LEAVE', returning: 'RTN' };
+  function monthYear(d) { var x = window.HDSeason.parseDate(d); return x ? window.HDSeason.MONTHS[x.month - 1] + ' ' + x.year : '—'; }
+
   // Injury history: newest first
   function injurySection(ctx) {
     var I = window.HDInjuries, list = (ctx.player.injuryHistory || []).slice().reverse();
@@ -321,8 +336,8 @@
   function familySection(ctx) {
     var save = ctx.save, p = ctx.player, Fam = window.HDFamily;
     if (!Fam || !save.family) return null;
-    var rows = Fam.members(save, p.id);
-    if (!rows.length) return null;
+    var rows = Fam.members(save, p.id), recs = Fam.birthRecords ? Fam.birthRecords(save, p.id) : [];
+    if (!rows.length && !recs.length) return null;
     return el('section', { class: 'pp-section pp-family', 'aria-labelledby': 'pp-family-title' }, [
       el('h3', { class: 'hd-eyebrow pp-section-title', id: 'pp-family-title', text: 'Family' }),
       el('ul', { class: 'pp-family-list' }, rows.map(function (m) {
@@ -340,7 +355,14 @@
           el('span', { class: 'pp-muted pp-family-facts', text: facts.join(' · ') }),
           acc.length ? el('span', { class: 'pp-family-acc', text: acc.join(' · ') }) : null
         ]);
-      }))
+      }).concat(recs.map(function (b) {                 // children on record who are not players (scripts/maternity.js)
+        var age = window.HDSeason.ageOn(b.date, save.calendar.currentDate);
+        return el('li', { class: 'pp-family-row' }, [
+          el('span', { class: 'pp-family-rel', text: 'Child' }),
+          el('span', { class: 'pp-family-name', text: 'Born ' + window.HDSeason.formatDate(b.date, 'medium') }),
+          el('span', { class: 'pp-muted pp-family-facts', text: (age != null ? 'Age ' + age + ' · ' : '') + 'Not a player' })
+        ]);
+      })))
     ]);
   }
 
@@ -451,6 +473,7 @@
               : '#' + player.jerseyNumber + ' · ' + window.HDRoster.POSITION_NAMES[player.position] + (starterAt ? ' · Starter' : ' · Bench') }),
             window.HDHallOfFameUI && player.retired ? window.HDHallOfFameUI.profileLine(save, player) : null,
             injuryLine(save, player, current),
+            maternityLine(save, player, current),
             window.HDRetirementUI && (current || player.retired) ? window.HDRetirementUI.statusLine(save, player) : null
           ]),
           player.retired ? retiredBadges(save, player) : el('div', { class: 'pp-badges' }, [
