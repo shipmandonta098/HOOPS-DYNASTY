@@ -46,6 +46,10 @@
    total is never counted twice, and dead-ball violations (traveling, three
    seconds…) are never steals, so steals stay a subset of turnovers.
 
+   PRESETS / PRESET_IDS: the built-in simulation presets (era-inspired, below); presetOf(rules, custom)
+   names the one the settings match ('custom' otherwise). Saved custom presets are HDPresets category
+   'tendencies' (scripts/presets.js, stored by HDPresetStore apart from saves).
+
    engineConfig(rules) -> null (all neutral) | { pace, t3, a3, a2, ft, blk, stl, tov, orb,
      foul, ast, mid, ins, dnk, fb, iso } (only the non-neutral ones), stored in the
    game's snapshot (tz) so a finished game replays with the settings it was played under.
@@ -104,6 +108,40 @@
     tendDunk: 'no dunks', tendFastBreak: 'no fast breaks', tendIso: 'as little isolation as the engine allows'
   };
 
+  /* Simulation presets (Settings › Tendencies › Simulation Preset). Era-inspired, not calibrated to real
+     league statistics: each moves the environment the way that era is generally remembered (pace, shot
+     mix, efficiency, defensive events), measured against the engine in tools/validate-tendencies.js.
+     A preset sets every tendency and nothing else (no cap, playoffs, personnel or league structure). */
+  var PRESET_LIST = [
+    ['default', 'Hoops Dynasty Default', 'The calibrated engine: today’s game, every setting neutral.', {}],
+    ['1980s', '1980s-Inspired Basketball', 'Fast, physical and close to the rim: few threes, lots of transition, midrange and post play, more turnovers, offensive rebounds and fouls.',
+      { tendPace: 99, tendThree: 0.15, tendThreeAcc: 0.85, tendMid: 1.6, tendInside: 1.2, tendFastBreak: 1.4, tendTurnover: 1.25, tendOrb: 1.3, tendFoul: 1.2, tendIso: 0.85, tendDunk: 0.9 }],
+    ['1990s', '1990s-Inspired Basketball', 'Slower and grinding: threes are a specialty, offense runs through the midrange and the post, physical defense.',
+      { tendPace: 91, tendThree: 0.45, tendThreeAcc: 0.97, tendTwoAcc: 0.97, tendMid: 1.5, tendInside: 1.1, tendFastBreak: 0.85, tendTurnover: 1.15, tendOrb: 1.2, tendFoul: 1.15, tendIso: 1.25, tendAssist: 1.12, tendBlock: 1.1 }],
+    ['2000s', '2000s-Inspired Basketball', 'Slow and star-driven: isolation and midrange jumpers, a few more threes than the 1990s, lower efficiency.',
+      { tendPace: 90, tendThree: 0.5, tendThreeAcc: 0.97, tendTwoAcc: 0.95, tendMid: 1.5, tendIso: 1.4, tendFastBreak: 0.85, tendTurnover: 1.05, tendOrb: 1.1, tendFoul: 1.15, tendAssist: 1.08 }],
+    ['2010s', '2010s-Inspired Basketball', 'The pace picks up and the three takes over, the midrange starts to fade, ball movement returns.',
+      { tendPace: 95, tendThree: 0.7, tendThreeAcc: 0.98, tendTwoAcc: 0.97, tendMid: 1.15, tendIso: 1.1 }],
+    ['modern', 'Modern Basketball', 'Spacing and efficiency: more threes, fewer midrange jumpers, the ball moves, finishes at the rim.',
+      { tendThree: 1.12, tendMid: 0.7, tendInside: 1.05, tendAssist: 1.05, tendTwoAcc: 1.01 }],
+    ['offense', 'High-Powered Offense', 'Fast, efficient and wide open: better shooting, fewer blocks, steals and turnovers, plenty of fast breaks.',
+      { tendPace: 112, tendThree: 1.2, tendThreeAcc: 1.08, tendTwoAcc: 1.06, tendFtAcc: 1.03, tendBlock: 0.8, tendSteal: 0.85, tendTurnover: 0.85, tendAssist: 1.15, tendFastBreak: 1.4, tendDunk: 1.2 }],
+    ['defense', 'Defensive Basketball', 'Slow and hard-fought: tougher shooting, more blocks, steals and turnovers, few easy baskets.',
+      { tendPace: 88, tendThreeAcc: 0.92, tendTwoAcc: 0.92, tendBlock: 1.3, tendSteal: 1.25, tendTurnover: 1.2, tendFoul: 1.1, tendFastBreak: 0.8, tendAssist: 0.95, tendOrb: 1.05 }]
+  ];
+  var PRESETS = {}; PRESET_LIST.forEach(function (p) { PRESETS[p[0]] = { id: p[0], name: p[1], description: p[2], values: Object.assign({}, DEFAULTS, p[3]) }; });
+  var PRESET_IDS = PRESET_LIST.map(function (p) { return p[0]; });
+
+  /** Every tendency of a configuration (other rules ignored). */
+  function pick(rules) { var r = normalize(rules), o = {}; KEYS.forEach(function (k) { o[k] = r[k]; }); return o; }
+  function same(a, b) { var x = normalize(a), y = normalize(b); return KEYS.every(function (k) { return x[k] === y[k]; }); }
+  /** The built-in preset these settings match, or 'custom'. custom: [{ id, values }] saved presets checked too. */
+  function presetOf(rules, custom) {
+    for (var i = 0; i < PRESET_IDS.length; i++) if (same(rules, PRESETS[PRESET_IDS[i]].values)) return PRESET_IDS[i];
+    var c = (custom || []).filter(function (p) { return same(rules, p.values); })[0];
+    return c ? c.id : 'custom';
+  }
+
   function num(v) { return typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN; }
   function round(k, v) { var s = LIMITS[k][2]; return Math.round(v / s) * s; }
 
@@ -158,6 +196,7 @@
 
   return {
     KEYS: KEYS, ROWS: ROWS, ENGINE: ENGINE, GROUP: GROUP, DEFAULTS: DEFAULTS, LIMITS: LIMITS, LABELS: LABELS, HELP: HELP, ZERO: ZERO,
+    PRESETS: PRESETS, PRESET_IDS: PRESET_IDS, pick: pick, same: same, presetOf: presetOf,
     normalize: normalize, validate: validate, warnings: warnings, valueLabel: valueLabel, isDefault: isDefault, engineConfig: engineConfig, fmt: fmt
   };
 });

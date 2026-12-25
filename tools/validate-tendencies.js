@@ -7,6 +7,8 @@
       each moves what it should (and not what it shouldn't), integrity holds in every game
    D. pace scales with the game length; teams keep their own pace; players keep their identities
    E. extreme and zero settings play complete, valid games
+   F. simulation presets: valid, tendencies only, presetOf round trip, saved tendency presets (HDPresets
+      'tendencies'), and each era preset moves the game the way it describes
    node tools/validate-tendencies.js [games=100] */
 'use strict';
 var path = require('path');
@@ -208,6 +210,35 @@ extremes.forEach(function (x) {
   ok(isFinite(X.pts) && X.sec > 0 && X.broken.length === 0, x[0] + ': complete, valid games (' + f(X.pts) + ' points, ' + f(X.poss) + ' possessions)');
 });
 ok(allBroken.length === 0, 'statistical integrity in every game of every run: assists ≤ makes, steals ≤ opponent turnovers, blocks ≤ misses, every block a blocked shot, scores = scoring events' + (allBroken.length ? ' — ' + allBroken.slice(0, 5).join('; ') : ''));
+
+console.log('F. Simulation presets');
+var Pr = require(R + '/scripts/presets.js');
+ok(T.PRESET_IDS.length === 8 && T.PRESET_IDS.every(function (id) { var p = T.PRESETS[id]; return p.name && p.description && !T.validate(p.values).length; }), 'eight built-in presets, each named, described and valid');
+ok(T.PRESET_IDS.every(function (id) { return JSON.stringify(Object.keys(T.PRESETS[id].values).sort()) === JSON.stringify(T.KEYS.slice().sort()); }), 'a preset sets every tendency and nothing else (no other league rule)');
+ok(T.PRESETS['default'].values && T.isDefault(T.PRESETS['default'].values) && T.engineConfig(T.PRESETS['default'].values) === null, 'Hoops Dynasty Default = the neutral, calibrated engine');
+ok(T.PRESET_IDS.every(function (id) { return T.presetOf(Object.assign({}, D.DEFAULT_RULES, T.PRESETS[id].values)) === id; }) && T.presetOf(Object.assign({}, T.PRESETS['1990s'].values, { tendPace: 93 })) === 'custom',
+  'presetOf names the preset the settings match (other rules ignored); any change reads Custom');
+ok(!T.PRESET_IDS.some(function (id) { return /accurate|historical|real\b|authentic/i.test(T.PRESETS[id].name + ' ' + T.PRESETS[id].description); }), 'no preset claims historical accuracy');
+var cp = Pr.create('tendencies', 'Test preset', '', Pr.tendencyConfig(Object.assign({}, D.DEFAULT_RULES, { tendPace: 93, tendThree: 0.6 })));
+ok(Pr.validate(cp).valid && JSON.stringify(Object.keys(cp.config.rules).sort()) === JSON.stringify(T.KEYS.slice().sort()) && T.presetOf(cp.config.rules, [{ id: cp.id, values: cp.config.rules }]) === cp.id,
+  'a saved tendency preset holds only the tendencies, validates, and is recognized by presetOf');
+var badP = function (r) { try { Pr.create('tendencies', 'x', '', { rules: r }); return false; } catch (e) { return true; } };
+ok(badP({ tendPace: 200 }) && badP(Object.assign({}, T.DEFAULTS, { salaryCap: 1 })), 'out-of-range or non-tendency settings are refused in a saved preset');
+var old = clone(cp); delete old.config.rules.tendIso;
+ok(Pr.migrate(old).config.rules.tendIso === 1 && Pr.parseImport(Pr.exportText(cp), 'tendencies').config.rules.tendPace === 93, 'older saved presets get neutral values for newer settings; export / import round-trips');
+var EP = {}; ['default', '1980s', '1990s', '2000s', '2010s', 'modern', 'offense', 'defense'].forEach(function (id) { var X = measure(T.PRESETS[id].values, sample.slice(0, 40)); allBroken = allBroken.concat(X.broken.map(function (b) { return id + ': ' + b; })); EP[id] = X; });
+console.log('    ' + Object.keys(EP).map(function (id) { var X = EP[id]; return id + ': ' + f(X.poss) + ' poss, ' + f(X.pts) + ' pts, ' + f(100 * X.share) + '% threes, ' + f(X.mid) + ' mid, ' + f(X.tov) + ' TOV'; }).join('\n    '));
+ok(EP['1980s'].share < EP['1990s'].share && EP['1990s'].share <= EP['2000s'].share + 0.02 && EP['2000s'].share < EP['2010s'].share && EP['2010s'].share < EP['default'].share && EP['default'].share < EP.modern.share,
+  'three-point share climbs by era: 1980s < 1990s ≈ 2000s < 2010s < default < modern');
+ok(EP['1980s'].mid > EP['default'].mid && EP['2000s'].mid > EP['default'].mid && EP.modern.mid < EP['default'].mid, 'midrange: the 1980s–2000s presets take more, Modern fewer');
+ok(EP['1990s'].poss < EP['default'].poss - 6 && EP['2000s'].poss < EP['default'].poss - 6 && EP['1980s'].poss > EP['1990s'].poss + 5, 'pace: the 1990s and 2000s are slow, the 1980s faster than both');
+ok(EP.offense.ortg > EP['default'].ortg + 5 && EP.offense.poss > EP['default'].poss + 5 && EP.defense.ortg < EP['default'].ortg - 5 && EP.defense.pts < EP['default'].pts - 15,
+  'High-Powered Offense scores more per possession and plays faster; Defensive Basketball scores far less');
+function per100(X, k) { return 100 * X[k] / X.poss; }
+ok(per100(EP.defense, 'stl') > per100(EP['default'], 'stl') && per100(EP.defense, 'blk') > per100(EP['default'], 'blk') && per100(EP['1980s'], 'tov') > per100(EP['default'], 'tov') && EP['1980s'].fb > EP['default'].fb,
+  'per 100 possessions, Defensive Basketball has more steals (' + f(per100(EP['default'], 'stl')) + ' → ' + f(per100(EP.defense, 'stl')) + ') and blocks (' + f(per100(EP['default'], 'blk')) + ' → ' + f(per100(EP.defense, 'blk')) +
+  '); the 1980s more turnovers and fast-break points');
+ok(allBroken.length === 0, 'integrity holds under every preset');
 
 console.log('\n' + (checks - fails) + '/' + checks + ' checks passed in ' + Math.round((Date.now() - t0) / 1000) + ' s');
 process.exit(fails ? 1 : 0);

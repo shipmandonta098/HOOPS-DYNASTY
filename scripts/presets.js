@@ -5,6 +5,8 @@
      'league'      Step 1: league name, GM name, inaugural year (each may be
                    excluded) + every League Rule (HDDynasty.validateRules /
                    DEFAULT_RULES are the authority — no hardcoded list)
+     'tendencies'  Simulation Tendencies only (HDSimTendencies.KEYS), saved from
+                   Settings › Tendencies / New Dynasty (scripts/tendencies-settings-ui.js)
      'franchises'  Step 2: every team in the league being set up (the same
                    editable team model the Customize dialog uses, HDTeams),
                    logos included as persistent data (data URLs / paths /
@@ -15,6 +17,7 @@
      formatVersion, createdAt, modifiedAt, lastUsedAt,
      config: league     { setup: { leagueName?, gmName?, inauguralYear? }, excluded: [field], rules: {...} }
              franchises { teams: [team], strength: 'preserve' | 'randomize' }
+             tendencies { rules: { tendPace, tendThree, ... } }
    }
    Presets are creation templates only: no rosters, stats, contracts,
    records, transactions or progress ever go in one.
@@ -34,7 +37,8 @@
 
   var FORMAT_VERSION = 1;
   var EXPORT_FORMAT = 'hoops-dynasty-preset';
-  var CATEGORIES = { league: 'League Preset', franchises: 'Franchise Preset' };
+  var CATEGORIES = { league: 'League Preset', franchises: 'Franchise Preset', tendencies: 'Tendency Preset' };
+  function TZ() { return typeof module === 'object' && module.exports ? require('./sim-tendencies.js') : self.HDSimTendencies; }
   var SETUP_FIELDS = ['leagueName', 'gmName', 'inauguralYear'];
   var SETUP_LABELS = { leagueName: 'League name', gmName: 'General manager name', inauguralYear: 'Inaugural season year' };
   var NAME_MAX = 60, DESC_MAX = 280;
@@ -54,6 +58,9 @@
   }
 
   /* --- configs -------------------------------------------------------------- */
+
+  /** Tendency preset config: only the Simulation Tendencies (HDSimTendencies.KEYS), nothing else. */
+  function tendencyConfig(rules) { return { rules: TZ().pick(rules) }; }
 
   /**
    * League config from the current setup. `rules` goes through
@@ -132,6 +139,11 @@
         T().validateLeague(config.teams).errors.forEach(function (e) { errors.push(e); });
       }
       if (config.strength !== 'preserve' && config.strength !== 'randomize') errors.push('Invalid team strength option.');
+    } else if (category === 'tendencies') {
+      if (!config.rules || typeof config.rules !== 'object') return ['The preset has no tendency settings.'];
+      TZ().validate(config.rules).forEach(function (e) { errors.push(e.message); });
+      var extra = Object.keys(config.rules).filter(function (k) { return TZ().KEYS.indexOf(k) === -1; });
+      if (extra.length) errors.push('Unknown tendency settings: ' + extra.join(', ') + '.');
     } else errors.push('Unknown preset category.');
     return errors.filter(function (m, i, a) { return a.indexOf(m) === i; });
   }
@@ -194,6 +206,7 @@
       x.config.teams.forEach(function (t) { if (t && typeof t === 'object' && t.secondaryLogo === undefined) t.secondaryLogo = null; });
       if (!x.config.strength) x.config.strength = 'preserve';
     }
+    if (x.category === 'tendencies' && x.config && x.config.rules) x.config.rules = TZ().pick(x.config.rules);   // settings added later: neutral
     if (x.lastUsedAt === undefined) x.lastUsedAt = null;
     if (typeof x.description !== 'string') x.description = '';
     return x;
@@ -240,6 +253,10 @@
       if (gl.quarter !== D().DEFAULT_RULES.quarterMinutes || gl.overtime !== D().DEFAULT_RULES.overtimeMinutes) out.push(gl.quarter + '-min quarters');
       return out.join(' · ');
     }
+    if (p.category === 'tendencies') {
+      var Z = TZ(), changed = Z.KEYS.filter(function (k) { return c.rules && c.rules[k] !== Z.DEFAULTS[k]; });
+      return changed.length ? changed.slice(0, 4).map(function (k) { return Z.LABELS[k] + ' ' + Z.fmt(k, c.rules[k]); }).join(' · ') + (changed.length > 4 ? ' · +' + (changed.length - 4) + ' more' : '') : 'Every setting neutral';
+    }
     var confs = {};
     c.teams.forEach(function (t) { confs[T().normalize(t).conference] = true; });
     return c.teams.length + ' franchises · ' + Object.keys(confs).length + ' conferences' +
@@ -254,7 +271,7 @@
   function slug(text) {
     return String(text).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'preset';
   }
-  function exportFilename(p) { return 'hoops-dynasty-' + (p.category === 'league' ? 'league' : 'franchises') + '-' + slug(p.name) + '.json'; }
+  function exportFilename(p) { return 'hoops-dynasty-' + (p.category === 'franchises' ? 'franchises' : p.category) + '-' + slug(p.name) + '.json'; }
   function exportText(p, now) {
     return JSON.stringify({ format: EXPORT_FORMAT, formatVersion: p.formatVersion, category: p.category, exportedAt: nowIso(now), preset: clone(p) }, null, 2);
   }
@@ -290,7 +307,7 @@
   return {
     FORMAT_VERSION: FORMAT_VERSION, CATEGORIES: CATEGORIES, SETUP_FIELDS: SETUP_FIELDS, SETUP_LABELS: SETUP_LABELS,
     NAME_MAX: NAME_MAX, DESC_MAX: DESC_MAX,
-    leagueConfig: leagueConfig, franchiseConfig: franchiseConfig, defaults: defaults,
+    leagueConfig: leagueConfig, franchiseConfig: franchiseConfig, tendencyConfig: tendencyConfig, defaults: defaults,
     validate: validate, validateConfig: validateConfig, create: create, migrate: migrate, workingCopy: workingCopy,
     sameConfig: sameConfig, summary: summary, newId: newId,
     exportFilename: exportFilename, exportText: exportText, parseImport: parseImport, ImportError: ImportError

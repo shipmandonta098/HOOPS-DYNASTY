@@ -1,0 +1,32 @@
+/* ==========================================================================
+   HOOPS DYNASTY — Simulation Tendencies settings (scripts/tendencies-settings-ui.js)
+   Shared by Settings › Tendencies and New Dynasty › League Rules. Panels reuse
+   the scheduling panel styles (.sch-panel, .sch-problems) and the draft
+   settings' number box (.ds-num, .ds-wide).
+   ========================================================================== */
+.tz-grid .ds-wide { grid-column: 1 / -1; }
+.tz-sub { margin: 0 0 0.75rem; color: var(--text-muted); font-size: 0.9375rem; }
+.tz-field + .tz-field { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+.tz-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; }
+.tz-label { margin: 0; }
+.tz-control { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.tz-num { width: 4.75rem; text-align: right; font-variant-numeric: tabular-nums; }
+.tz-default { color: var(--text-muted); font-size: 0.875rem; white-space: nowrap; }
+.tz-reset { padding-inline: 0.6rem; }
+.tz-reset:disabled { opacity: 0.45; cursor: default; }
+.tz-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
+.tz-save { margin-top: 0.75rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+.tz-save-row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.tz-save-row .hd-input { flex: 1 1 12rem; min-width: 0; }
+.tz-note:empty { display: none; }
+.tz-note { margin: 0.5rem 0 0; color: var(--text-muted); font-size: 0.9375rem; }
+.tz-details > summary { cursor: pointer; margin-bottom: 0.25rem; color: var(--accent-text); font-weight: 600; }
+.tz-details[open] > summary { margin-bottom: 0.75rem; }
+.tz-changed { margin: 0 0 0.5rem; }
+.tz-warnings { list-style: none; margin: 0 0 0.75rem; padding: 0; display: grid; gap: 0.4rem; }
+.tz-warnings li { display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); font-size: 0.9375rem; }
+.tz-warnings .hd-icon { flex: none; width: 1.1rem; height: 1.1rem; margin-top: 0.1rem; color: var(--rating-average); }
+@media (max-width: 40rem) {
+  .tz-row { align-items: flex-start; }
+  .tz-control { width: 100%; }
+}
