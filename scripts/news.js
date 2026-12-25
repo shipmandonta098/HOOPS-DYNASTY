@@ -345,6 +345,26 @@
       return { category: 'award', importance: 3, teamIds: p && p.teamId ? [p.teamId] : [], playerIds: [d.playerId],
         headline: pname(p) + ' has been named the ' + d.year + ' All-Star Game MVP after recording ' + d.pts + ' points, ' + d.reb + ' rebounds and ' + d.ast + ' assists.', body: '' };
     },
+    // All-Star competitions (scripts/all-star.js): fields announced with the rosters, changes on competition day, winners
+    'all-star-field': function (save, d) {
+      var W = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'];
+      if (d.kind === 'withdraw') {
+        var p = player(save, d.playerId), r = d.replacementId ? player(save, d.replacementId) : null;
+        return { category: 'league', importance: 1, teamIds: [p && p.teamId, r && r.teamId].filter(Boolean), playerIds: [d.playerId].concat(d.replacementId ? [d.replacementId] : []),
+          headline: pname(p) + ' is unable to compete in the ' + d.name + '.' + (r ? ' ' + pname(r) + ' takes ' + (typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js')).fill('{his}', p) + ' place.' : ''), body: '' };   // eslint-disable-line no-undef
+      }
+      if (d.kind === 'cancelled') return { category: 'league', importance: 1, teamIds: [], playerIds: [], headline: 'There will be no ' + d.year + ' ' + d.name + '.', body: d.note || '' };
+      var n = d.ids.length, names = d.ids.map(function (id) { return pname(player(save, id)); });
+      return { category: 'league', importance: 2, teamIds: [], playerIds: d.ids.slice(),
+        headline: (W[n] || String(n)) + ' players have been selected to participate in the ' + d.year + ' ' + d.name + '.',
+        body: names.join(', ') + '.' + (d.note ? ' ' + d.note : '') };
+    },
+    'all-star-contest': function (save, d) {
+      var p = player(save, d.playerId);
+      var tail = d.key === 'skills' && d.value != null ? ' with a final time of ' + d.value.toFixed(1) + ' seconds' : d.key === 'three' && d.value != null ? ' with ' + d.value + (d.max ? '/' + d.max : '') + ' in the final' : d.key === 'dunk' && d.value != null ? ', scoring ' + d.value + '/100 in the final' : '';
+      return { category: 'award', importance: 3, teamIds: p && p.teamId ? [p.teamId] : [], playerIds: [d.playerId],
+        headline: pname(p) + ' wins the ' + (d.key === 'skills' ? '' : d.year + ' ') + d.name + tail + '.', body: '' };
+    },
     'award': function (save, d) {
       var p = player(save, d.playerId);
       return { category: 'award', importance: 3, teamIds: [p.teamId], playerIds: [d.playerId],

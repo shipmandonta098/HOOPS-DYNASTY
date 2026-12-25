@@ -61,8 +61,8 @@
   var node = typeof module === 'object' && module.exports;
   var api = factory(function () {
     return node ? {
-      Sn: require('./season.js'), CS: require('./career-stats.js'), Dev: require('./development.js'), Hon: require('./honors.js')
-    } : { Sn: root.HDSeason, CS: root.HDCareerStats, Dev: root.HDDevelopment, Hon: root.HDHonors };
+      Sn: require('./season.js'), CS: require('./career-stats.js'), Dev: require('./development.js'), Hon: require('./honors.js'), AS: require('./all-star.js')
+    } : { Sn: root.HDSeason, CS: root.HDCareerStats, Dev: root.HDDevelopment, Hon: root.HDHonors, AS: root.HDAllStar };
   });
   if (node) module.exports = api;
   else root.HDRetiredPlayers = api;
@@ -338,8 +338,15 @@
     // weekly and monthly honors (scripts/honors.js; every one counts, several a season)
     var hon = deps().Hon && save.honors ? deps().Hon.counts(save, pid) : { POTW: 0, POTM: 0, ROTM: 0 };
     counts.potw = hon.POTW; counts.potm = hon.POTM; counts.rotm = hon.ROTM;
+    // All-Star Weekend (scripts/all-star.js honorsOf): starts and appearances apart from selections, the game's
+    // MVP and the competitions (titles and entries); each with its seasons in allStar
+    var AS = deps().AS, asr = AS && AS.honorsOf ? AS.honorsOf(save, pid) : null;
+    counts.asmvp = aw.ASMVP || 0;
+    counts.asStart = asr ? asr.starts.length : 0; counts.asApp = asr ? asr.appearances.length : 0;
+    counts.dunk = asr ? asr.contests.dunk.wins.length : 0; counts.three = asr ? asr.contests.three.wins.length : 0; counts.skills = asr ? asr.contests.skills.wins.length : 0;
+    counts.contestApps = asr ? asr.contests.dunk.entries.length + asr.contests.three.entries.length + asr.contests.skills.entries.length : 0;
     var any = Object.keys(counts).some(function (k) { return counts[k] > 0; }) || TITLE_STATS.some(function (t) { return titles[t[1]].length; });
-    return { counts: counts, titles: titles, since: since, any: any };
+    return { counts: counts, titles: titles, since: since, any: any, allStar: asr };
   }
 
   return {

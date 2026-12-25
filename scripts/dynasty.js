@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 65;
+  var SCHEMA_VERSION = 66;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -590,6 +590,8 @@
     // and played games never change; scripts/all-star.js)
     allStarRoster: 'anytime', allStarFormat: 'anytime', allStarCoachRepeat: 'anytime', allStarMvp: 'anytime', allStarInjuryRisk: 'anytime',
     allStarQuarter: 'anytime', allStarOvertime: 'anytime', allStarDefense: 'anytime',
+    // the competitions: their fields are invited with the rosters, so changes reach the next fields not yet announced
+    allStarDunk: 'anytime', allStarDunkN: 'anytime', allStarThree: 'anytime', allStarThreeN: 'anytime', allStarSkills: 'anytime', allStarSkillsN: 'anytime',
     // All-Star Weekend (scripts/all-star-rules.js): the break is part of a season's schedule
     allStarBreak: 'schedule', allStarTiming: 'schedule', allStarPct: 'schedule', allStarDate: 'schedule', allStarBreakDays: 'schedule', allStarHost: 'schedule', allStarHostTeam: 'schedule',
     seasonGames: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
@@ -647,6 +649,8 @@
     allStarBreakDays: ASR.LABELS.allStarBreakDays, allStarHost: ASR.LABELS.allStarHost, allStarHostTeam: ASR.LABELS.allStarHostTeam,
     allStarRoster: ASR.LABELS.allStarRoster, allStarFormat: ASR.LABELS.allStarFormat, allStarCoachRepeat: ASR.LABELS.allStarCoachRepeat, allStarMvp: ASR.LABELS.allStarMvp,
     allStarInjuryRisk: ASR.LABELS.allStarInjuryRisk, allStarQuarter: ASR.LABELS.allStarQuarter, allStarOvertime: ASR.LABELS.allStarOvertime, allStarDefense: ASR.LABELS.allStarDefense,
+    allStarDunk: ASR.LABELS.allStarDunk, allStarDunkN: ASR.LABELS.allStarDunkN, allStarThree: ASR.LABELS.allStarThree, allStarThreeN: ASR.LABELS.allStarThreeN,
+    allStarSkills: ASR.LABELS.allStarSkills, allStarSkillsN: ASR.LABELS.allStarSkillsN,
     seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
     playoffPlayIn: 'Play-in tournament', playoffSplit: 'Split by conference', playoffReseed: 'Reseed rounds',
     divisionGames: 'Division games', conferenceGames: 'Conference games', scheduleFormat: 'Automatic opponent format', enablePreseason: 'Preseason',
@@ -741,7 +745,8 @@
       case 'hardshipDays': return value + ' days';
       case 'tradePickYears': return value + ' drafts';
       case 'allStarBreak': case 'allStarTiming': case 'allStarPct': case 'allStarBreakDays': case 'allStarHost':
-      case 'allStarRoster': case 'allStarFormat': case 'allStarCoachRepeat': case 'allStarMvp': case 'allStarInjuryRisk': case 'allStarQuarter': case 'allStarOvertime': case 'allStarDefense': return ASR.valueLabel(key, value);
+      case 'allStarRoster': case 'allStarFormat': case 'allStarCoachRepeat': case 'allStarMvp': case 'allStarInjuryRisk': case 'allStarQuarter': case 'allStarOvertime': case 'allStarDefense':
+      case 'allStarDunk': case 'allStarDunkN': case 'allStarThree': case 'allStarThreeN': case 'allStarSkills': case 'allStarSkillsN': return ASR.valueLabel(key, value);
       case 'allStarDate': return value ? monthDayLabel(value) : '—';
       case 'allStarHostTeam': if (!value) return '—'; var ht = deps().teams && deps().teams.defaultLeague().filter(function (t) { return t.id === value; })[0]; return ht ? ht.city : 'the chosen franchise city';
       case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
@@ -2435,6 +2440,15 @@
       var h = r && s.calendar && s.league.financeHistory && s.league.financeHistory[s.calendar.seasonYear];
       if (h && h.rules) FIN.KEYS_62.forEach(function (k) { if (h.rules[k] === undefined) h.rules[k] = r[k]; });
       s.schemaVersion = 62;
+      return s;
+    },
+    // 65 -> 66: All-Star competition rules (scripts/all-star-rules.js CONTESTS) take their defaults: every
+    // competition on with its usual field (4 dunkers, 8 shooters, 8 in the Skills Challenge), as they ran before.
+    // Fields already invited and results already recorded keep their own shape (scripts/all-star.js reads both).
+    65: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) ASR.GAME_KEYS.forEach(function (k) { if (r[k] === undefined) r[k] = ASR.DEFAULTS[k]; });
+      s.schemaVersion = 66;
       return s;
     },
     // 64 -> 65: All-Star selection and game rules (scripts/all-star-rules.js GAME_KEYS) take their defaults. Announced

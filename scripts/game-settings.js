@@ -254,9 +254,9 @@
         var evs = window.HDAllStar ? window.HDAllStar.events(save) : [], done = evs.some(function (e) { return e.done; });
         var played = evs.some(function (e) { return e.key === 'game' && e.done; }), announced = !!(save.allStar && save.allStar.seasons && save.allStar.seasons[save.calendar.seasonYear] && save.allStar.seasons[save.calendar.seasonYear].rosters);
         // All-Star Game and Team Assignment settings apply right away: teams when they're chosen, game settings when it's played
-        var game = played ? 'This season’s All-Star Game has been played: All-Star Game and Team Assignment changes apply next season.'
-          : announced ? 'This season’s All-Star teams are set: Team Assignment and roster-size changes apply next season; All-Star Game changes apply to this season’s game.'
-          : 'All-Star Game and Team Assignment changes apply to this season’s All-Star Game.';
+        var game = played ? 'This season’s All-Star Game has been played: All-Star Game, Team Assignment, competition and event changes apply next season.'
+          : announced ? 'This season’s All-Star teams and competition fields are set: Team Assignment, roster-size and competition changes apply next season; All-Star Game and event-rule changes apply to this season’s games.'
+          : 'All-Star Game, Team Assignment, competition and event changes apply to this season’s All-Star Weekend.';
         if (asLocked) return (changed ? 'These scheduling and host changes take effect next season (' + nextLabel + '). ' : 'Scheduling and host changes take effect next season (' + nextLabel + '). ') +
           'This season’s All-Star break, host city' + (done ? ', selections and results' : ' and selections') + ' stay as they are. ' + game;
         if (save.calendar.phase === 'offseason') return 'These settings shape the ' + nextLabel + ' All-Star Weekend, scheduled when the next season begins.';

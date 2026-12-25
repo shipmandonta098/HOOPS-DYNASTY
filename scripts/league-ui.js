@@ -26,7 +26,10 @@
      career and team records, top 10 with shared ranks.
    - League History: one row per season (champion in gold, runner-up, Finals
      score, best record, award winners) with links to that season's standings,
-     bracket, awards, draft and statistics.
+     bracket, awards, draft and statistics, and its All-Star Weekend.
+   - All-Star: the All-Star Weekend screen, any season (scripts/all-star-ui.js
+     HDAllStarUI.leagueView): events and controls, rosters, votes, the
+     competitions, the game, results and all-time All-Star records.
    - Rivalries: franchise and player rivalries (scripts/rivalries-ui.js, HDRivalriesUI).
    - Head-to-Head: every franchise's record against every other, as a matrix, and each
      matchup's detail (scripts/head-to-head-ui.js, HDHeadToHeadUI).
@@ -38,7 +41,7 @@
   function L() { return window.HDLeague; }
   var state = null;
 
-  var TABS = [['overview', 'Overview'], ['power', 'Power Rankings'], ['teams', 'Teams'], ['injuries', 'Injury Report'], ['transactions', 'Transactions'], ['trends', 'League Trends'], ['records', 'Records'], ['history', 'History'], ['rivalries', 'Rivalries'], ['h2h', 'Head-to-Head']];
+  var TABS = [['overview', 'Overview'], ['power', 'Power Rankings'], ['teams', 'Teams'], ['injuries', 'Injury Report'], ['transactions', 'Transactions'], ['trends', 'League Trends'], ['records', 'Records'], ['history', 'History'], ['allstar', 'All-Star'], ['rivalries', 'Rivalries'], ['h2h', 'Head-to-Head']];
 
   function fmtPct(p) { return p == null ? '—' : window.HDStandings.fmtPct(p); }
   function d1(v) { return v == null ? '—' : v.toFixed(1); }
@@ -587,19 +590,22 @@
     var head = [['season', 'Season', 'Season'], ['champ', 'Champion', 'League champion'], ['ru', 'Runner-up', 'Finals runner-up'], ['fin', 'Finals', 'Finals series result'],
       ['best', 'Best record', 'Best regular-season record']].concat(R.AWARD_COLS.map(function (k) { return [k, AW[k][0], AW[k][1]]; }))
       .concat(Hn ? [['potw', 'Most POTW', 'Most Player of the Week honors that season']] : []).concat([['links', 'Season pages', 'Standings, bracket, awards, draft and statistics for the season']]);
+    var asYears = window.HDAllStar && window.HDAllStar.seasonYears ? window.HDAllStar.seasonYears(save) : [];
     if (!rows.length) return [panel('history', 'League History', [el('p', { class: 'lg-empty', text: 'No seasons yet.' })])];
     var table = el('div', { class: 'cs-wrap', tabindex: '0', role: 'region', 'aria-label': 'League history (scrolls sideways)' }, [el('table', { class: 'cs-table lg-table lg-history' }, [
       el('caption', { class: 'hd-visually-hidden', text: 'League history by season' }),
       el('thead', null, [el('tr', null, head.map(function (h, i) { return el('th', { scope: 'col', class: 'cs-th is-text' + (i === 0 ? ' cs-sticky' : '') }, [el('abbr', { title: h[2], text: h[1] })]); }))]),
       el('tbody', null, rows.map(function (r) {
         var Y = r.seasonYear, pending = r.current && !r.champion;
+        r.allStar = asYears.indexOf(Y) !== -1;
         var links = el('span', { class: 'lg-links' }, [
           el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'standings', 'data-lg-y': String(Y), text: 'Standings' }),
           r.postseasonStarted ? el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'playoffs', 'data-lg-y': String(Y), text: 'Bracket' }) : null,
           el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'awards', 'data-lg-y': String(Y), text: 'Awards' }),
           Hn ? el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'honors', 'data-lg-y': String(Y), text: 'Honors' }) : null,
           r.draftYear ? el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'draft', 'data-lg-y': String(r.draftYear), text: 'Draft' }) : null,
-          el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'stats', 'data-lg-y': String(Y), text: 'Stats' })
+          el('button', { class: 'lg-link', type: 'button', 'data-lg-go': 'stats', 'data-lg-y': String(Y), text: 'Stats' }),
+          r.allStar ? el('button', { class: 'lg-link', type: 'button', 'data-lg-asy': String(Y), text: 'All-Star' }) : null
         ]);
         return el('tr', { class: 'cs-row' + (r.champion ? ' is-champion' : '') + (r.champion && r.champion === save.userTeamId ? ' is-current' : '') }, [
           el('th', { scope: 'row', class: 'is-text cs-sticky' }, [el('strong', { text: seasonLabel(Y) })]),
@@ -643,6 +649,7 @@
         return el('button', { class: 'sc-tab', type: 'button', role: 'tab', 'aria-selected': String(state.tab === t[0]), 'data-lg-tab': t[0], text: t[1] });
       })));
       var views = { power: power, teams: teams, injuries: injuries, transactions: transactions, trends: trends, records: records, history: history,
+        allstar: function (sv) { return window.HDAllStarUI ? window.HDAllStarUI.leagueView(sv, ctx, function (copy, focusSel) { save = copy; draw(focusSel); }) : []; },
         rivalries: function (sv) { return window.HDRivalriesUI ? window.HDRivalriesUI.leagueView(sv, ctx) : []; },
         h2h: function (sv) { return window.HDHeadToHeadUI ? window.HDHeadToHeadUI.leagueView(sv, ctx) : []; } };
       var kids = (views[state.tab] || overview)(save);
@@ -655,6 +662,7 @@
     root.addEventListener('click', function (e) {
       var x;
       if ((x = e.target.closest('[data-lg-tab]'))) { state.tab = x.getAttribute('data-lg-tab'); draw('[data-lg-tab="' + state.tab + '"][role="tab"]'); return; }
+      if ((x = e.target.closest('[data-lg-asy]'))) { window.HDAllStarUI.showSeason(Number(x.getAttribute('data-lg-asy'))); state.tab = 'allstar'; draw('[data-lg-tab="allstar"][role="tab"]'); return; }
       if ((x = e.target.closest('[data-lg-game]'))) { if (window.HDScheduleUI && window.HDScheduleUI.openGame) window.HDScheduleUI.openGame(save, x.getAttribute('data-lg-game'), null); return; }
       if ((x = e.target.closest('[data-lg-go]'))) {
         var Yg = Number(x.getAttribute('data-lg-y')), where = x.getAttribute('data-lg-go');

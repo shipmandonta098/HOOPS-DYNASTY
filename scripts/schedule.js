@@ -766,7 +766,10 @@
       var host = AllStar() && AllStar().host ? AllStar().host(save, s.seasonYear) : null, at = host ? ' — ' + host.city : '';
       list.push({ date: k.allStarStart, type: 'all-star-break', label: 'All-Star Break begins (no games ' + Season.formatDate(k.allStarStart) + ' – ' + Season.formatDate(k.allStarEnd) + ')', short: 'All-Star Break' });
       list.push({ date: k.allStarFriday, type: 'all-star-friday', label: 'All-Star Weekend' + at + ': Rising Stars Challenge', short: 'Rising Stars' });
-      list.push({ date: k.allStarSaturday, type: 'all-star-saturday', label: 'All-Star Weekend' + at + ': Skills Challenge · 3-Point Contest · Slam Dunk Contest', short: 'All-Star Comps' });
+      // the competitions that season (off ones aren't held; HDAllStar.events skips them)
+      var comps = AllStar() && AllStar().events ? AllStar().events(save, s.seasonYear).filter(function (e) { return e.kind === 'contest'; }).map(function (e) { return e.name; })
+        : ['Skills Challenge', '3-Point Contest', 'Slam Dunk Contest'];
+      if (comps.length) list.push({ date: k.allStarSaturday, type: 'all-star-saturday', label: 'All-Star Weekend' + at + ': ' + comps.join(' · '), short: 'All-Star Comps' });
       list.push({ date: k.allStarGame, type: 'all-star-game', label: 'All-Star Game' + at, short: 'All-Star Game' });
     }
     return list.sort(function (a, b) { return Season.compareDates(a.date, b.date); });

@@ -660,6 +660,7 @@
       return window.HDSaves.update(copy).then(function () { save = copy; if (ctx && ctx.replaceSave) ctx.replaceSave(copy); draw(); });
     }
     function act(kind, gameId) {
+      if (kind === 'as-open') { window.HDAllStarUI.act(save, kind, gameId, persist); if (ctx && ctx.go) ctx.go('league'); return; }   // League › All-Star
       if (kind.indexOf('as-') === 0) { if (ctx && ctx.replaceSave) window.HDAllStarUI.act(save, kind, gameId, persist); return; }
       if (!ctx || !ctx.replaceSave) return;
       gameAction(save, kind, gameId, persist);

@@ -54,7 +54,8 @@
      teams: [{ key, name, abbr, color, conference, captainId, coach: { coachId, teamId, name, record }, starters, reserves }],
      selections: [{ playerId, team, role: 'starter' | 'reserve' | 'replacement', for?, teamId, first }],
      withdrawals: [{ playerId, team, date, reason, injury, replacementId, promotedId }],
-     rising, three, dunk, skills }
+     rising, three, dunk, skills, fieldNotes?, fieldChanges? }
+   three / dunk / skills are the competition fields (null: that competition was off that season).
    Older records (east / west id lists, starters first) are upgraded by
    upgradeRosters (dynasty migration 64 -> 65).
 
@@ -67,8 +68,44 @@
    stats, standings or records; fatigue follows actual minutes (HDEnergy).
    MVP (when on): the best Game Score (HDAwards.gameScore) plus
    CONFIG.mvpWinBonus for the winning team, recorded on the career
-   (ASMVP) and in the news. Contests are simulated from the relevant ratings
-   and tendencies.
+   (ASMVP) and in the news. The Rising Stars Challenge shares the injury-risk
+   setting; the competitions (no contact) carry no injury risk.
+
+   Competitions (Settings › All-Star: enable + field size each; off = not
+   held, skipped by events() and the schedule). Fields are invited with the
+   rosters (inviteAll; never by overall rating or scoring average — see the
+   invitation comment for the weights), healthy and on a roster on competition
+   day; someone who can't compete by then is replaced (fieldChanges, news).
+   Too few eligible: a looser standard, then a smaller field (at least two),
+   else cancelled — always with the reason (fieldNotes). Players may enter
+   several. No declines (there are no participation preferences) and no quotes.
+     Skills Challenge  six stages (dribbling, a pass to a target, the ball up
+                the floor, a layup, a mid-range jumper, a final three); stage
+                times from ball handling / agility / passing / speed / layups /
+                mid-range / three-point and IQ with controlled randomness; a
+                miss adds time, CONFIG.skills.tries attempts then a penalty.
+                A timed qualifying round, then head-to-head semifinals (top
+                four) and a final (two players: just the final); shooting
+                tiebreakers settle ties
+     3-Point Contest five racks of five in a timed round; the fifth ball of a
+                rack is a money ball (2), one rack is all money balls: 34
+                possible. Every shot is recorded and the score is rebuilt from
+                the shots. Rating, consistency (free throws), fatigue (stamina),
+                clutch on money balls, the spot, no defenders. Top three to the
+                final; one-rack shoot-offs settle ties
+     Slam Dunk Contest two dunks a round; five judges score 6–10 each (50 a
+                dunk), less a point a judge per extra attempt, CONFIG.dunk.miss
+                for a dunk not completed in three attempts. Half the field (two
+                to four) reach the final of two dunks; dunk-offs settle ties.
+                Difficulty rises with dunk / vertical / athleticism and the
+                flashy-dunk tendency, and so does the risk of a miss
+   result = { kind: 'contest', format: 'racks-34' | 'judges-50' | 'course-6', field, unit, lowWins?, max?,
+     rounds: [{ name, rows: [{ playerId, value, text, racks? | dunks? | stages? }] }], feed: [{ round, playerId, text, value, final?, winner? }],
+     winnerId } or { kind: 'contest', cancelled: true, reason }. Older results (no format, a 40-point 3-Point
+   Contest) stay viewable and count as titles, but aren't ranked with today's formats in records().
+   Competing costs a little energy (CONFIG.energy; not logged as a game).
+   honorsOf(save, pid): selections / starts / appearances (from the box score) / ASMVP / competition titles
+   and entries, each with its seasons. records(save): all-time All-Star records.
 
    save.allStar = { version, seasons: { Y: { host, rosters, results: { key: result } } } }
 
@@ -171,8 +208,13 @@
     Y = Y == null ? save.calendar.seasonYear : Y;
     var dt = dates(save, Y);
     if (!dt) return [];
-    var rec = store(save).seasons[Y], today = save.calendar.currentDate;
-    return EVENTS.map(function (e) {
+    var rec = store(save).seasons[Y], today = save.calendar.currentDate, R = rulesOf(save), ro = rec && rec.rosters;
+    var RULE = { dunk: 'allStarDunk', three: 'allStarThree', skills: 'allStarSkills' };
+    return EVENTS.filter(function (e) {
+      if (e.kind !== 'contest' || (rec && rec.results[e.key])) return true;
+      if (ro) return Array.isArray(ro[e.key]);             // fields are invited with the rosters (null: off that season)
+      return R[RULE[e.key]] === 'on';
+    }).map(function (e) {
       var res = rec && rec.results[e.key];
       return { key: e.key, kind: e.kind, name: e.name, date: dt[e.day], done: !!res, result: res || null,
         playable: !res && dt[e.day] === today, inProgress: !res && e.kind === 'game' && !!deps().log.live(save, gameId(Y, e.key)) };
@@ -206,7 +248,12 @@
     coachesTeam: 0.1,                                       // the coaches' vote for reserves: performance + a little team success
     votingDays: 28, announceDays: 21,                       // voting opens 4 weeks before the announcement, 3 weeks before the weekend
     boardSize: 30,                                          // vote rows kept per pool once rosters are announced
-    mvpWinBonus: 4                                          // All-Star Game MVP: Game Score + this for the winning team
+    mvpWinBonus: 4,                                         // All-Star Game MVP: Game Score + this for the winning team
+    // competitions (tools/validate-all-star-contests.js)
+    dunk: { miss: 20 },                                     // a dunk not completed in three attempts
+    three: { seconds: 60, move: 2.2, open: 0.05, minAttempts: 2.5, prior: 60 },   // round clock, walk between racks, no-defender lift, 3PA per team game to qualify, 3P% shrinkage
+    skills: { tries: 3 },                                   // attempts at a stage before the time penalty
+    energy: { dunk: 4, three: 2, skills: 3 }                // energy a competition costs (a game costs far more)
   };
 
   /** Regular-season performance of every active player (null before any game). */
@@ -506,15 +553,98 @@
     list.forEach(function (p) { if (five.length < 5 && five.indexOf(p) === -1) five.push(p); });
     return five.concat(list.filter(function (p) { return five.indexOf(p) === -1; })).map(function (p) { return p.id; });
   }
-  function pickContest(save, Y, key, n) {
-    var f = {
-      three: function (p) { return a(p, 'threePoint') * 0.8 + tn(p, 'threePoint') * 0.15 + tn(p, 'deepRange') * 0.05; },
-      dunk: function (p) { return a(p, 'dunk') * 0.45 + a(p, 'vertical') * 0.35 + tn(p, 'flashyDunk') * 0.2; },
-      skills: function (p) { return a(p, 'ballHandling') * 0.3 + a(p, 'pass') * 0.25 + a(p, 'speed') * 0.25 + a(p, 'threePoint') * 0.2; }
-    }[key];
-    var dt = dates(save, Y), ok = healthyOn(save, dt && dt.saturday);
-    return save.players.filter(function (p) { return p.teamId && ok(p); }).map(function (p) { return { p: p, s: f(p) + p.overall * 0.1 }; })
-      .sort(function (x, y) { return y.s - x.s || x.p.id.localeCompare(y.p.id); }).slice(0, n).map(function (x) { return x.p.id; });
+  /* --- competition invitations ----------------------------------------------------- */
+  var Tend = lazy('./player-tendencies.js', 'HDPlayerTendencies');
+  var tenCache = {};
+  // tendencies as the engine sees them (generated from the ratings when a player has none stored)
+  function ten(p, k) {
+    if (p.tendencies && typeof p.tendencies[k] === 'number') return p.tendencies[k];
+    var T = Tend(), g = tenCache[p.id];
+    if (!g && T && T.generate) { try { g = tenCache[p.id] = T.generate(p, 'engine'); } catch (e) { g = tenCache[p.id] = {}; } }
+    return g && typeof g[k] === 'number' ? g[k] : 50;
+  }
+  function ment(p, k) { return p.mental && typeof p.mental[k] === 'number' ? p.mental[k] : 50; }
+  function athletic(p) { return (a(p, 'speed') + a(p, 'agility')) / 2; }
+  var NUMBER_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'];
+  var CONTEST_NAMES = { dunk: 'Slam Dunk Contest', three: '3-Point Contest', skills: 'Skills Challenge' };
+  /*
+   * Invitation scores (never the overall rating or scoring average):
+   *   dunk    dunk 40% · vertical 30% · athleticism (speed + agility) 15% · flashy-dunk tendency 15%;
+   *           eligible with dunk 60+ and vertical 55+ (50+ / any when the league has too few)
+   *   three   three-point rating 40% · this season's 3P% (shrunk toward the rating with CONFIG.three.prior
+   *           attempts, so one make in one try is nothing) 25% · attempts per game 10% · free throws
+   *           (shooting consistency) 10% · three-point / catch-and-shoot / deep-range tendencies 15%;
+   *           needs CONFIG.three.minAttempts per game teams have played (any once ratings are all there is)
+   *   skills  ball handling 18% · passing 16% · speed 15% · agility 12% · layups 12% · mid-range 9% ·
+   *           three-point 8% · basketball IQ 10%; at least a quarter of the field from the frontcourt
+   *           (SF / PF / C) and a quarter from the backcourt when they can be found
+   * Everyone invited is on a roster and healthy on competition day. Too few eligible: the field shrinks (at
+   * least two) with a note, or the competition is cancelled and the note says why.
+   */
+  function threeStats(save, Y) {
+    var out = {}, cs = save.careerStats && save.careerStats.players;
+    Object.keys(cs || {}).forEach(function (pid) {
+      var tp = 0, tpa = 0, g = 0;
+      cs[pid].forEach(function (r) { if (r.seasonYear === Y && r.competition === 'regular') { tp += r.tp || 0; tpa += r.tpa || 0; g += r.g || 0; } });
+      if (g) out[pid] = { tp: tp, tpa: tpa, g: g };
+    });
+    return out;
+  }
+  function invite(save, Y, key, n) {
+    var dt = dates(save, Y), ok = healthyOn(save, dt && dt.saturday), C = CONFIG;
+    var pool = save.players.filter(function (p) { return p.teamId && !p.retired && ok(p); });
+    var score, elig = [function () { return true; }];
+    if (key === 'dunk') {
+      score = function (p) { return 0.40 * a(p, 'dunk') + 0.30 * a(p, 'vertical') + 0.15 * athletic(p) + 0.15 * ten(p, 'flashyDunk'); };
+      elig = [function (p) { return a(p, 'dunk') >= 60 && a(p, 'vertical') >= 55; }, function (p) { return a(p, 'dunk') >= 50; }, function () { return true; }];
+    } else if (key === 'three') {
+      var st = threeStats(save, Y), rec = Awards() && Awards().teamRecords ? Awards().teamRecords(save, Y) : null, gp = rec ? rec.maxGp || 0 : 0;
+      var minA = gp >= 10 ? Math.ceil(C.three.minAttempts * gp) : 0;
+      score = function (p) {
+        var s = st[p.id] || { tp: 0, tpa: 0, g: 0 }, prior = 0.25 + (a(p, 'threePoint') - 50) * 0.0035;      // the rating's expected 3P%
+        var pct = (s.tp + C.three.prior * prior) / (s.tpa + C.three.prior);
+        var vol = s.g ? clamp(s.tpa / s.g / 8, 0, 1) * 100 : 50;
+        return 0.40 * a(p, 'threePoint') + 0.25 * clamp((pct - 0.28) / 0.17, 0, 1) * 100 + 0.10 * vol + 0.10 * a(p, 'freeThrow') +
+          0.15 * (ten(p, 'threePoint') + ten(p, 'catchShoot') + ten(p, 'deepRange')) / 3;
+      };
+      elig = [function (p) { var s = st[p.id]; return a(p, 'threePoint') >= 60 && (!minA || (s && s.tpa >= minA)); }, function (p) { var s = st[p.id]; return !minA || (s && s.tpa >= minA / 2); }, function () { return true; }];
+    } else {
+      score = function (p) { return 0.18 * a(p, 'ballHandling') + 0.16 * a(p, 'pass') + 0.15 * a(p, 'speed') + 0.12 * a(p, 'agility') + 0.12 * a(p, 'layups') +
+        0.09 * a(p, 'midRange') + 0.08 * a(p, 'threePoint') + 0.10 * ment(p, 'iq'); };
+    }
+    var list = [], level = 0;
+    for (; level < elig.length; level++) { list = pool.filter(elig[level]); if (list.length >= n) break; }
+    level = Math.min(level, elig.length - 1);
+    list = list.map(function (p) { return { p: p, s: score(p) }; }).sort(function (x, y) { return y.s - x.s || x.p.id.localeCompare(y.p.id); });
+    var picked = list.slice(0, n);
+    if (key === 'skills' && list.length > n) {                 // different positions: a quarter of the field each way
+      var need = Math.ceil(n / 4);
+      ['front', 'back'].forEach(function (gr) {
+        var have = picked.filter(function (x) { return groupOf(x.p.position) === gr; }).length;
+        var extra = list.filter(function (x) { return picked.indexOf(x) === -1 && (groupOf(x.p.position) === gr); });
+        while (have < need && extra.length) {
+          var out = picked.slice().reverse().filter(function (x) { return groupOf(x.p.position) !== gr; })[0];
+          if (!out) break;
+          picked[picked.indexOf(out)] = extra.shift(); have++;
+        }
+      });
+      picked.sort(function (x, y) { return y.s - x.s || x.p.id.localeCompare(y.p.id); });
+    }
+    var ids = picked.map(function (x) { return x.p.id; }), note = null;
+    if (ids.length < 2) { note = 'Cancelled: fewer than two healthy players could take part.'; ids = []; }
+    else if (ids.length < n) note = 'Only ' + ids.length + ' eligible players were available, so the field is ' + ids.length + ' instead of ' + n + '.';
+    else if (level > 0) note = 'Not enough players met the usual standard, so the field includes players chosen on a looser one.';
+    return { ids: ids, note: note };
+  }
+  /** Fields for the competitions that are on (null = off this season). */
+  function inviteAll(save, Y) {
+    var R = rulesOf(save), out = { fields: {}, notes: {} };
+    deps().rules.CONTESTS.forEach(function (c) {
+      if (R[c[0]] !== 'on') { out.fields[c[2]] = null; return; }
+      var f = invite(save, Y, c[2], R[c[1]]);
+      out.fields[c[2]] = f.ids; if (f.note) out.notes[c[2]] = f.note;
+    });
+    return out;
   }
 
   /** Rosters and fields for the weekend (chosen once at the announcement, then frozen). */
@@ -528,11 +658,12 @@
       t.reserves.forEach(function (id) { sel.push({ playerId: id, team: t.key, role: 'reserve' }); });
     });
     sel.forEach(function (s) { var p = player(save, s.playerId); s.teamId = p ? p.teamId : null; s.first = firstSelection(save, s.playerId, Y); });
+    var inv = inviteAll(save, Y);
     var out = {
       version: 2, chosenOn: today, format: g.format, note: g.note, roster: g.roster, teams: g.teams, selections: sel, withdrawals: [],
       votes: { date: today, pools: g.board.map(function (b) { return { key: b.key, name: b.name, rows: boardRows(b.rows, CONFIG.boardSize) }; }) },
       rising: pickRising(save, Y),
-      three: pickContest(save, Y, 'three', 8), dunk: pickContest(save, Y, 'dunk', 4), skills: pickContest(save, Y, 'skills', 8)
+      three: inv.fields.three, dunk: inv.fields.dunk, skills: inv.fields.skills, fieldNotes: inv.notes
     };
     if (opts && opts.peek) return out;                     // look without announcing
     seasonRec(save, Y).rosters = out;
@@ -578,6 +709,10 @@
     var coaches = r.teams.filter(function (t) { return t.coach; }).map(function (t) { return { name: t.coach.name, teamId: t.coach.teamId, team: t.name }; });
     if (coaches.length) news(save, 'all-star-selection', Y + ':coaches', { kind: 'coaches', year: yr, coaches: coaches });
     r.selections.forEach(function (s) { if (s.first) news(save, 'all-star-selection', Y + ':first:' + s.playerId, { kind: 'first', year: yr, playerId: s.playerId }); });
+    ['skills', 'three', 'dunk'].forEach(function (k) {
+      if (!Array.isArray(r[k])) return;
+      news(save, 'all-star-field', Y + ':' + k, { kind: r[k].length ? 'field' : 'cancelled', key: k, name: CONTEST_NAMES[k], year: yr, ids: r[k].slice(), note: (r.fieldNotes && r.fieldNotes[k]) || null });
+    });
   }
   /**
    * A selected player who can't play (out injured on the game's date, or no longer on a roster) withdraws:
@@ -694,9 +829,8 @@
     return t.map(function (x) { return { id: x.id, abbreviation: x.abbr, fullName: x.name, logo: x.logo, color: x.color }; });
   }
   function spec(save, Y, key) {
-    var dt = dates(save, Y), rules = STYLE.rising.rules;
+    var dt = dates(save, Y), G = gameRules(save), rules = Object.assign({}, STYLE.rising.rules, { injuries: G.injuries });   // injury risk covers both games
     if (key === 'game') {
-      var G = gameRules(save);
       rules = { quarterMinutes: G.quarterMinutes, otSeconds: G.otSeconds, shotClock: G.shotClock, foulLimit: G.foulLimit, foulRate: G.foulRate, intentionalFouls: false, injuries: G.injuries };
     }
     return { id: gameId(Y, key), seasonYear: Y, phase: 'all-star', date: key === 'game' ? dt.sunday : dt.friday, seed: seedOf(save), rules: rules, teams: teamsFor(save, Y, key) };
@@ -774,122 +908,348 @@
   }
 
   /* --- contests ----------------------------------------------------------------- */
-  // Each contest returns { kind: 'contest', rounds: [{ name, rows: [{ playerId, value, text }] }], feed: [{ text, round, playerId, value }], winnerId, unit }
-
-  function threePoint(save, Y) {
-    var r = rand(save, Y, 'three'), ids = rosters(save, Y).three, feed = [], rounds = [];
-    function shoot(p, roundName) {
-      var base = clamp(0.24 + (a(p, 'threePoint') - 50) * 0.012, 0.28, 0.74), total = 0, rackText = [];
-      var moneyRack = Math.floor(r() * 5);
-      for (var rack = 0; rack < 5; rack++) {
-        var pts = 0, marks = '';
-        for (var b = 0; b < 5; b++) {
-          var money = rack === moneyRack || b === 4;
-          var made = r() < base - (rack === 4 ? 0.03 : 0) + (b === 0 ? -0.02 : 0);
-          if (made) pts += money ? 2 : 1;
-          marks += made ? (money ? '●' : '○') : '·';
-        }
-        total += pts; rackText.push(marks);
-        feed.push({ round: roundName, playerId: p.id, text: name(p) + ' — rack ' + (rack + 1) + (rack === moneyRack ? ' (money rack)' : '') + ': ' + marks + '  +' + pts + ' (' + total + ')', value: total });
-        if (rack === 2) {
-          var deep = 0;
-          for (var dd = 0; dd < 2; dd++) if (r() < base - 0.14) deep += 3;
-          total += deep;
-          feed.push({ round: roundName, playerId: p.id, text: name(p) + ' — deep balls: ' + (deep ? '+' + deep : 'no good') + ' (' + total + ')', value: total });
-        }
-      }
-      return total;
-    }
-    function round(list, nm) {
-      var rows = list.map(function (p) { feed.push({ round: nm, playerId: p.id, text: name(p) + ' steps up.', value: null }); var v = shoot(p, nm); feed.push({ round: nm, playerId: p.id, text: name(p) + ' finishes with ' + v + ' points.', value: v, final: true }); return { playerId: p.id, value: v, text: v + ' pts' }; });
-      rows.sort(function (x, y) { return y.value - x.value; });
-      rounds.push({ name: nm, rows: rows });
-      return rows;
-    }
-    var players = ids.map(function (id) { return player(save, id); }).filter(Boolean);
-    var r1 = round(players, 'First Round');
-    var finalists = r1.slice(0, 3).map(function (x) { return player(save, x.playerId); });
-    var fin = round(finalists, 'Final');
-    var shoot2 = 0;
-    while (fin.length > 1 && fin[0].value === fin[1].value && shoot2++ < 5) {
-      var tied = fin.filter(function (x) { return x.value === fin[0].value; }).map(function (x) { return player(save, x.playerId); });
-      fin = round(tied, 'Shoot-off' + (shoot2 > 1 ? ' ' + shoot2 : ''));
-    }
-    feed.push({ round: 'Final', text: name(player(save, fin[0].playerId)) + ' wins the 3-Point Contest!', winner: true, playerId: fin[0].playerId });
-    return { kind: 'contest', unit: 'pts', rounds: rounds, feed: feed, winnerId: fin[0].playerId };
-  }
-
-  var DUNKS = ['a between-the-legs slam', 'a 360 windmill', 'an off-the-backboard alley-oop', 'a reverse tomahawk', 'a double-pump reverse', 'a cradle dunk from the dotted line',
-    'an elbow hang', 'a two-handed jam over a teammate', 'a behind-the-back finish', 'a 540 attempt', 'a lob off the side of the backboard', 'a free-throw-line take-off'];
-  function dunk(save, Y) {
-    var r = rand(save, Y, 'dunk'), ids = rosters(save, Y).dunk, feed = [], rounds = [];
-    function attempt(p, nm, n) {
-      var q = (a(p, 'dunk') * 0.45 + a(p, 'vertical') * 0.35 + tn(p, 'flashyDunk') * 0.2) / 100;
-      var what = DUNKS[Math.floor(r() * DUNKS.length)], tries = 1;
-      while (tries < 3 && r() > 0.55 + q * 0.4) tries++;
-      var made = r() < 0.6 + q * 0.4 || tries < 3;
-      var judges = [], score;
-      for (var j = 0; j < 5; j++) judges.push(clamp(Math.round(6 + q * 3.2 + (r() - 0.35) * 2.6 - (tries - 1) * 0.6 - (made ? 0 : 2)), 6, 10));
-      score = judges.reduce(function (s, v) { return s + v; }, 0);
-      feed.push({ round: nm, playerId: p.id, text: name(p) + ' — dunk ' + n + ': ' + what + (tries > 1 ? ' (attempt ' + tries + ')' : '') + (made ? '' : ', missed') + '. Judges: ' + judges.join(' · ') + ' = ' + score + (score === 50 ? ' — a perfect 50!' : ''), value: score });
-      return score;
-    }
-    function round(list, nm) {
-      var rows = list.map(function (p) { var v = attempt(p, nm, 1) + attempt(p, nm, 2); feed.push({ round: nm, playerId: p.id, text: name(p) + ' totals ' + v + '.', value: v, final: true }); return { playerId: p.id, value: v, text: v + ' / 100' }; });
-      rows.sort(function (x, y) { return y.value - x.value; });
-      rounds.push({ name: nm, rows: rows });
-      return rows;
-    }
-    var r1 = round(ids.map(function (id) { return player(save, id); }).filter(Boolean), 'First Round');
-    var fin = round(r1.slice(0, 2).map(function (x) { return player(save, x.playerId); }), 'Final');
-    var off = 0;
-    while (fin[0].value === fin[1].value && off++ < 5) fin = round(fin.map(function (x) { return player(save, x.playerId); }), 'Dunk-off');
-    feed.push({ round: 'Final', text: name(player(save, fin[0].playerId)) + ' wins the Slam Dunk Contest!', winner: true, playerId: fin[0].playerId });
-    return { kind: 'contest', unit: 'pts', rounds: rounds, feed: feed, winnerId: fin[0].playerId };
-  }
-
-  function skills(save, Y) {
-    var r = rand(save, Y, 'skills'), ids = rosters(save, Y).skills, feed = [], rounds = [];
-    function run(p, nm) {
-      var t = 46 - (a(p, 'ballHandling') + a(p, 'speed')) * 0.09 + (r() - 0.5) * 3, notes = [];
-      var passMiss = 0; while (passMiss < 3 && r() > 0.5 + a(p, 'pass') / 200) passMiss++;
-      if (passMiss) { t += passMiss * 1.6; notes.push(passMiss + ' missed pass' + (passMiss > 1 ? 'es' : '')); }
-      if (r() > 0.6 + a(p, 'layups') / 250) { t += 1.8; notes.push('missed layup'); }
-      var threes = 0; while (threes < 5 && r() > 0.2 + a(p, 'threePoint') / 120) threes++;
-      t += threes * 1.4; notes.push(threes ? 'needed ' + (threes + 1) + ' tries from deep' : 'hit the three first try');
-      t = Math.round(t * 10) / 10;
-      feed.push({ round: nm, playerId: p.id, text: name(p) + ' runs the course: ' + t.toFixed(1) + 's (' + notes.join(', ') + ').', value: t, final: true });
-      return t;
-    }
-    function round(list, nm) {
-      var rows = list.map(function (p) { var v = run(p, nm); return { playerId: p.id, value: v, text: v.toFixed(1) + 's' }; });
-      rows.sort(function (x, y) { return x.value - y.value; });
-      rounds.push({ name: nm, rows: rows });
-      return rows;
-    }
-    var r1 = round(ids.map(function (id) { return player(save, id); }).filter(Boolean), 'First Round');
-    var sf = round(r1.slice(0, 4).map(function (x) { return player(save, x.playerId); }), 'Semifinal');
-    var fin = round(sf.slice(0, 2).map(function (x) { return player(save, x.playerId); }), 'Final');
-    feed.push({ round: 'Final', text: name(player(save, fin[0].playerId)) + ' wins the Skills Challenge!', winner: true, playerId: fin[0].playerId });
-    return { kind: 'contest', unit: 's', lowWins: true, rounds: rounds, feed: feed, winnerId: fin[0].playerId };
-  }
+  // Each contest returns { kind: 'contest', format, unit, lowWins?, max?, field, rounds: [{ name, rows: [{ playerId, value, text }] }],
+  //   feed: [{ text, round, playerId, value, final?, winner? }], winnerId } — every value is rebuilt from the recorded attempts.
+  function his(p) { return Personnel() && Personnel().fill ? Personnel().fill('{his}', p) : 'their'; }
+  function short(p) { return p ? p.firstName.charAt(0) + '. ' + p.lastName : '—'; }
+  var ORD = ['first', 'second', 'third', 'fourth', 'fifth'];
+  var NUM = ['zero', 'one', 'two', 'three', 'four', 'five'];
   function rand(save, Y, key) { return rng('allstar:' + seedOf(save) + ':' + Y + ':' + key); }
+  function sortRows(rows, low) { return rows.sort(function (x, y) { return (low ? x.value - y.value : y.value - x.value) || x.order - y.order; }); }
+  // break ties on the line: the tied players go again (tiebreak(list) -> rows) until it's settled
+  function cutWithTies(rows, k, low, tiebreak) {
+    if (rows.length <= k) return rows.slice();
+    var line = rows[k - 1].value, above = rows.filter(function (r) { return low ? r.value < line : r.value > line; }), tied = rows.filter(function (r) { return r.value === line; });
+    if (above.length + tied.length <= k) return rows.slice(0, k);
+    var need = k - above.length, guard = 0;
+    while (tied.length > need && guard++ < 6) {
+      var res = tiebreak(tied.map(function (r) { return r.playerId; }));
+      var mark = res[need - 1].value, keep = res.filter(function (r) { return low ? r.value < mark : r.value > mark; });
+      if (keep.length === need) { tied = keep; break; }
+      var t2 = res.filter(function (r) { return r.value === mark; });
+      if (keep.length + t2.length === need || guard === 6) { tied = res.slice(0, need); break; }
+      above = above.concat(keep.map(function (r) { return rows.filter(function (x) { return x.playerId === r.playerId; })[0]; }));
+      need -= keep.length; tied = t2;
+    }
+    var ids = {}; above.concat(tied).forEach(function (r) { ids[r.playerId] = 1; });
+    return rows.filter(function (r) { return ids[r.playerId]; });
+  }
+
+  /* Slam Dunk Contest: an opening round of two dunks each, then a final of two. Five judges score a completed dunk
+     6–10 each (50 possible), less a point a judge for each extra attempt; a dunk not completed in three attempts
+     scores CONFIG.dunk.miss. Ties for the final or the title: a dunk-off. */
+  var DUNKS = [['two-handed jam', 1], ['tomahawk slam', 1], ['reverse dunk', 2], ['windmill', 2], ['cradle dunk', 2], ['alley-oop off the backboard', 3],
+    ['reverse windmill dunk', 3], ['between-the-legs slam', 4], ['360 windmill', 4], ['free-throw-line take-off', 4], ['dunk over a teammate', 4], ['behind-the-back slam', 5], ['540 dunk', 5]];
+  function dunk(save, Y, field) {
+    var r = rand(save, Y, 'dunk'), feed = [], rounds = [], C = CONFIG.dunk, order = {};
+    field.forEach(function (id, i) { order[id] = i; });
+    function one(p, nm, n) {
+      var q = (0.45 * a(p, 'dunk') + 0.35 * a(p, 'vertical') + 0.20 * athletic(p)) / 100, flair = ten(p, 'flashyDunk') / 100;
+      var diff = clamp(Math.round(0.8 + q * 2.5 + flair * 1.5 + (r() - 0.5) * 2), 1, 5);
+      var pool = DUNKS.filter(function (d) { return d[1] === diff; }), move = pool[Math.floor(r() * pool.length)][0];
+      var pMake = clamp(0.93 - 0.09 * diff + (q - 0.6) * 0.7, 0.25, 0.97), tries = 0, made = false;
+      while (tries < 3 && !made) {
+        tries++;
+        if (r() < pMake) made = true;
+        else feed.push({ round: nm, playerId: p.id, text: short(p) + ' misses ' + his(p) + ' ' + ORD[tries - 1] + ' attempt.', value: null });
+      }
+      var score, judges = [];
+      if (!made) { score = C.miss; feed.push({ round: nm, playerId: p.id, text: p.lastName + ' can’t complete the ' + move + '. Score: ' + score + '/50.', value: score }); return { score: score, made: false, tries: tries, move: move, diff: diff }; }
+      var exec = q + (r() - 0.5) * 0.35;
+      for (var j = 0; j < 5; j++) judges.push(clamp(Math.round(4.9 + diff * 0.5 + (exec - 0.6) * 6 + (r() - 0.5) * 2 - (tries - 1)), 6, 10));
+      score = judges.reduce(function (s, v) { return s + v; }, 0);
+      var how = tries === 1 ? short(p) + ' completes a' + (/^[aeiou]/i.test(move) ? 'n ' : ' ') + move + '.' : p.lastName + ' completes the dunk on ' + his(p) + ' ' + ORD[tries - 1] + ' attempt.';
+      feed.push({ round: nm, playerId: p.id, text: how + (tries === 1 ? ' Judges’ score: ' : ' Score: ') + score + '/50' + (score === 50 ? ' — a perfect 50!' : score >= 47 ? ' — a sensational dunk.' : '') + ' (' + judges.join(' · ') + ')', value: score });
+      return { score: score, made: true, tries: tries, move: move, diff: diff, judges: judges };
+    }
+    function round(ids, nm, dunks) {
+      var rows = ids.map(function (id) {
+        var p = player(save, id), d = [];
+        for (var i = 0; i < dunks; i++) d.push(one(p, nm, i + 1));
+        var v = d.reduce(function (s, x) { return s + x.score; }, 0);
+        feed.push({ round: nm, playerId: id, text: short(p) + (dunks > 1 ? ' totals ' + v + '/' + 50 * dunks + '.' : ': ' + v + '/50.'), value: v, final: true });
+        return { playerId: id, value: v, text: v + ' / ' + 50 * dunks, dunks: d, order: order[id] };
+      });
+      sortRows(rows); rounds.push({ name: nm, rows: rows });
+      return rows;
+    }
+    var offs = 0;
+    function dunkOff(ids) { offs++; return round(ids, 'Dunk-off' + (offs > 1 ? ' ' + offs : ''), 1); }
+    var nFinal = field.length <= 3 ? field.length : Math.min(4, Math.max(2, Math.floor(field.length / 2)));
+    var r1 = field.length > nFinal ? round(field, 'Opening Round', 2) : null;
+    var finalists = r1 ? cutWithTies(r1, nFinal, false, dunkOff).map(function (x) { return x.playerId; }) : field.slice();
+    var fin = round(finalists, 'Final', 2);
+    var top = cutWithTies(fin, 1, false, dunkOff);
+    var w = top[0].playerId;
+    feed.push({ round: 'Final', playerId: w, text: name(player(save, w)) + ' wins the Slam Dunk Contest!', winner: true });
+    return { kind: 'contest', format: 'judges-50', unit: 'pts', field: field.slice(), rounds: rounds, feed: feed, winnerId: w };
+  }
+
+  /* 3-Point Contest: five racks of five (corner, wing, top, wing, corner) in a CONFIG.three.seconds-second round.
+     A rack's last ball is a money ball (2); the player's chosen money-ball rack is all money balls: 4 × 6 + 10 = 34.
+     Shooting without defenders: the three-point rating plus a no-defense lift, shooting consistency (free throws),
+     fatigue over the round (stamina), clutch on money balls, the spot; time runs out on slow shooters. The top three
+     reach the final; ties are settled with a one-rack shoot-off. */
+  var SPOTS = ['left corner', 'left wing', 'top of the key', 'right wing', 'right corner'];
+  function threePoint(save, Y, field) {
+    var r = rand(save, Y, 'three'), feed = [], rounds = [], C = CONFIG.three, order = {};
+    field.forEach(function (id, i) { order[id] = i; });
+    function makeP(p, spot, money, shot) {
+      var v = 0.20 + (a(p, 'threePoint') - 50) * 0.007 + C.open + (a(p, 'freeThrow') - 60) * 0.0015;
+      v -= shot * 0.0035 * (100 - a(p, 'stamina')) / 50;                        // tiring through the round
+      if (spot === 0 || spot === 4) v += 0.03; else if (spot === 2) v -= 0.01;
+      if (money) v += (ment(p, 'clutch') - 50) * 0.001;
+      return clamp(v, 0.12, 0.85);
+    }
+    function shootRound(p, nm, racks) {
+      var moneyRack = racks === 5 ? (r() < 0.7 ? (r() < 0.5 ? 0 : 4) : Math.floor(r() * 5)) : -1;
+      var clock = C.seconds, shot = 0, total = 0, log = [];
+      var pace = 2.25 - (a(p, 'speed') - 50) * 0.006;
+      for (var k = 0; k < racks; k++) {
+        var spot = racks === 5 ? k : 2, balls = [], pts = 0;
+        if (k > 0) clock -= C.move;
+        for (var b = 0; b < 5; b++) {
+          var money = k === moneyRack || b === 4;
+          if (racks === 5) { clock -= pace + (r() - 0.5) * 0.3; if (clock < 0) { balls.push({ money: money, made: false, late: true }); continue; } }
+          var made = r() < makeP(p, spot, money, shot++);
+          balls.push({ money: money, made: made });
+          if (made) pts += money ? 2 : 1;
+        }
+        total += pts;
+        var makes = balls.filter(function (x) { return x.made; }).length, late = balls.filter(function (x) { return x.late; }).length;
+        feed.push({ round: nm, playerId: p.id, value: total, text: (k === moneyRack ? p.lastName + ' finishes the money-ball rack with ' + pts + ' points.' :
+          short(p) + ' makes ' + NUM[makes] + ' of five shots from the ' + SPOTS[spot] + '.') + (late ? ' Time expires with ' + NUM[late] + ' ball' + (late > 1 ? 's' : '') + ' left.' : '') + ' (' + total + ')' });
+        log.push({ spot: SPOTS[spot], money: k === moneyRack, balls: balls, points: pts });
+      }
+      var check = log.reduce(function (s, x) { return s + x.balls.reduce(function (t, b) { return t + (b.made ? (b.money ? 2 : 1) : 0); }, 0); }, 0);
+      if (check !== total) throw new Error('3-Point Contest score mismatch');
+      return { total: total, racks: log };
+    }
+    function round(ids, nm, racks) {
+      var rows = ids.map(function (id) {
+        var p = player(save, id); feed.push({ round: nm, playerId: id, text: short(p) + ' steps up.', value: null });
+        var s = shootRound(p, nm, racks), max = racks === 5 ? 34 : 6;
+        feed.push({ round: nm, playerId: id, text: 'Final score: ' + s.total + '/' + max + '.', value: s.total, final: true });
+        return { playerId: id, value: s.total, text: s.total + ' / ' + max, racks: s.racks, order: order[id] };
+      });
+      sortRows(rows); rounds.push({ name: nm, rows: rows });
+      return rows;
+    }
+    var offs = 0;
+    function shootOff(ids) { offs++; return round(ids, 'Shoot-off' + (offs > 1 ? ' ' + offs : ''), 1); }
+    var nFinal = Math.min(3, field.length);
+    var r1 = field.length > nFinal ? round(field, 'First Round', 5) : null;
+    var finalists = r1 ? cutWithTies(r1, nFinal, false, shootOff).map(function (x) { return x.playerId; }) : field.slice();
+    var fin = round(finalists, 'Final', 5);
+    var w = cutWithTies(fin, 1, false, shootOff)[0].playerId;
+    feed.push({ round: 'Final', playerId: w, text: name(player(save, w)) + ' wins the 3-Point Contest!', winner: true });
+    return { kind: 'contest', format: 'racks-34', max: 34, unit: 'pts', field: field.slice(), rounds: rounds, feed: feed, winnerId: w };
+  }
+
+  /* Skills Challenge: a six-stage course — dribbling through obstacles, a pass through a target, the ball up the
+     floor, a layup, a mid-range jumper and a final three. Stage times come from the relevant ratings (and
+     basketball IQ) with controlled randomness; each miss adds time and a stage gives up after CONFIG.skills.tries
+     attempts with a time penalty, so a run always ends. A timed qualifying round (everyone) sends the fastest four
+     (two in a field of three; none when there are only two) to head-to-head semifinals and a final; a tie is
+     settled with a shooting tiebreaker. */
+  function skills(save, Y, field) {
+    var r = rand(save, Y, 'skills'), feed = [], rounds = [], C = CONFIG.skills, order = {};
+    field.forEach(function (id, i) { order[id] = i; });
+    function tryStage(p, nm, label, pMake, missCost, penalty, finishText) {
+      var t = 0, n = 0;
+      while (n < C.tries) {
+        n++;
+        if (r() < pMake) { if (n > 1) feed.push({ round: nm, playerId: p.id, text: p.lastName + ' completes the ' + label + ' on ' + his(p) + ' ' + ORD[n - 1] + ' attempt.', value: null }); else if (finishText) feed.push({ round: nm, playerId: p.id, text: finishText, value: null }); return { t: t, n: n, ok: true }; }
+        t += missCost;
+        if (n === 1) feed.push({ round: nm, playerId: p.id, text: p.lastName + ' misses ' + his(p) + ' first ' + label.replace(/ challenge$/, '') + ' attempt.', value: null });
+      }
+      feed.push({ round: nm, playerId: p.id, text: p.lastName + ' can’t finish the ' + label + ': a ' + penalty.toFixed(1) + '-second penalty.', value: null });
+      return { t: t + penalty, n: n, ok: false };
+    }
+    function run(p, nm) {
+      var iq = (ment(p, 'iq') - 50) * 0.012, stages = [];
+      var drib = 8.5 - (a(p, 'ballHandling') - 50) * 0.035 - (a(p, 'agility') - 50) * 0.018 + (r() - 0.5) * 0.8;
+      feed.push({ round: nm, playerId: p.id, text: short(p) + ' completes the dribbling course in ' + drib.toFixed(1) + ' seconds.', value: null });
+      stages.push(drib);
+      var pass = tryStage(p, nm, 'passing challenge', 0.55 + (a(p, 'pass') - 50) * 0.008, 1.2, 2.5, null); stages.push(4.6 + pass.t);
+      var adv = 6.0 - (a(p, 'speed') - 50) * 0.022 + (r() - 0.5) * 0.5; stages.push(adv);
+      var lay = tryStage(p, nm, 'layup', 0.78 + (a(p, 'layups') - 50) * 0.006, 1.0, 2.0, null); stages.push(3.4 + lay.t);
+      var mid = tryStage(p, nm, 'mid-range jumper', 0.45 + (a(p, 'midRange') - 50) * 0.008, 1.1, 2.5, null); stages.push(4.4 + mid.t);
+      var three = tryStage(p, nm, 'final three-pointer', 0.33 + (a(p, 'threePoint') - 50) * 0.008, 1.3, 3.0, p.lastName + ' makes the final three-pointer.'); stages.push(4.8 + three.t);
+      var total = Math.round((stages.reduce(function (s, x) { return s + x; }, 0) - iq) * 10) / 10;
+      return { time: total, stages: stages.map(function (x) { return Math.round(x * 10) / 10; }) };
+    }
+    function round(ids, nm) {
+      var rows = ids.map(function (id) {
+        var p = player(save, id), s = run(p, nm);
+        feed.push({ round: nm, playerId: id, text: 'Final time: ' + s.time.toFixed(1) + ' seconds.', value: s.time, final: true });
+        return { playerId: id, value: s.time, text: s.time.toFixed(1) + 's', stages: s.stages, order: order[id] };
+      });
+      sortRows(rows, true); rounds.push({ name: nm, rows: rows });
+      return rows;
+    }
+    var tbs = 0;
+    function tiebreak(ids) {          // shooting race: time to make a three, CONFIG.skills.tries shots at most
+      tbs++;
+      var nm = 'Tiebreaker' + (tbs > 1 ? ' ' + tbs : '');
+      var rows = ids.map(function (id) {
+        var p = player(save, id), res = tryStage(p, nm, 'tiebreaker three', 0.33 + (a(p, 'threePoint') - 50) * 0.008, 1.3, 3.0, p.lastName + ' hits the tiebreaker three.');
+        var v = Math.round((1.8 + res.t + (r() - 0.5) * 0.4) * 10) / 10;
+        feed.push({ round: nm, playerId: id, text: short(p) + ': ' + v.toFixed(1) + ' seconds.', value: v, final: true });
+        return { playerId: id, value: v, text: v.toFixed(1) + 's', order: order[id] };
+      });
+      sortRows(rows, true); rounds.push({ name: nm, rows: rows });
+      return rows;
+    }
+    function duel(a1, b1, nm) {
+      var rows = round([a1, b1], nm);
+      return cutWithTies(rows, 1, true, tiebreak)[0].playerId;
+    }
+    var w;
+    if (field.length === 2) w = duel(field[0], field[1], 'Final');
+    else {
+      var q = round(field, 'Qualifying Round'), nQ = field.length >= 4 ? 4 : 2;
+      var adv = cutWithTies(q, nQ, true, tiebreak).map(function (x) { return x.playerId; });
+      if (nQ === 4) { var s1 = duel(adv[0], adv[3], 'Semifinal 1'), s2 = duel(adv[1], adv[2], 'Semifinal 2'); w = duel(s1, s2, 'Final'); }
+      else w = duel(adv[0], adv[1], 'Final');
+    }
+    var fr = rounds.filter(function (x) { return x.name === 'Final'; })[0], wt = fr.rows.filter(function (x) { return x.playerId === w; })[0];
+    feed.push({ round: 'Final', playerId: w, text: name(player(save, w)) + ' wins the Skills Challenge with a final time of ' + wt.value.toFixed(1) + ' seconds!', winner: true });
+    return { kind: 'contest', format: 'course-6', unit: 's', lowWins: true, field: field.slice(), rounds: rounds, feed: feed, winnerId: w, winningTime: wt.value };
+  }
 
   var CONTESTS = { three: threePoint, dunk: dunk, skills: skills };
-  /** Simulate a contest (deterministic) and record it. */
+  function fieldOf(save, Y, key) {
+    var rec = store(save).seasons[Y], ro = rec && rec.rosters;
+    return ro && Array.isArray(ro[key]) ? ro[key] : null;
+  }
+  /** A contest's field on competition day: anyone hurt or off a roster since the invitation is replaced (CONFIG order). */
+  function contestReady(save, Y, key) {
+    var rec = store(save).seasons[Y], ro = rec && rec.rosters, field = fieldOf(save, Y, key);
+    if (!field || !field.length) return field;
+    var dt = dates(save, Y), ok = healthyOn(save, dt && dt.saturday), changed = false;
+    var next = field.map(function (id) {
+      var p = player(save, id);
+      if (p && p.teamId && ok(p)) return id;
+      var taken = {}; field.forEach(function (x) { taken[x] = 1; });
+      var alt = invite(save, Y, key, field.length + 6).ids.filter(function (x) { return !taken[x]; })[0] || null;
+      (ro.fieldChanges || (ro.fieldChanges = [])).push({ key: key, playerId: id, replacementId: alt, date: save.calendar.currentDate });
+      news(save, 'all-star-field', Y + ':' + key + ':out:' + id, { kind: 'withdraw', key: key, name: CONTEST_NAMES[key], playerId: id, replacementId: alt });
+      changed = true;
+      return alt;
+    }).filter(Boolean);
+    if (changed) ro[key] = next;
+    return next;
+  }
+  // fatigue from taking part: a small energy cost (HDEnergy condition), far less than a game. Not logged as a game
+  // (no minutes were played); runContest records a contest once, so this happens once.
+  function contestEnergy(save, Y, key, res) {
+    var E = Energy(); if (!E || !E.cond) return;
+    var cost = CONFIG.energy[key] || 2;
+    res.field.forEach(function (id) { var p = player(save, id); if (p && p.teamId) { var c = E.cond(p); c.energy = Math.max(0, Math.round((c.energy - cost) * 10) / 10); } });
+  }
+  /** Simulate a contest (deterministic) and record it. A cancelled competition records why. */
   function runContest(save, key) {
     var Y = save.calendar.seasonYear, rec = seasonRec(save, Y);
     if (rec.results[key]) return rec.results[key];
-    var res = CONTESTS[key](save, Y);
+    var res = previewContest(save, key);
     rec.results[key] = res;
-    var ev = EVENTS.filter(function (e) { return e.key === key; })[0];
-    var w = player(save, res.winnerId);
-    if (deps().news && w && w.teamId) deps().news.record(save, { type: 'award', key: 'allstar:' + Y + ':' + key, data: { playerId: res.winnerId, award: 'the ' + Season().label(Y) + ' ' + ev.name + ' champion' } });
+    if (res.cancelled) return res;
+    contestEnergy(save, Y, key, res);
+    var w = player(save, res.winnerId), yr = gameYear(save, Y);
+    var fin = res.rounds.filter(function (x) { return x.name === 'Final'; })[0], wr = fin && fin.rows.filter(function (x) { return x.playerId === res.winnerId; })[0];
+    if (w) news(save, 'all-star-contest', Y + ':' + key, { key: key, name: CONTEST_NAMES[key], year: yr, playerId: res.winnerId, value: wr ? wr.value : null, max: res.max || null });
     return res;
   }
-  /** Preview a contest without recording it (Watch Live plays it back, then records). */
-  function previewContest(save, key) { return CONTESTS[key](save, save.calendar.seasonYear); }
+  /** Run a contest without recording it (Watch plays it back, then records the same result). */
+  function previewContest(save, key) {
+    var Y = save.calendar.seasonYear, field = contestReady(save, Y, key);
+    if (!field || field.length < 2) {
+      var ro = store(save).seasons[Y] && store(save).seasons[Y].rosters;
+      return { kind: 'contest', cancelled: true, reason: (ro && ro.fieldNotes && ro.fieldNotes[key]) || 'Cancelled: fewer than two healthy players could take part.', field: field || [], rounds: [], feed: [], winnerId: null };
+    }
+    return CONTESTS[key](save, Y, field);
+  }
   function Season() { return deps().season; }
+
+  /* --- history: profile honors and all-time records -------------------------------- */
+  function seasonYears(save) {
+    var st = save.allStar && save.allStar.seasons;
+    return Object.keys(st || {}).filter(function (y) { return st[y] && (st[y].rosters || Object.keys(st[y].results || {}).length); }).map(Number).sort(function (a, b) { return b - a; });
+  }
+  // the players who competed in a recorded contest (older results have no field: the first round's rows)
+  function competed(res) {
+    if (!res || res.kind !== 'contest' || res.cancelled) return [];
+    if (Array.isArray(res.field)) return res.field.slice();
+    return res.rounds && res.rounds[0] ? res.rounds[0].rows.map(function (r) { return r.playerId; }) : [];
+  }
+  // the All-Star Game box score (game logs of All-Star games are never pruned), or null
+  function gameBox(save, Y) {
+    var L = deps().log, rec = L && L.get(save, gameId(Y, 'game'));
+    return rec ? L.box(rec) : null;
+  }
+  // named a starter: chosen as one, or moved into the starting lineup for a withdrawn starter
+  function startersIn(ro) {
+    if (!ro || !ro.selections) return [];
+    var ids = ro.selections.filter(function (x) { return x.role === 'starter'; }).map(function (x) { return x.playerId; });
+    (ro.withdrawals || []).forEach(function (w) { if (w.promotedId) ids.push(w.promotedId); });
+    return ids;
+  }
+  /**
+   * A player's All-Star record -> { selections, starts, appearances, asmvp, contests: { dunk|three|skills: { wins, entries } } }
+   * (each a list of season years). A selection is being named an All-Star (replacements included); an
+   * appearance is playing in the game (the box score); a start is being named a starter.
+   */
+  function honorsOf(save, pid) {
+    var st = save.allStar && save.allStar.seasons, out = { selections: [], starts: [], appearances: [], asmvp: [], contests: { dunk: { wins: [], entries: [] }, three: { wins: [], entries: [] }, skills: { wins: [], entries: [] } } };
+    seasonYears(save).slice().reverse().forEach(function (Y) {
+      var rec = st[Y], ro = rec.rosters, res = rec.results || {};
+      if (selectedIn(rec).indexOf(pid) !== -1) out.selections.push(Y);
+      if (startersIn(ro).indexOf(pid) !== -1) out.starts.push(Y);
+      if (res.game) {
+        var box = gameBox(save, Y);
+        if (box && box.some(function (t) { return t.lines.some(function (l) { return l.playerId === pid && l.played; }); })) out.appearances.push(Y);
+        if (res.game.mvp && res.game.mvp.playerId === pid) out.asmvp.push(Y);
+      }
+      ['dunk', 'three', 'skills'].forEach(function (k) {
+        if (competed(res[k]).indexOf(pid) !== -1) out.contests[k].entries.push(Y);
+        if (res[k] && res[k].winnerId === pid) out.contests[k].wins.push(Y);
+      });
+    });
+    return out;
+  }
+  /**
+   * All-time records -> { most: { selections, starts, asmvp, dunk, three, skills: [{ playerId, n }] },
+   *   gamePts: [{ playerId, Y, pts }], three: [{ playerId, Y, value, round }], skills: [{ playerId, Y, value, round }] }
+   * Top `n` each (ties at the line kept). The 3-Point and Skills records compare only results in today's
+   * formats (34-point racks; the six-stage course): older contests used other scoring and aren't ranked with them.
+   */
+  function records(save, n) {
+    n = n || 10;
+    var st = save.allStar && save.allStar.seasons, tally = { selections: {}, starts: {}, asmvp: {}, dunk: {}, three: {}, skills: {} }, gamePts = [], three = [], skl = [];
+    function add(k, id) { tally[k][id] = (tally[k][id] || 0) + 1; }
+    seasonYears(save).forEach(function (Y) {
+      var rec = st[Y], res = rec.results || {};
+      selectedIn(rec).forEach(function (id) { add('selections', id); });
+      startersIn(rec.rosters).forEach(function (id) { add('starts', id); });
+      if (res.game) {
+        if (res.game.mvp) add('asmvp', res.game.mvp.playerId);
+        (gameBox(save, Y) || []).forEach(function (t) { t.lines.forEach(function (l) { if (l.played) gamePts.push({ playerId: l.playerId, Y: Y, pts: l.pts }); }); });
+      }
+      ['dunk', 'three', 'skills'].forEach(function (k) { if (res[k] && res[k].winnerId) add(k, res[k].winnerId); });
+      if (res.three && res.three.format === 'racks-34') res.three.rounds.forEach(function (r) { if (!/^Shoot-off/.test(r.name)) r.rows.forEach(function (x) { three.push({ playerId: x.playerId, Y: Y, value: x.value, round: r.name }); }); });
+      if (res.skills && res.skills.format === 'course-6') res.skills.rounds.forEach(function (r) { if (!/^Tiebreaker/.test(r.name)) r.rows.forEach(function (x) { skl.push({ playerId: x.playerId, Y: Y, value: x.value, round: r.name }); }); });
+    });
+    function top(list, key, low) {
+      list.sort(function (a, b) { return (low ? a[key] - b[key] : b[key] - a[key]) || a.Y - b.Y || String(a.playerId).localeCompare(String(b.playerId)); });
+      if (list.length <= n) return list;
+      var line = list[n - 1][key];
+      return list.filter(function (x, i) { return i < n || x[key] === line; });
+    }
+    var most = {};
+    Object.keys(tally).forEach(function (k) { most[k] = top(Object.keys(tally[k]).map(function (id) { return { playerId: id, n: tally[k][id], Y: 0 }; }), 'n'); });
+    return { most: most, gamePts: top(gamePts, 'pts'), three: top(three, 'value'), skills: top(skl, 'value', true) };
+  }
 
   /** Simulate an event instantly. */
   function simulate(save, key) {
@@ -912,5 +1272,6 @@
   return { EVENTS: EVENTS, STYLE: STYLE, CONFIG: CONFIG, host: host, assignHost: assignHost, hostHistory: hostHistory, announceIfDue: announceIfDue, dates: dates, events: events, eventsOn: eventsOn, gameId: gameId, rosters: rosters, identity: identity, teamsFor: teamsFor,
     timeline: timeline, voting: voting, chooseGame: chooseGame, performance: performance, checkWithdrawals: checkWithdrawals, selections: selections, selectedIn: selectedIn,
     careerSelections: careerSelections, upgradeRosters: upgradeRosters, coachAppearances: coachAppearances, gameRules: gameRules,
+    inviteAll: inviteAll, CONTEST_NAMES: CONTEST_NAMES, seasonYears: seasonYears, honorsOf: honorsOf, records: records, competed: competed, gameBox: gameBox, contestReady: contestReady,
     startGame: startGame, suspendGame: suspendGame, finishGame: finishGame, previewContest: previewContest, runContest: runContest, simulate: simulate, simulateDay: simulateDay, player: player };
 });
