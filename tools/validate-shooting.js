@@ -4,16 +4,19 @@
    later versions may change shooting again) and checks:
    - the league lands on NBA norms (2023-25: FG about 47%, 3P about 36% on 35–38 threes, about 21
      free throws at 78%, TS about 57.7): FG%, 3P%, threes attempted, free throws, TS and points per
-     team-game inside NBA bands, and FG%, 3P% and TS down from version 20 while threes go up;
+     team-game inside NBA bands, averaged over the 6 seeded leagues at version 21 (one league's
+     rosters swing FG% by almost a point: 46.0–46.9 over 8 seeds), and FG%, 3P% and TS down from
+     version 20 while threes go up (main league, both versions);
    - help defense on a high-usage scorer inside: high-usage players' inside shooting (rim / close)
      drops more from version 20 than low-usage players' (a low-usage rim runner keeps his
      efficiency), while players with 28%+ usage still shoot 1+ TS point above the league (pooled over
-     this league and two more seeded leagues at version 21: one league's group is too small);
+     the 6 leagues at version 21: one league's group of 10–18 swings from +0.1 to +1.8, and even
+     3 leagues pooled can land under the bar by chance);
    - stars still stand out: players rated 85+ shoot 1.5+ points of TS above the league and the
      scoring leader stays at 26+ PPG;
    - the rest holds: turnovers steady, blocks in the NBA range (4.3–5.6 a team);
    - versions are gated: a version 20 game replays identically, and the same game at 21 differs.
-   node tools/validate-shooting.js [games=1230] */
+   node tools/validate-shooting.js [games=1230]   (~2.5 min) */
 'use strict';
 var path = require('path');
 var R = path.resolve(__dirname, '..');
@@ -81,26 +84,32 @@ var a = measure(20), b = measure(SV), L0 = a.L, L = b.L;
 var line = function (v, X) { return '  v' + v + '  PTS ' + f(X.pts) + '  FG ' + pct(X.fgPct) + '%  3P ' + f(X.tp) + '/' + f(X.tpa) + ' ' + pct(X.tpPct) + '%  FT ' + f(X.ft) + '/' + f(X.fta) + ' ' + pct(X.ftPct) + '%  TS ' + pct(X.ts) + '  TOV ' + f(X.tov) + '  BLK ' + f(X.blk); };
 console.log(line(20, L0)); console.log(line(SV, L));
 
-ok(L.fgPct >= 0.46 && L.fgPct <= 0.48 && L.fgPct < L0.fgPct - 0.01, 'FG% down to the NBA range, 46–48% (' + pct(L0.fgPct) + ' → ' + pct(L.fgPct) + ')');
-ok(L.tpPct >= 0.35 && L.tpPct <= 0.372 && L.tpPct < L0.tpPct - 0.01, '3P% down to the NBA range, 35–37.2% (' + pct(L0.tpPct) + ' → ' + pct(L.tpPct) + ')');
-ok(L.tpa >= 34 && L.tpa <= 39.5 && L.tpa > L0.tpa + 2, 'more threes, 34–39.5 a team (' + f(L0.tpa) + ' → ' + f(L.tpa) + ')');
-ok(L.fta >= 19.5 && L.fta <= 23.5 && L.ftPct >= 0.75 && L.ftPct <= 0.8, 'free throws: 19.5–23.5 a team at 75–80% (' + f(L.fta) + ' at ' + pct(L.ftPct) + '%)');
-ok(L.ts >= 0.565 && L.ts <= 0.585 && L.ts < L0.ts - 0.008, 'true shooting down to the NBA range, 56.5–58.5 (' + pct(L0.ts) + ' → ' + pct(L.ts) + ')');
-ok(L.pts >= 106 && L.pts <= 118, 'points per team-game 106–118 (' + f(L0.pts) + ' → ' + f(L.pts) + ')');
+// the same game counts in 5 more seeded leagues at version SV: the NBA bands use the mean of all 6
+var extra = ['shooting-check-2', 'shooting-check-3', 'shooting-check-4', 'shooting-check-5', 'shooting-check-6'].map(function (sd) { league(sd); return measure(SV); });
+league('shooting-check');   // back to the main league for the checks below
+var all = [b].concat(extra), M = {};
+['fgPct', 'tpPct', 'tpa', 'fta', 'ftPct', 'ts', 'pts'].forEach(function (k) { M[k] = all.reduce(function (x, m) { return x + m.L[k]; }, 0) / all.length; });
+console.log('  v' + SV + ' over 6 leagues: PTS ' + f(M.pts) + '  FG ' + pct(M.fgPct) + '%  3P ' + f(M.tpa) + ' att ' + pct(M.tpPct) + '%  FT ' + f(M.fta) + ' at ' + pct(M.ftPct) + '%  TS ' + pct(M.ts) +
+  '  (FG by league ' + all.map(function (m) { return pct(m.L.fgPct); }).join(', ') + ')');
+
+ok(M.fgPct >= 0.46 && M.fgPct <= 0.48 && L.fgPct < L0.fgPct - 0.01, 'FG% down to the NBA range, 46–48% (main league ' + pct(L0.fgPct) + ' → ' + pct(L.fgPct) + '; 6 leagues ' + pct(M.fgPct) + ')');
+ok(M.tpPct >= 0.35 && M.tpPct <= 0.372 && L.tpPct < L0.tpPct - 0.01, '3P% down to the NBA range, 35–37.2% (main league ' + pct(L0.tpPct) + ' → ' + pct(L.tpPct) + '; 6 leagues ' + pct(M.tpPct) + ')');
+ok(M.tpa >= 34 && M.tpa <= 39.5 && L.tpa > L0.tpa + 2, 'more threes, 34–39.5 a team (main league ' + f(L0.tpa) + ' → ' + f(L.tpa) + '; 6 leagues ' + f(M.tpa) + ')');
+ok(M.fta >= 19.5 && M.fta <= 23.5 && M.ftPct >= 0.75 && M.ftPct <= 0.8, 'free throws: 19.5–23.5 a team at 75–80% (6 leagues ' + f(M.fta) + ' at ' + pct(M.ftPct) + '%)');
+ok(M.ts >= 0.565 && M.ts <= 0.585 && L.ts < L0.ts - 0.008, 'true shooting down to the NBA range, 56.5–58.5 (main league ' + pct(L0.ts) + ' → ' + pct(L.ts) + '; 6 leagues ' + pct(M.ts) + ')');
+ok(M.pts >= 106 && M.pts <= 118, 'points per team-game 106–118 (main league ' + f(L0.pts) + ' → ' + f(L.pts) + '; 6 leagues ' + f(M.pts) + ')');
 
 var hi = same(a, b, function (r) { return r.usg >= 25 && r.inA >= 100; }), lo = same(a, b, function (r) { return r.usg < 20 && r.inA >= 100; });
 var dHi = inside(hi[0]) - inside(hi[1]), dLo = inside(lo[0]) - inside(lo[1]);
 ok(hi[0].length >= 10 && lo[0].length >= 10 && dHi > dLo + 0.008, 'help defense: inside FG% drops more for 25%+ usage (' + pct(inside(hi[0])) + ' → ' + pct(inside(hi[1])) + ', ' + hi[0].length + ' players) than under 20% (' + pct(inside(lo[0])) + ' → ' + pct(inside(lo[1])) + ', ' + lo[0].length + ')');
-// a group this small swings with one league's rosters: pooled over this league and two more (version SV only)
-var use28 = b.rows.filter(function (r) { return r.usg >= 28; }), leagueTs = [L.ts], per = [pct(ts(use28)) + ' vs ' + pct(L.ts)];
-['shooting-check-2', 'shooting-check-3'].forEach(function (sd) {
-  league(sd);
-  var m = measure(SV), u = m.rows.filter(function (r) { return r.usg >= 28; });
+// a group this small swings with one league's rosters: pooled over the 6 leagues (version SV only)
+var use28 = [], leagueTs = [], per = [];
+all.forEach(function (m) {
+  var u = m.rows.filter(function (r) { return r.usg >= 28; });
   use28 = use28.concat(u); leagueTs.push(m.L.ts); per.push(pct(ts(u)) + ' vs ' + pct(m.L.ts));
 });
-league('shooting-check');   // back to the main league for the checks below
 var avgTs = leagueTs.reduce(function (x, y) { return x + y; }, 0) / leagueTs.length;
-ok(use28.length >= 15 && ts(use28) >= avgTs + 0.01, 'players at 28%+ usage stay efficient: 1+ TS point above the league, over 3 leagues (' + pct(ts(use28)) + ' vs ' + pct(avgTs) + ', ' + use28.length + ' players; by league ' + per.join(', ') + ')');
+ok(use28.length >= 15 && ts(use28) >= avgTs + 0.01, 'players at 28%+ usage stay efficient: 1+ TS point above the league, over 6 leagues (' + pct(ts(use28)) + ' vs ' + pct(avgTs) + ', ' + use28.length + ' players; by league ' + per.join(', ') + ')');
 var stars = b.rows.filter(function (r) { return r.ovr >= 85; });
 ok(stars.length >= 5 && ts(stars) >= L.ts + 0.015, 'players rated 85+ still shoot 1.5+ TS points above the league (' + pct(ts(stars)) + ' vs ' + pct(L.ts) + ', ' + stars.length + ' players)');
 var lead = b.rows.reduce(function (m, r) { return Math.max(m, r.ppg); }, 0);
