@@ -95,3 +95,12 @@
 .th-rec td > span > .th-tag { margin-left: 0.4rem; }
 .th-award-sum { margin: 0 0 0.6rem; }
 @media (prefers-reduced-motion: reduce) { .th-fold > .th-fold-sum::before { transition: none; } }
+
+/* Retired numbers (scripts/jerseys.js) */
+.th-jerseys { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+.th-jersey { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.75rem; border-radius: var(--radius); background: var(--surface-raised); }
+.th-jersey-num { flex: none; min-width: 3rem; font-size: 2rem; font-weight: 800; line-height: 1; text-align: center; color: var(--accent); font-variant-numeric: tabular-nums; }
+.th-jersey-body { min-width: 0; }
+.th-jersey-name { margin: 0; font-weight: 700; color: var(--text); }
+.th-jersey-meta { margin: 0.15rem 0 0; font-size: 0.8125rem; color: var(--text-soft); }
+.th-jersey-why { margin: 0.35rem 0 0; font-size: 0.8125rem; color: var(--text-muted); line-height: 1.4; }

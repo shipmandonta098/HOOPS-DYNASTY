@@ -885,6 +885,8 @@
 
   function freeJersey(save, teamId, n) {
     var taken = {}; roster(save, teamId).forEach(function (q) { taken[q.jerseyNumber] = true; });
+    var Jy = typeof HDJerseys !== 'undefined' ? HDJerseys : typeof module === 'object' && module.exports ? require('./jerseys.js') : null;  // eslint-disable-line no-undef
+    if (Jy) return Jy.pick(save, teamId, n, taken, JERSEYS);     // never a number the franchise retired
     if (!taken[n]) return n;
     for (var i = 0; i < JERSEYS.length; i++) if (!taken[JERSEYS[i]]) return JERSEYS[i];
     for (var j = 0; j < 100; j++) if (!taken[j]) return j;

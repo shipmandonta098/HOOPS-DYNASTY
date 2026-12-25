@@ -23,8 +23,10 @@
    Dynasty): Tragic Death Events (off by default); with them on, the Annual
    Tragic Death Rate with the expected events a year (today's eligible people
    in Settings; per 1,000 eligible people in New Dynasty) and the Eligible
-   Population (active players, retired players, coaches, owners). Settings adds
-   the notice that changes apply from now on.
+   Population (active players, retired players, coaches, owners). Before them,
+   AI League Activity: AI-to-AI Trade Frequency (×, with what the value means
+   and, in Settings, last season's AI-to-AI trades) and AI Jersey Retirements.
+   Settings adds the notice that changes apply from now on.
 
    HDLifeSettingsUI.build(opts) -> { sections, values(), set(rules), refresh() -> { errors },
                                      showErrors(errors), focusError(), KEYS }
@@ -42,15 +44,15 @@
   var el = dom.el;
   function L() { return window.HDLifeRules; }
 
-  var LEAGUE_DEFAULT_TEXT = 'League Events defaults filled in (tragic death events off; 0.02% a year when on, for active and retired players, coaches and owners).';
+  var LEAGUE_DEFAULT_TEXT = 'League Events defaults filled in (AI-to-AI trade frequency 1.00×, AI jersey retirements on, tragic death events off; 0.02% a year when on, for active and retired players, coaches and owners).';
   var DEFAULT_TEXT = 'Player Life Events defaults filled in (Sibling Rate 2%, Child Rate 2%; pregnancy events on at 1% a year, maternity leave 180–365 days with 30–120 days of postpartum recovery, 100% salary protection, replacements and cap relief on).';
 
   function build(opts) {
     var LR = L(), pre = opts.prefix, nodes = {}, league = opts.group === 'league';
-    var KEYS = league ? LR.DEATH_KEYS : LR.KEYS.filter(function (k) { return LR.DEATH_KEYS.indexOf(k) === -1; });
+    var KEYS = league ? LR.LEAGUE_KEYS : LR.KEYS.filter(function (k) { return LR.LEAGUE_KEYS.indexOf(k) === -1; });
     var r0 = LR.normalize(Object.assign({}, window.HDDynasty.DEFAULT_RULES, opts.rules || {}));
 
-    function unit(k) { return LR.TYPES[k] === 'days' ? 'days' : '%'; }
+    function unit(k) { return LR.TYPES[k] === 'days' ? 'days' : LR.TYPES[k] === 'mult' ? '×' : '%'; }
     function field(k, help) {
       var fid = pre + '-' + k, n = nodes[k] = {}, days = LR.TYPES[k] === 'days';
       n.input = el('input', { class: 'hd-input lf-num', type: 'text', inputmode: days || LR.TYPES[k] === 'pct' ? 'numeric' : 'decimal', maxlength: '6', id: fid, value: String(r0[k]), 'data-life': k,
@@ -60,7 +62,7 @@
       return n.wrap = el('div', { class: 'hd-field lf-field' }, [
         el('div', { class: 'lf-field-head' }, [
           el('label', { class: 'hd-label', for: fid, text: LR.LABELS[k] }),
-          el('button', { class: 'hd-btn is-quiet lf-restore', type: 'button', 'data-life-restore': k, text: 'Default (' + LR.DEFAULTS[k] + (days ? ' days' : '%') + ')' })
+          el('button', { class: 'hd-btn is-quiet lf-restore', type: 'button', 'data-life-restore': k, text: 'Default (' + (LR.TYPES[k] === 'mult' ? LR.DEFAULTS[k].toFixed(2) + '×' : LR.DEFAULTS[k] + (days ? ' days' : '%')) + ')' })
         ]),
         el('span', { class: 'lf-num-wrap' }, [n.input, el('span', { class: 'lf-pct', 'aria-hidden': 'true', text: unit(k) })]),
         help === false ? el('span', { id: fid + '-help', hidden: '' }) : el('p', { class: 'hd-hint', id: fid + '-help', text: help || LR.HELP[k] }),
@@ -93,7 +95,11 @@
     var deathBox, sections;
     if (league) {
       var popHelp = pre + '-pop-help';
-      sections = [el('section', { class: 'hd-panel gs-panel lf-panel', 'aria-labelledby': pre + '-death-h' }, [
+      sections = [el('section', { class: 'hd-panel gs-panel lf-panel', 'aria-labelledby': pre + '-ai-h' }, [
+        el('h3', { class: 'hd-eyebrow', id: pre + '-ai-h', text: 'AI League Activity' }),
+        field('aiTradeFrequency'),
+        toggle('aiJerseys')
+      ]), el('section', { class: 'hd-panel gs-panel lf-panel', 'aria-labelledby': pre + '-death-h' }, [
         el('h3', { class: 'hd-eyebrow', id: pre + '-death-h', text: 'Tragic Death Events' }),
         el('p', { class: 'hd-hint', text: 'Career statistics, records, family ties and Hall of Fame eligibility are always kept; honors are never automatic.' }),
         toggle('deathEvents'),
@@ -149,6 +155,14 @@
     function values() { var v = {}; KEYS.forEach(function (k) { v[k] = nodes[k].input.value.trim().replace(/%$/, ''); }); return v; }
 
     function refreshLeague(v, errs) {
+      var te = nodes.aiTradeFrequency.est, f = Number(v.aiTradeFrequency), T = window.HDTrades;
+      if (errs.aiTradeFrequency) te.textContent = '';
+      else {
+        var words = f === 0 ? 'Off: CPU teams never trade with each other (they still trade with you).' : f < 1 ? 'A quieter market: about ' + Math.round(f * 100) + '% of the standard pace.'
+          : f === 1 ? 'The standard pace.' : f <= 2 ? 'A busier market: about ' + fmt2(f) + '× the standard pace.' : 'A very active market: CPU teams look for deals almost daily.';
+        var last = opts.save && T && T.aiTradeCount && opts.save.calendar ? T.aiTradeCount(opts.save, opts.save.calendar.seasonYear - 1) : null;
+        te.textContent = words + (f > 0 ? ' Each team still makes at most one trade a month.' : '') + (last != null && opts.save.calendar.seasonYear > opts.save.calendar.startYear ? ' Last season: ' + last + ' AI-to-AI ' + (last === 1 ? 'trade' : 'trades') + '.' : '');
+      }
       deathBox.hidden = v.deathEvents !== 'on';
       var est = nodes.deathRate.est, x = Number(v.deathRate), X = window.HDDeaths;
       if (errs.deathRate) { est.textContent = ''; return; }
@@ -203,7 +217,7 @@
         var n = nodes[KEYS[i]];
         if (n.input.getAttribute('aria-invalid') !== 'true') continue;
         // never focus a hidden field
-        if (league) { if (KEYS[i] !== 'deathEvents') deathBox.hidden = false; }
+        if (league) { if (LR.DEATH_KEYS.indexOf(KEYS[i]) > 0) deathBox.hidden = false; }
         else if (LR.MATERNITY_KEYS.indexOf(KEYS[i]) !== -1) { pregBox.hidden = false; if (KEYS[i] !== 'lifeMaternityLeave' && LR.MATERNITY_KEYS.indexOf(KEYS[i]) > 2) leaveBox.hidden = false; }
         n.input.focus(); return true;
       }

@@ -8,7 +8,8 @@
      players:  { playerId: [stint] }                 one record per season x competition x team
        stint = { playerId, seasonYear, seasonLabel, age (on Feb 1 of the season's
                  final year), teamId, teamAbbr (as it was then), position,
-                 competition: 'regular'|'playoffs'|'preseason', firstDate,
+                 competition: 'regular'|'playoffs'|'preseason', firstDate, jersey (the number
+                 worn when the stint began; stints from before it was recorded have none),
                  g, gs, mp, fg, fga, tp, tpa, ft, fta, orb, drb, ast, stl, blk, tov, pf, pts }
      teams:    { 'season|comp|teamId': { g, mp, team{...}, opp{...},          advanced-stat context
                    lead?: { g, sec, sum } } }   score margin × seconds over the games that recorded it
@@ -134,6 +135,7 @@
           st = { playerId: l.playerId, seasonYear: year, seasonLabel: Season.label(year), age: seasonAge(p.birthDate, year),
             teamId: side.teamId, teamAbbr: team.abbreviation || '—', position: p.position || null, competition: comp,
             firstDate: game.date || save.calendar.currentDate, g: 0, gs: 0, mp: 0 };
+          if (Number.isInteger(p.jerseyNumber)) st.jersey = p.jerseyNumber;   // the number worn (scripts/jerseys.js)
           COUNT.forEach(function (k) { st[k] = 0; });
           list.push(st);
         }

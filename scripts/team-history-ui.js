@@ -19,7 +19,8 @@
      season, team; game records open the box score), Awards (official
      winners recorded with this franchise), Head Coaches and General Managers
      (tenure, record for the games they were in charge, playoffs, titles,
-     Coach / Executive of the Year), Rivalries (scripts/rivalries-ui.js teamSection: every
+     Coach / Executive of the Year), Retired Numbers (scripts/jerseys.js retiredFor: number,
+     player, date, seasons there and why, oldest first), Rivalries (scripts/rivalries-ui.js teamSection: every
      rivalry on record with intensity, class, peak, all-time and series records from this
      franchise's side; History opens it in League › Rivalries), Head-to-Head (scripts/
      head-to-head-ui.js teamSection: overview, a sortable table of every opponent faced with the
@@ -609,6 +610,26 @@
     return true;
   }
 
+  // Retired numbers (scripts/jerseys.js): the number, the player and why, oldest first
+  function retiredNumbers(save, teamId) {
+    var rows = window.HDJerseys.retiredFor(save, teamId), S = window.HDSeason;
+    return fold('jerseys', 'Retired Numbers', [
+      rows.length ? el('ul', { class: 'th-jerseys' }, rows.map(function (r) {
+        return el('li', { class: 'th-jersey' }, [
+          el('span', { class: 'th-jersey-num', 'aria-hidden': 'true', text: String(r.number) }),
+          el('div', { class: 'th-jersey-body' }, [
+            el('p', { class: 'th-jersey-name' }, [el('span', { class: 'hd-visually-hidden', text: 'No. ' + r.number + ', ' }),
+              el('button', { class: 'th-link pp-trigger', type: 'button', 'data-player-id': r.playerId, 'aria-haspopup': 'dialog', text: r.name }), hofBadge(r.playerId)]),
+            el('p', { class: 'th-jersey-meta', text: 'Retired ' + S.formatDate(r.date, 'long') + ' · ' + r.seasons + (r.seasons === 1 ? ' season' : ' seasons') + ' here' }),
+            r.reasons.length ? el('p', { class: 'th-jersey-why', text: r.reasons.filter(function (x) { return !/^\d+ seasons? with the franchise$/.test(x); }).join(' · ') }) : null
+          ])
+        ]);
+      })) : el('p', { class: 'th-empty', text: 'No numbers retired yet.' }),
+      el('p', { class: 'th-legend', text: (teamId === save.userTeamId ? 'The AI never retires a number for your franchise. ' : '') +
+        'CPU-run franchises consider their greats a season after they retire, on what they did here: seasons, franchise records, titles, honors and playoffs. The Hall of Fame isn’t required. A retired number is never issued again (League Rules › League Events).' })
+    ]);
+  }
+
   // The Hall of Fame badge (hall-of-fame-ui.js) after a member's name
   var hofSave = null;
   function hofBadge(id) { return window.HDHallOfFameUI && hofSave ? window.HDHallOfFameUI.badge(hofSave, id) : null; }
@@ -641,6 +662,7 @@
       root.appendChild(recordsPanel(save, state.teamId));
       root.appendChild(awardsPanel(save, state.teamId));
       var hp = honorsPanel(save, state.teamId); if (hp) root.appendChild(hp);
+      if (window.HDJerseys) root.appendChild(retiredNumbers(save, state.teamId));
       if (window.HDHallOfFameUI) root.appendChild(fold('hof', 'Franchise Hall of Fame', [
         window.HDHallOfFameUI.franchiseSection(save, state.teamId),
         el('p', { class: 'th-legend', text: 'Hall of Fame members who played for this franchise, with only what they did here: seasons, totals and championships with this franchise, and awards from seasons spent mostly here.' })
