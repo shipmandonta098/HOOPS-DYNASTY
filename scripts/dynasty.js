@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 70;
+  var SCHEMA_VERSION = 71;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -124,6 +124,7 @@
       family: dep('HDFamily', './family.js'),
       maternity: dep('HDMaternity', './maternity.js'),
       deaths: dep('HDDeaths', './deaths.js'),
+      jerseys: dep('HDJerseys', './jerseys.js'),
       compareSaved: dep('HDPlayerCompareSaved', './player-compare-saved.js'),
       rivalries: dep('HDRivalries', './rivalries.js')
     };
@@ -771,7 +772,8 @@
       case 'tendOrb': case 'tendFoul': case 'tendAssist': case 'tendMid': case 'tendInside': case 'tendDunk': case 'tendFastBreak': case 'tendIso': return TZM.valueLabel(key, value);
       case 'lifeSiblingRate': case 'lifeChildRate': case 'lifePregnancy': case 'lifePregnancyRate': case 'lifeMaternityLeave': case 'lifeLeaveMin': case 'lifeLeaveMax':
       case 'lifeRecoveryMin': case 'lifeRecoveryMax': case 'lifeSalaryProtection': case 'lifeReplacements': case 'lifeCapRelief':
-      case 'deathEvents': case 'deathRate': case 'deathPlayers': case 'deathRetired': case 'deathCoaches': case 'deathOwners': return LIFE.valueLabel(key, value);
+      case 'deathEvents': case 'deathRate': case 'deathPlayers': case 'deathRetired': case 'deathCoaches': case 'deathOwners':
+      case 'aiTradeFrequency': case 'aiJerseys': return LIFE.valueLabel(key, value);
       case 'allStarHostTeam': if (!value) return '—'; var ht = deps().teams && deps().teams.defaultLeague().filter(function (t) { return t.id === value; })[0]; return ht ? ht.city : 'the chosen franchise city';
       case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
       case 'expansionPerYear': return value + (value === 1 ? ' franchise' : ' franchises');
@@ -2493,6 +2495,14 @@
       s.schemaVersion = 62;
       return s;
     },
+    // 70 -> 71: AI league activity (Settings › League Events): AI-to-AI trade frequency 1.00 (the pace the
+    // league already had) and AI jersey retirements on (scripts/jerseys.js: considered from the next rollover).
+    70: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) ['aiTradeFrequency', 'aiJerseys'].forEach(function (k) { if (r[k] === undefined) r[k] = LIFE.DEFAULTS[k]; });
+      s.schemaVersion = 71;
+      return s;
+    },
     // 69 -> 70: tragic death events (scripts/deaths.js) take their defaults: off, 0.02% a year when turned on,
     // active and retired players, coaches and owners eligible. Nothing happens until the user turns them on.
     69: function (s) {
@@ -2853,6 +2863,7 @@
     req(!deps().family || deps().family.isValid(d.family), 'Invalid family data.');
     req(!deps().maternity || deps().maternity.isValid(d.maternity), 'Invalid maternity data.');
     req(!deps().deaths || deps().deaths.isValid(d.deaths), 'Invalid death event data.');
+    req(!deps().jerseys || deps().jerseys.isValid(d.jerseys), 'Invalid retired jersey data.');
     req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
     req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
     req(d.pregameSnapshots === undefined || deps().snapshots.isValid(d.pregameSnapshots), 'Invalid pregame snapshots.');

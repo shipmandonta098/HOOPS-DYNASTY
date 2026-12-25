@@ -133,6 +133,14 @@
    chances (CONFIG.userOfferRate / cpuTradeRate) raised in the offseason, near the
    deadline and for block items; most talks find nothing. Fresh leagues: 2–6 offers
    to the user and 5–10 CPU-to-CPU trades before the deadline.
+   AI-to-AI Trade Frequency (league rule aiTradeFrequency, 0–5, default 1.00; Settings ›
+   League Events) scales the daily chance of CPU-to-CPU talks: p = base × f, where base is
+   the calibrated chance above (so 1.00 draws exactly as before and old games replay).
+   Above 1, the expected talks a day (base × f) are spread over up to CONFIG.maxCpuTalks
+   talks. 0 = no AI-to-AI trades (the draw still happens, so other streams don't shift).
+   It never changes valuation, acceptance margins, legality, salary matching, protections,
+   the deadline, the star-trade rules or cooldowns: each team still trades at most once per
+   CONFIG.cpuCooldownDays, which caps roster turnover at any setting.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -155,6 +163,7 @@
 })(typeof self !== 'undefined' ? self : this, function (deps) {
   'use strict';
   // the person's own pronouns (scripts/personnel.js; they/them when no gender is on record)
+  function Jy() { return typeof HDJerseys !== 'undefined' ? HDJerseys : typeof module === 'object' && module.exports ? require('./jerseys.js') : null; }  // eslint-disable-line no-undef
   function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
 
   var VERSION = 1;
@@ -173,6 +182,7 @@
     talksPerDay: 6,
     userOfferRate: 0.25,                           // daily chance a CPU GM looks for an offer to the user, before multipliers
     cpuTradeRate: 0.5,                             // daily chance two CPU GMs talk, before multipliers (most talks find nothing)
+    maxCpuTalks: 3,                                // AI-to-AI Trade Frequency above 1: at most this many CPU talks a day
     directionDays: 7,                              // directions are re-read weekly
     keepResolved: 40,
     // [absolute, relative to what the CPU gives up] gain a CPU needs, by difficulty (against you)
@@ -1584,6 +1594,7 @@
       swapBook(save)[sid] = { id: sid, year: f.year, round: f.round, favored: sw.favored, subject: sw.subject, created: today(save), tradeId: id, status: 'active',
         holder0: sw.to, grantor0: sw.from };
     });
+    if (Jy()) traded.forEach(function (x) { Jy().protect(save, x.to, x.p); });   // never a number the new franchise retired (scripts/jerseys.js)
     if (Rep()) { Rep().onTrade(save, deal.teams[0], deal.teams[1]); traded.forEach(function (x) { Rep().onTraded(save, x.from, x.p, x.c); }); }   // relations and agent trust
     // the user's designations follow his roster
     var s = store(save), user = save.userTeamId;
@@ -1678,6 +1689,12 @@
     return list[list.length - 1];
   }
   function recentlyChanged(save, tid, date) { var t = store(save).teams[tid]; return !!(t && t.since && deps().Season.daysBetween(t.since, date) <= 30); }
+  /** AI-to-AI Trade Frequency (league rule, Settings › League Events): 0–5, default 1. */
+  function tradeFrequency(save) {
+    var v = save.league && save.league.rules ? save.league.rules.aiTradeFrequency : undefined;
+    v = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : 1;
+    return isFinite(v) ? Math.max(0, Math.min(5, v)) : 1;
+  }
   function activity(save, date) {
     var d = deps(), ph = save.calendar.phase, dl = deadlineOf(save), m = 1;
     if (ph === 'offseason' || ph === 'preseason') m *= 1.6;
@@ -1777,7 +1794,7 @@
   /**
    * Daily (HDGameSim.advanceDay, own seeded stream): expire and revalidate proposals, re-read
    * team directions weekly, and maybe a CPU offer to the user and a CPU-to-CPU trade.
-   * -> { offer: Proposal | null, trade: result | null }
+   * -> { offer: Proposal | null, trade: result | null, trades?: [result] (extra talks above 1.00) }
    */
   function process(save, date) {
     if (!save.teams || !save.calendar) return { offer: null, trade: null };
@@ -1794,11 +1811,19 @@
     var m = activity(save, date);
     var blockBoost = s.block.players.length || s.block.picks.length ? 1.5 : 1;
     var wantOffer = r.chance(Math.min(0.6, CONFIG.userOfferRate * m * blockBoost));
-    var wantTrade = r.chance(Math.min(0.8, CONFIG.cpuTradeRate * m));
+    var f = tradeFrequency(save), base = Math.min(0.8, CONFIG.cpuTradeRate * m);
+    var wantTrade = r.chance(f <= 1 ? base * f : Math.min(0.95, base * f));
+    var extraTalks = 0;                            // only above 1.00, so the standard pace draws exactly as before
+    if (f > 1) { var left = base * f - Math.min(0.95, base * f); for (var x = 1; x < CONFIG.maxCpuTalks && left > 0; x++) { if (r.chance(Math.min(0.95, left))) extraTalks++; left -= 0.95; } }
     var weekly = Object.keys(s.teams).length === 0 || (save.teams || []).some(function (t) { var x = s.teams[t.id]; return !x || !x.checked || deps().Season.daysBetween(x.checked, date) >= CONFIG.directionDays; });
     if (weekly || wantOffer || wantTrade) { C = context(save); updateDirections(save, date, C); }
     if (wantOffer) out.offer = userOffer(save, date, C, r);
     if (wantTrade) { out.trade = cpuTrade(save, date, C, r); }
+    if (extraTalks) { C = context(save); if (!wantTrade && !weekly && !wantOffer) updateDirections(save, date, C); }
+    for (var e = 0; e < extraTalks; e++) {
+      var more = cpuTrade(save, date, C, r);
+      if (more) { (out.trades = out.trades || []).push(more); C = context(save); }
+    }
     s.proposals.forEach(function (p) {
       if (p.status === 'pending' && !validate(save, proposalDeal(save, p), C || (C = context(save))).ok) { p.status = 'invalid'; p.resolved = date; }
     });
@@ -1841,6 +1866,14 @@
     return items.slice().sort(function (a, b) { return cmp(b.date || '', a.date || '') || b.seq - a.seq; }).slice(0, (opts && opts.limit) || 30);
   }
 
+  /** Completed AI-to-AI trades (neither side the user's team) in season Y: the Settings estimate. */
+  function aiTradeCount(save, Y) {
+    var user = save.userTeamId;
+    return ((save.transactions && save.transactions.items) || []).filter(function (t) {
+      return t.type === 'trade' && !t.preDynasty && t.seasonYear === Y && t.fromTeamIds.concat(t.toTeamIds).indexOf(user) === -1;
+    }).length;
+  }
+
   function isValid(save) {
     var s = save.trades, k = save.draftPicks;
     if (s !== undefined) {
@@ -1868,6 +1901,6 @@
     searchPackage: searchPackage,    submit: submit, respond: respond, execute: execute,   // searchPackage: internal (tools/validate-star-trades.js)
     proposals: proposals, proposalState: proposalState, proposalDeal: proposalDeal, makeDeal: makeDeal, why: why,
     setStatus: setStatus, statusOf: statusOf, setPreference: setPreference, talksLeft: talksLeft,
-    process: process, onNewSeason: onNewSeason, overview: overview, pickBook: pickBook, history: history, isValid: isValid
+    process: process, tradeFrequency: tradeFrequency, aiTradeCount: aiTradeCount, onNewSeason: onNewSeason, overview: overview, pickBook: pickBook, history: history, isValid: isValid
   };
 });

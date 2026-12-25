@@ -609,6 +609,26 @@
     return true;
   }
 
+  // Retired numbers (scripts/jerseys.js): the number, the player and why, oldest first
+  function retiredNumbers(save, teamId) {
+    var rows = window.HDJerseys.retiredFor(save, teamId), S = window.HDSeason;
+    return fold('jerseys', 'Retired Numbers', [
+      rows.length ? el('ul', { class: 'th-jerseys' }, rows.map(function (r) {
+        return el('li', { class: 'th-jersey' }, [
+          el('span', { class: 'th-jersey-num', 'aria-hidden': 'true', text: String(r.number) }),
+          el('div', { class: 'th-jersey-body' }, [
+            el('p', { class: 'th-jersey-name' }, [el('span', { class: 'hd-visually-hidden', text: 'No. ' + r.number + ', ' }),
+              el('button', { class: 'th-link pp-trigger', type: 'button', 'data-player-id': r.playerId, 'aria-haspopup': 'dialog', text: r.name }), hofBadge(r.playerId)]),
+            el('p', { class: 'th-jersey-meta', text: 'Retired ' + S.formatDate(r.date, 'long') + ' · ' + r.seasons + (r.seasons === 1 ? ' season' : ' seasons') + ' here' }),
+            r.reasons.length ? el('p', { class: 'th-jersey-why', text: r.reasons.filter(function (x) { return !/^\d+ seasons? with the franchise$/.test(x); }).join(' · ') }) : null
+          ])
+        ]);
+      })) : el('p', { class: 'th-empty', text: 'No numbers retired yet.' }),
+      el('p', { class: 'th-legend', text: (teamId === save.userTeamId ? 'The AI never retires a number for your franchise. ' : '') +
+        'CPU-run franchises consider their greats a season after they retire, on what they did here: seasons, franchise records, titles, honors and playoffs. The Hall of Fame isn’t required. A retired number is never issued again (League Rules › League Events).' })
+    ]);
+  }
+
   // The Hall of Fame badge (hall-of-fame-ui.js) after a member's name
   var hofSave = null;
   function hofBadge(id) { return window.HDHallOfFameUI && hofSave ? window.HDHallOfFameUI.badge(hofSave, id) : null; }
@@ -641,6 +661,7 @@
       root.appendChild(recordsPanel(save, state.teamId));
       root.appendChild(awardsPanel(save, state.teamId));
       var hp = honorsPanel(save, state.teamId); if (hp) root.appendChild(hp);
+      if (window.HDJerseys) root.appendChild(retiredNumbers(save, state.teamId));
       if (window.HDHallOfFameUI) root.appendChild(fold('hof', 'Franchise Hall of Fame', [
         window.HDHallOfFameUI.franchiseSection(save, state.teamId),
         el('p', { class: 'th-legend', text: 'Hall of Fame members who played for this franchise, with only what they did here: seasons, totals and championships with this franchise, and awards from seasons spent mostly here.' })
