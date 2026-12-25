@@ -5,6 +5,11 @@
    season's ratings, so that is the rating history) and before players age and
    free agency starts (so re-signings and demands see the new ratings).
 
+   League environment: the only statistics read are last season's regular-season
+   games and minutes (playing time), never box-score production, so a league-wide
+   change in the statistical environment (Simulation Tendencies) never reads as a
+   change in ability (tools/validate-sim-test.js checks this).
+
    Who: rostered players and free agents with attributes. Not draft prospects,
    not this summer's draftees (their ratings were just set), not retired players.
 

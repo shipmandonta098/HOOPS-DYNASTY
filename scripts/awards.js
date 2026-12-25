@@ -13,7 +13,10 @@
        no preseason, Play-In or playoffs) through HDCareerStats.line (PER,
        TS%, Win Shares, BPM / DBPM, VORP) and the on-court defensive rating;
        Most Improved compares with last season's regular-season line in
-       save.careerStats. Ratings, potential, popularity and market size are
+       save.careerStats, put on this season's scale first (envShift: league
+       per-game ratios for points / rebounds / assists, the league TS% change),
+       so a league-wide change in environment (Simulation Tendencies, game
+       length) is not read as players improving or declining. Ratings, potential, popularity and market size are
        never inputs for player awards.
      · coaches: the head coach's tenure (coach.career stints with dates) and
        the team's results in those games (HDSchedule), against the preseason
@@ -318,6 +321,24 @@
     var L = CS.line(c, ss), t = L.totals, a = L.advanced, pg = L.perGame;
     return { g: t.g, gs: t.gs, mpg: dv(t.mp, t.g), pts: pg.pts, reb: pg.trb, ast: pg.ast, pts36: L.per36.pts, ts: a.ts, per: a.per, bpm: a.bpm, ws48: a.ws48 };
   }
+  /* Most Improved across a change in the league's environment (Simulation Tendencies, game length): last
+     season's raw per-game numbers are put on this season's scale before the changes are measured, from the
+     league's own totals (careerStats.leagues): points, rebounds and assists by the ratio of the league's
+     per-game averages, TS% by the change in league TS%. PER, BPM and WS/48 are already league-relative.
+     A steady league gives factors ≈ 1; a league that speeds up no longer makes every scorer look improved.
+     Scoring only: the displayed changes stay the real numbers. */
+  function envShift(save, Y) {
+    var none = { pts: 1, reb: 1, ast: 1, ts: 0 };
+    var b = deps().LS.bucket(save, Y, 'regular', false), C = save.careerStats && save.careerStats.leagues;
+    var now = (b && b.c && b.c.leagues && b.c.leagues[Y + '|regular']) || (C && C[Y + '|regular']), was = C && C[(Y - 1) + '|regular'];
+    if (!now || !was || !(now.g >= 10) || !(was.g >= 10)) return none;
+    function pg(L, k) { var t = L.totals; return (k === 'reb' ? t.orb + t.drb : t[k]) / L.g; }
+    function ts(L) { var t = L.totals, d = 2 * (t.fga + 0.44 * t.fta); return d > 0 ? t.pts / d : null; }
+    function k(key) { var a = pg(now, key), c = pg(was, key); return a > 0 && c > 0 ? clamp(a / c, 0.5, 2) : 1; }
+    var t1 = ts(now), t0 = ts(was);
+    return { pts: k('pts'), reb: k('reb'), ast: k('ast'), ts: t1 != null && t0 != null ? t1 - t0 : 0 };
+  }
+
   /** Most Improved: off in the league's first season (unless the setting allows it and there are stats to compare). */
   function mipStatus(save, Y) {
     if (!settings(save).enabled.MIP) return { on: false, reason: 'disabled' };
@@ -344,6 +365,7 @@
 
   /* --- player award scores ------------------------------------------------------------------ */
 
+  var none0 = { pts: 1, reb: 1, ast: 1, ts: 0 };
   function playerScore(award, r, z, ctx, positional) {
     var W = CONFIG.weights[award], vol = clamp((r.fga || 0) / CONFIG.volumeFga, 0, 1), shrink = r.g / (r.g + CONFIG.shrink);
     var avail = r.teamGp ? clamp(r.g / r.teamGp, 0, 1) : 1, s = 0;
@@ -369,7 +391,8 @@
       return s * shrink + W.team * z('teamWinPct', r.teamWinPct);
     }
     if (award === 'MIP') {
-      var p = r.prev, st = ctx.st, dz = function (k, cur, old) { return cur == null || old == null ? 0 : (cur - old) / sdOf(st, k); };
+      var q0 = r.prev, e = ctx.env || none0, st = ctx.st, dz = function (k, cur, old) { return cur == null || old == null ? 0 : (cur - old) / sdOf(st, k); };
+      var p = { g: q0.g, gs: q0.gs, pts: q0.pts * e.pts, reb: q0.reb * e.reb, ast: q0.ast * e.ast, pts36: q0.pts36 * e.pts, ts: q0.ts == null ? null : q0.ts + e.ts, per: q0.per, bpm: q0.bpm, ws48: q0.ws48 };
       var role = (r.g ? r.gs / r.g : 0) - (p.g ? p.gs / p.g : 0);
       s = W.dPts * dz('pts', r.pts, p.pts) + W.dReb * dz('reb', r.reb, p.reb) + W.dAst * dz('ast', r.ast, p.ast) + W.dPts36 * dz('pts36', r.pts36, p.pts36) +
         W.dTs * dz('ts', r.ts, p.ts) * vol + W.dPer * dz('per', r.per, p.per) + W.dBpm * dz('bpm', r.bpm, p.bpm) + W.dWs48 * dz('ws48', r.ws48, p.ws48) +
@@ -384,6 +407,7 @@
     ctx = ctx || playerContext(save, Y);
     if (!ctx) return [];
     var st = ctx.st || (ctx.st = poolStats(ctx)), z = zf(st), q = rules(save, Y, award);
+    if (award === 'MIP' && !ctx.env) ctx.env = envShift(save, Y);
     var prevNeed = award === 'MIP' ? Math.ceil((settings(save).mipPrevGames || 0) * seasonLength(save, Y - 1) / 82) : 0;
     var list = ctx.rows.filter(function (r) {
       if (!eligible(award, r, final, q)) return false;
@@ -847,7 +871,7 @@
   return {
     VERSION: VERSION, RACES: RACES, ALL: ALL, PLAYER_AWARDS: PLAYER_AWARDS, LABELS: LABELS, CONFIG: CONFIG, DEFAULT_SETTINGS: DEFAULT_SETTINGS, SIXTH_SHARES: SIXTH_SHARES,
     ensure: ensure, label: label, code: code, shortLabel: shortLabel, sixthLabel: sixthLabel, required: required, seasonLength: seasonLength,
-    isRookie: isRookie, mipStatus: mipStatus, playerContext: playerContext, poolStats: poolStats, zScorer: zf, teamRecords: teamRecords, coachTenures: coachTenures, rankPlayers: rankPlayers, rankCoaches: rankCoaches, rankExecutives: rankExecutives,
+    isRookie: isRookie, mipStatus: mipStatus, envShift: envShift, playerContext: playerContext, poolStats: poolStats, zScorer: zf, teamRecords: teamRecords, coachTenures: coachTenures, rankPlayers: rankPlayers, rankCoaches: rankCoaches, rankExecutives: rankExecutives,
     projection: projection, snapshotExpectation: snapshotExpectation, update: update, finalize: finalize,
     SELECTIONS: SELECTIONS, selectTeams: selectTeams, finalsMvp: finalsMvp, gameScore: gameScore,
     validateSettings: validateSettings, setSettings: setSettings, years: years, view: view, isValid: isValid

@@ -339,6 +339,7 @@
     var TZU = window.HDTendenciesSettingsUI;
     var tz = TZU.build({
       prefix: id + '-tz', rules: next,
+      testSave: function () { return save; },
       timing: function () { return 'Saved changes apply from the next game simulated. Games already played, and a game in progress, keep the settings they were played under; their box scores and play-by-play never change.'; },
       onChange: function () { if (typeof refresh === 'function' && initial != null) refresh('tz'); }
     });

@@ -278,6 +278,7 @@
     // Simulation Tendencies (scripts/tendencies-settings-ui.js)
     var tzui = window.HDTendenciesSettingsUI.build({
       prefix: 'nd-tz', rules: D.DEFAULT_RULES,
+      testNote: 'Test Simulation needs a league to play with: it’s in Settings › Tendencies once the dynasty is created, where you can preview any change against your rosters before saving it.',
       timing: function () { return 'They apply from the first game of the new dynasty, and can be changed later in Settings › Tendencies (from the next game).'; },
       onChange: function () { if (typeof updateRuleDetails === 'function' && ruleEls.densityRules) updateRuleDetails('tz'); if (leaguePresets) leaguePresets.refresh(); }
     });

@@ -30,3 +30,16 @@
   .tz-row { align-items: flex-start; }
   .tz-control { width: 100%; }
 }
+
+/* Simulation Testing */
+.tz-test-row { display: flex; align-items: flex-end; gap: 0.75rem 1rem; flex-wrap: wrap; }
+.tz-test-row .hd-field { margin: 0; min-width: 10rem; }
+.tz-test-row .tz-actions { margin: 0; }
+.tz-progress { display: block; width: 100%; height: 0.5rem; margin-top: 0.75rem; accent-color: var(--accent); }
+.tz-progress[hidden] { display: none; }
+.tz-test-out:empty { display: none; }
+.tz-test-out { margin-top: 0.75rem; display: grid; gap: 0.5rem; }
+.tz-test-table .is-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tz-test-table th[scope="row"] { font-weight: 600; text-align: left; }
+.tz-caption { caption-side: top; text-align: left; padding-bottom: 0.4rem; color: var(--text-muted); font-size: 0.875rem; }
+.tz-stale { color: var(--accent-text); }
