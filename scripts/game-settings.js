@@ -335,6 +335,22 @@
       el('div', { class: 'nd-rules-grid gss-grid fs-grid' }, fs.sections)
     ]));
 
+    /* --- Simulation Tendencies (scripts/tendencies-settings-ui.js) ------------------ */
+    var TZU = window.HDTendenciesSettingsUI;
+    var tz = TZU.build({
+      prefix: id + '-tz', rules: next,
+      timing: function () { return 'Saved changes apply from the next game simulated. Games already played, and a game in progress, keep the settings they were played under; their box scores and play-by-play never change.'; },
+      onChange: function () { if (typeof refresh === 'function' && initial != null) refresh('tz'); }
+    });
+    form.appendChild(el('div', { class: 'gss-category', 'aria-labelledby': id + '-h-tend' }, [
+      el('div', { class: 'gss-category-head' }, [
+        el('h2', { class: 'gss-category-title', id: id + '-h-tend', text: 'Tendencies' }),
+        el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-tz-defaults': '', text: 'Restore tendency defaults' })
+      ]),
+      el('p', { class: 'gss-category-sub', text: 'The league’s basketball environment: pace, shot selection, shooting, and how often blocks, steals, turnovers, rebounds, fouls and assists happen. The summary updates as you change things; nothing changes until you save.' }),
+      el('div', { class: 'nd-rules-grid gss-grid tz-grid' }, tz.sections)
+    ]));
+
     var status = el('p', { class: 'gss-status', role: 'status', 'aria-live': 'polite' });
     var dirtyNote = el('span', { class: 'gss-dirty', hidden: true, text: 'Unsaved changes' });
     var saveBtn = el('button', { class: 'hd-btn is-primary', type: 'submit', disabled: true, text: 'Save changes' });
@@ -365,7 +381,7 @@
         if (inp.type === 'radio') { if (inp.checked) v[k] = inp.value; }
         else v[k] = inp.value;
       });
-      return Object.assign(v, sched.values(), pf.values(), asg.values(), ps.values(), ds.values(), fs.values());
+      return Object.assign(v, sched.values(), pf.values(), asg.values(), ps.values(), ds.values(), fs.values(), tz.values());
     }
     var initial = null;
     initial = JSON.stringify(Dy.validateRules(values()).values);
@@ -375,7 +391,7 @@
     function refresh(from) {
       if (!inRefresh) {
         inRefresh = true;
-        try { if (from !== 'sched') sched.refresh(); if (from !== 'pf') pf.refresh(); if (from !== 'as') asg.refresh(); if (from !== 'ds') ds.refresh(); if (from !== 'fs') fs.refresh(); } finally { inRefresh = false; }
+        try { if (from !== 'sched') sched.refresh(); if (from !== 'pf') pf.refresh(); if (from !== 'as') asg.refresh(); if (from !== 'ds') ds.refresh(); if (from !== 'fs') fs.refresh(); if (from !== 'tz') tz.refresh(); } finally { inRefresh = false; }
       }
       var check = Dy.validateRules(values());
       var v = check.values;
@@ -469,6 +485,12 @@
         status.textContent = DSU.DEFAULT_TEXT + ' Save to apply them.';
         return;
       }
+      if (b.hasAttribute('data-tz-defaults')) {
+        tz.set(Dy.DEFAULT_RULES);
+        refresh('tz');
+        status.textContent = TZU.DEFAULT_TEXT + ' Save to apply them.';
+        return;
+      }
       if (b.hasAttribute('data-fs-defaults')) {
         fs.set(Dy.DEFAULT_RULES);
         status.textContent = FSU.DEFAULT_TEXT + ' Save to apply them.';
@@ -487,6 +509,7 @@
         ps.set(d);
         ds.set(d);
         fs.set(d);
+        tz.set(d);
         form.querySelector('[data-rule="difficulty"][value="' + d.difficulty + '"]').checked = true;
         rosterInput.value = String(d.rosterSize);
         form.querySelector('[data-rule="quarterMinutes"]').value = String(d.quarterMinutes);
@@ -521,15 +544,16 @@
       e.preventDefault();
       if (busy) return;
       var check = refresh();
-      var sr = sched.refresh(), pr = pf.refresh(), ar = asg.refresh(), dr = ds.refresh(), fr = fs.refresh();
-      if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length || Object.keys(ar.errors).length || Object.keys(dr.errors).length || Object.keys(fr.errors).length) {
+      var sr = sched.refresh(), pr = pf.refresh(), ar = asg.refresh(), dr = ds.refresh(), fr = fs.refresh(), tr = tz.refresh();
+      if (!check.valid || Object.keys(sr.errors).length || Object.keys(pr.errors).length || Object.keys(ar.errors).length || Object.keys(dr.errors).length || Object.keys(fr.errors).length || Object.keys(tr.errors).length) {
         showErrors(Object.assign({}, check.errors, sr.errors));
         pf.showErrors(pr.errors);
         asg.showErrors(Object.assign({}, check.errors, ar.errors));
         ps.showErrors(check.errors);
         ds.showErrors(Object.assign({}, check.errors, dr.errors));
         fs.showErrors(Object.assign({}, check.errors, fr.errors));
-        if (pf.focusError() || asg.focusError() || ds.focusError() || fs.focusError()) return;
+        tz.showErrors(Object.assign({}, check.errors, tr.errors));
+        if (pf.focusError() || asg.focusError() || ds.focusError() || fs.focusError() || tz.focusError()) return;
         var first = form.querySelector('[aria-invalid="true"]');
         if (first) first.focus();
         return;
@@ -554,7 +578,8 @@
         ps.showErrors(res.errors);
         ds.showErrors(res.errors);
         fs.showErrors(res.errors);
-        if (asg.focusError() || pf.focusError() || ds.focusError() || fs.focusError()) return;
+        tz.showErrors(res.errors);
+        if (asg.focusError() || pf.focusError() || ds.focusError() || fs.focusError() || tz.focusError()) return;
         var bad = form.querySelector('#' + id + '-' + Object.keys(res.errors)[0]);
         if (bad) bad.focus();
         return;
@@ -564,6 +589,7 @@
       ps.showErrors({});
       ds.showErrors({});
       fs.showErrors({});
+      tz.showErrors({});
       persist(copy, summary(res, copy));
     });
 

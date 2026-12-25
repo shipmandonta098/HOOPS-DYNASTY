@@ -275,6 +275,17 @@
       asui.set(D.DEFAULT_RULES);
       if (leaguePresets) leaguePresets.refresh();
     });
+    // Simulation Tendencies (scripts/tendencies-settings-ui.js)
+    var tzui = window.HDTendenciesSettingsUI.build({
+      prefix: 'nd-tz', rules: D.DEFAULT_RULES,
+      timing: function () { return 'They apply from the first game of the new dynasty, and can be changed later in Settings › Tendencies (from the next game).'; },
+      onChange: function () { if (typeof updateRuleDetails === 'function' && ruleEls.densityRules) updateRuleDetails('tz'); if (leaguePresets) leaguePresets.refresh(); }
+    });
+    tzui.sections.forEach(function (sec) { $('[data-tendency-rules]').appendChild(sec); });
+    $('[data-tz-defaults]').addEventListener('click', function () {
+      tzui.set(D.DEFAULT_RULES);
+      if (leaguePresets) leaguePresets.refresh();
+    });
     // Financial Rules (scripts/financial-settings-ui.js)
     var fsui = window.HDFinancialSettingsUI.build({
       prefix: 'nd-fs', rules: D.DEFAULT_RULES,
@@ -308,7 +319,7 @@
         backToBacks: ruleEls.backToBacks.value,
         holidayGames: ruleEls.holidayGames.value,
         travelOptimization: ruleEls.travelOptimization.value, densityRules: ruleEls.densityRules.value
-      }, sched.values(), pfui.values(), typeof asui !== 'undefined' && asui ? asui.values() : {}, psui.values(), dsui.values(), typeof fsui !== 'undefined' && fsui ? fsui.values() : {});
+      }, sched.values(), pfui.values(), typeof asui !== 'undefined' && asui ? asui.values() : {}, psui.values(), dsui.values(), typeof fsui !== 'undefined' && fsui ? fsui.values() : {}, typeof tzui !== 'undefined' && tzui ? tzui.values() : {});
     }
     function setRules(r) {
       sched.set(r);
@@ -317,6 +328,7 @@
       psui.set(r);
       dsui.set(r);
       fsui.set(r);
+      tzui.set(r);
       root.querySelector('input[name="nd-difficulty"][value="' + r.difficulty + '"]').checked = true;
       ruleEls.rosterSize.value = String(r.rosterSize);
       SCHED.forEach(function (x) { var v = r[x[0]] != null ? r[x[0]] : D.DEFAULT_RULES[x[0]]; ruleEls[x[0]].value = String(v); });
@@ -327,6 +339,7 @@
     function showRuleErrors(errors) {
       if (typeof psui !== 'undefined' && psui) psui.showErrors(errors);
       if (typeof asui !== 'undefined' && asui) asui.showErrors(errors);
+      if (typeof tzui !== 'undefined' && tzui) tzui.showErrors(errors);
       if (typeof dsui !== 'undefined' && dsui) dsui.showErrors(errors);
       if (typeof fsui !== 'undefined' && fsui) fsui.showErrors(errors);
       Object.keys(RULE_ERROR_INPUT).forEach(function (k) {
@@ -346,6 +359,7 @@
           if (fromSched !== 'as' && typeof asui !== 'undefined' && asui) asui.refresh();     // the projected break follows the season settings; host cities the league
           if (fromSched !== 'ds' && typeof dsui !== 'undefined' && dsui) dsui.refresh();     // lottery teams follow the league and the playoff format
           if (fromSched !== 'fs' && typeof fsui !== 'undefined' && fsui) fsui.refresh();     // the affordability warning follows the roster size
+          if (fromSched !== 'tz' && typeof tzui !== 'undefined' && tzui) tzui.refresh();
         } finally { inDetails = false; }
       }
       var v = rulesValues();
@@ -476,15 +490,16 @@
         inputs[firstBad].focus();
         return;
       }
-      var schedCheck = sched.refresh(), pfCheck = pfui.refresh(), asCheck = asui.refresh(), dsCheck = dsui.refresh(), fsCheck = fsui.refresh();
-      if (!rules.valid || Object.keys(schedCheck.errors).length || Object.keys(pfCheck.errors).length || Object.keys(asCheck.errors).length || Object.keys(dsCheck.errors).length || Object.keys(fsCheck.errors).length) {
+      var schedCheck = sched.refresh(), pfCheck = pfui.refresh(), asCheck = asui.refresh(), dsCheck = dsui.refresh(), fsCheck = fsui.refresh(), tzCheck = tzui.refresh();
+      if (!rules.valid || Object.keys(schedCheck.errors).length || Object.keys(pfCheck.errors).length || Object.keys(asCheck.errors).length || Object.keys(dsCheck.errors).length || Object.keys(fsCheck.errors).length || Object.keys(tzCheck.errors).length) {
         selectTab('rules');
         asui.showErrors(Object.assign({}, rules.errors, asCheck.errors));
         dsui.showErrors(Object.assign({}, rules.errors, dsCheck.errors));
         fsui.showErrors(Object.assign({}, rules.errors, fsCheck.errors));
+        tzui.showErrors(Object.assign({}, rules.errors, tzCheck.errors));
         var badKey = Object.keys(RULE_ERROR_INPUT).filter(function (k) { return rules.errors[k]; })[0];
         if (badKey) ruleEls[RULE_ERROR_INPUT[badKey]].focus();
-        else if (!sched.focusError() && !pfui.focusError() && !asui.focusError() && !dsui.focusError() && !fsui.focusError()) { var pb = root.querySelector('.ps-panel [aria-invalid="true"]'); if (pb) pb.focus(); }
+        else if (!sched.focusError() && !pfui.focusError() && !asui.focusError() && !dsui.focusError() && !fsui.focusError() && !tzui.focusError()) { var pb = root.querySelector('.ps-panel [aria-invalid="true"]'); if (pb) pb.focus(); }
         return;
       }
       options.navigate(2);
