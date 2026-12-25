@@ -77,7 +77,7 @@
   var CONFIG = {
     waitSeasons: 1,              // full seasons after the final one before a franchise decides
     minSeasons: 4,               // recorded regular seasons with the franchise
-    threshold: 32,
+    threshold: 55,                // 35-season calibration (29 CPU teams): ~3 a season overall, ~4 once franchises have history; 72 of 112 Hall of Famers honored somewhere
     goodSeason: 8,               // Win Shares per 82 games
     w: { career: 0.45, peak: 0.25, sustained: 1.5, playoffs: 0.8, honors: 1, longevity: 1.25 },
     longevityFrom: 6,

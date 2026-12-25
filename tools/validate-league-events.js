@@ -110,10 +110,11 @@ var src = { star: pool[0], good: pool[4], role: pool[Math.floor(pool.length * 0.
 var cpu = base.teams.filter(function (t) { return t.id !== base.userTeamId; }).map(function (t) { return t.id; });
 var made = 0, template = clone(base.players[0]);
 // legs: [[teamId, seasons, jersey|null]] oldest first; the career ends in `last`
-function career(save, name, source, legs, last, awards) {
+function career(save, name, source, legs, last, awards, srcY) {
+  if (srcY == null) srcY = Y;
   var id = 'le-test-' + (++made), c = save.careerStats, stints = [], yr = last - legs.reduce(function (a, l) { return a + l[1]; }, 0) + 1;
   legs.forEach(function (l) {
-    for (var i = 0; i < l[1]; i++, yr++) c.players[source.pid].filter(function (s) { return s.seasonYear === Y && s.competition !== 'preseason'; }).forEach(function (s) {
+    for (var i = 0; i < l[1]; i++, yr++) c.players[source.pid].filter(function (s) { return s.seasonYear === srcY && s.competition !== 'preseason'; }).forEach(function (s) {
       var x = clone(s); x.seasonYear = yr; x.playerId = id; x.teamId = l[0];
       if (l[2] == null) delete x.jersey; else x.jersey = l[2];
       stints.push(x);
@@ -163,7 +164,9 @@ var evN = J.evaluate(S, near, cpu[9]), keepT = J.CONFIG.threshold;
 J.CONFIG.threshold = evN.score + J.CONFIG.hof / 2;
 J.completeForRollover(S, Y + 1);
 var saidNo = !retiredRow(S, cpu[9], near.id) && S.jerseys.considered[cpu[9] + '|' + near.id] && !S.jerseys.considered[cpu[9] + '|' + near.id].ok;
-HF.ensure(S).members[near.id] = { classYear: Y + 2, date: Sn.isoDate(Y + 2, 9, 8), tier: 'strong' };
+var hf = HF.ensure(S);
+hf.members[near.id] = { classYear: Y + 2, date: Sn.isoDate(Y + 2, 9, 8), tier: 'strong' };
+hf.classes[Y + 2] = { year: Y + 2, inductees: [near.id] };
 J.completeForRollover(S, Y + 2);
 var reopened = !!retiredRow(S, cpu[9], near.id);
 J.CONFIG.threshold = keepT;
@@ -215,6 +218,25 @@ console.log('E) news, Team History, save / load');
   [A, B].forEach(function (x) { made = 0; career(x, 'Great', src.star, [[cpu[0], 11, 23]], last, aw('MVP', 2, last)); J.completeForRollover(x, Y); });
   ok(JSON.stringify(A.jerseys) === JSON.stringify(B.jerseys), 'deterministic');
 })();
+
+console.log('F) the offseason hook in both calendar formats');
+[['dual', {}], ['single', { calendarFormat: 'single', openingDate: '05-15', tradeDeadlineDate: '07-25' }]].forEach(function (c) {
+  var r2 = Object.assign({}, rules, c[1], { aiTradeFrequency: 2 });
+  var s = D.createDynasty({ leagueName: 'Jersey League', gmName: 'Jersey League', inauguralYear: '2026', franchiseId: 'fr-001', seed: 'le-fmt-' + c[0], rules: r2 }, F);
+  var n = 0; while (s.calendar.phase !== 'offseason' && n < 500) { G.advanceDay(s); n++; }
+  var oldY = s.calendar.seasonYear, cs = s.careerStats;
+  for (var b = 1; b <= 13; b++) ['teams', 'leagues'].forEach(function (g) {
+    Object.keys(cs[g]).forEach(function (key) { if (key.indexOf(oldY + '|') === 0) cs[g][(oldY - b) + key.slice(String(oldY).length)] = clone(cs[g][key]); });
+  });
+  var top = Object.keys(cs.players).map(function (pid) { var reg = cs.players[pid].filter(function (x) { return x.seasonYear === oldY && x.competition === 'regular'; }); return reg.length === 1 ? { pid: pid, ws: CS.line(cs, reg).advanced.ws || 0 } : null; })
+    .filter(Boolean).sort(function (a, b) { return b.ws - a.ws; })[0];
+  var t = s.teams.filter(function (x) { return x.id !== s.userTeamId; })[3].id;
+  var legend = career(s, 'Legend', top, [[t, 12, 99]], oldY - 1, aw('MVP', 3, oldY - 1).concat(aw('AS', 9, oldY - 1)), oldY);
+  if (s.gmOffice) s.gmOffice.fired = null;
+  var st = G.startNextSeason(s), row = retiredRow(s, t, legend.id);
+  ok(st && st.started && s.jerseys.done[oldY] && row && row.number === 99 && row.date === Sn.dates(oldY).hofCeremony, c[0] + ': the rollover retires No. 99 on ' + (row && row.date) + ' (the ' + Sn.label(oldY) + ' Hall of Fame date)');
+  ok(T.aiTradeCount(s, oldY) > 0 && D.validateDynasty(s).valid && J.isValid(s.jerseys), c[0] + ': 2× AI trades ran (' + T.aiTradeCount(s, oldY) + '), the save validates');
+});
 
 console.log((fails ? fails + ' of ' + checks + ' checks FAILED' : 'ALL ' + checks + ' PASS') + ' in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's');
 process.exit(fails ? 1 : 0);

@@ -19,7 +19,8 @@
      season, team; game records open the box score), Awards (official
      winners recorded with this franchise), Head Coaches and General Managers
      (tenure, record for the games they were in charge, playoffs, titles,
-     Coach / Executive of the Year), Rivalries (scripts/rivalries-ui.js teamSection: every
+     Coach / Executive of the Year), Retired Numbers (scripts/jerseys.js retiredFor: number,
+     player, date, seasons there and why, oldest first), Rivalries (scripts/rivalries-ui.js teamSection: every
      rivalry on record with intensity, class, peak, all-time and series records from this
      franchise's side; History opens it in League › Rivalries), Head-to-Head (scripts/
      head-to-head-ui.js teamSection: overview, a sortable table of every opponent faced with the
