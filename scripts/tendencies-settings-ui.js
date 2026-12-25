@@ -8,7 +8,7 @@
    Sections: Simulation Presets (the built-in presets and the user's saved
    ones; reads Custom once anything differs; Save as Preset / Delete preset),
    Pace, Shooting Tendencies, Defensive Tendencies, Possession Tendencies,
-   Advanced Tendencies (collapsible) and the Tendencies Summary (problems,
+   Advanced Tendencies (collapsible), Simulation Testing (Settings) and the Tendencies Summary (problems,
    warnings for extreme or zero settings, when changes apply). Every setting:
    name, number box, its default, a short description with what 0 means, and
    its own Reset. Nothing is saved to the league by adjusting a field; a saved
@@ -20,6 +20,9 @@
      opts.rules      initial rule values
      opts.timing()   optional text: when changes take effect
      opts.onChange() called after every change
+     opts.testSave() optional: the dynasty to test against (Settings). Adds Simulation Testing: a test of
+                     10–1,000 games on a throwaway copy (HDSimTest), these settings against the defaults
+     opts.testNote   optional text in place of the test (New Dynasty: no league yet)
    ========================================================================== */
 (function () {
   'use strict';
@@ -132,6 +135,69 @@
       sections.push(panel(g[0], g[1], g[2], body));
     });
 
+    /* --- Simulation Testing (scripts/sim-test.js): Settings only, never the dynasty ---- */
+    var test = null;
+    if (opts.testSave && window.HDSimTest) {
+      var ST = window.HDSimTest;
+      test = { size: el('select', { class: 'hd-select', id: fid('test-size'), 'data-tz-test-size': '' }, ST.SIZES.map(function (n) { return el('option', { value: String(n), text: n.toLocaleString('en-US') + ' games', selected: n === 100 }); })),
+        run: el('button', { class: 'hd-btn', type: 'button', 'data-tz-test': '', text: 'Test Simulation' }),
+        cancel: el('button', { class: 'hd-btn is-quiet', type: 'button', hidden: true, 'data-tz-test-cancel': '', text: 'Cancel test' }),
+        bar: el('progress', { class: 'tz-progress', max: '100', value: '0', hidden: true, 'aria-label': 'Test progress' }),
+        status: el('p', { class: 'tz-note', 'aria-live': 'polite', 'data-tz-test-status': '' }),
+        out: el('div', { class: 'tz-test-out', 'data-tz-test-out': '' }), handle: null, tested: null };
+      sections.push(el('section', { class: 'hd-panel gs-panel sch-panel tz-panel ds-wide', 'aria-labelledby': fid('h-test'), 'data-tz-group': 'testing' }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-test'), text: 'Simulation Testing' }),
+        el('p', { class: 'tz-sub', text: 'Preview what the settings above do before you save them. The test plays games between your league’s current rosters on a throwaway copy, once with these settings and once with the defaults, and compares the per-team averages. Nothing in your dynasty changes: not the date, standings, stats, injuries, fatigue, morale, contracts, transactions, awards or records.' }),
+        el('div', { class: 'tz-test-row' }, [
+          el('div', { class: 'hd-field gss-field' }, [el('label', { class: 'hd-label', for: fid('test-size'), text: 'Test size' }), el('div', { class: 'hd-select-wrap' }, [test.size])]),
+          el('div', { class: 'tz-actions' }, [test.run, test.cancel])
+        ]),
+        test.bar, test.status, test.out
+      ]));
+    } else if (opts.testNote) {
+      sections.push(el('section', { class: 'hd-panel gs-panel sch-panel tz-panel ds-wide', 'aria-labelledby': fid('h-test') }, [
+        el('h3', { class: 'hd-eyebrow', id: fid('h-test'), text: 'Simulation Testing' }),
+        el('p', { class: 'tz-sub', text: opts.testNote })
+      ]));
+    }
+    function fmtVal(r, v) { return v == null || !isFinite(v) ? '—' : r.fmt === 'p' ? (100 * v).toFixed(1) + '%' : v.toFixed(1); }
+    function fmtDiff(r) {
+      if (r.diff == null) return '—';
+      var d = r.fmt === 'p' ? 100 * r.diff : r.diff, t = Math.abs(d) < 0.05 ? '0.0' : (d > 0 ? '+' : '−') + Math.abs(d).toFixed(1);
+      return r.fmt === 'p' ? t + ' pp' : t;
+    }
+    function fmtPct(r) { if (r.pct == null) return '—'; var p = 100 * r.pct; return Math.abs(p) < 0.05 ? '0.0%' : (p > 0 ? '+' : '−') + Math.abs(p).toFixed(1) + '%'; }
+    function showResults(sum, tested) {
+      var ST = window.HDSimTest, rows = ST.compare(sum);
+      test.out.textContent = '';
+      test.out.appendChild(el('p', { class: 'sch-problem is-warning', role: 'note' }, [dom.icon ? dom.icon('alert') : null, el('span', { text: ST.noise(sum.games) })].filter(Boolean)));
+      if (sum.same) test.out.appendChild(el('p', { class: 'tz-note', text: 'Every setting is at its default, so both columns are the same games.' }));
+      test.out.appendChild(el('div', { class: 'ds-table-scroll' }, [el('table', { class: 'ds-table tz-test-table' }, [
+        el('caption', { class: 'tz-caption', text: sum.games.toLocaleString('en-US') + ' test games · per team per game unless labeled · pp = percentage points' }),
+        el('thead', null, [el('tr', null, ['Statistic', 'Your settings', 'Default', 'Difference', 'Change'].map(function (h, i) { return el('th', { scope: 'col', class: i ? 'is-num' : null, text: h }); }))]),
+        el('tbody', null, rows.map(function (r) {
+          return el('tr', null, [el('th', { scope: 'row', text: r.label }), el('td', { class: 'is-num', text: fmtVal(r, r.custom) }), el('td', { class: 'is-num', text: fmtVal(r, r.base) }),
+            el('td', { class: 'is-num', text: fmtDiff(r) }), el('td', { class: 'is-num', text: fmtPct(r) })]);
+        }))
+      ])]));
+      test.tested = tested;
+    }
+    function testBusy(on) { test.run.disabled = on; test.size.disabled = on; test.cancel.hidden = !on; test.bar.hidden = !on; }
+    function startTest() {
+      var v = values();
+      if (T.validate(v).length) { test.status.textContent = 'Fix the settings marked above before testing them.'; focusError(); return; }
+      var n = Number(test.size.value), job;
+      try { job = window.HDSimTest.prepare(opts.testSave(), v, n, 'ui-' + Date.now().toString(36)); }
+      catch (err) { test.status.textContent = 'The test couldn’t start: ' + err.message; return; }
+      var tested = JSON.stringify(T.normalize(v));
+      testBusy(true); test.bar.value = 0; test.status.textContent = 'Testing ' + n.toLocaleString('en-US') + ' games…';
+      test.handle = window.HDSimTest.launch(job, {
+        progress: function (d, t) { test.bar.value = Math.round(100 * d / t); test.status.textContent = 'Testing… ' + d.toLocaleString('en-US') + ' of ' + t.toLocaleString('en-US') + ' games.'; },
+        done: function (sum) { test.handle = null; testBusy(false); test.status.textContent = 'Test finished: ' + sum.games.toLocaleString('en-US') + ' games.'; showResults(sum, tested); },
+        error: function (msg) { test.handle = null; testBusy(false); test.status.textContent = 'The test stopped: ' + msg; }
+      });
+    }
+
     /* --- summary ------------------------------------------------------------ */
     var problems = el('div', { class: 'sch-problems', 'aria-live': 'polite', 'data-tz-problems': '' });
     var warnBox = el('ul', { class: 'tz-warnings', 'data-tz-warnings': '' });
@@ -166,6 +232,9 @@
       warnBox.hidden = !warnBox.childNodes.length;
       timing.textContent = opts.timing ? opts.timing() : '';
       syncPreset();
+      if (test && test.tested && !test.out.querySelector('.tz-stale')) {
+        if (JSON.stringify(T.normalize(v)) !== test.tested) test.out.insertBefore(el('p', { class: 'tz-note tz-stale', text: 'The settings have changed since this test. Run it again to see their effect.' }), test.out.firstChild);
+      } else if (test && test.tested && JSON.stringify(T.normalize(v)) === test.tested) { var stale = test.out.querySelector('.tz-stale'); if (stale) stale.remove(); }
       return { errors: errors };
     }
     function showErrors(errors) {
@@ -203,6 +272,8 @@
           saveForm.hidden = false; saveErr.textContent = ''; saveName.value = ''; saveName.focus(); return;
         }
         if (b.hasAttribute('data-tz-save-cancel')) { saveForm.hidden = true; return; }
+        if (b.hasAttribute('data-tz-test')) { startTest(); return; }
+        if (b.hasAttribute('data-tz-test-cancel')) { if (test.handle) test.handle.cancel(); test.handle = null; testBusy(false); test.status.textContent = 'Test cancelled.'; return; }
         if (b.hasAttribute('data-tz-save-confirm')) {
           var name = saveName.value.trim();
           if (!name) { saveErr.textContent = 'Give the preset a name.'; saveName.focus(); return; }
@@ -232,7 +303,8 @@
 
     refresh();
     loadCustom();
-    return { sections: sections, values: values, set: set, refresh: refresh, showErrors: showErrors, focusError: focusError };
+    return { sections: sections, values: values, set: set, refresh: refresh, showErrors: showErrors, focusError: focusError,
+      destroy: function () { if (test && test.handle) { test.handle.cancel(); test.handle = null; } } };
   }
 
   window.HDTendenciesSettingsUI = { build: build, DEFAULT_TEXT: DEFAULT_TEXT, KEYS: window.HDSimTendencies.KEYS.slice() };
