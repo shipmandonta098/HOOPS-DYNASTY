@@ -265,3 +265,14 @@
 .pp-injury { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; margin-top: 0.35rem; font-size: 0.8125rem; color: var(--text); }
 .pp-injuries { grid-column: 1 / -1; }
 .pp-inj-table { min-width: 0; }
+
+/* Family (scripts/family.js): relatives by permanent id */
+.pp-family { grid-column: 1 / -1; min-width: 0; }
+.pp-sections .pp-family { border-top: 1px solid var(--border); }
+.pp-family-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
+.pp-family-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.6rem; padding: 0.5rem 0.75rem; border-radius: var(--radius); background: var(--surface-raised); }
+.pp-family-rel { min-width: 7.5rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-soft); }
+.pp-family-name { font-weight: 700; }
+.pp-family-facts { font-size: 0.875rem; }
+.pp-family-acc { flex-basis: 100%; font-size: 0.8125rem; color: var(--text-soft); }
+@media (min-width: 40rem) { .pp-family-acc { flex-basis: auto; margin-left: auto; } }

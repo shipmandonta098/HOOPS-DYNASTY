@@ -42,11 +42,15 @@
     // a retired player: today's age and the retirement age; seasons and career span from the archive
     var arch = p.retired && window.HDRetiredPlayers ? window.HDRetiredPlayers.row(save, p) : null;
 
-    var relatives;
-    if (!p.relatives || !p.relatives.length) {
-      relatives = el('span', { class: 'pp-none', text: 'None' });
+    var relatives, Fam = window.HDFamily;
+    // in-league ties kept by id are listed in the Family section (scripts/family.js); fictional relatives stay here
+    var famIds = {};
+    if (Fam && save.family) Fam.members(save, p.id).forEach(function (m) { famIds[m.id] = true; });
+    var rel = (p.relatives || []).filter(function (r) { return !(r.playerId && famIds[r.playerId]); });
+    if (!rel.length) {
+      relatives = el('span', { class: 'pp-none', text: Object.keys(famIds).length ? 'See Family' : 'None' });
     } else {
-      relatives = el('ul', { class: 'pp-relatives' }, p.relatives.map(function (r) {
+      relatives = el('ul', { class: 'pp-relatives' }, rel.map(function (r) {
         var other = r.playerId ? ctx.findPlayer(r.playerId) : null;
         var otherTeam = other ? ctx.teamById[other.teamId] : null;
         var name = other
@@ -312,6 +316,34 @@
     ]);
   }
 
+  // Family (scripts/family.js): relatives by permanent id — relationship, age, team, status, accomplishments
+  var STATUS = { active: 'Active', 'free-agent': 'Free agent', prospect: 'Prospect', retired: 'Retired' };
+  function familySection(ctx) {
+    var save = ctx.save, p = ctx.player, Fam = window.HDFamily;
+    if (!Fam || !save.family) return null;
+    var rows = Fam.members(save, p.id);
+    if (!rows.length) return null;
+    return el('section', { class: 'pp-section pp-family', 'aria-labelledby': 'pp-family-title' }, [
+      el('h3', { class: 'hd-eyebrow pp-section-title', id: 'pp-family-title', text: 'Family' }),
+      el('ul', { class: 'pp-family-list' }, rows.map(function (m) {
+        var q = m.person, team = q && q.teamId ? ctx.teamById[q.teamId] : null, age = q ? Fam.age(save, q) : null;
+        var acc = q ? Fam.accomplishments(save, m.id) : [];
+        var facts = [
+          age != null ? 'Age ' + age : null,
+          team ? team.fullName : null,
+          m.status ? STATUS[m.status] || '—' : 'Unavailable'
+        ].filter(Boolean);
+        return el('li', { class: 'pp-family-row' }, [
+          el('span', { class: 'pp-family-rel', text: m.relation }),
+          q ? el('button', { class: 'pp-link pp-family-name', type: 'button', 'data-player-id': m.id, text: window.HDPlayerIdentity.fullName(q) })
+            : el('span', { class: 'pp-family-name', text: '—' }),
+          el('span', { class: 'pp-muted pp-family-facts', text: facts.join(' · ') }),
+          acc.length ? el('span', { class: 'pp-family-acc', text: acc.join(' · ') }) : null
+        ]);
+      }))
+    ]);
+  }
+
   var SECTIONS = [
     { id: 'bio', label: 'Bio', render: bioSection },
     { id: 'ratings', label: 'Ratings', render: ratingsSection },
@@ -323,6 +355,7 @@
     { id: 'development', label: 'Development', render: function (ctx) {   // full width: last offseason + rating history
       return window.HDDevelopmentUI ? window.HDDevelopmentUI.profileSection(ctx) : null;
     } },
+    { id: 'family', label: 'Family', render: familySection },          // full width: relatives by id
     { id: 'rivals', label: 'Rivals', render: function (ctx) {   // full width: player rivalries (scripts/rivalries-ui.js)
       return window.HDRivalriesUI ? window.HDRivalriesUI.playerSection(ctx) : null;
     } },

@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 67;
+  var SCHEMA_VERSION = 68;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -121,6 +121,7 @@
       development: dep('HDDevelopment', './development.js'),
       retirement: dep('HDRetirement', './retirement.js'),
       hallOfFame: dep('HDHallOfFame', './hall-of-fame.js'),
+      family: dep('HDFamily', './family.js'),
       compareSaved: dep('HDPlayerCompareSaved', './player-compare-saved.js'),
       rivalries: dep('HDRivalries', './rivalries.js')
     };
@@ -144,6 +145,8 @@
   // All-Star Weekend rules (scripts/all-star-rules.js)
   var ASR = (isNode ? require('./all-star-rules.js') : (typeof self !== 'undefined' ? self : this).HDAllStarRules);
   var TZM = (isNode ? require('./sim-tendencies.js') : (typeof self !== 'undefined' ? self : this).HDSimTendencies);
+  // Player Life Events (scripts/life-rules.js)
+  var LIFE = (isNode ? require('./life-rules.js') : (typeof self !== 'undefined' ? self : this).HDLifeRules);
   var RULE_OPTIONS = Object.freeze({
     // Any whole number of regular-season games; these are just quick picks. HDSchedule.analyze checks
     // that a length fits the league's teams and calendar (every game needs two teams; density rules).
@@ -388,7 +391,7 @@
     holidayGames: 'on',
     travelOptimization: 'on',
     densityRules: 'modern'
-  }, (function () { var o = {}; FIN.NEW_KEYS.forEach(function (k) { o[k] = FIN.DEFAULTS[k]; }); ASR.NEW_KEYS.concat(ASR.GAME_KEYS).forEach(function (k) { o[k] = ASR.DEFAULTS[k]; }); TZM.KEYS.forEach(function (k) { o[k] = TZM.DEFAULTS[k]; }); return o; })()));
+  }, (function () { var o = {}; FIN.NEW_KEYS.forEach(function (k) { o[k] = FIN.DEFAULTS[k]; }); ASR.NEW_KEYS.concat(ASR.GAME_KEYS).forEach(function (k) { o[k] = ASR.DEFAULTS[k]; }); TZM.KEYS.forEach(function (k) { o[k] = TZM.DEFAULTS[k]; }); LIFE.KEYS.forEach(function (k) { o[k] = LIFE.DEFAULTS[k]; }); return o; })()));
 
   var RIVALRY_RULES = ['rivalries', 'rivalryTeams', 'rivalryPlayers', 'rivalryGeo', 'rivalryGrowth', 'rivalryDecay', 'rivalryAttendance', 'rivalryNews', 'rivalryTicker'];
 
@@ -453,6 +456,10 @@
       if (tzErr[k]) errors[k] = tzErr[k];
       else v[k] = input[k] != null && input[k] !== '' ? (function () { var o = {}; o[k] = input[k]; return TZM.normalize(o)[k]; })() : DEFAULT_RULES[k];
     });
+    // Player Life Events (HDLifeRules): percentages 0–100, two decimals; missing = the default
+    var lfErr = {}; LIFE.validate(input).forEach(function (e) { lfErr[e.key] = e.message; });
+    var lfv = LIFE.normalize(input);
+    LIFE.KEYS.forEach(function (k) { if (lfErr[k]) errors[k] = lfErr[k]; else v[k] = lfv[k]; });
     // All-Star Weekend (HDAllStarRules.validate; the host franchise against the league: changeRules)
     var asv = ASR.validate(input);
     Object.keys(asv.values).forEach(function (k) { v[k] = asv.values[k]; });
@@ -591,11 +598,11 @@
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES)
     .concat(['playerGender', 'playerFemalePct', 'coachGender', 'coachFemalePct', 'ownerGender', 'ownerFemalePct'])
-    .concat(DRAFT_RULES).concat(FIN.NEW_KEYS).concat(ASR.KEYS).concat(ASR.GAME_KEYS).concat(TZM.KEYS);
+    .concat(DRAFT_RULES).concat(FIN.NEW_KEYS).concat(ASR.KEYS).concat(ASR.GAME_KEYS).concat(TZM.KEYS).concat(LIFE.KEYS);
   var RULE_TIMING = Object.freeze(Object.assign({
     // Simulation Tendencies (scripts/sim-tendencies.js): the next game's pregame snapshot takes them, so a game in
     // progress or finished never changes (each game stores the settings it was played under)
-  }, (function () { var o = {}; TZM.KEYS.forEach(function (k) { o[k] = 'anytime'; }); return o; })(), {
+  }, (function () { var o = {}; TZM.KEYS.forEach(function (k) { o[k] = 'anytime'; }); LIFE.KEYS.forEach(function (k) { o[k] = 'anytime'; }); return o; })(), {
     // the All-Star Game's selection and rules: the next selection or game that hasn't happened (announced rosters
     // and played games never change; scripts/all-star.js)
     allStarRoster: 'anytime', allStarFormat: 'anytime', allStarCoachRepeat: 'anytime', allStarMvp: 'anytime', allStarInjuryRisk: 'anytime',
@@ -654,7 +661,7 @@
     minPayrollEnabled: 'next-season', capGrowthMode: 'next-season', capGrowthPct: 'next-season', capGrowthMin: 'next-season', capGrowthMax: 'next-season', capGrowthScale: 'next-season',
     revenueSharing: 'next-season', revenueSharePct: 'next-season', taxDistribution: 'next-season'
   }));
-  var RULE_LABELS = Object.freeze(Object.assign({}, TZM.LABELS, {
+  var RULE_LABELS = Object.freeze(Object.assign({}, TZM.LABELS, LIFE.LABELS, {
     allStarBreak: ASR.LABELS.allStarBreak, allStarTiming: ASR.LABELS.allStarTiming, allStarPct: ASR.LABELS.allStarPct, allStarDate: ASR.LABELS.allStarDate,
     allStarBreakDays: ASR.LABELS.allStarBreakDays, allStarHost: ASR.LABELS.allStarHost, allStarHostTeam: ASR.LABELS.allStarHostTeam,
     allStarRoster: ASR.LABELS.allStarRoster, allStarFormat: ASR.LABELS.allStarFormat, allStarCoachRepeat: ASR.LABELS.allStarCoachRepeat, allStarMvp: ASR.LABELS.allStarMvp,
@@ -760,6 +767,7 @@
       case 'allStarDate': return value ? monthDayLabel(value) : '—';
       case 'tendPace': case 'tendThree': case 'tendThreeAcc': case 'tendTwoAcc': case 'tendFtAcc': case 'tendBlock': case 'tendSteal': case 'tendTurnover':
       case 'tendOrb': case 'tendFoul': case 'tendAssist': case 'tendMid': case 'tendInside': case 'tendDunk': case 'tendFastBreak': case 'tendIso': return TZM.valueLabel(key, value);
+      case 'lifeSiblingRate': case 'lifeChildRate': return LIFE.valueLabel(key, value);
       case 'allStarHostTeam': if (!value) return '—'; var ht = deps().teams && deps().teams.defaultLeague().filter(function (t) { return t.id === value; })[0]; return ht ? ht.city : 'the chosen franchise city';
       case 'expansionProtect': case 'expansionMaxLoss': case 'expansionPicks': return value + (value === 1 ? ' player' : ' players');
       case 'expansionPerYear': return value + (value === 1 ? ' franchise' : ' franchises');
@@ -1809,6 +1817,8 @@
     x.playerAttributes.addAttributes(save.players, seedOf(save));
     // Draft, debut and relatives (needs bios: uses experience).
     x.playerCareer.addCareers(save);
+    // Basketball families (scripts/family.js): the in-league sibling pairs above, kept by player id
+    if (x.family) x.family.migrateLegacy(save);          // once (family.done.legacy)
     if (!Array.isArray(save.rosterHistory)) save.rosterHistory = [];
 
     if (!Array.isArray(save.owners)) {
@@ -2454,6 +2464,16 @@
       s.schemaVersion = 62;
       return s;
     },
+    // 67 -> 68: Player Life Events (scripts/life-rules.js) take their defaults (Sibling and Child Rate 2%), applied
+    // only to players generated from now on. The in-league sibling pairs from scripts/player-career.js (relatives
+    // with a playerId) become family links (scripts/family.js); fictional relatives stay in p.relatives.
+    67: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) LIFE.KEYS.forEach(function (k) { if (r[k] === undefined) r[k] = LIFE.DEFAULTS[k]; });
+      if (deps().family) deps().family.migrateLegacy(s);   // once (family.done.legacy)
+      s.schemaVersion = 68;
+      return s;
+    },
     // 66 -> 67: Simulation Tendencies (scripts/sim-tendencies.js) take their neutral defaults (pace 100, every
     // multiplier 1.00), which is the engine exactly as it played before; finished games keep their own snapshots.
     66: function (s) {
@@ -2784,6 +2804,7 @@
     req(!deps().development || deps().development.isValid(d.development), 'Invalid development data.');
     req(!deps().retirement || deps().retirement.isValid(d.retirement), 'Invalid retirement data.');
     req(!deps().hallOfFame || deps().hallOfFame.isValid(d.hallOfFame), 'Invalid Hall of Fame data.');
+    req(!deps().family || deps().family.isValid(d.family), 'Invalid family data.');
     req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
     req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
     req(d.pregameSnapshots === undefined || deps().snapshots.isValid(d.pregameSnapshots), 'Invalid pregame snapshots.');

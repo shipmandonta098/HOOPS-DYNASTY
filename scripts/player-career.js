@@ -20,6 +20,9 @@
    - in-league relatives only link players who ALREADY share a last name
      and nationality (names are never changed); others get a fictional
      former-pro relative
+   - the in-league pairs also become family links (scripts/family.js, by id),
+     which the profile's Family section lists; later generations come from
+     the Player Life Events rates there, not from this pass
    ========================================================================== */
 (function (root, factory) {
   'use strict';

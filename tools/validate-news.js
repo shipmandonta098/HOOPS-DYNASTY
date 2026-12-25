@@ -79,7 +79,7 @@ save.news.items.forEach(function (n) {
 });
 ok(bad.length === 0, 'stories valid, unique, referencing real records' + (bad.length ? ': ' + bad.slice(0, 5).join('; ') : ''));
 ['clutch', 'injury', 'performance', 'team-milestone', 'playoffs', 'championship', 'award'].forEach(function (c) { ok(byCat[c] > 0, 'category ' + c + ': ' + (byCat[c] || 0)); });
-ok(items.filter(function (n) { return N.feedOf(n) === 'draft'; }).every(function (n) { return /^story:draft-/.test(n.eventKey); }), 'draft stories come only from the draft system');
+ok(items.filter(function (n) { return N.feedOf(n) === 'draft'; }).every(function (n) { return /^story:(draft-|family-(prospect|drafted):)/.test(n.eventKey); }), 'draft stories come only from the draft system (and its family hooks, scripts/family.js)');
 ok(items.length < 1500, 'feed not flooded: ' + items.length + ' stories for ' + Sc.games(save, Y).filter(function (g) { return g.status === 'final'; }).length + ' games');
 
 // --- clutch: synthetic endings --------------------------------------------------------------
