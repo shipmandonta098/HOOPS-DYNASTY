@@ -90,6 +90,21 @@
    Injuries and recoveries are assignInjury / healInjury; retirement and family
    ties are retirePlayer / addRelative (above).
 
+   FORCED OUTCOMES  forceOutcome(save, gameIds, 'home' | 'away' | 'user-win' |
+   'user-loss' | 'team:<teamId>' (a playoff series' remaining games) | 'clear') on this season's upcoming league games (scheduled or
+   if-necessary; never final, canceled or under way): save.commissioner.forced
+   = { gameId: { winnerId, date, salt?, tries?, result? } }. The result is never
+   edited after the fact: HDGameSim.start simulates the game from its tip-off
+   snapshot with the natural stream first, then salted streams
+   (HDEngine.gameSeed), and plays it for real from the first stream in which the
+   forced side wins (result 'forced'), so the score, box score, substitutions,
+   play-by-play and summary are an ordinary game that standings, stats, records,
+   playoff seeding, awards and history record as usual. After
+   HDGameSim.FORCE_TRIES streams (600) with no such game it is played naturally (result
+   'natural'). Entries stay after the game (the indicator marks it); they still
+   apply if the mode is turned off before the game. Undo restores the previous
+   entries ('forced' undo) while the stamp holds.
+
    Structural actions (all of the above) touch several stores at once, so
    their undo is a recovery point the UI saves right before the action
    (HDSaves.snapshot(save, label, { undo: true }), passed as opts.restoreKey):
@@ -101,7 +116,8 @@
         randomPlayer, createPlayer, editContract, movePlayer, releasePlayer,
         signPlayer, retirePlayer, unretirePlayer, addRelative, afterRestore,
         suspendPlayer, liftSuspension, requestTrade, withdrawTradeRequest,
-        announceRetirement, maternityEvent, playerDeath,
+        announceRetirement, maternityEvent, playerDeath, forceOutcome, forcedFor,
+        canForce, FORCE_MODES,
         salaryRange, maxYears, previewNew, log(filter), types, canUndo, undo, find,
         isValid, TYPES, LIMITS
    ========================================================================== */
@@ -119,7 +135,7 @@
     'player-mental': 'HDPlayerMental', morale: 'HDMorale', injuries: 'HDInjuries', jerseys: 'HDJerseys', roster: 'HDRoster', 'player-identity': 'HDPlayerIdentity',
     'free-agency': 'HDFreeAgency', contracts: 'HDContracts', transactions: 'HDTransactions', retirement: 'HDRetirement', family: 'HDFamily', draft: 'HDDraft',
     portraits: 'HDPortraits', 'player-bio': 'HDPlayerBio', 'player-career': 'HDPlayerCareer', random: 'HDRandom', personnel: 'HDPersonnel', 'financial-rules': 'HDFinancialRules',
-    suspensions: 'HDSuspensions', maternity: 'HDMaternity', deaths: 'HDDeaths', news: 'HDNews' };
+    suspensions: 'HDSuspensions', maternity: 'HDMaternity', deaths: 'HDDeaths', news: 'HDNews', schedule: 'HDSchedule' };
   var cache = {};
   function mod(n) {
     if (cache[n]) return cache[n];
@@ -141,6 +157,7 @@
     family: 'Family',
     discipline: 'Discipline',
     event: 'Player event',
+    outcome: 'Forced outcome',
     undo: 'Undo'
   });
   var LIMITS = Object.freeze({ heightIn: [60, 96], weightLb: [120, 350], rating: [0, 100], experience: [0, 30], jersey: [0, 99], age: [15, 50] });
@@ -165,6 +182,11 @@
     if (!isInt(c.seq)) c.seq = c.log.length;
     return c;
   }
+  function isForced(f) {
+    if (f === undefined) return true;
+    if (!f || typeof f !== 'object' || Array.isArray(f)) return false;
+    return Object.keys(f).every(function (k) { var x = f[k]; return x && typeof x.winnerId === 'string' && typeof x.date === 'string'; });
+  }
   function isValid(c) {
     if (c === undefined) return true;
     if (!c || typeof c !== 'object' || typeof c.enabled !== 'boolean' || !Array.isArray(c.log)) return false;
@@ -173,7 +195,7 @@
       if (!e || typeof e.id !== 'string' || ids[e.id] || typeof e.type !== 'string' || typeof e.text !== 'string') return false;
       ids[e.id] = true;
       return Array.isArray(e.playerIds) && Array.isArray(e.teamIds) && Array.isArray(e.changes);
-    });
+    }) && isForced(c.forced);
   }
 
   /* --- people ------------------------------------------------------------ */
@@ -836,6 +858,77 @@
     return { ok: true, entry: entry, event: ev };
   }
 
+  /* --- forced game outcomes ------------------------------------------------------------ */
+
+  var FORCE_MODES = Object.freeze({ home: 'Force Home Team Win', away: 'Force Away Team Win', 'user-win': 'Force User Team Win', 'user-loss': 'Force User Team Loss', clear: 'Clear Forced Outcome' });
+  var FORCE_PHASES = { preseason: true, regular: true, 'play-in': true, playoffs: true, finals: true };
+  /** The forced outcome of a game (any season), or null. { winnerId, date, salt?, tries?, result? 'forced' | 'natural' } */
+  function forcedFor(save, gameId) { var f = save && save.commissioner && save.commissioner.forced; return (f && f[gameId]) || null; }
+  /** Can this game take a forced outcome? -> { ok, reason } */
+  function canForce(save, g) {
+    if (!g) return { ok: false, reason: 'Game not found.' };
+    if (g.seasonYear !== save.calendar.seasonYear) return { ok: false, reason: 'Only this season’s games.' };
+    if (!FORCE_PHASES[g.phase]) return { ok: false, reason: 'Not a league game.' };
+    if (g.status === 'final') return { ok: false, reason: 'Already played: completed games are never changed.' };
+    if (g.status === 'canceled') return { ok: false, reason: 'Canceled (never played).' };
+    if (g.status === 'in-progress' || (save.gameLog && save.gameLog.live && save.gameLog.live[g.id])) return { ok: false, reason: 'Already under way.' };
+    if (g.status !== 'scheduled' && g.status !== 'if-necessary') return { ok: false, reason: 'Not an upcoming game.' };
+    return { ok: true };
+  }
+  function winnerFor(save, g, mode) {
+    var u = save.userTeamId, mine = g.awayId === u || g.homeId === u;
+    if (mode === 'home') return g.homeId;
+    if (mode === 'away') return g.awayId;
+    if (mode === 'user-win') return mine ? u : null;
+    if (mode === 'user-loss') return mine ? (g.awayId === u ? g.homeId : g.awayId) : null;
+    var t = /^team:(.+)$/.exec(mode || '');
+    if (t) return t[1] === g.awayId || t[1] === g.homeId ? t[1] : null;
+    return null;
+  }
+  /**
+   * Sets (or clears) forced outcomes on upcoming games. -> { ok, applied: [gameId], skipped: [{ id, reason }], entry }
+   * The game is still simulated in full by HDEngine: HDGameSim.start plays it from the first
+   * natural random stream in which the forced side wins.
+   */
+  // 'every remaining game against the Y' when one opponent (a playoff series), else 'N games'
+  function teamPhrase(save, tid, applied) {
+    var opp = {};
+    applied.forEach(function (id) { var g = mod('schedule').get(save, id); if (g) opp[g.awayId === tid ? g.homeId : g.awayId] = true; });
+    var o = Object.keys(opp);
+    return o.length === 1 ? 'every remaining game against the ' + teamName(save, o[0]) : 'these games';
+  }
+  function forceOutcome(save, gameIds, mode) {
+    if (!enabled(save)) return refuse();
+    var teamMode = /^team:(.+)$/.exec(mode || '');
+    if (!FORCE_MODES[mode] && !(teamMode && (save.teams || []).some(function (t) { return t.id === teamMode[1]; }))) return errs({ mode: 'Choose an outcome.' });
+    var S = mod('schedule'), c = ensure(save), applied = [], skipped = [], before = {}, teams = {}, texts = [];
+    (gameIds || []).forEach(function (id) {
+      var g = S.get(save, id), chk = canForce(save, g);
+      if (!chk.ok) { skipped.push({ id: id, reason: chk.reason }); return; }
+      var cur = forcedFor(save, id), w = mode === 'clear' ? null : winnerFor(save, g, mode);
+      if (mode !== 'clear' && !w) { skipped.push({ id: id, reason: teamMode ? 'That team isn’t playing.' : 'Your team isn’t playing.' }); return; }
+      if (mode === 'clear' ? !cur : cur && cur.winnerId === w) { skipped.push({ id: id, reason: mode === 'clear' ? 'No forced outcome.' : 'Already set.' }); return; }
+      before[id] = cur ? clone(cur) : null;
+      c.forced = c.forced || {};
+      if (mode === 'clear') delete c.forced[id];
+      else c.forced[id] = { winnerId: w, date: save.calendar.currentDate };
+      applied.push(id); teams[g.awayId] = true; teams[g.homeId] = true;
+      var lose = w === g.homeId ? g.awayId : g.homeId;
+      texts.push(mode === 'clear' ? 'cleared the forced outcome of ' + abbrOf(save, g.awayId) + ' at ' + abbrOf(save, g.homeId) + ' (' + dateText(g.date) + ')'
+        : 'forced the ' + teamName(save, w) + ' to beat the ' + teamName(save, lose) + ' (' + dateText(g.date) + ')');
+    });
+    if (!applied.length) return { ok: false, errors: { _: skipped.length === 1 ? skipped[0].reason : 'None of the selected games can take that outcome.' }, skipped: skipped };
+    var text = applied.length === 1 ? 'Commissioner ' + texts[0] + '.'
+      : 'Commissioner ' + (mode === 'clear' ? 'cleared forced outcomes in ' : teamMode ? 'forced the ' + teamName(save, teamMode[1]) + ' to win ' + teamPhrase(save, teamMode[1], applied) + ' (' : 'set “' + FORCE_MODES[mode].replace(/^Force /, '') + '” in ') + applied.length + (teamMode ? ' scheduled).' : ' games.');
+    var entry = record(save, { type: 'outcome', text: text, playerIds: [], teamIds: Object.keys(teams),
+      changes: applied.map(function (id) { var f = forcedFor(save, id); return { key: 'game:' + id, label: id, before: before[id] && before[id].winnerId, after: f ? f.winnerId : null,
+        shownBefore: before[id] ? teamName(save, before[id].winnerId) + ' win' : 'natural', shownAfter: f ? teamName(save, f.winnerId) + ' win' : 'natural' }; }),
+      undo: { kind: 'forced', before: before } });
+    return { ok: true, applied: applied, skipped: skipped, entry: entry };
+  }
+  function abbrOf(save, id) { var t = (save.teams || []).filter(function (x) { return x.id === id; })[0]; return t ? t.abbreviation : id; }
+  function dateText(d) { var S = mod('season'); return S && S.formatDate ? S.formatDate(d, 'medium') : d; }
+
   /** After the UI restored an entry's recovery point: the restored save keeps the entry (marked undone) and the undo. */
   function afterRestore(save, e) {
     var c = ensure(save);
@@ -873,6 +966,11 @@
     if (!chk.ok) return { ok: false, errors: { _: chk.reason } };
     var e = save.commissioner.log.filter(function (x) { return x.id === id; })[0], u = e.undo;
     if (u.kind === 'restore') return { ok: false, restore: u.key, entry: e, errors: { _: 'Restore the recovery point saved before this action.' } };
+    if (u.kind === 'forced') {
+      var fc = ensure(save);
+      fc.forced = fc.forced || {};
+      Object.keys(u.before).forEach(function (gid) { if (u.before[gid]) fc.forced[gid] = clone(u.before[gid]); else delete fc.forced[gid]; });
+    }
     if (u.kind === 'player') {
       var at = locate(save, u.id);
       at.list[at.index] = clone(u.before);
@@ -895,6 +993,7 @@
     salaryRange: salaryRange, maxYears: maxYears,
     suspendPlayer: suspendPlayer, liftSuspension: liftSuspension, requestTrade: requestTrade, withdrawTradeRequest: withdrawTradeRequest,
     announceRetirement: announceRetirement, maternityEvent: maternityEvent, playerDeath: playerDeath,
+    FORCE_MODES: FORCE_MODES, forceOutcome: forceOutcome, forcedFor: forcedFor, canForce: canForce,
     // Create Player's live preview: a randomPlayer record with editPlayer-style changes (nothing is saved)
     previewNew: function (save, p, ch, destination) { ch = Object.assign({}, ch || {}); delete ch.jerseyNumber; return prepare(save, p, ch, destination === 'draft' ? 'prospects' : 'freeAgents'); }
   };

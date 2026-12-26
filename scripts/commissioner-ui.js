@@ -33,6 +33,11 @@
    HDCommissionerUI.indicator(save) -> boolean (the shell shows the gold
      "Commissioner Mode Active" tag when true)
    HDCommissionerUI.confirm({ title, message, confirmLabel, danger }) -> Promise<boolean>
+   Forced outcomes (Schedule and Playoffs): outcomeTag(save, g) (the gold CM
+   marker, shown whenever a game has one), outcomeControl(save, g, apply) (the
+   game dialog block), selectBar / markCards (select several games in the
+   Schedule, then one outcome), seriesControl (every remaining game of a playoff
+   series), applyOutcome(save, ids, mode, persist).
    ========================================================================== */
 (function () {
   'use strict';
@@ -799,5 +804,102 @@
     if (first) first.focus();
   }
 
-  window.HDCommissionerUI = { settingsSection: settingsSection, editButton: editButton, createButton: createButton, openEditor: openEditor, indicator: indicator, confirm: confirmDialog, CONFIRM_TEXT: CONFIRM_TEXT };
+  /* --- forced game outcomes (Schedule and Playoffs) ---------------------------------------------- */
+
+  function abbr(save, id) { var t = save.teams.filter(function (x) { return x.id === id; })[0]; return t ? t.abbreviation : '—'; }
+  function full(save, id) { var t = save.teams.filter(function (x) { return x.id === id; })[0]; return t ? t.fullName : '—'; }
+  /** The small gold marker beside a manipulated game (shown whether or not the mode is on). */
+  function outcomeTag(save, g) {
+    var f = C() && g ? C().forcedFor(save, g.id) : null;
+    if (!f) return null;
+    var t = g.status === 'final' ? (f.result === 'natural' ? 'Commissioner forced outcome: ' + full(save, f.winnerId) + ' win (no such result in ' + f.tries + ' simulations; played naturally)' : 'Commissioner forced outcome: ' + full(save, f.winnerId) + ' win')
+      : 'Commissioner forced outcome: ' + full(save, f.winnerId) + ' win';
+    return el('span', { class: 'cm-out-tag', title: t, 'aria-label': t, role: 'img', text: 'CM' });
+  }
+  function modeOptions(save, g) {
+    var mine = g.awayId === save.userTeamId || g.homeId === save.userTeamId, M = C().FORCE_MODES;
+    return [['home', M.home + ' (' + abbr(save, g.homeId) + ')'], ['away', M.away + ' (' + abbr(save, g.awayId) + ')']]
+      .concat(mine ? [['user-win', M['user-win']], ['user-loss', M['user-loss']]] : []).concat(C().forcedFor(save, g.id) ? [['clear', M.clear]] : []);
+  }
+  /** Game dialog block: the current forced outcome and the options (mode on, upcoming games). apply(mode). */
+  function outcomeControl(save, g, apply) {
+    if (!C() || !C().enabled(save) || !C().canForce(save, g).ok) return null;
+    var f = C().forcedFor(save, g.id), sel = el('select', { class: 'hd-select', 'aria-label': 'Forced outcome' }, modeOptions(save, g).map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
+    var msg = el('p', { class: 'cm-hint', role: 'status' });
+    var box = el('div', { class: 'sc-gd-block cm-outcome' }, [
+      el('h3', { class: 'sc-gd-sub cm-eyebrow', text: 'Commissioner · Outcome' }),
+      el('p', { class: 'cm-hint', text: f ? 'Forced: ' + full(save, f.winnerId) + ' win. The game is still simulated in full; only a natural game ending that way is kept.' : 'Natural result. A forced outcome is still a full simulation: the engine plays the game until a natural version ends with that winner.' }),
+      el('div', { class: 'cm-row' }, [el('div', { class: 'hd-select-wrap' }, [sel]), el('button', { class: 'hd-btn cm-btn-gold', type: 'button', text: 'Apply' })]),
+      msg
+    ]);
+    box.querySelector('button').addEventListener('click', function () { apply(sel.value, msg); });
+    return box;
+  }
+  /** Runs forceOutcome on a copy and persists it. -> Promise<result> */
+  function applyOutcome(save, ids, mode, persist) {
+    var copy = window.HDDynasty.editableCopy(save), r = C().forceOutcome(copy, ids, mode);
+    if (!r.ok) return Promise.resolve(r);
+    return Promise.resolve(persist(copy)).then(function () { return r; });
+  }
+  /** Schedule selection bar (mode on, this season). sel: { on, ids{} }; redraw(); persist(copy). */
+  function selectBar(save, sel, redraw, persist) {
+    if (!C() || !C().enabled(save)) return null;
+    var n = Object.keys(sel.ids).length, M = C().FORCE_MODES;
+    if (!sel.on) return el('div', { class: 'cm-selbar' }, [el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-sel': 'start', text: 'Force outcomes…' })]);
+    var mode = el('select', { class: 'hd-select', 'aria-label': 'Outcome for the selected games' }, Object.keys(M).map(function (k) { return el('option', { value: k, text: M[k] }); }));
+    var msg = el('span', { class: 'cm-hint', role: 'status', text: n ? '' : 'Click upcoming games to select them.' });
+    var bar = el('div', { class: 'cm-selbar is-on', role: 'group', 'aria-label': 'Commissioner: forced outcomes' }, [
+      el('strong', { class: 'cm-eyebrow', text: n + (n === 1 ? ' game selected' : ' games selected') }),
+      el('div', { class: 'hd-select-wrap' }, [mode]),
+      el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-sel': 'apply', disabled: !n, text: 'Apply' }),
+      el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-cm-sel': 'cancel', text: 'Done' }),
+      msg
+    ]);
+    bar.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-cm-sel]');
+      if (!b) return;
+      var a = b.getAttribute('data-cm-sel');
+      if (a === 'cancel') { sel.on = false; sel.ids = {}; redraw(); return; }
+      if (a === 'apply') {
+        applyOutcome(save, Object.keys(sel.ids), mode.value, persist).then(function (r) {
+          if (!r.ok) { msg.textContent = r.errors._; return; }
+          sel.ids = {}; sel.note = r.applied.length + (r.applied.length === 1 ? ' game' : ' games') + ' updated' + (r.skipped.length ? '; ' + r.skipped.length + ' skipped (' + r.skipped[0].reason.replace(/\.$/, '') + ')' : '') + '.';
+          redraw();
+        }).catch(function () { msg.textContent = 'Not saved.'; });
+      }
+    });
+    if (sel.note) { msg.textContent = sel.note; sel.note = null; }
+    return bar;
+  }
+  /** Marks selectable / selected game cards inside root while selecting. */
+  function markCards(save, root, sel) {
+    if (!sel.on) return;
+    var S = window.HDSchedule;
+    root.querySelectorAll('[data-game-id]').forEach(function (b) {
+      var ok = C().canForce(save, S.get(save, b.getAttribute('data-game-id'))).ok;
+      b.classList.toggle('is-cm-pickable', ok);
+      b.classList.toggle('is-cm-selected', !!sel.ids[b.getAttribute('data-game-id')]);
+      if (ok) b.setAttribute('aria-pressed', String(!!sel.ids[b.getAttribute('data-game-id')]));
+    });
+  }
+  /** Series dialog block: force every remaining game of a series. apply(winnerId | 'clear', msg). */
+  function seriesControl(save, games, topId, bottomId, apply) {
+    if (!C() || !C().enabled(save)) return null;
+    var open = games.filter(function (g) { return C().canForce(save, g).ok; });
+    if (!open.length) return null;
+    var any = open.some(function (g) { return C().forcedFor(save, g.id); });
+    var sel = el('select', { class: 'hd-select', 'aria-label': 'Forced outcome for the remaining games' }, [[topId, full(save, topId) + ' win them'], [bottomId, full(save, bottomId) + ' win them']]
+      .concat(any ? [['clear', 'Clear forced outcomes']] : []).map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
+    var msg = el('p', { class: 'cm-hint', role: 'status' });
+    var box = el('div', { class: 'cm-outcome' }, [
+      el('h3', { class: 'sc-gd-sub cm-eyebrow', text: 'Commissioner · Remaining games (' + open.length + ')' }),
+      el('div', { class: 'cm-row' }, [el('div', { class: 'hd-select-wrap' }, [sel]), el('button', { class: 'hd-btn cm-btn-gold', type: 'button', text: 'Apply' })]),
+      msg
+    ]);
+    box.querySelector('button').addEventListener('click', function () { apply(open.map(function (g) { return g.id; }), sel.value, msg); });
+    return box;
+  }
+
+  window.HDCommissionerUI = { outcomeTag: outcomeTag, outcomeControl: outcomeControl, applyOutcome: applyOutcome, selectBar: selectBar, markCards: markCards, seriesControl: seriesControl,
+    settingsSection: settingsSection, editButton: editButton, createButton: createButton, openEditor: openEditor, indicator: indicator, confirm: confirmDialog, CONFIRM_TEXT: CONFIRM_TEXT };
 })();

@@ -5,6 +5,9 @@
    Styles: styles/schedule.css.
 
    HDScheduleUI.render(container, save, { header(title, intro) })
+   Commissioner Mode: a gold CM marker beside games with a forced outcome; with the mode on, the
+   game dialog of an upcoming game offers the outcome options, and "Force outcomes…" lets you
+   select several games (cards toggle) and apply one outcome (scripts/commissioner-ui.js).
    The game dialog (openGame) offers View Matchup for an unplayed game of the current season,
    which opens the Team Comparisons section for it (HDTeamCompareUI.openMatchup); a completed game
    offers Pregame Matchup (the Game Center's Pregame tab with the snapshot taken at tip-off).
@@ -22,6 +25,9 @@
   var el = dom.el;
   function S() { return window.HDSchedule; }
   function Sn() { return window.HDSeason; }
+  // Commissioner Mode forced outcomes (scripts/commissioner-ui.js): the CM marker and its words for screen readers
+  function cmTag(save, g) { return window.HDCommissionerUI ? window.HDCommissionerUI.outcomeTag(save, g) : null; }
+  function cmAria(save, g) { var f = window.HDCommissioner && window.HDCommissioner.forcedFor(save, g.id); return f ? ', commissioner forced outcome' : ''; }
 
   var MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -184,7 +190,7 @@
       ]),
       el('div', { class: 'sc-gd-teams' }, [
         side(away, g.awayId, ra, g.awayScore, final && g.awayScore > g.homeScore),
-        el('span', { class: 'sc-gd-at', text: final ? S().statusLabel(g) : '@' }),
+        el('span', { class: 'sc-gd-at' }, [document.createTextNode(final ? S().statusLabel(g) : '@'), cmTag(save, g)]),
         side(home, g.homeId, rh, g.homeScore, final && g.homeScore > g.awayScore)
       ]),
       periods,
@@ -199,6 +205,11 @@
       final && !g.boxScoreRef ? el('p', { class: 'sc-gd-note', text: 'A full box score wasn’t recorded for this game.' }) : null,
       canMatchup ? el('div', { class: 'sc-actions sc-gd-matchup' }, [el('button', { class: 'hd-btn', type: 'button', 'data-sc-matchup': g.id, text: 'View Matchup' })]) : null,
       onAction ? gameActions(save, g, { until: true }) : null,
+      onAction && window.HDCommissionerUI ? window.HDCommissionerUI.outcomeControl(save, g, function (mode, msg) {
+        var test = window.HDCommissioner.forceOutcome(window.HDDynasty.editableCopy(save), [g.id], mode);
+        if (!test.ok) { msg.textContent = test.errors._ || test.errors.mode; return; }
+        d.close(); onAction('cm-force:' + mode, g.id);
+      }) : null,
       el('div', { class: 'sc-gd-block' }, [
         el('h3', { class: 'sc-gd-sub', text: 'Previous meetings' }),
         h2h.length ? el('ul', { class: 'sc-gd-h2h' }, h2h.slice(0, 5).map(function (x) {
@@ -261,7 +272,7 @@
     var series = g.seriesId ? S().seriesSummary(save, g.seriesId, g.seasonYear) : null, rt = rivalTag(save, g);
     var cls = 'sc-card' + (res ? (res.win ? ' is-win' : ' is-loss') : '') + (next ? ' is-next' : '') + (today ? ' is-today' : '') +
       (g.status === 'canceled' ? ' is-canceled' : '') + (g.status === 'if-necessary' ? ' is-if' : '');
-    return el('button', { class: cls, type: 'button', 'data-game-id': g.id, 'aria-label': (home ? 'Versus ' : 'At ') + opp.fullName + ', ' + dayLong(g.date) + (res ? ', ' + res.text : '') + (rt ? ', ' + rt.title : '') }, [
+    return el('button', { class: cls, type: 'button', 'data-game-id': g.id, 'aria-label': (home ? 'Versus ' : 'At ') + opp.fullName + ', ' + dayLong(g.date) + (res ? ', ' + res.text : '') + (rt ? ', ' + rt.title : '') + cmAria(save, g) }, [
       el('span', { class: 'sc-card-ha', text: home ? 'VS' : '@' }),
       logo(badge(opp), 36),
       el('span', { class: 'sc-card-main' }, [
@@ -272,7 +283,7 @@
       el('span', { class: 'sc-card-right' }, [
         res ? el('span', { class: 'sc-result ' + (res.win ? 'is-win' : 'is-loss'), text: res.text })
           : el('span', { class: 'sc-status', text: next ? 'Next game' : today ? 'Today' : S().statusLabel(g) }),
-        el('span', { class: 'sc-card-tags' }, [rt, b2bChip(save, g, teamId),
+        el('span', { class: 'sc-card-tags' }, [cmTag(save, g), rt, b2bChip(save, g, teamId),
           g.status !== 'canceled' ? el('span', { class: 'sc-spread', text: me.abbreviation + ' ' + S().formatSpread(spread) }) : null])
       ])
     ]);
@@ -457,8 +468,8 @@
       gs.forEach(function (g) {
         var home = g.homeId === st.teamId, opp = id(save, g, home ? g.awayId : g.homeId), res = resultFor(g, st.teamId), rt = rivalTag(save, g, { short: true });
         cell.appendChild(el('button', { class: 'sc-cal-game' + (res ? (res.win ? ' is-win' : ' is-loss') : ''), type: 'button', 'data-game-id': g.id,
-          'aria-label': (home ? 'Versus ' : 'At ') + opp.fullName + (res ? ', ' + res.text : '') + (rt ? ', ' + rt.title : '') }, [
-          el('span', { class: 'sc-cal-opp', text: (home ? '' : '@') + opp.abbreviation }),
+          'aria-label': (home ? 'Versus ' : 'At ') + opp.fullName + (res ? ', ' + res.text : '') + (rt ? ', ' + rt.title : '') + cmAria(save, g) }, [
+          el('span', { class: 'sc-cal-opp' }, [document.createTextNode((home ? '' : '@') + opp.abbreviation), cmTag(save, g)]),
           res ? el('span', { class: 'sc-cal-res', text: (res.win ? 'W' : 'L') + (g.ot ? '/OT' : '') }) : null,
           res ? el('span', { class: 'sc-cal-line', text: res.score })
             : el('span', { class: 'sc-cal-line' }, [el('span', { class: 'sc-cal-abbr', text: me.abbreviation + ' ' }), document.createTextNode(S().formatSpread(S().spreadFor(save, g, st.teamId)))]),
@@ -506,7 +517,7 @@
     }
     var series = g.seriesId ? S().seriesSummary(save, g.seriesId, g.seasonYear) : null, rt = rivalTag(save, g);
     return el('button', { class: 'sc-lg-card' + (mine ? ' is-mine' : '') + (g.status === 'canceled' ? ' is-canceled' : ''), type: 'button', 'data-game-id': g.id,
-      'aria-label': away.fullName + ' at ' + home.fullName + (final ? ', final ' + g.awayScore + ' to ' + g.homeScore : ', ' + time12(g.time)) + (rt ? ', ' + rt.title : '') }, [
+      'aria-label': away.fullName + ' at ' + home.fullName + (final ? ', final ' + g.awayScore + ' to ' + g.homeScore : ', ' + time12(g.time)) + (rt ? ', ' + rt.title : '') + cmAria(save, g) }, [
       el('div', { class: 'sc-lg-top' }, [
         el('span', { class: 'sc-lg-time', text: final ? S().statusLabel(g) : g.status === 'scheduled' ? tipoff(g) : S().statusLabel(g) }),
         el('span', { class: 'sc-lg-phase', text: S().roundName(g, S().season(save, g.seasonYear)) })
@@ -516,7 +527,7 @@
       el('div', { class: 'sc-lg-foot' }, [
         el('span', { class: 'sc-spread', text: (final ? 'Pregame: ' : '') + fav.text }),
         series ? el('span', { class: 'sc-lg-series', text: series }) : null,
-        rt
+        rt, cmTag(save, g)
       ])
     ]);
   }
@@ -575,6 +586,7 @@
   function gameAction(save, kind, gameId, persist) {
     var g = S().get(save, gameId);
     if (!g) return;
+    if (kind.indexOf('cm-force:') === 0) { window.HDCommissionerUI.applyOutcome(save, [gameId], kind.slice(9), persist).catch(function () { window.alert('The change couldn’t be saved.'); }); return; }
     var Gs = window.HDGameSim, WL = window.HDWatchLive;
     if (kind === 'box' || kind === 'pbp' || kind === 'pregame') { WL.open(save, gameId, { mode: 'history', tab: kind }); return; }
     if (kind === 'live') { WL.open(save, gameId, { mode: 'live', persist: persist }); return; }
@@ -610,6 +622,12 @@
     }
     var root = el('div', { class: 'sc-root' });
     container.appendChild(root);
+    state.cm = state.cm || { on: false, ids: {} };
+    if (!window.HDCommissioner || !window.HDCommissioner.enabled(save)) state.cm = { on: false, ids: {} };
+    function cmBar(season) {
+      if (!ctx || !ctx.replaceSave || season !== save.calendar.seasonYear || !window.HDCommissionerUI) return null;
+      return window.HDCommissionerUI.selectBar(save, state.cm, draw, persist);
+    }
     function draw() {
       root.textContent = '';
       if (!save.schedule || !S().seasons(save).length) {
@@ -629,13 +647,29 @@
         if (st.season !== save.calendar.seasonYear) root.appendChild(el('p', { class: 'sc-note', text: 'Viewing a past season (read-only).' }));
         var ov = overviewPanel(save, st, ctx);
         if (ov) root.appendChild(ov);
+        var bar = cmBar(st.season);
+        if (bar) root.appendChild(bar);
         root.appendChild(st.mode === 'calendar' ? calendarView(save, st) : listView(save, st));
-      } else root.appendChild(leagueView(save, state.league));
+      } else {
+        var bar2 = cmBar(state.league.season);
+        if (bar2) root.appendChild(bar2);
+        root.appendChild(leagueView(save, state.league));
+      }
+      if (window.HDCommissionerUI) window.HDCommissionerUI.markCards(save, root, state.cm);
     }
     root.addEventListener('click', function (e) {
       var t;
       if ((t = e.target.closest('[data-sc-tab]'))) { state.tab = t.getAttribute('data-sc-tab'); draw(); root.querySelector('[data-sc-tab="' + state.tab + '"]').focus(); return; }
       if ((t = e.target.closest('[data-sc-act]'))) { act(t.getAttribute('data-sc-act'), t.getAttribute('data-act-game')); return; }
+      if ((t = e.target.closest('[data-game-id]')) && state.cm.on) {
+        var gid = t.getAttribute('data-game-id');
+        if (!t.classList.contains('is-cm-pickable')) return;
+        if (state.cm.ids[gid]) delete state.cm.ids[gid]; else state.cm.ids[gid] = true;
+        var y = window.scrollY; draw(); window.scrollTo(0, y);
+        var again = root.querySelector('[data-game-id="' + gid + '"]'); if (again) again.focus({ preventScroll: true });
+        return;
+      }
+      if ((t = e.target.closest('[data-cm-sel="start"]'))) { state.cm.on = true; state.cm.ids = {}; draw(); var f0 = root.querySelector('.cm-selbar select'); if (f0) f0.focus(); return; }
       if ((t = e.target.closest('[data-game-id]'))) { openGame(save, t.getAttribute('data-game-id'), ctx && ctx.replaceSave ? act : null); return; }
       if ((t = e.target.closest('[data-sc-cal]'))) {
         var st = state.team, months = seasonMonths(save, st.season), i = months.indexOf(st.calMonth), a = t.getAttribute('data-sc-cal');

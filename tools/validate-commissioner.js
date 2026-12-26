@@ -9,6 +9,8 @@
    afterRestore) and undo points in the save manager. PR3: suspensions (store,
    migration, availability, served games, lift, technical fouls), trade
    requests, farewell announcements, deaths, pregnancy and maternity leave.
+   PR4: forced game outcomes (rules, batches, undo, determinism, results held
+   by real simulation, box scores, standings, an underdog, mode off).
    Run: node tools/validate-commissioner.js   (~3 min) */
 'use strict';
 var R = require('path').resolve(__dirname, '..');
@@ -401,6 +403,75 @@ console.log('J) player events and discipline (PR3)');
   r = C.maternityEvent(w, wp.id, 'return');
   ok(r.ok && Mt.status(w, wp).stage === 'returning' && !I.isOut(w, wp) && D.validateDynasty(w).valid, 'cleared to return: Returning to Competition, available, valid');
   ok(['discipline', 'event'].every(function (k) { return C.TYPES[k]; }), 'the log filters know Discipline and Player event');
+})();
+
+console.log('K) forced game outcomes (PR4)');
+(function () {
+  var Sc = require(R + '/scripts/schedule.js'), GL = require(R + '/scripts/game-log.js');
+  var s = fresh(true), n = 0;
+  while (s.calendar.phase !== 'regular-season' && n < 200) { G.advanceDay(s); n++; }
+  G.advanceDay(s); G.advanceDay(s);
+  var T = s.userTeamId, Y = s.calendar.seasonYear, all = s.schedule.seasons[Y].games;
+  var mine = all.filter(function (g) { return g.status === 'scheduled' && g.phase === 'regular' && (g.awayId === T || g.homeId === T); }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  var other = all.filter(function (g) { return g.status === 'scheduled' && g.phase === 'regular' && g.awayId !== T && g.homeId !== T; });
+  var off = clone(s); C.setEnabled(off, false);
+  ok(!C.forceOutcome(off, [mine[0].id], 'home').ok && !C.forceOutcome(s, [mine[0].id], 'nope').ok, 'refused while the mode is off and for an unknown outcome');
+  var done = all.filter(function (g) { return g.status === 'final'; })[0];
+  var r0 = C.forceOutcome(s, [done.id], 'home');
+  ok(!r0.ok && /never changed/.test(r0.errors._), 'completed games are never changed (' + (r0.errors._ || '') + ')');
+  ok(!C.forceOutcome(s, [other[0].id], 'user-win').ok && C.forceOutcome(s, [other[0].id], 'team:' + other[0].awayId).ok && C.forcedFor(s, other[0].id).winnerId === other[0].awayId, 'user-team outcomes need the user’s team; a named team wins its game');
+  C.forceOutcome(s, [other[0].id], 'clear');
+  // the user's next 10 games: 5 forced wins, 5 forced losses
+  var wins = mine.slice(0, 5).map(function (g) { return g.id; }), losses = mine.slice(5, 10).map(function (g) { return g.id; });
+  var rw = C.forceOutcome(s, wins, 'user-win'), rl = C.forceOutcome(s, losses, 'user-loss');
+  ok(rw.ok && rl.ok && rw.applied.length === 5 && rl.applied.length === 5 && rl.entry.type === 'outcome' && /in 5 games/.test(rl.entry.text), 'one log entry per batch (“' + rl.entry.text + '”)');
+  ok(C.forceOutcome(s, [wins[0]], 'user-win').skipped[0].reason === 'Already set.', 'setting the same outcome again is skipped');
+  ok(C.canUndo(s, rl.entry.id).ok && C.undo(s, rl.entry.id).ok && losses.every(function (id) { return !C.forcedFor(s, id); }), 'undo restores the previous outcomes (none)');
+  rl = C.forceOutcome(s, losses, 'user-loss');
+  ok(D.validateDynasty(s).valid, 'the save validates with forced outcomes');
+  // determinism + the natural game is untouched when it already ends that way
+  var probe = clone(s), pid = wins[0], pg = Sc.get(probe, pid);
+  var nat = clone(s); delete nat.commissioner.forced[pid];
+  // play to the probe game's day in both copies and simulate it
+  [probe, nat].forEach(function (x) { var d = 0; while (x.calendar.currentDate !== pg.date && d < 30) { G.advanceDay(x); d++; } G.simulate(x, pid); });
+  var a1 = Sc.get(probe, pid), n1 = Sc.get(nat, pid), f1 = C.forcedFor(probe, pid), natW = n1.homeScore > n1.awayScore ? n1.homeId : n1.awayId;
+  ok(natW !== T || (f1.tries === 1 && a1.homeScore === n1.homeScore && a1.awayScore === n1.awayScore), 'when the natural game already ends that way it is played unchanged (tries ' + f1.tries + ')');
+  var again = clone(s); var d2 = 0; while (again.calendar.currentDate !== pg.date && d2 < 30) { G.advanceDay(again); d2++; } G.simulate(again, pid);
+  ok(Sc.get(again, pid).homeScore === a1.homeScore && Sc.get(again, pid).awayScore === a1.awayScore, 'a forced game is deterministic (same save, same game)');
+  // play all 10
+  var d = 0;
+  var ids = wins.concat(losses);
+  while (ids.some(function (id) { return Sc.get(s, id).status !== 'final'; }) && d < 60) { G.advanceDay(s); d++; }
+  var res = ids.map(function (id) { var g = Sc.get(s, id); return { g: g, w: g.homeScore > g.awayScore ? g.homeId : g.awayId, f: C.forcedFor(s, id) }; });
+  ok(res.slice(0, 5).every(function (x) { return x.w === T; }) && res.slice(5).every(function (x) { return x.w !== T; }), 'all 10 forced results held (5 wins, 5 losses)');
+  ok(res.every(function (x) { return x.f.result === 'forced' && x.f.tries >= 1 && x.f.tries <= G.FORCE_TRIES; }), 'each was found by simulation (tries: ' + res.map(function (x) { return x.f.tries; }).join(', ') + ')');
+  var boxOk = res.every(function (x) {
+    var rec = GL.get(s, x.g.id);
+    var pts = [0, 1].map(function (i) { return GL.statLines(rec, i).reduce(function (a, l) { return a + 2 * l.fg + l.tp + l.ft; }, 0); });
+    return pts[0] === x.g.awayScore && pts[1] === x.g.homeScore && x.g.awayScore !== x.g.homeScore && x.g.awayScore > 60 && x.g.homeScore > 60;
+  });
+  ok(boxOk, 'box scores add up to the final scores (an ordinary simulated game, nothing edited)');
+  var recs = s.schedule.seasons[Y].games.filter(function (g) { return g.status === 'final' && g.phase === 'regular' && (g.awayId === T || g.homeId === T); });
+  var w = recs.filter(function (g) { return (g.homeScore > g.awayScore ? g.homeId : g.awayId) === T; }).length;
+  var rec = Sc.record(s, Y, T, 'regular');
+  ok(rec.w === w && rec.l === recs.length - w, 'the standings count the forced results like any other (' + rec.w + '–' + rec.l + ')');
+  ok(!C.canUndo(s, rl.entry.id).ok && !C.forceOutcome(s, [losses[0]], 'clear').ok, 'once played, the outcome is final and can’t be cleared');
+  // an underdog: the weakest team forced to beat the strongest
+  var ovr = function (tid) { var ps = s.players.filter(function (p) { return p.teamId === tid; }).sort(function (a, b) { return b.overall - a.overall; }).slice(0, 8); return ps.reduce(function (a, p) { return a + p.overall; }, 0) / ps.length; };
+  var open = s.schedule.seasons[Y].games.filter(function (g) { return g.status === 'scheduled' && g.phase === 'regular'; });
+  var gap = open.map(function (g) { return { g: g, d: ovr(g.homeId) - ovr(g.awayId) }; }).sort(function (a, b) { return Math.abs(b.d) - Math.abs(a.d); })[0];
+  var dog = gap.d > 0 ? gap.g.awayId : gap.g.homeId;
+  C.forceOutcome(s, [gap.g.id], 'team:' + dog);
+  d = 0; while (Sc.get(s, gap.g.id).status !== 'final' && d < 200) { G.advanceDay(s); d++; }
+  var ug = Sc.get(s, gap.g.id), uf = C.forcedFor(s, gap.g.id);
+  ok((ug.homeScore > ug.awayScore ? ug.homeId : ug.awayId) === dog && uf.result === 'forced', 'the biggest mismatch on the schedule (' + gap.d.toFixed(1) + ' overall) went the underdog’s way after ' + uf.tries + ' simulations');
+  // the mode turned off later doesn't drop a forced outcome
+  var later = open.filter(function (g) { return Sc.get(s, g.id).status === 'scheduled' && g.date > s.calendar.currentDate; })[0];
+  C.forceOutcome(s, [later.id], 'home'); C.setEnabled(s, false);
+  d = 0; while (Sc.get(s, later.id).status !== 'final' && d < 60) { G.advanceDay(s); d++; }
+  var lg = Sc.get(s, later.id);
+  ok(lg.homeScore > lg.awayScore, 'a forced outcome still applies after the mode is turned off');
+  ok(D.validateDynasty(s).valid && C.TYPES.outcome, 'the save validates; the log knows Forced outcome');
 })();
 
 console.log('G) recovery snapshots (save manager, localStorage backend)');

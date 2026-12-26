@@ -12,7 +12,9 @@
    reseeding. Clicking a matchup opens its series:
    records, home court, the season series, every game with its result or
    spread, and links to box scores / play-by-play / Watch Live through the
-   Schedule's own actions (HDScheduleUI.gameAction / openGame).
+   Schedule's own actions (HDScheduleUI.gameAction / openGame). Commissioner Mode: a CM marker on
+   matchups and games with a forced outcome; with the mode on, the series dialog can force the
+   series' remaining games for either team (scripts/commissioner-ui.js seriesControl).
    Styles: styles/playoffs.css
 
    HDPlayoffsUI.render(container, save, ctx)   ctx.replaceSave(copy) adopts a saved copy
@@ -218,7 +220,7 @@
         acts.push(btn('details', g.id, 'Preview'));
       }
       return el('li', { class: 'po-game' + (final ? ' is-final' : '') }, [
-        el('span', { class: 'po-game-n', text: g.gameNumber ? 'Game ' + g.gameNumber : 'Game' }),
+        el('span', { class: 'po-game-n' }, [document.createTextNode(g.gameNumber ? 'Game ' + g.gameNumber : 'Game'), window.HDCommissionerUI ? window.HDCommissionerUI.outcomeTag(save, g) : null]),
         el('span', { class: 'po-game-when', text: Sn().formatDate(g.date, 'medium') }),
         el('span', { class: 'po-game-teams', text: a.abbreviation + ' @ ' + hm.abbreviation }),
         el('span', { class: 'po-game-res', text: res }),
@@ -236,6 +238,11 @@
       status ? el('p', { class: 'po-sd-status', text: status }) : null,
       el('div', { class: 'po-sd-teams' }, [team(sl.top, sl.placeholders.top), el('span', { class: 'po-sd-vs', text: 'vs' }), team(sl.bottom, sl.placeholders.bottom)]),
       el('dl', { class: 'sc-gd-info' }, rows.map(function (r) { return el('div', null, [el('dt', { text: r[0] }), el('dd', { text: r[1] })]); })),
+      sr && window.HDCommissionerUI ? window.HDCommissionerUI.seriesControl(save, games, sr.topId, sr.bottomId, function (ids, v, msg) {
+        var mode = v === 'clear' ? 'clear' : 'team:' + v, test = window.HDCommissioner.forceOutcome(window.HDDynasty.editableCopy(save), ids, mode);
+        if (!test.ok) { msg.textContent = test.errors._ || test.errors.mode; return; }
+        d.close(); act('cm-many:' + mode, ids.join(','));
+      }) : null,
       el('h3', { class: 'sc-gd-sub', text: 'Games' }),
       list
     ]);
@@ -285,6 +292,13 @@
       root.appendChild(bracketView(b));
       var pi = playInView(b);
       if (pi) root.appendChild(pi);
+      // Commissioner Mode: the CM marker on a matchup with a forced game (scripts/commissioner-ui.js)
+      if (window.HDCommissioner && save.commissioner && save.commissioner.forced) root.querySelectorAll('[data-po-slot]').forEach(function (n) {
+        var sl = P().findSlot(b, n.getAttribute('data-po-slot')), sr = sl && sl.seriesId ? S().seriesById(save, b.seasonYear, sl.seriesId) : null;
+        var g = sr ? sr.games.map(function (id) { return S().get(save, id); }).filter(function (x) { return x && window.HDCommissioner.forcedFor(save, x.id); })[0] : null;
+        var foot = g && n.querySelector('.po-foot');
+        if (foot) { foot.appendChild(window.HDCommissionerUI.outcomeTag(save, g)); n.setAttribute('aria-label', n.getAttribute('aria-label') + ', commissioner forced outcome'); }
+      });
       root.appendChild(el('ul', { class: 'po-legend', 'aria-label': 'Legend' }, [
         el('li', null, [el('span', { class: 'po-key is-won' }), 'Advancing']),
         el('li', null, [el('span', { class: 'po-key is-lost' }), 'Eliminated']),
@@ -298,6 +312,7 @@
       return window.HDSaves.update(copy).then(function () { save = copy; if (ctx && ctx.replaceSave) ctx.replaceSave(copy); draw(); });
     }
     function act(kind, gameId) {
+      if (kind.indexOf('cm-many:') === 0) { window.HDCommissionerUI.applyOutcome(save, gameId.split(','), kind.slice(8), persist).catch(function () { window.alert('The change couldn’t be saved.'); }); return; }
       if (kind === 'details') { window.HDScheduleUI.openGame(save, gameId, ctx && ctx.replaceSave ? act : null); return; }
       if (!ctx || !ctx.replaceSave) return;
       window.HDScheduleUI.gameAction(save, kind, gameId, persist);

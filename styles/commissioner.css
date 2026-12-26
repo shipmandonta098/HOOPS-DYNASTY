@@ -122,3 +122,18 @@
 .cm-table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
 .cm-discipline { margin-top: 1rem; }
 .cm-discipline .cm-table td:last-child { white-space: nowrap; }
+
+/* Forced game outcomes (Schedule, Playoffs): the CM marker, the selection bar, selectable cards */
+.cm-out-tag {
+  display: inline-block; margin-left: 0.3rem; padding: 0 0.3rem; vertical-align: middle;
+  border: 1px solid var(--award-gold); border-radius: 0.25rem; background: var(--award-gold-bg); color: var(--award-gold);
+  font-size: 0.625rem; font-weight: 800; letter-spacing: 0.06em; line-height: 1.4; white-space: nowrap;
+}
+.cm-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.5rem 0 0.75rem; }
+.cm-selbar.is-on { padding: 0.5rem 0.75rem; border: 1px solid var(--award-gold); border-radius: 0.5rem; background: var(--award-gold-bg); }
+.cm-selbar .hd-select-wrap { min-width: 12rem; }
+.is-cm-pickable { outline: 1px dashed color-mix(in srgb, var(--award-gold) 60%, transparent); outline-offset: -2px; }
+.is-cm-selected { outline: 2px solid var(--award-gold); outline-offset: -2px; background: var(--award-gold-bg); }
+.cm-outcome { border-top: 1px solid var(--award-gold); padding-top: 0.5rem; margin-top: 0.5rem; }
+.cm-outcome .cm-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.cm-outcome .hd-select-wrap { min-width: 14rem; flex: 1 1 14rem; }
