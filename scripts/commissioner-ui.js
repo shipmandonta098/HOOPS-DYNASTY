@@ -7,7 +7,9 @@
      before turning it on; a recovery point is saved first), recovery points
      (create, restore one from this season), and the Activity Log with
      filters (season, action type, team, player) and Undo for recent actions.
-     The log stays readable while the mode is off.
+     The log stays readable while the mode is off. Discipline (mode on): the
+     season's technical-foul leaders with a one-game suspension each, and
+     the active suspensions with Lift.
      host: { persist(copy, message) -> Promise, restore(key, after?, message?) -> Promise }
      (after(restored) -> copy to save: a structural action's undo restores its
      undo point, then re-adds the log entry as undone)
@@ -17,7 +19,9 @@
      formula), potential, tendencies, personality, condition, career, and
      immediate injury actions (heal / assign), and immediate structural
      actions: contract (seasons, salaries, guarantees, options), move /
-     release / sign, retire / bring back, add a relative. Each structural
+     release / sign, retire / bring back, add a relative, and Events &
+     discipline (suspend / lift, trade request, farewell announcement,
+     pregnancy and maternity leave, death: confirmed twice). Each structural
      action is validated, confirmed, then an undo point is saved
      (HDSaves.snapshot …, { undo: true }) and passed as restoreKey.
      onChange(copy) persists.
@@ -105,6 +109,9 @@
     }
     loadSnaps();
 
+    // discipline: the season's technical fouls and active suspensions
+    if (on) sec.appendChild(disciplineBox(save));
+
     // activity log
     var logBox = el('div', { class: 'cm-log' });
     logBox.appendChild(el('h3', { class: 'cm-sub', text: 'Activity Log' }));
@@ -146,6 +153,25 @@
           .then(function (yes) { if (yes) host.restore(key); });
         return;
       }
+      var sp = b.getAttribute('data-cm-tsusp') || b.getAttribute('data-cm-tlift');
+      if (sp) {
+        var lift = b.hasAttribute('data-cm-tlift'), nm = personName(save, sp);
+        var run = function (c, o) { return lift ? C().liftSuspension(c, sp, o) : C().suspendPlayer(c, sp, 1, 'technicals', o); };
+        var test = run(window.HDDynasty.editableCopy(save), {});
+        if (!test.ok) { status.textContent = test.errors[Object.keys(test.errors)[0]]; return; }
+        confirmDialog(lift ? { title: 'Lift the suspension?', confirmLabel: 'Lift suspension', message: nm + ' is available again from the next game.' }
+          : { title: 'Suspend for one game?', danger: true, confirmLabel: 'Suspend', message: 'The league suspends ' + nm + ' one game for an accumulation of technical fouls. It’s reported in the News Feed.' })
+          .then(function (yes) {
+            if (!yes) return;
+            b.disabled = true; status.textContent = 'Saving an undo point…';
+            window.HDSaves.snapshot(save, lift ? 'Before: Lift suspension' : 'Before: Suspension', { undo: true }).catch(function () { return null; }).then(function (meta) {
+              var c = window.HDDynasty.editableCopy(save), r = run(c, meta ? { restoreKey: meta.key } : {});
+              if (!r.ok) { status.textContent = r.errors[Object.keys(r.errors)[0]]; b.disabled = false; return; }
+              host.persist(c, r.entry.text.replace(/^Commissioner /, 'Done: '));
+            });
+          });
+        return;
+      }
       var u = b.getAttribute('data-cm-undo');
       if (u) {
         var cp = window.HDDynasty.editableCopy(save), r = C().undo(cp, u);
@@ -163,6 +189,41 @@
     return sec;
   }
 
+  function disciplineBox(save) {
+    var Su = window.HDSuspensions, box = el('div', { class: 'cm-discipline' });
+    if (!Su) return box;
+    var Y = save.calendar.seasonYear, byId = {};
+    (save.players || []).concat(save.freeAgents || []).forEach(function (p) { byId[p.id] = p; });
+    var teamName = function (t) { var x = save.teams.filter(function (q) { return q.id === t; })[0]; return x ? x.fullName : 'Free agent'; };
+    box.appendChild(el('h3', { class: 'cm-sub', text: 'Discipline' }));
+    box.appendChild(el('p', { class: 'cm-text', text: 'Technical fouls this season (regular season and playoffs). The league never suspends anyone on its own: a suspension is your call, served in the player’s team games.' }));
+    var rows = Su.technicals(save, Y).filter(function (x) { return byId[x.playerId]; }).slice(0, 15);
+    if (!rows.length) box.appendChild(el('p', { class: 'cm-muted', text: 'No technical fouls yet this season.' }));
+    else {
+      box.appendChild(el('div', { class: 'cm-table-wrap' }, [el('table', { class: 'hd-table cm-table' }, [
+        el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: 'Player' }), el('th', { scope: 'col', text: 'Team' }), el('th', { scope: 'col', class: 'is-num', text: 'Techs' }), el('th', { scope: 'col', text: 'Status' }), el('th', { scope: 'col', text: '' })])]),
+        el('tbody', null, rows.map(function (x) {
+          var p = byId[x.playerId], a = Su.active(save, p.id), nm = window.HDPlayerIdentity.fullName(p);
+          return el('tr', null, [
+            el('th', { scope: 'row', text: nm }), el('td', { text: teamName(p.teamId) }), el('td', { class: 'is-num', text: String(x.tf) }),
+            el('td', { text: a ? Su.label(a) : '—' }),
+            el('td', null, [a ? el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-cm-tlift': p.id, 'aria-label': 'Lift ' + nm + '’s suspension', text: 'Lift' })
+              : el('button', { class: 'hd-btn cm-btn-danger', type: 'button', 'data-cm-tsusp': p.id, 'aria-label': 'Suspend ' + nm + ' one game', text: 'Suspend 1 game' })])
+          ]);
+        }))
+      ])]));
+    }
+    var act = (save.suspensions ? save.suspensions.items : []).filter(function (x) { return x.status === 'active' && byId[x.playerId] && !rows.some(function (r) { return r.playerId === x.playerId; }); });
+    if (act.length) {
+      box.appendChild(el('h4', { class: 'cm-h4', text: 'Other active suspensions' }));
+      box.appendChild(el('ul', { class: 'cm-snap-list' }, act.map(function (x) {
+        var nm = window.HDPlayerIdentity.fullName(byId[x.playerId]);
+        return el('li', { class: 'cm-snap' }, [el('span', { class: 'cm-snap-text' }, [el('strong', { text: nm }), el('span', { class: 'cm-muted', text: ' · ' + Su.label(x) + ' · ' + Su.REASONS[x.reason].label })]),
+          el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-cm-tlift': x.playerId, 'aria-label': 'Lift ' + nm + '’s suspension', text: 'Lift' })]);
+      })));
+    }
+    return box;
+  }
   function personName(save, pid) {
     var p = C().find(save, pid);
     if (p) return window.HDPlayerIdentity.fullName(p);
@@ -458,8 +519,59 @@
       var byName = {};
       people.forEach(function (q) { byName[window.HDPlayerIdentity.fullName(q).toLowerCase()] = q.id; });
     }
+    // player events and discipline (current players and free agents)
+    var evBox = null;
+    if (active && !create) {
+      var Su = window.HDSuspensions, susp = Su && Su.active(save, p.id), Mt = window.HDMaternity, Rt = window.HDRetirement;
+      var techs = Su ? (Su.technicals(save, Y).filter(function (x) { return x.playerId === p.id; })[0] || { tf: 0 }).tf : 0;
+      var since = Sn().windowStart(Y), asked = !!(p.condition && p.condition.tradeRequestAt && p.condition.tradeRequestAt >= since);
+      var evKids = [el('p', { class: 'cm-hint', text: 'These apply right away and are reported in the News Feed the way the league would report them (never as commissioner actions). Each can be undone until the league moves on.' })];
+      evKids.push(el('div', { class: 'cm-subgroup' }, [
+        el('h4', { class: 'cm-h4', text: 'Suspension' }),
+        el('p', { class: 'cm-hint', text: 'Technical fouls this season: ' + techs + '. ' + fill('A suspension is served in {his} team’s regular-season and playoff games; {he} sit{s} out like an injured player.') }),
+        susp ? el('div', { class: 'cm-row' }, [el('span', { text: 'Current: ' }), el('strong', { text: Su.label(susp) + ' · ' + Su.REASONS[susp.reason].label }),
+          el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'lift', text: 'Lift suspension' })]) : null,
+        susp ? null : el('div', { class: 'cm-grid' }, [
+          field('ev.games', 'Games', num('ev.games', 1, 1, Su ? Su.MAX_GAMES : 82)),
+          field('ev.reason', 'Reason', wrapSel(select('ev.reason', techs >= 2 ? 'technicals' : 'conduct', Object.keys(Su ? Su.REASONS : {}).map(function (k) { return [k, Su.REASONS[k].label]; }))))
+        ]),
+        susp ? null : el('div', { class: 'cm-row' }, [el('button', { class: 'hd-btn cm-btn-danger', type: 'button', 'data-cm-act': 'suspend', text: 'Suspend' })])
+      ]));
+      if (pool === 'players') {
+        evKids.push(el('div', { class: 'cm-subgroup' }, [
+          el('h4', { class: 'cm-h4', text: 'Trade request' }),
+          el('p', { class: 'cm-hint', text: asked ? fill('{He} requested a trade on ' + Sn().formatDate(p.condition.tradeRequestAt, 'long') + '.') : fill('A public request: trade talks, the Watch List and {his} profile treat it like any other.') }),
+          el('div', { class: 'cm-row' }, [asked
+            ? el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'withdraw', text: 'Withdraw request' })
+            : el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'request', text: 'Request a trade' })])
+        ]));
+        var retiring = Rt && Rt.isRetiring(save, p);
+        evKids.push(el('div', { class: 'cm-subgroup' }, [
+          el('h4', { class: 'cm-h4', text: 'Retirement announcement' }),
+          el('p', { class: 'cm-hint', text: retiring ? fill('{He} has announced this is {his} final season.') : fill('{He} announce{s} that this season is {his} last, and retire{s} when it ends.') }),
+          retiring ? null : el('div', { class: 'cm-row' }, [el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'farewell', text: 'Announce final season' })])
+        ]));
+      }
+      if (p.gender === 'F' && Mt) {
+        var ms = Mt.status(save, p), mbtn = null;
+        if (!ms) mbtn = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'mat-announce', text: 'Announce pregnancy' });
+        else if (ms.stage === 'expecting' && ms.event.leave) mbtn = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'mat-leave', text: 'Begin maternity leave' });
+        else if (ms.out && ms.event.born) mbtn = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'mat-return', text: 'Clear to return' });
+        evKids.push(el('div', { class: 'cm-subgroup' }, [
+          el('h4', { class: 'cm-h4', text: 'Pregnancy & maternity leave' }),
+          el('p', { class: 'cm-hint', text: ms ? 'Current: ' + ms.label + (ms.out && ms.returnDate ? ' · cleared to return ' + Sn().formatDate(ms.returnDate, 'long') : '') + '.' : 'No pregnancy in progress.' }),
+          mbtn ? el('div', { class: 'cm-row' }, [mbtn]) : null
+        ]));
+      }
+      evKids.push(el('div', { class: 'cm-subgroup' }, [
+        el('h4', { class: 'cm-h4', text: 'Death' }),
+        el('p', { class: 'cm-hint', text: fill('Records {his} passing: {he} become{s} Deceased, {his} contract ends, and the league holds its memorials. Asks twice.') }),
+        el('div', { class: 'cm-row' }, [el('button', { class: 'hd-btn cm-btn-danger', type: 'button', 'data-cm-act': 'death', text: 'Record death…' })])
+      ]));
+      evBox = group('Events & discipline', evKids, 'events');
+    }
     if (placeBox) groups.unshift(placeBox);
-    var extra = [injBox, moveBox, famBox].filter(Boolean);
+    var extra = [injBox, evBox, moveBox, famBox].filter(Boolean);
 
     var form = el('form', { class: 'cm-form', novalidate: true }, groups.concat(extra));
     var nav = el('nav', { class: 'cm-jump', 'aria-label': 'Editor sections' }, Array.prototype.map.call(groups.concat(extra), function (g) {
@@ -488,7 +600,7 @@
       var ch = { attributes: {}, tendencies: {}, traits: {}, mental: {} };
       d.querySelectorAll('[data-cm]').forEach(function (inp) {
         var k = inp.getAttribute('data-cm'), v = inp.value;
-        if (/^(inj|ct|fam|place)\./.test(k)) return;
+        if (/^(inj|ct|fam|place|ev)\./.test(k)) return;
         if (/^attr\./.test(k)) { ch.attributes[k.slice(5)] = intOf(v); return; }
         if (/^tend\./.test(k)) { ch.tendencies[k.slice(5)] = intOf(v); return; }
         if (/^trait\./.test(k)) { ch.traits[k.slice(6)] = intOf(v); return; }
@@ -634,6 +746,29 @@
       } else if (act === 'unretire') {
         guarded(function (c, o) { return C().unretirePlayer(c, pid, o); },
           { title: 'Bring this player back?', confirmLabel: 'Bring back', message: who + ' comes out of retirement as a free agent.' });
+      } else if (act === 'suspend') {
+        var g = Number(val('ev.games')), why = val('ev.reason');
+        guarded(function (c, o) { return C().suspendPlayer(c, pid, g, why, o); },
+          { title: 'Suspend this player?', danger: true, confirmLabel: 'Suspend', message: 'The league suspends ' + who + ' ' + g + (g === 1 ? ' game' : ' games') + ' (' + window.HDSuspensions.REASONS[why].label.toLowerCase() + '). It’s reported in the News Feed.' },
+          function (e) { return prefixErrors(e, 'ev.', ['games', 'reason']); });
+      } else if (act === 'lift') {
+        guarded(function (c, o) { return C().liftSuspension(c, pid, o); }, { title: 'Lift the suspension?', confirmLabel: 'Lift suspension', message: who + fill(' is available again from {his} next game.') });
+      } else if (act === 'request') {
+        guarded(function (c, o) { return C().requestTrade(c, pid, o); }, { title: 'Make a trade request?', confirmLabel: 'Request a trade', message: who + ' publicly requests a trade from the ' + teamLabel(p.teamId) + '.' });
+      } else if (act === 'withdraw') {
+        guarded(function (c, o) { return C().withdrawTradeRequest(c, pid, o); }, null);
+      } else if (act === 'farewell') {
+        guarded(function (c, o) { return C().announceRetirement(c, pid, o); }, { title: 'Announce the final season?', confirmLabel: 'Announce', message: who + fill(' announces this season will be {his} last; {he} retire{s} when it ends.') });
+      } else if (/^mat-/.test(act)) {
+        var ma = act.slice(4), mt = { announce: ['Announce a pregnancy?', ' announces she is expecting.'], leave: ['Begin maternity leave?', ' goes on maternity leave today and is unavailable for games.'], return: ['Clear to return?', ' is cleared to return and begins Returning to Competition.'] }[ma];
+        guarded(function (c, o) { return C().maternityEvent(c, pid, ma, o); }, { title: mt[0], confirmLabel: 'Confirm', message: who + mt[1] });
+      } else if (act === 'death') {
+        confirmDialog({ title: 'Record this player’s death?', danger: true, confirmLabel: 'Continue', message: who + fill(' becomes Deceased: {he} leave{s} the league for good, {his} contract ends and the league announces {his} passing and holds memorials.') })
+          .then(function (yes) {
+            if (!yes) return;
+            guarded(function (c, o) { return C().playerDeath(c, pid, o); },
+              { title: 'Are you sure?', danger: true, confirmLabel: 'Record death', message: 'This is permanent once the league moves on (undo only works until the next game, transaction or day).' });
+          });
       } else if (act === 'family') {
         var other = byName[val('fam.person').trim().toLowerCase()], type = val('fam.type'), kind = val('fam.kind');
         if (!other) { showErrors({ 'fam.person': 'Choose someone from the list.' }); return; }

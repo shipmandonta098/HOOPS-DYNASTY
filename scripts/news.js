@@ -263,6 +263,13 @@
       return { category: 'injury', importance: d.seasonEnding ? 3 : d.severe ? 2 : 1, teamIds: p ? [p.teamId] : [], playerIds: [d.playerId],
         headline: headline, body: body };
     },
+    // A league suspension (scripts/suspensions.js): League Office, the All feed and the ticker
+    'suspension': function (save, d) {
+      var p = player(save, d.playerId), S = typeof HDSuspensions !== 'undefined' ? HDSuspensions : require('./suspensions.js');   // eslint-disable-line no-undef
+      var t = d.teamId ? team(save, d.teamId) : null, why = S.REASONS[d.reason] ? S.REASONS[d.reason].news : 'violating league rules';
+      return { category: 'league', importance: d.games >= 10 ? 3 : 2, teamIds: d.teamId ? [d.teamId] : [], playerIds: [d.playerId],
+        headline: 'The league suspends ' + (t ? 'the ' + t.fullName + '’s ' : '') + pname(p) + ' ' + d.games + (d.games === 1 ? ' game' : ' games') + ' for ' + why + '.', body: '' };
+    },
     'trade-request': function (save, d) {
       var p = player(save, d.playerId);
       return { category: 'trade-request', importance: 2, teamIds: [p.teamId], playerIds: [d.playerId],

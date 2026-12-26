@@ -75,6 +75,21 @@
    HDFamily.addLink, source 'commissioner'; a parent ≥ 15 years older,
    twins share a birth date, never two ties between the same pair.
 
+   PLAYER EVENTS AND DISCIPLINE (each through its own model, so the sim,
+   rosters, News Feed and ticker follow; the news never names the commissioner):
+     suspendPlayer(save, id, games, reason) / liftSuspension(save, id)
+                  HDSuspensions (served in the team's games; out like an injury)
+     requestTrade / withdrawTradeRequest   morale's tradeRequestAt marker this
+                  season + the usual 'trade-request' story
+     announceRetirement   HDRetirement.announceOne: the farewell story; he
+                  retires at the season's end like any announced player
+     maternityEvent(save, id, 'announce' | 'leave' | 'return')   HDMaternity
+                  trigger / startLeave / endLeave (women players only)
+     playerDeath  HDDeaths.die (Deceased: archived, contract ended, memorials;
+                  irreversible apart from undo, so the UI confirms twice)
+   Injuries and recoveries are assignInjury / healInjury; retirement and family
+   ties are retirePlayer / addRelative (above).
+
    Structural actions (all of the above) touch several stores at once, so
    their undo is a recovery point the UI saves right before the action
    (HDSaves.snapshot(save, label, { undo: true }), passed as opts.restoreKey):
@@ -85,6 +100,8 @@
    API  enabled, ensure, setEnabled, editPlayer, healInjury, assignInjury,
         randomPlayer, createPlayer, editContract, movePlayer, releasePlayer,
         signPlayer, retirePlayer, unretirePlayer, addRelative, afterRestore,
+        suspendPlayer, liftSuspension, requestTrade, withdrawTradeRequest,
+        announceRetirement, maternityEvent, playerDeath,
         salaryRange, maxYears, previewNew, log(filter), types, canUndo, undo, find,
         isValid, TYPES, LIMITS
    ========================================================================== */
@@ -101,7 +118,8 @@
   var G = { season: 'HDSeason', 'player-ratings': 'HDPlayerRatings', 'player-attributes': 'HDPlayerAttributes', 'player-tendencies': 'HDTendencies',
     'player-mental': 'HDPlayerMental', morale: 'HDMorale', injuries: 'HDInjuries', jerseys: 'HDJerseys', roster: 'HDRoster', 'player-identity': 'HDPlayerIdentity',
     'free-agency': 'HDFreeAgency', contracts: 'HDContracts', transactions: 'HDTransactions', retirement: 'HDRetirement', family: 'HDFamily', draft: 'HDDraft',
-    portraits: 'HDPortraits', 'player-bio': 'HDPlayerBio', 'player-career': 'HDPlayerCareer', random: 'HDRandom', personnel: 'HDPersonnel', 'financial-rules': 'HDFinancialRules' };
+    portraits: 'HDPortraits', 'player-bio': 'HDPlayerBio', 'player-career': 'HDPlayerCareer', random: 'HDRandom', personnel: 'HDPersonnel', 'financial-rules': 'HDFinancialRules',
+    suspensions: 'HDSuspensions', maternity: 'HDMaternity', deaths: 'HDDeaths', news: 'HDNews' };
   var cache = {};
   function mod(n) {
     if (cache[n]) return cache[n];
@@ -121,6 +139,8 @@
     roster: 'Roster move',
     retirement: 'Retirement',
     family: 'Family',
+    discipline: 'Discipline',
+    event: 'Player event',
     undo: 'Undo'
   });
   var LIMITS = Object.freeze({ heightIn: [60, 96], weightLb: [120, 350], rating: [0, 100], experience: [0, 30], jersey: [0, 99], age: [15, 50] });
@@ -722,6 +742,100 @@
     return { ok: true, entry: entry };
   }
 
+  /* --- player events and discipline -------------------------------------------------- */
+
+  function rostered(save, id, what) {
+    var at = locate(save, id);
+    if (!at || at.pool !== 'players' || !at.p.teamId) return { error: errs({ _: 'Only rostered players can ' + what + '.' }) };
+    return { p: at.p };
+  }
+  function eventEntry(save, type, text, p, key, before, after, opts) {
+    return record(save, { type: type, text: text, playerIds: [p.id], teamIds: [p.teamId || null],
+      changes: [{ key: key, label: key, before: before, after: after, shownBefore: before == null ? '—' : String(before), shownAfter: after == null ? '—' : String(after) }], undo: restoreUndo(opts) });
+  }
+  function seasonStart(save) { return mod('season').windowStart(save.calendar.seasonYear); }
+  function hasRequest(p, since) { return !!(p.condition && p.condition.tradeRequestAt && p.condition.tradeRequestAt >= since); }
+
+  /** A suspension of N team games (HDSuspensions.issue: news, availability). */
+  function suspendPlayer(save, id, games, reason, opts) {
+    if (!enabled(save)) return refuse();
+    var S = mod('suspensions'), p = find(save, id);
+    var r = S.issue(save, { playerId: id, games: games, reason: reason });
+    if (!r.ok) return r;
+    var entry = eventEntry(save, 'discipline', 'Commissioner suspended ' + fullName(p) + ' ' + games + (games === 1 ? ' game' : ' games') + ' (' + S.REASONS[reason].label.toLowerCase() + ').',
+      p, 'suspension', null, games + (games === 1 ? ' game' : ' games'), opts);
+    return { ok: true, entry: entry, item: r.item };
+  }
+  function liftSuspension(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var S = mod('suspensions'), x = S.active(save, id);
+    if (!x) return errs({ _: 'No active suspension.' });
+    var left = S.remaining(x), p = find(save, id);
+    S.lift(save, x.id, save.calendar.currentDate);
+    var entry = eventEntry(save, 'discipline', 'Commissioner lifted ' + fullName(p) + '’s suspension (' + left + (left === 1 ? ' game' : ' games') + ' left).', p, 'suspension', left + ' left', 'lifted', opts);
+    return { ok: true, entry: entry };
+  }
+
+  /** A public trade request this season (morale's own marker: the trade AI, Watch List and profile follow), or its withdrawal. */
+  function requestTrade(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var r = rostered(save, id, 'request a trade');
+    if (r.error) return r.error;
+    var p = r.p, date = save.calendar.currentDate;
+    if (hasRequest(p, seasonStart(save))) return errs({ _: fullName(p) + ' has already requested a trade this season.' });
+    p.condition = p.condition || {};
+    p.condition.tradeRequestAt = date;
+    var N = mod('news');
+    if (N && save.news) N.record(save, { type: 'trade-request', key: p.id + ':' + date, date: date, data: { playerId: p.id } });
+    return { ok: true, entry: eventEntry(save, 'event', 'Commissioner had ' + fullName(p) + ' request a trade.', p, 'trade request', 'none', 'requested', opts) };
+  }
+  function withdrawTradeRequest(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var p = find(save, id);
+    if (!p || !hasRequest(p, seasonStart(save))) return errs({ _: 'No trade request this season.' });
+    delete p.condition.tradeRequestAt;
+    return { ok: true, entry: eventEntry(save, 'event', 'Commissioner withdrew ' + fullName(p) + '’s trade request.', p, 'trade request', 'requested', 'none', opts) };
+  }
+
+  /** A farewell announcement: this season is the last (the season-end retirement follows). */
+  function announceRetirement(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var r = rostered(save, id, 'announce a retirement');
+    if (r.error) return r.error;
+    var Rt = mod('retirement');
+    if (Rt.isRetiring(save, r.p)) return errs({ _: fullName(r.p) + ' has already announced this is the final season.' });
+    Rt.announceOne(save, r.p, save.calendar.currentDate);
+    return { ok: true, entry: eventEntry(save, 'event', 'Commissioner had ' + fullName(r.p) + ' announce retirement at the end of the season.', r.p, 'farewell', 'none', 'final season', opts) };
+  }
+
+  /** Pregnancy and maternity leave (HDMaternity: trigger, startLeave, endLeave). */
+  function maternityEvent(save, id, action, opts) {
+    if (!enabled(save)) return refuse();
+    var at = locate(save, id), M = mod('maternity');
+    if (!at || (at.pool !== 'players' && at.pool !== 'freeAgents')) return errs({ _: 'Only active players and free agents.' });
+    var fn = { announce: 'trigger', leave: 'startLeave', return: 'endLeave' }[action];
+    if (!fn) return errs({ _: 'Unknown action.' });
+    var r = M[fn](save, at.p, save.calendar.currentDate);
+    if (!r.ok) return errs({ _: r.error });
+    var text = { announce: 'had ' + fullName(at.p) + ' announce a pregnancy', leave: 'started ' + fullName(at.p) + '’s maternity leave', return: 'cleared ' + fullName(at.p) + ' to return from maternity leave' }[action];
+    var shown = { announce: ['—', 'expecting'], leave: ['expecting', 'maternity leave'], return: ['maternity leave', 'returning'] }[action];
+    return { ok: true, entry: eventEntry(save, 'event', 'Commissioner ' + text + '.', at.p, 'maternity', shown[0], shown[1], opts) };
+  }
+
+  /** A player's death (HDDeaths.die: archived as Deceased, contract ended, memorials). The UI confirms twice. */
+  function playerDeath(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var at = locate(save, id);
+    if (!at || (at.pool !== 'players' && at.pool !== 'freeAgents')) return errs({ _: 'Only active players and free agents.' });
+    var p = at.p, team = p.teamId;
+    if (team && rosterOf(save, team).length <= 5) return errs({ _: teamName(save, team) + ' need at least 5 players.' });
+    var ev = mod('deaths').die(save, 'player', id, save.calendar.currentDate);
+    if (!ev) return errs({ _: 'That couldn’t be recorded.' });
+    var entry = record(save, { type: 'event', text: 'Commissioner recorded the death of ' + fullName(p) + '.', playerIds: [id], teamIds: [team || null],
+      changes: [{ key: 'status', label: 'status', before: 'active', after: 'deceased', shownBefore: team ? teamName(save, team) : 'free agent', shownAfter: 'deceased' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry, event: ev };
+  }
+
   /** After the UI restored an entry's recovery point: the restored save keeps the entry (marked undone) and the undo. */
   function afterRestore(save, e) {
     var c = ensure(save);
@@ -779,6 +893,8 @@
     randomPlayer: randomPlayer, createPlayer: createPlayer, editContract: editContract, movePlayer: movePlayer, releasePlayer: releasePlayer,
     signPlayer: signPlayer, retirePlayer: retirePlayer, unretirePlayer: unretirePlayer, addRelative: addRelative, afterRestore: afterRestore,
     salaryRange: salaryRange, maxYears: maxYears,
+    suspendPlayer: suspendPlayer, liftSuspension: liftSuspension, requestTrade: requestTrade, withdrawTradeRequest: withdrawTradeRequest,
+    announceRetirement: announceRetirement, maternityEvent: maternityEvent, playerDeath: playerDeath,
     // Create Player's live preview: a randomPlayer record with editPlayer-style changes (nothing is saved)
     previewNew: function (save, p, ch, destination) { ch = Object.assign({}, ch || {}); delete ch.jerseyNumber; return prepare(save, p, ch, destination === 'draft' ? 'prospects' : 'freeAgents'); }
   };

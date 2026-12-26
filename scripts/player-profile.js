@@ -292,6 +292,15 @@
       el('span', { text: I.name(st.code, st.side).replace(/^./, function (c) { return c.toUpperCase(); }) + ' · ' + st.label + (st.seasonEnding ? '' : ' · expected back ' + back) })
     ]);
   }
+  // An active league suspension under the name (scripts/suspensions.js)
+  function suspensionLine(save, player, current) {
+    var S = window.HDSuspensions, x = current && S && save.suspensions && !player.retired ? S.active(save, player.id) : null;
+    if (!x) return null;
+    return el('p', { class: 'pp-injury' }, [
+      el('span', { class: 'hd-inj-tag is-susp', text: 'SUSP' }),
+      el('span', { text: S.label(x) + ' · ' + S.REASONS[x.reason].label })
+    ]);
+  }
   // Pregnancy and maternity status under the name (scripts/maternity.js; not an injury)
   function maternityLine(save, player, current) {
     var M = window.HDMaternity, st = current && M && save.maternity && !player.retired ? M.status(save, player) : null;
@@ -477,6 +486,7 @@
               : '#' + player.jerseyNumber + ' · ' + window.HDRoster.POSITION_NAMES[player.position] + (starterAt ? ' · Starter' : ' · Bench') }),
             window.HDHallOfFameUI && player.retired ? window.HDHallOfFameUI.profileLine(save, player) : null,
             injuryLine(save, player, current),
+            suspensionLine(save, player, current),
             maternityLine(save, player, current),
             window.HDRetirementUI && (current || player.retired) ? window.HDRetirementUI.statusLine(save, player) : null
           ]),
