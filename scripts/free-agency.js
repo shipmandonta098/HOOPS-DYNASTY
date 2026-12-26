@@ -1702,7 +1702,7 @@
     date = date || save.calendar.currentDate;
     var appr = activeApproval(save, teamId), used = hardshipDeals(save, teamId).length, R = hardshipRules(save), mat = maternityOut(save, teamId, date);
     if (!R.on) return { available: false, reason: 'hardship-off', qualifies: false, out: [], needed: R.players, eligibleSpots: 0, approval: appr, spots: 0, used: used, maternity: [] };
-    if (!injuriesTracked(save) && !mat.length) return { available: false, reason: 'no-injury-data', qualifies: false, out: [], needed: R.players, eligibleSpots: 0, approval: appr, spots: 0, used: used, maternity: [] };
+    if (!injuriesTracked(save) && !mat.length && !(appr && appr.commissioner)) return { available: false, reason: 'no-injury-data', qualifies: false, out: [], needed: R.players, eligibleSpots: 0, approval: appr, spots: 0, used: used, maternity: [] };
     var out = injuriesTracked(save) ? qualifyingOut(save, teamId, date) : [], hurt = out.length >= R.players;
     var spots = Math.min(R.maxSpots, (hurt ? out.length - R.players + 1 : 0) + mat.length);
     return { available: true, qualifies: hurt || mat.length > 0, out: out.map(function (p) { return p.id; }).concat(mat), needed: R.players,
@@ -1731,12 +1731,16 @@
     return { approved: true, approval: a, spots: a.spots };
   }
   // Daily: an approval ends once the team no longer qualifies (players back); its hardship
-  // deals run to the end of their term (no one is released automatically)
+  // deals run to the end of their term (no one is released automatically). A commissioner's
+  // grant ({ commissioner: true, until }) holds its spots through `until` (regular season only),
+  // then ends unless the team qualifies on its own.
   function processHardship(save, date) {
     if (!save.hardship) return;
     Object.keys(save.hardship.teams).forEach(function (tid) {
       var a = activeApproval(save, tid);
       if (!a) return;
+      // granted by the commissioner (scripts/commissioner.js): its spots hold until its own end date
+      if (a.commissioner && save.calendar.phase === 'regular-season' && deps().Season.compareDates(date, a.until) <= 0) return;
       var hs = hardshipStatus(save, tid, date);
       if (hs.qualifies && save.calendar.phase === 'regular-season') { a.spots = Math.max(hs.eligibleSpots, 1); a.players = hs.out; if (hs.maternity.length) a.maternity = hs.maternity.slice(); return; }
       a.ended = date;

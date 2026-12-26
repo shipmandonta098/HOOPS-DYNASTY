@@ -151,3 +151,26 @@
 .cm-forced { display: inline-flex; align-items: center; gap: 0.15rem; margin-left: 0.35rem; color: var(--award-gold); }
 th.cm-col abbr { color: var(--award-gold); text-decoration: none; }
 @media (max-width: 30rem) { .cm-rig-row { grid-template-columns: 1fr; gap: 0.15rem; } }
+
+/* PR6: Trades and Finances rows, Force Trade, review queue, dead money */
+.cm-bar-check { margin-left: auto; }
+.cm-check { display: flex; align-items: center; gap: 0.45rem; }
+.cm-check input { width: 1.1rem; height: 1.1rem; accent-color: var(--award-gold); flex: 0 0 auto; }
+.cm-ft-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem; margin-top: 0.75rem; }
+.cm-ft-col { min-width: 0; }
+.cm-ft-list { list-style: none; margin: 0.35rem 0 0; padding: 0.35rem; max-height: 16rem; overflow-y: auto; border: 1px solid var(--border); border-radius: 0.5rem; display: grid; gap: 0.2rem; }
+.cm-ft-list li { display: flex; align-items: flex-start; gap: 0.45rem; font-size: 0.875rem; }
+.cm-ft-list input { margin-top: 0.15rem; accent-color: var(--award-gold); flex: 0 0 auto; }
+.cm-ft-overrides { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.35rem; }
+.cm-ft-status { margin-top: 0.75rem; font-size: 0.875rem; }
+.cm-ft-errors, .cm-ft-lifted { margin: 0.25rem 0; padding-left: 1.1rem; }
+.cm-ft-errors { color: var(--accent-text); }
+.cm-ft-lifted { color: var(--award-gold); }
+.cm-ft-ok { color: var(--rating-great); font-weight: 600; }
+.cm-review-list, .cm-dm-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+.cm-review-item, .cm-dm-row { border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.6rem 0.75rem; }
+.cm-review-item.is-done { opacity: 0.75; }
+.cm-review-text, .cm-dm-name { margin: 0.25rem 0 0.4rem; font-weight: 600; }
+.cm-num { width: 7rem; }
+.cm-prot-grid { margin: 0.4rem 0; }
+.cm-draft-dialog { width: min(48rem, calc(100vw - 2rem)); }

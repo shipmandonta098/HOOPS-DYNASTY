@@ -9,6 +9,10 @@
    afterRestore) and undo points in the save manager. PR3: suspensions (store,
    migration, availability, served games, lift, technical fouls), trade
    requests, farewell announcements, deaths, pregnancy and maternity leave.
+   PR6: trade restriction overrides (and what is never overridable), Force
+   Trade, untouchables, Require Commissioner Trade Approval (off = identical
+   play; held deals, approve, veto, undo, invalidation), protection terms,
+   dead money, hardship grants, the roster-limit override.
    PR5: draft lottery rigging (No. 1, whole order, locks, reset, undo,
    ownership / protections / swaps afterwards, overrides), class changes,
    forced and commissioner picks through a whole draft.
@@ -561,6 +565,120 @@ console.log('L) draft lottery and draft (PR5)');
   var inHist = JSON.stringify(hist).indexOf(pick.id) !== -1 && JSON.stringify(hist).indexOf(target.id) !== -1;
   ok(Dr.yearRec(a).status === 'complete' && inHist && D_ok(a), 'the draft completes; both picks are in the draft history; the save validates');
   function D_ok(x) { return require(R + '/scripts/dynasty.js').validateDynasty(x).valid; }
+})();
+
+console.log('M) trades and contracts (PR6)');
+(function () {
+  var T = require(R + '/scripts/trades.js'), K = require(R + '/scripts/contracts.js'), FA = require(R + '/scripts/free-agency.js'), Dy = D;
+  var s = fresh(true), n = 0;
+  while (s.calendar.phase !== 'regular-season' && n++ < 60) { if (s.gmOffice) s.gmOffice.fired = null; G.advanceDay(s); }
+  for (var k = 0; k < 5; k++) G.advanceDay(s);
+  var U = s.userTeamId, cpu = s.teams.filter(function (t) { return t.id !== U; }).map(function (t) { return t.id; }), A = cpu[0], B = cpu[1];
+  function ros(x, t) { return x.players.filter(function (p) { return p.teamId === t; }).sort(function (a, b) { return b.overall - a.overall; }); }
+  function owners(x) { var m = {}, dup = false; x.players.forEach(function (p) { if (m[p.id]) dup = true; m[p.id] = true; }); (x.freeAgents || []).forEach(function (p) { if (m[p.id]) dup = true; m[p.id] = true; }); return !dup; }
+  ok(s.calendar.phase === 'regular-season', 'a regular-season league (' + s.calendar.currentDate + ')');
+  // store validation
+  ok(!C.isValid(Object.assign(clone(s.commissioner), { trades: {} })) && !C.isValid(Object.assign(clone(s.commissioner), { tradeApproval: 'yes' })) &&
+    !C.isValid(Object.assign(clone(s.commissioner), { trades: [{ id: 'x', teams: [A], assets: [], status: 'pending' }] })) && C.isValid(s.commissioner), 'malformed trade queues / approval flags are rejected');
+  // overrides
+  var deal = { teams: [A, B], assets: [{ kind: 'player', id: ros(s, A)[0].id, from: A, to: B }, { kind: 'player', id: ros(s, A)[1].id, from: A, to: B }] };
+  var v0 = C.tradeCheck(s, deal, {}), codes = v0.errors.map(function (e) { return e.code; });
+  ok(!v0.ok && codes.indexOf('roster-full') !== -1, 'a lopsided 2-for-0 is illegal (' + codes.join(', ') + ')');
+  var x = clone(s), f0 = C.forceTrade(x, deal, {});
+  ok(!f0.ok && JSON.stringify(x.players) === JSON.stringify(s.players), 'Force Trade without overrides is refused and changes nothing');
+  var all = { window: true, salary: true, roster: true, contracts: true, picks: true, untouchable: true };
+  var v1 = C.tradeCheck(s, deal, all);
+  ok(v1.ok && v1.overridden.length === v0.errors.length, 'every restriction it hit is overridable (' + v1.overridden.map(function (e) { return e.code; }).join(', ') + ')');
+  var ftx = clone(s), tx0 = ftx.transactions.items.length, fr = C.forceTrade(ftx, deal, { salary: true, roster: true });
+  var moved = ftx.players.filter(function (p) { return p.id === deal.assets[0].id; })[0];
+  ok(fr.ok && moved.teamId === B && ftx.transactions.items.length === tx0 + 1 && ftx.transactions.items[tx0].type === 'trade' && /overriding/.test(fr.entry.text), 'forced with salary + roster overrides: moved, one trade transaction (“' + fr.entry.text.slice(0, 90) + '…”)');
+  ok(owners(ftx) && Dy.validateDynasty(ftx).valid && ros(ftx, B).length === ros(s, B).length + 2, 'no player on two teams; the save validates');
+  var dup = { teams: [A, B], assets: [deal.assets[0], deal.assets[0]] }, foreign = { teams: [A, B], assets: [{ kind: 'player', id: ros(s, U)[0].id, from: A, to: B }] };
+  var notOwned = { teams: [A, B], assets: [{ kind: 'pick', id: T.pickId(s.calendar.seasonYear + 1, 1, U), from: A, to: B }] };
+  ok(!C.tradeCheck(s, dup, all).ok && !C.tradeCheck(s, foreign, all).ok && !C.tradeCheck(s, notOwned, all).ok && !C.forceTrade(clone(s), dup, all).ok, 'never overridable: duplicates, players or picks the team doesn’t own');
+  var pw = clone(s); pw.calendar.phase = 'playoffs';
+  var vw = T.validate(pw, { teams: [A, B], assets: [{ kind: 'player', id: ros(s, A)[5].id, from: A, to: B }, { kind: 'player', id: ros(s, B)[5].id, from: B, to: A }] });
+  var vw2 = T.validate(pw, { teams: [A, B], assets: [{ kind: 'player', id: ros(s, A)[5].id, from: A, to: B }, { kind: 'player', id: ros(s, B)[5].id, from: B, to: A }] }, null, { override: { window: true } });
+  ok(vw.errors.some(function (e) { return e.code === 'window-closed'; }) && !vw2.errors.some(function (e) { return e.code === 'window-closed'; }), 'a closed trade window can be overridden');
+  var un = clone(s), up = ros(un, U)[0];
+  T.setStatus(un, { kind: 'player', id: up.id }, 'untouchable');
+  var ud = { teams: [U, A], assets: [{ kind: 'player', id: up.id, from: U, to: A }, { kind: 'player', id: ros(un, A)[0].id, from: A, to: U }] };
+  var uf = C.forceTrade(un, ud, { salary: true, roster: true });
+  ok(!uf.ok && /untouchable/.test(uf.errors._) && C.forceTrade(un, ud, { salary: true, roster: true, untouchable: true }).ok && un.trades.untouchable.indexOf(up.id) === -1, 'an untouchable player moves only with the untouchable override (and leaves the list)');
+  var offS = clone(s); C.setEnabled(offS, false);
+  ok(!C.forceTrade(offS, deal, all).ok && !C.setTradeApproval(offS, true).ok && !C.grantHardship(offS, U, 1, 5).ok, 'refused while the mode is off');
+  // approval queue: off = exactly the old behavior
+  var p1 = clone(s), p2 = clone(s);
+  C.setEnabled(p2, false); C.setEnabled(p2, true);
+  for (var d1 = 0; d1 < 12; d1++) { G.advanceDay(p1); G.advanceDay(p2); }
+  var sig = function (x) { return x.transactions.items.map(function (t) { return t.type + ':' + (t.key || ''); }).join('|'); };
+  ok(sig(p1) === sig(p2), 'approval off: 12 days play out exactly as without Commissioner Mode (' + p1.transactions.items.filter(function (t) { return t.type === 'trade'; }).length + ' trades)');
+  var q = clone(s); C.setTradeApproval(q, true);
+  q.league.rules.aiTradeFrequency = 5;                 // League Events › AI-to-AI Trade Frequency: more deals to review
+  var cpuTx0 = q.transactions.items.filter(function (t) { return t.type === 'trade'; }).length, dd = 0;
+  while (dd < 60 && C.tradeQueue(q, { pending: true }).length < 2) { G.advanceDay(q); dd++; }
+  var held = C.tradeQueue(q, { pending: true });
+  ok(held.length >= 2 && q.transactions.items.filter(function (t) { return t.type === 'trade'; }).length === cpuTx0, 'approval on (AI trade frequency 5×): ' + held.length + ' AI-to-AI deals held in ' + dd + ' days, none executed');
+  var h0 = held[held.length - 1], before = q.transactions.items.length, ap = C.reviewTrade(q, h0.item.id, 'approve');
+  ok(ap.ok && q.transactions.items.length === before + 1 && h0.item.status === 'approved' && owners(q), 'approve: the trade executes once (“' + ap.entry.text.slice(0, 80) + '…”)');
+  var h1 = C.tradeQueue(q, { pending: true })[0], vt = C.reviewTrade(q, h1.item.id, 'veto');
+  ok(vt.ok && /vetoed a proposed trade between/.test(vt.entry.text) && !C.reviewTrade(q, h1.item.id, 'approve').ok && q.transactions.items.length === before + 1, 'veto: nothing happens, and it can’t be approved afterwards');
+  ok(C.undo(q, vt.entry.id).ok && q.commissioner.trades.filter(function (i) { return i.id === h1.item.id; })[0].status === 'pending', 'undo puts a vetoed trade back in the queue');
+  var mover = h1.deal.assets.filter(function (a) { return a.kind === 'player'; })[0];
+  if (mover) {
+    var other = cpu.filter(function (t) { return h1.item.teams.indexOf(t) === -1; })[0];
+    C.movePlayer(q, mover.id, other, { overrideRoster: true }); G.advanceDay(q);
+    ok(q.commissioner.trades.filter(function (i) { return i.id === h1.item.id; })[0].status === 'invalid', 'a held trade whose player has moved is marked invalid');
+  }
+  C.setTradeApproval(q, false);
+  var tq = q.commissioner.trades.filter(function (i) { return i.status === 'pending'; }).length, d2 = 0, tr0 = q.transactions.items.filter(function (t) { return t.type === 'trade'; }).length;
+  while (d2 < 40 && q.transactions.items.filter(function (t) { return t.type === 'trade'; }).length === tr0) { G.advanceDay(q); d2++; }
+  ok(q.commissioner.trades.filter(function (i) { return i.status === 'pending'; }).length <= tq && q.transactions.items.filter(function (t) { return t.type === 'trade'; }).length > tr0, 'approval off again: AI-to-AI trades go through on their own (first after ' + d2 + ' days)');
+  ok(C.isValid(q.commissioner) && Dy.validateDynasty(q).valid, 'the queue and the save validate');
+  // protections
+  var pz = clone(s), pid = T.pickId(s.calendar.seasonYear + 2, 1, A);
+  C.reassignPick(pz, pid, B);
+  var sp = C.setProtection(pz, pid, { kind: 'top', n: 5, carry: 1, final: 'unprotected' }), pk = T.pickById(pz, pid);
+  ok(sp.ok && pk.protection.kind === 'top' && pk.protection.n === 5 && pk.protection.carry === 1, 'protection set on a pick another team holds (“' + sp.entry.text + '”)');
+  var sp2 = C.setProtection(pz, pid, { kind: 'top', n: 10, carry: 0, final: 'void' });
+  ok(sp2.ok && pk.protection.n === 10 && !C.setProtection(pz, pid, { kind: 'top', n: 10, carry: 0, final: 'void' }).ok, 'terms changed (and the same terms refused)');
+  ok(!C.setProtection(pz, T.pickId(s.calendar.seasonYear + 2, 1, B), { kind: 'top', n: 3 }).ok && !C.setProtection(pz, pid, { kind: 'top', n: 99 }).ok && !C.setProtection(pz, pid, { kind: 'nope' }).ok, 'refused: an original team’s own pick, a range past the league, unknown kinds');
+  ok(C.setProtection(pz, pid, null).ok && pk.protection === null, 'removed');
+  // dead money
+  var dm = clone(s), vic = ros(dm, A).filter(function (p) { var c = K.activeContract(dm, p.id); return c && c.years.filter(function (y) { return y.seasonYear > dm.calendar.seasonYear; }).length && K.remainingGuaranteed(c, dm.calendar.seasonYear) > 4e6; })[0];
+  C.releasePlayer(dm, vic.id);
+  var rows = C.deadMoney(dm, A), fut = rows.filter(function (r) { return r.seasonYear > dm.calendar.seasonYear; })[0], cur = rows.filter(function (r) { return r.seasonYear === dm.calendar.seasonYear; })[0];
+  ok(rows.length >= 2 && fut && cur, 'a release leaves dead money (' + rows.map(function (r) { return r.seasonYear + ': $' + (r.amount / 1e6).toFixed(2) + 'M'; }).join(', ') + ')');
+  var payF = K.teamPayroll(dm, A, fut.seasonYear), half = Math.round(fut.amount / 2), ed = C.editDeadMoney(dm, fut.contractId, fut.seasonYear, half);
+  ok(ed.ok && K.teamPayroll(dm, A, fut.seasonYear) === payF - (fut.amount - half), 'halved next season’s dead money: payroll down by exactly the difference');
+  var payC = K.teamPayroll(dm, A), rm = C.editDeadMoney(dm, cur.contractId, cur.seasonYear, cur.min);
+  ok(rm.ok && K.teamPayroll(dm, A) === payC - (cur.amount - cur.min), 'this season cut to what was already paid ($' + (cur.min / 1e6).toFixed(2) + 'M)');
+  ok(!C.editDeadMoney(dm, fut.contractId, fut.seasonYear, fut.max + 1).ok && !C.editDeadMoney(dm, fut.contractId, fut.seasonYear, -5).ok, 'out-of-range amounts are refused');
+  var dc = dm.contracts.contracts[cur.contractId], cy = dc.years.filter(function (y) { return y.seasonYear === cur.seasonYear; })[0], paid0 = cy.paid || 0;
+  for (var d3 = 0; d3 < 30; d3++) G.advanceDay(dm);
+  // still waived: nothing more is paid; claimed by another team: that team pays his salary, A owes nothing this season
+  var claimed = dc.status === 'active' && dc.teamId !== A;
+  ok((claimed ? !C.deadMoney(dm, A).some(function (r) { return r.contractId === cur.contractId && r.seasonYear === cur.seasonYear; }) : (cy.paid || 0) === paid0) && Dy.validateDynasty(dm).valid,
+    'after 30 days the waiving team pays nothing on the removed dead money (' + (claimed ? 'he was claimed by the ' + dm.teams.filter(function (t) { return t.id === dc.teamId; })[0].fullName + ', who pay his salary' : 'still unclaimed') + '); the save validates');
+  // hardship
+  var h = clone(s), gh = C.grantHardship(h, U, 2, 5);
+  ok(gh.ok && FA.hardshipStatus(h, U).spots === 2, 'hardship exception granted (+2 spots) without qualifying injuries');
+  var fa = h.freeAgents.filter(function (p) { return !(p.fa && (p.fa.waivers || p.fa.sheet)); })[0];
+  ok(FA.shortCheck(h, U, fa.id, 'hardship').ok, 'a hardship 10-day deal is now allowed');
+  ok(!C.grantHardship(h, U, 0, 5).ok && !C.grantHardship(h, U, 1, 99).ok && !C.grantHardship(h, 'fr-nope', 1, 5).ok, 'bad spots, days or team refused');
+  for (var d4 = 0; d4 < 4; d4++) G.advanceDay(h);
+  var still = !!FA.hardshipStatus(h, U).approval;
+  for (var d5 = 0; d5 < 3; d5++) G.advanceDay(h);
+  ok(still && !FA.hardshipStatus(h, U).approval, 'it lasts through its end date, then ends');
+  // roster override
+  var ro = clone(s), lim = ro.league.rules.rosterSize, pool = ro.freeAgents.filter(function (p) { return !(p.fa && (p.fa.waivers || p.fa.sheet)); }), i = 0;
+  while (ros(ro, U).length < lim && i < pool.length) { C.signPlayer(ro, pool[i].id, U, C.salaryRange(ro, pool[i]).min, 1); i++; }
+  var no = C.signPlayer(ro, pool[i].id, U, C.salaryRange(ro, pool[i]).min, 1);
+  ok(ros(ro, U).length === lim && !no.ok, 'a full roster (' + lim + ') refuses a signing without the override');
+  while (ros(ro, U).length < C.ROSTER_CAP && i < pool.length) { if (!C.signPlayer(ro, pool[i].id, U, C.salaryRange(ro, pool[i]).min, 1, { overrideRoster: true }).ok) break; i++; }
+  ok(ros(ro, U).length === C.ROSTER_CAP && !C.signPlayer(ro, pool[i].id, U, C.salaryRange(ro, pool[i]).min, 1, { overrideRoster: true }).ok, 'with the override: up to ' + C.ROSTER_CAP + ', never past it');
+  for (var d6 = 0; d6 < 10; d6++) G.advanceDay(ro);
+  ok(ros(ro, U).length === C.ROSTER_CAP && Dy.validateDynasty(ro).valid && owners(ro), '10 days played with a 20-player roster; the save validates');
 })();
 
 console.log('G) recovery snapshots (save manager, localStorage backend)');

@@ -33,6 +33,10 @@
    HDCommissionerUI.indicator(save) -> boolean (the shell shows the gold
      "Commissioner Mode Active" tag when true)
    HDCommissionerUI.confirm({ title, message, confirmLabel, danger }) -> Promise<boolean>
+   Trades and FA (PR6): tradesBar (Force Trade, Review Pending Trades, Require
+   Commissioner Trade Approval), forceTradeDialog, reviewDialog, financesBar
+   (Dead Money, Grant Hardship Exception), signButton (Free Agents tab: opens
+   Edit Player's Sign section), roster-limit override boxes in the editor.
    Draft (Draft tab): draftBar (Create Prospect, Regenerate Class, Rig Draft
    Lottery), rigDialog, pickDialog (owner, forced selection, protection, swap),
    prospectAction ('remove' | 'pick'), tag(title), runAction(save, run, persist,
@@ -305,7 +309,16 @@
     return b;
   }
 
+  // "Override the roster limit" (Commissioner Mode PR6): up to HDCommissioner.ROSTER_CAP players
+  function rosterBoxFor(save, pre) {
+    var lim = C().rosterLimit(save, true), id = 'cm-over-' + pre + '-' + (++uid);
+    return el('div', { class: 'cm-check' }, [
+      el('input', { type: 'checkbox', id: id, 'data-cm-over': pre }),
+      el('label', { for: id, text: 'Override the roster limit (' + save.league.rules.rosterSize + '): up to ' + lim + ' players' })
+    ]);
+  }
   function openEditor(save, pid, onChange, returnFocus, create) {
+    function rosterBox(pre) { return rosterBoxFor(save, pre); }
     var p, pool, id = 'cme' + (++uid);
     if (create) {
       p = C().randomPlayer(save, { nonce: create.nonce, destination: create.destination });
@@ -443,6 +456,7 @@
           field('place.destination', 'Goes to', wrapSel(select('place.destination', create.destination, [['fa', 'Free agency'], ['team', 'A team (signed now)'], ['draft', 'The ' + (Y + 1) + ' draft class']]))),
           el('div', { class: 'cm-team-only cm-grid is-flat' }, [
             field('place.teamId', 'Team', wrapSel(select('place.teamId', create.teamId || '', teamOpts(null)))),
+            rosterBox('place'),
             field('place.salary', 'Salary per season', moneyIn('place.salary', rng.min), salaryHint),
             field('place.years', 'Seasons', num('place.years', 1, 1, maxY), '1–' + maxY + '.'),
             field('place.jerseyNumber', 'Jersey number', num('place.jerseyNumber', p.jerseyNumber, 0, 99))
@@ -485,6 +499,7 @@
         kids.push(el('div', { class: 'cm-subgroup' }, [
           el('h4', { class: 'cm-h4', text: 'Team' }),
           el('div', { class: 'cm-grid' }, [field('ct.teamId', 'Move to', wrapSel(select('ct.teamId', '', teamOpts(p.teamId))), fill('{His} contract goes with {him}.'))]),
+          rosterBox('ct'),
           el('div', { class: 'cm-row' }, [
             el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'move', text: 'Move player' }),
             el('button', { class: 'hd-btn cm-btn-danger', type: 'button', 'data-cm-act': 'release', text: 'Release' })
@@ -493,12 +508,13 @@
       } else if (pool === 'freeAgents') {
         kids.push(el('div', { class: 'cm-subgroup' }, [
           el('h4', { class: 'cm-h4', text: 'Sign' }),
-          el('p', { class: 'cm-hint', text: fill('On your terms: {his} asking price, cap room and Bird rights don’t apply. Roster limits do.') }),
+          el('p', { class: 'cm-hint', text: fill('On your terms: {his} asking price, cap room and Bird rights don’t apply. Roster limits do, unless you override them.') }),
           el('div', { class: 'cm-grid' }, [
             field('ct.teamId', 'Team', wrapSel(select('ct.teamId', '', teamOpts(null)))),
             field('ct.salary', 'Salary per season', moneyIn('ct.salary', rng.min), salaryHint),
             field('ct.years', 'Seasons', num('ct.years', 1, 1, maxY), '1–' + maxY + '.')
           ]),
+          rosterBox('ct'),
           el('div', { class: 'cm-row' }, [el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'sign', text: 'Sign player' })])
         ]));
       }
@@ -709,6 +725,9 @@
       Object.keys(errs).forEach(function (k) { o[keys.indexOf(k.split('.')[0]) !== -1 ? pre + k : k] = errs[k]; });
       return o;
     }
+    // the roster-limit override box of a section ('ct' | 'place')
+    function overRoster(pre) { var n = d.querySelector('[data-cm-over="' + pre + '"]'); return !!(n && n.checked); }
+    function withOver(pre, run) { return function (c, o) { return run(c, Object.assign({}, o, { overrideRoster: overRoster(pre) })); }; }
     // Validate on a scratch copy, confirm, save an undo point, then apply for real
     function guarded(run, conf, mapErr) {
       var test = run(window.HDDynasty.editableCopy(save), {});
@@ -738,7 +757,7 @@
           function (e) { return prefixErrors(e, 'ct.', ['salary', 'guarantee', 'option', 'years']); });
       } else if (act === 'move') {
         var t = val('ct.teamId');
-        guarded(function (c, o) { return C().movePlayer(c, pid, t, o); },
+        guarded(withOver('ct', function (c, o) { return C().movePlayer(c, pid, t, o); }),
           { title: 'Move this player?', confirmLabel: 'Move player', message: who + fill(' and {his} contract go to the ') + teamLabel(t) + ' now.' },
           function (e) { return prefixErrors(e, 'ct.', ['teamId']); });
       } else if (act === 'release') {
@@ -746,7 +765,7 @@
           { title: 'Release this player?', danger: true, confirmLabel: 'Release', message: who + ' is waived like any release: guaranteed money stays on the books as dead money, and other teams can claim ' + fill('{him}') + ' on waivers.' });
       } else if (act === 'sign') {
         var st = val('ct.teamId'), sal = dollarsOf(d.querySelector('[data-cm="ct.salary"]')), yrs = Number(val('ct.years'));
-        guarded(function (c, o) { return C().signPlayer(c, pid, st, sal, yrs, o); },
+        guarded(withOver('ct', function (c, o) { return C().signPlayer(c, pid, st, sal, yrs, o); }),
           { title: 'Sign this player?', confirmLabel: 'Sign player', message: who + ' signs with the ' + teamLabel(st) + ' for ' + yrs + (yrs === 1 ? ' season' : ' seasons') + '.' },
           function (e) { return prefixErrors(e, 'ct.', ['teamId', 'salary', 'years']); });
       } else if (act === 'retire') {
@@ -791,7 +810,7 @@
       if (dest === 'team' && jn !== undefined) ch.jerseyNumber = jn;
       var spec = { player: p, changes: ch, destination: dest, teamId: placeVal('teamId'), salary: dollarsOf(d.querySelector('[data-cm="place.salary"]')), years: Number(placeVal('years')) };
       var where = dest === 'team' ? 'signs with the ' + teamLabel(spec.teamId) : dest === 'draft' ? 'joins the ' + (Y + 1) + ' draft class' : 'enters free agency';
-      guarded(function (c, o) { return C().createPlayer(c, spec, o); },
+      guarded(withOver('place', function (c, o) { return C().createPlayer(c, spec, o); }),
         { title: 'Create this player?', confirmLabel: 'Create player', message: window.HDPlayerIdentity.fullName(C().previewNew(save, p, ch, dest).next) + ' ' + where + '.' },
         function (e) { var o = prefixErrors(e, 'place.', ['destination', 'teamId', 'salary', 'years', 'jerseyNumber']); return o; });
     }
@@ -1047,12 +1066,37 @@
         el('div', { class: 'cm-row' }, [el('label', { class: 'hd-visually-hidden', for: sid + '-f', text: 'Prospect' }), el('div', { class: 'hd-select-wrap' }, [fsel]), fBtn])]));
       fBtn.addEventListener('click', function () { var v = fsel.value || null; go(function (c) { return C().forcePick(c, pickId, v); }); });
     }
-    // protection
-    if (P.normalize(pk.protection) && !pk.resolution) {
-      var pBtn = el('button', { class: 'hd-btn cm-btn-danger', type: 'button', text: 'Remove protection' });
-      body.push(el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: 'Protection' }),
-        el('p', { class: 'cm-hint', text: P.label(pk.protection) }), el('div', { class: 'cm-row' }, [pBtn])]));
-      pBtn.addEventListener('click', function () { go(function (c, o) { return C().removeProtection(c, pickId, o); }, { structural: true, label: 'Remove protection', confirm: { title: 'Remove this protection?', danger: true, confirmLabel: 'Remove', message: label + ' becomes unprotected: it conveys wherever it lands.' } }); });
+    // protection: edit the terms on a pick another team holds (before they resolve); remove them
+    var py = Dr.yearRec(save, pk.year), editable = pk.ownerId !== pk.originalTeamId && !pk.resolution && !T.swapOf(save, pickId) && !(py && (py.protectionsSettled || py.order));
+    var curP = P.normalize(pk.protection);
+    if (editable || (curP && !pk.resolution)) {
+      var kids = [el('legend', { class: 'cm-legend', text: 'Protection' }), el('p', { class: 'cm-hint', text: curP ? P.label(curP) : 'Unprotected.' })];
+      if (editable) {
+        var lot = pk.round === 1 && window.HDDraftRules.lotteryOn(save.league.rules);
+        var kSel = el('select', { class: 'hd-select', id: sid + '-pk' }, [['top', 'Top N protected']].concat(lot ? [['lottery', 'Lottery protected']] : []).map(function (o) { return el('option', { value: o[0], selected: curP ? curP.kind === o[0] : o[0] === 'top', text: o[1] }); }));
+        var nIn = el('input', { class: 'hd-input cm-num', id: sid + '-pn', type: 'number', min: '1', max: String(save.teams.length - 1), step: '1', value: String(curP && curP.n ? curP.n : 5) });
+        var cSel = el('select', { class: 'hd-select', id: sid + '-pc' }, P.CARRY.map(function (o) { return el('option', { value: o.id, selected: curP ? (curP.carry + '-' + curP.final) === o.id : o.id === '0-void', text: o.label }); }));
+        var setBtn = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', text: curP ? 'Change terms' : 'Set protection' });
+        kids.push(el('div', { class: 'cm-grid cm-prot-grid' }, [
+          el('div', { class: 'cm-field' }, [el('label', { class: 'hd-label', for: sid + '-pk', text: 'Kind' }), el('div', { class: 'hd-select-wrap' }, [kSel])]),
+          el('div', { class: 'cm-field' }, [el('label', { class: 'hd-label', for: sid + '-pn', text: 'Top N (within the round)' }), nIn]),
+          el('div', { class: 'cm-field' }, [el('label', { class: 'hd-label', for: sid + '-pc', text: 'If it lands protected' }), el('div', { class: 'hd-select-wrap' }, [cSel])])
+        ]), el('div', { class: 'cm-row' }, [setBtn]));
+        var syncN = function () { nIn.disabled = kSel.value !== 'top'; };
+        kSel.addEventListener('change', syncN); syncN();
+        setBtn.addEventListener('click', function () {
+          var cr = P.CARRY.filter(function (o) { return o.id === cSel.value; })[0] || P.CARRY[0];
+          var spec = { kind: kSel.value, carry: cr.carry, final: cr.final };
+          if (spec.kind === 'top') spec.n = Number(nIn.value);
+          go(function (c, o) { return C().setProtection(c, pickId, spec, o); }, { structural: true, label: 'Protection terms', confirm: { title: 'Set these protection terms?', confirmLabel: 'Set terms', message: label + ' (held by the ' + full(save, pk.ownerId) + ') gets new terms; they resolve when the ' + pk.year + ' draft order is set.' } });
+        });
+      }
+      if (curP && !pk.resolution) {
+        var pBtn = el('button', { class: 'hd-btn cm-btn-danger', type: 'button', text: 'Remove protection' });
+        kids.push(el('div', { class: 'cm-row' }, [pBtn]));
+        pBtn.addEventListener('click', function () { go(function (c, o) { return C().removeProtection(c, pickId, o); }, { structural: true, label: 'Remove protection', confirm: { title: 'Remove this protection?', danger: true, confirmLabel: 'Remove', message: label + ' becomes unprotected: it conveys wherever it lands.' } }); });
+      }
+      body.push(el('fieldset', { class: 'cm-group' }, kids));
     }
     // swap
     var sw = T.swapOf(save, pickId);
@@ -1083,7 +1127,221 @@
     }
   }
 
-  window.HDCommissionerUI = { tag: tag, runAction: runAction, draftBar: draftBar, rigDialog: rigDialog, pickDialog: pickDialog, prospectAction: prospectAction,
+  /* --- trades and free agency (Trades and Finances tabs) ---------------------------------------------- */
+
+  function moneyM(v) { return window.HDFinance ? window.HDFinance.money(v) : '$' + (v / 1e6).toFixed(2) + 'M'; }
+  function teamSelect(save, id, value, exclude) {
+    return el('select', { class: 'hd-select', id: id }, save.teams.slice().sort(function (a, b) { return a.fullName < b.fullName ? -1 : 1; })
+      .filter(function (t) { return t.id !== exclude; }).map(function (t) { return el('option', { value: t.id, selected: t.id === value, text: t.fullName }); }));
+  }
+  function labeled(id, text, control) { return el('div', { class: 'cm-field' }, [el('label', { class: 'hd-label', for: id, text: text }), control.tagName === 'SELECT' ? el('div', { class: 'hd-select-wrap' }, [control]) : control]); }
+
+  /** Force Trade: any two teams, any assets, acceptance never asked; restrictions lifted group by group. */
+  function forceTradeDialog(save, persist, say) {
+    var T = window.HDTrades, user = save.userTeamId, sid = 'cm-ft-' + (++uid);
+    var others = save.teams.filter(function (t) { return t.id !== user; });
+    var st = { a: user, b: others[0] ? others[0].id : null, picked: {} };
+    var aSel = teamSelect(save, sid + '-a', st.a), bSel = teamSelect(save, sid + '-b', st.b);
+    var colA = el('div', { class: 'cm-ft-col' }), colB = el('div', { class: 'cm-ft-col' }), status = el('div', { class: 'cm-ft-status', role: 'status', 'aria-live': 'polite' });
+    var words = C().OVERRIDE_WORDS, ovBoxes = {};
+    var ovList = el('div', { class: 'cm-ft-overrides' }, Object.keys(words).map(function (k) {
+      var id = sid + '-ov-' + k, box = el('input', { type: 'checkbox', id: id, 'data-cm-ov': k });
+      ovBoxes[k] = box;
+      return el('div', { class: 'cm-check' }, [box, el('label', { for: id, text: 'Override ' + words[k] })]);
+    }));
+    var go = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', disabled: true, text: 'Force trade' });
+    var sh = shell('Force a trade', [
+      el('p', { class: 'hd-dialog-text', text: 'Build a trade between any two teams. Acceptance is forced: neither team is asked, whatever its GM would think. League restrictions still apply unless you override them below. Ownership is always checked: no player or pick can end up on two teams.' }),
+      el('div', { class: 'cm-grid' }, [labeled(sid + '-a', 'Team', aSel), labeled(sid + '-b', 'Other team', bSel)]),
+      el('div', { class: 'cm-ft-cols' }, [colA, colB]),
+      el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: 'Override restrictions' }),
+        el('p', { class: 'cm-hint', text: 'Separate from acceptance: these lift league rules for this trade only.' }), ovList]),
+      status
+    ], [go]);
+    function override() { var o = {}; Object.keys(ovBoxes).forEach(function (k) { if (ovBoxes[k].checked) o[k] = true; }); return o; }
+    function deal() {
+      var assets = Object.keys(st.picked).map(function (key) { var x = st.picked[key]; return { kind: x.kind, id: x.id, from: x.from, to: x.from === st.a ? st.b : st.a }; });
+      return { teams: [st.a, st.b], assets: assets };
+    }
+    function column(host, tid) {
+      host.textContent = '';
+      var A = T.assetsOf(save, tid);
+      host.appendChild(el('h3', { class: 'cm-h4', text: full(save, tid) + ' send' }));
+      var list = el('ul', { class: 'cm-ft-list', 'aria-label': full(save, tid) + ' assets' });
+      A.players.forEach(function (x) {
+        var p = x.player, key = 'player:' + p.id, id = sid + '-' + key.replace(/[^a-z0-9]/gi, '');
+        var c = window.HDContracts.activeContract(save, p.id), y = c && window.HDContracts.yearFor(c, save.calendar.seasonYear);
+        list.appendChild(el('li', null, [el('input', { type: 'checkbox', id: id, 'data-cm-asset': key, 'data-from': tid, checked: !!st.picked[key] }),
+          el('label', { for: id, text: window.HDPlayerIdentity.fullName(p) + ' · ' + p.position + ' · ' + p.overall + ' OVR · ' + (y ? moneyM(y.salary) : 'no contract') })]));
+      });
+      A.picks.forEach(function (x) {
+        var k = x.pick, key = 'pick:' + k.id, id = sid + '-' + key.replace(/[^a-z0-9]/gi, '');
+        list.appendChild(el('li', null, [el('input', { type: 'checkbox', id: id, 'data-cm-asset': key, 'data-from': tid, checked: !!st.picked[key] }),
+          el('label', { for: id, text: abbr(save, k.originalTeamId) + '’s ' + k.year + ' ' + window.HDDraftRules.roundShort(k.round) + ' round pick' + (k.protection ? ' · ' + window.HDPickProtections.short(k.protection) : '') })]));
+      });
+      host.appendChild(list);
+    }
+    function check() {
+      var v = C().tradeCheck(save, deal(), override());
+      status.textContent = '';
+      if (!deal().assets.length) { status.appendChild(el('p', { class: 'cm-hint', text: 'Pick at least one player or pick.' })); go.disabled = true; return; }
+      if (v.errors.length) status.appendChild(el('ul', { class: 'cm-ft-errors' }, v.errors.map(function (e) { return el('li', { text: e.text }); })));
+      if (v.overridden.length) status.appendChild(el('ul', { class: 'cm-ft-lifted', 'aria-label': 'Overridden' }, v.overridden.map(function (e) { return el('li', { text: 'Overridden: ' + e.text }); })));
+      if (v.ok) status.appendChild(el('p', { class: 'cm-ft-ok', text: 'Ready: ' + C().dealText(save, deal()) + '.' }));
+      go.disabled = !v.ok;
+    }
+    function teams() {
+      st.a = aSel.value; st.b = bSel.value;
+      if (st.a === st.b) { var alt = save.teams.filter(function (t) { return t.id !== st.a; })[0]; st.b = alt.id; bSel.value = st.b; }
+      Object.keys(st.picked).forEach(function (k) { if (st.picked[k].from !== st.a && st.picked[k].from !== st.b) delete st.picked[k]; });
+      column(colA, st.a); column(colB, st.b); check();
+    }
+    aSel.addEventListener('change', teams); bSel.addEventListener('change', teams);
+    sh.d.addEventListener('change', function (e) {
+      var key = e.target.getAttribute('data-cm-asset');
+      if (key) { var i = key.indexOf(':'); if (e.target.checked) st.picked[key] = { kind: key.slice(0, i), id: key.slice(i + 1), from: e.target.getAttribute('data-from') }; else delete st.picked[key]; check(); }
+      else if (e.target.hasAttribute('data-cm-ov')) check();
+    });
+    go.addEventListener('click', function () {
+      var dl = deal(), ov = override(), text = C().dealText(save, dl);
+      runAction(save, function (c, o) { return C().forceTrade(c, dl, ov, o); }, persist, { structural: true, label: 'Forced trade',
+        confirm: { title: 'Force this trade?', confirmLabel: 'Force trade', message: text + '. It goes through now and is recorded like any trade (transactions, news, contracts).' } })
+        .then(function (r) {
+          if (r.cancelled) return;
+          if (!r.ok) { sh.msg.textContent = errText(r); return; }
+          sh.d.close(); say(doneText(r));
+        }).catch(function () { sh.msg.textContent = 'The change couldn’t be saved.'; });
+    });
+    teams();
+  }
+
+  /** Review Pending Trades: AI-to-AI deals held by Require Commissioner Trade Approval. */
+  function reviewDialog(save, persist, say) {
+    var list = C().tradeQueue(save), pending = list.filter(function (x) { return x.item.status === 'pending'; }), done = list.filter(function (x) { return x.item.status !== 'pending'; }).slice(0, 8);
+    var Sn = window.HDSeason, sh;
+    function card(x) {
+      var it = x.item, kids = [
+        el('p', { class: 'cm-eyebrow', text: Sn.formatDate(it.date, 'long') + ' · ' + full(save, it.teams[0]) + ' and ' + full(save, it.teams[1]) }),
+        el('p', { class: 'cm-review-text', text: x.text + '.' })
+      ];
+      if (it.status === 'pending') {
+        if (!x.check.ok) kids.push(el('p', { class: 'cm-form-error', text: 'No longer valid: ' + x.check.errors[0].text }));
+        var ap = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', disabled: !x.check.ok, text: 'Approve' }), ve = el('button', { class: 'hd-btn cm-btn-danger', type: 'button', text: 'Veto' });
+        ap.addEventListener('click', function () { act(it.id, 'approve', x.text); });
+        ve.addEventListener('click', function () { act(it.id, 'veto', x.text); });
+        kids.push(el('div', { class: 'cm-row' }, [ap, ve]));
+      } else kids.push(el('p', { class: 'cm-hint', text: { approved: 'Approved', vetoed: 'Vetoed', invalid: 'Became invalid' }[it.status] + (it.resolved ? ' · ' + Sn.formatDate(it.resolved, 'long') : '') }));
+      return el('li', { class: 'cm-review-item' + (it.status === 'pending' ? '' : ' is-done') }, kids);
+    }
+    function act(id, action, text) {
+      var veto = action === 'veto';
+      runAction(save, function (c, o) { return C().reviewTrade(c, id, action, o); }, persist, { structural: !veto, label: veto ? 'Veto trade' : 'Approve trade',
+        confirm: veto ? { title: 'Veto this trade?', danger: true, confirmLabel: 'Veto', message: text + '. It never happens; nothing is announced.' } : { title: 'Approve this trade?', confirmLabel: 'Approve', message: text + '. It goes through now, recorded and announced like any trade.' } })
+        .then(function (r) {
+          if (r.cancelled) return;
+          if (!r.ok) { sh.msg.textContent = errText(r); return; }
+          sh.d.close(); say(doneText(r));
+        }).catch(function () { sh.msg.textContent = 'The change couldn’t be saved.'; });
+    }
+    var body = [el('p', { class: 'hd-dialog-text', text: save.commissioner.tradeApproval ? 'AI-to-AI trades the two teams agreed wait here until you approve or veto them. A held trade stays legal past the deadline; one that breaks (a player moved, a roster changed) is marked invalid.' : 'Trade approval is off: AI-to-AI trades go through on their own. Turn on Require Commissioner Trade Approval to hold them here.' })];
+    body.push(pending.length ? el('ul', { class: 'cm-review-list', 'aria-label': 'Waiting for review' }, pending.map(card)) : el('p', { class: 'cm-hint', text: 'No trades are waiting for review.' }));
+    if (done.length) body.push(el('h3', { class: 'cm-h4', text: 'Recently reviewed' }), el('ul', { class: 'cm-review-list', 'aria-label': 'Recently reviewed' }, done.map(card)));
+    sh = shell('Review pending trades', body, []);
+  }
+
+  /** The commissioner's row in the Trades tab. */
+  function tradesBar(save, persist, say) {
+    if (!C() || !C().enabled(save)) return null;
+    var n = C().tradeQueue(save, { pending: true }).length, on = !!save.commissioner.tradeApproval, id = 'cm-appr-' + (++uid);
+    var ft = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'aria-haspopup': 'dialog', 'data-cm-force-trade': '', text: 'Force Trade' });
+    var rv = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'aria-haspopup': 'dialog', 'data-cm-review': '', text: 'Review Pending Trades' + (n ? ' (' + n + ')' : '') });
+    var box = el('input', { type: 'checkbox', id: id, checked: on, 'data-cm-approval': '' });
+    ft.addEventListener('click', function () { forceTradeDialog(save, persist, say); });
+    rv.addEventListener('click', function () { reviewDialog(save, persist, say); });
+    box.addEventListener('change', function () {
+      var want = box.checked;
+      runAction(save, function (c) { return C().setTradeApproval(c, want); }, persist).then(function (r) { if (!r.ok) { box.checked = !want; say(errText(r)); } else say(doneText(r)); })
+        .catch(function () { box.checked = !want; say('The change couldn’t be saved.'); });
+    });
+    return el('div', { class: 'cm-draft-bar', role: 'group', 'aria-label': 'Commissioner trade controls' }, [el('span', { class: 'cm-eyebrow cm-draft-bar-label', text: 'Commissioner' }), ft, rv,
+      el('div', { class: 'cm-check cm-bar-check' }, [box, el('label', { for: id, text: 'Require Commissioner Trade Approval' })])]);
+  }
+
+  /** Dead money for any team: change or remove each season's obligation (cap charge and cash together). */
+  function deadMoneyDialog(save, persist, say) {
+    var sid = 'cm-dm-' + (++uid), tSel = teamSelect(save, sid + '-t', save.userTeamId), host = el('div', { class: 'cm-dm-host' }), sh;
+    function draw() {
+      host.textContent = '';
+      var rows = C().deadMoney(save, tSel.value);
+      if (!rows.length) { host.appendChild(el('p', { class: 'cm-hint', text: 'No dead money this season or later.' })); return; }
+      host.appendChild(el('ul', { class: 'cm-dm-list' }, rows.map(function (r, i) {
+        var inId = sid + '-a' + i, input = el('input', { class: 'hd-input cm-num', id: inId, type: 'number', min: String(r.min / 1e6), max: String(r.max / 1e6), step: '0.01', value: (r.amount / 1e6).toFixed(2) });
+        var save1 = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', text: 'Change' }), rm = el('button', { class: 'hd-btn cm-btn-danger', type: 'button', text: r.min ? 'Cut to ' + moneyM(r.min) : 'Remove' });
+        function run(amount, title) {
+          runAction(save, function (c, o) { return C().editDeadMoney(c, r.contractId, r.seasonYear, amount, o); }, persist, { structural: true, label: 'Dead money',
+            confirm: { title: title, confirmLabel: 'Apply', message: r.name + ': ' + window.HDSeason.label(r.seasonYear) + ' dead money becomes ' + moneyM(amount) + ' (cap charge and what the team still pays). Payroll, cap space and the luxury tax follow.' } })
+            .then(function (res) { if (res.cancelled) return; if (!res.ok) { sh.msg.textContent = errText(res) || (res.errors && res.errors.amount) || ''; return; } sh.d.close(); say(doneText(res)); })
+            .catch(function () { sh.msg.textContent = 'The change couldn’t be saved.'; });
+        }
+        save1.addEventListener('click', function () { run(Math.round(Number(input.value) * 1e6), 'Change this dead money?'); });
+        rm.addEventListener('click', function () { run(r.min, r.min ? 'Cut this dead money?' : 'Remove this dead money?'); });
+        return el('li', { class: 'cm-dm-row' }, [
+          el('p', { class: 'cm-dm-name', text: r.name + ' · ' + window.HDSeason.label(r.seasonYear) + ' · ' + moneyM(r.amount) + (r.status === 'bought-out' ? ' (buyout)' : '') }),
+          el('div', { class: 'cm-row' }, [el('label', { class: 'hd-label', for: inId, text: '$M' }), input, save1, rm]),
+          r.min ? el('p', { class: 'cm-hint', text: moneyM(r.min) + ' already paid this season (it can’t be taken back).' }) : null
+        ]);
+      })));
+    }
+    tSel.addEventListener('change', draw);
+    sh = shell('Dead money', [el('p', { class: 'hd-dialog-text', text: 'Money a team still carries for released players. Lowering it lowers both the cap charge and what the team pays from now on.' }), labeled(sid + '-t', 'Team', tSel), host], []);
+    draw();
+  }
+
+  /** Grant a hardship exception to any team (regular season). */
+  function hardshipDialog(save, persist, say) {
+    var sid = 'cm-hs-' + (++uid), R = window.HDFreeAgency.hardshipRules(save);
+    var tSel = teamSelect(save, sid + '-t', save.userTeamId);
+    var sp = el('input', { class: 'hd-input cm-num', id: sid + '-s', type: 'number', min: '1', max: String(R.maxSpots), step: '1', value: '1' });
+    var dy = el('input', { class: 'hd-input cm-num', id: sid + '-d', type: 'number', min: '1', max: '60', step: '1', value: '14' });
+    var go = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', text: 'Grant exception' });
+    var sh = shell('Grant a hardship exception', [
+      el('p', { class: 'hd-dialog-text', text: 'Extra roster spots for hardship 10-day contracts, whether or not the team qualifies on injuries. They last through the days you set (regular season only); deals already signed run to the end of their term.' }),
+      el('div', { class: 'cm-grid' }, [labeled(sid + '-t', 'Team', tSel), labeled(sid + '-s', 'Extra spots (1–' + R.maxSpots + ')', sp), labeled(sid + '-d', 'Days (1–60)', dy)])
+    ], [go]);
+    go.addEventListener('click', function () {
+      var t = tSel.value, n = Number(sp.value), days = Number(dy.value);
+      runAction(save, function (c, o) { return C().grantHardship(c, t, n, days, o); }, persist, { structural: true, label: 'Hardship exception',
+        confirm: { title: 'Grant this exception?', confirmLabel: 'Grant', message: 'The ' + full(save, t) + ' get +' + n + ' roster spot' + (n > 1 ? 's' : '') + ' for hardship 10-day deals for ' + days + ' days.' } })
+        .then(function (r) { if (r.cancelled) return; if (!r.ok) { var e = r.errors || {}; sh.msg.textContent = e._ || e.spots || e.days || e.teamId || ''; return; } sh.d.close(); say(doneText(r)); })
+        .catch(function () { sh.msg.textContent = 'The change couldn’t be saved.'; });
+    });
+  }
+
+  /** The commissioner's row in the Finances tab. */
+  function financesBar(save, persist, say) {
+    if (!C() || !C().enabled(save)) return null;
+    var dm = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'aria-haspopup': 'dialog', 'data-cm-dead': '', text: 'Dead Money' });
+    dm.addEventListener('click', function () { deadMoneyDialog(save, persist, say); });
+    var btns = [dm];
+    var R = window.HDFreeAgency.hardshipRules(save);
+    if (R.on && save.calendar.phase === 'regular-season') {
+      var hs = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'aria-haspopup': 'dialog', 'data-cm-hardship': '', text: 'Grant Hardship Exception' });
+      hs.addEventListener('click', function () { hardshipDialog(save, persist, say); });
+      btns.push(hs);
+    }
+    return el('div', { class: 'cm-draft-bar', role: 'group', 'aria-label': 'Commissioner finance controls' }, [el('span', { class: 'cm-eyebrow cm-draft-bar-label', text: 'Commissioner' })].concat(btns));
+  }
+
+  /** A free agent's "Sign" button (Free Agents tab): opens Edit Player at its Sign section, on the commissioner's terms. */
+  function signButton(save, p, onChange) {
+    if (!C() || !C().enabled(save)) return null;
+    var b = el('button', { class: 'hd-btn cm-btn-gold tr-mini', type: 'button', 'aria-haspopup': 'dialog', 'data-cm-fa-sign': p.id, 'aria-label': 'Commissioner: sign ' + window.HDPlayerIdentity.fullName(p), text: 'Sign' });
+    b.addEventListener('click', function () { openEditor(save, p.id, onChange, b); });
+    return b;
+  }
+
+  window.HDCommissionerUI = { tag: tag, tradesBar: tradesBar, forceTradeDialog: forceTradeDialog, reviewDialog: reviewDialog, financesBar: financesBar, deadMoneyDialog: deadMoneyDialog,
+    hardshipDialog: hardshipDialog, signButton: signButton, runAction: runAction, draftBar: draftBar, rigDialog: rigDialog, pickDialog: pickDialog, prospectAction: prospectAction,
     outcomeTag: outcomeTag, outcomeControl: outcomeControl, applyOutcome: applyOutcome, selectBar: selectBar, markCards: markCards, seriesControl: seriesControl,
     settingsSection: settingsSection, editButton: editButton, createButton: createButton, openEditor: openEditor, indicator: indicator, confirm: confirmDialog, CONFIRM_TEXT: CONFIRM_TEXT };
 })();

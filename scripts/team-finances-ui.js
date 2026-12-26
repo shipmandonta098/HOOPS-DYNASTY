@@ -12,6 +12,8 @@
    and status) beside League Rules · Team Contracts (passed in by the shell) ·
    Financial History (sortable, scrolls sideways).
 
+   Commissioner Mode adds a gold row on top (HDCommissionerUI.financesBar).
+
    HDTeamFinancesUI.render(container, save, { teamContracts(save, team), replaceSave(next) })
    ========================================================================== */
 (function () {
@@ -42,6 +44,18 @@
     var root = el('div', { class: 'tf-root' });
     container.appendChild(root);
     var msg = el('p', { class: 'tf-msg', role: 'status', 'aria-live': 'polite' });
+    // Commissioner Mode (scripts/commissioner-ui.js): Dead Money, Grant Hardship Exception (any team)
+    if (window.HDCommissionerUI && window.HDCommissionerUI.financesBar) {
+      var cmMsg = el('p', { class: 'tf-msg', role: 'status', 'aria-live': 'polite' });
+      var cmBar = window.HDCommissionerUI.financesBar(save, function (copy) {
+        return window.HDSaves.update(copy).then(function () {
+          if (opts.replaceSave) opts.replaceSave(copy);
+          root.remove();
+          render(container, copy, opts);
+        });
+      }, function (t) { var m2 = container.querySelector('.tf-cm-msg'); if (m2) m2.textContent = t || ''; });  // the redrawn page's line
+      if (cmBar) { cmMsg.classList.add('tf-cm-msg'); root.appendChild(cmBar); root.appendChild(cmMsg); }
+    }
 
     /* --- 1. Financial Overview --- */
     var record = m.wins == null ? '—' : m.wins + '–' + m.losses;

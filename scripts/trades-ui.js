@@ -230,6 +230,10 @@
       }).catch(function () { msgHost.textContent = 'The change couldn’t be saved.'; return null; });
     }
     function say(text) { if (msgHost) msgHost.textContent = text || ''; }
+    // a copy changed by a commissioner action: saved like any change
+    function cmPersist(copy) {
+      return window.HDSaves.update(copy).then(function () { save = copy; if (ctx && ctx.replaceSave) ctx.replaceSave(copy); draw(); });
+    }
 
     function draw() {
       var keepMsg = msgHost ? msgHost.textContent : '';
@@ -255,6 +259,9 @@
         stat('Trading', W.open ? 'Open' : 'Closed', W.open ? 'is-good' : 'is-bad')
       ]));
       msgHost = el('p', { class: 'fa-msg', role: 'status', 'aria-live': 'polite', text: keepMsg });
+      // Commissioner Mode (scripts/commissioner-ui.js): Force Trade, Review Pending Trades, trade approval
+      var cmBar = window.HDCommissionerUI && window.HDCommissionerUI.tradesBar ? window.HDCommissionerUI.tradesBar(save, cmPersist, say) : null;
+      if (cmBar) root.appendChild(cmBar);
       root.appendChild(msgHost);
       if (state.builder) { drawBuilder(); refocus(); return; }
       root.appendChild(el('div', { class: 'st-tabs-row tr-tabs-row' }, [
