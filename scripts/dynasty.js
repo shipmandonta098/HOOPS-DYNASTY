@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 71;
+  var SCHEMA_VERSION = 72;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -125,6 +125,7 @@
       maternity: dep('HDMaternity', './maternity.js'),
       deaths: dep('HDDeaths', './deaths.js'),
       jerseys: dep('HDJerseys', './jerseys.js'),
+      commissioner: dep('HDCommissioner', './commissioner.js'),
       compareSaved: dep('HDPlayerCompareSaved', './player-compare-saved.js'),
       rivalries: dep('HDRivalries', './rivalries.js')
     };
@@ -1874,6 +1875,7 @@
     if (!save.finances) save.finances = x.finance.initFinances(save.calendar.seasonYear, x.financialRules.financeConfig(rules));
     if (!save.calendar.currentDate) save.calendar.currentDate = defaultDate(save.calendar.seasonYear, save.calendar.phase);
     if (!save.onboarding) save.onboarding = { ownerIntroCompleted: false, completedAt: null };
+    if (!save.commissioner) save.commissioner = { version: 1, enabled: false, log: [], seq: 0 };   // Commissioner Mode: off
     return save;
   }
 
@@ -2495,6 +2497,12 @@
       s.schemaVersion = 62;
       return s;
     },
+    // 71 -> 72: Commissioner Mode (scripts/commissioner.js): off, with an empty activity log
+    71: function (s) {
+      if (!s.commissioner) s.commissioner = { version: 1, enabled: false, log: [], seq: 0 };
+      s.schemaVersion = 72;
+      return s;
+    },
     // 70 -> 71: AI league activity (Settings › League Events): AI-to-AI trade frequency 1.00 (the pace the
     // league already had) and AI jersey retirements on (scripts/jerseys.js: considered from the next rollover).
     70: function (s) {
@@ -2864,6 +2872,7 @@
     req(!deps().maternity || deps().maternity.isValid(d.maternity), 'Invalid maternity data.');
     req(!deps().deaths || deps().deaths.isValid(d.deaths), 'Invalid death event data.');
     req(!deps().jerseys || deps().jerseys.isValid(d.jerseys), 'Invalid retired jersey data.');
+    req(!deps().commissioner || deps().commissioner.isValid(d.commissioner), 'Invalid Commissioner Mode data.');
     req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
     req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
     req(d.pregameSnapshots === undefined || deps().snapshots.isValid(d.pregameSnapshots), 'Invalid pregame snapshots.');

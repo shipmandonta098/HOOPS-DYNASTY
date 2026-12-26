@@ -44,6 +44,18 @@
      parseImport(text)       -> dynasty   (throws HDDynasty.ImportError)
      importDynasty(d, mode)  -> summary   mode: 'new' | 'replace' | 'separate'
      subscribe(fn)           -> unsubscribe; fn({ type, id }) after changes
+     snapshot(dynasty, label)   -> snapshot meta   (a recovery point: Commissioner Mode)
+     snapshots(id)              -> meta[] newest first: { key, label, createdAt, date, seasonYear }
+     restoreSnapshot(id, key)   -> full dynasty, written back   (rejects 'invalid' for a snapshot
+                                   from an earlier season: its archived seasons no longer line up)
+     removeSnapshot(key)        -> void
+
+   RECOVERY SNAPSHOTS  the dynasty's hot record (HDDynasty.splitArchive) as it
+   stood, keyed "snap|<id>|<time>" in the archives store (outside "<id>|", so
+   saving never prunes them) or "hoopsDynasty.snap.<id>" in localStorage. The
+   newest SNAP_KEEP per dynasty are kept; remove(id) deletes them too. A
+   restore joins the snapshot with the dynasty's current archived seasons, so
+   only a snapshot from the current season can be restored.
 
    Failures reject with SaveError { code: 'unavailable' | 'quota' |
    'exists' | 'not-found' | 'invalid' | 'failed', message }.
@@ -59,6 +71,8 @@
   var LEGACY_BACKUP_KEY = 'hoopsDynasty.save.legacy';
   var LS_PREFIX = 'hoopsDynasty.dynasty.';
   var LS_INDEX = 'hoopsDynasty.dynasties';
+  var LS_SNAP = 'hoopsDynasty.snap.';
+  var SNAP_KEEP = 5;
 
   /* --- Errors ---------------------------------------------------------------- */
 
@@ -168,7 +182,17 @@
           t.objectStore('dynasties').delete(id);
           t.objectStore('summaries').delete(id);
           t.objectStore('archives').delete(range(id));
+          t.objectStore('archives').delete(range('snap|' + id));
         });
+      },
+      snapPut: function (rec) {
+        return tx(['archives'], 'readwrite', function (t) { store(t.objectStore('archives'), rec); });
+      },
+      snapAll: function (id) {
+        return tx(['archives'], 'readonly', function (t, set) { request(t.objectStore('archives').getAll(range('snap|' + id)), set); });
+      },
+      snapDelete: function (key) {
+        return tx(['archives'], 'readwrite', function (t) { t.objectStore('archives').delete(key); });
       }
     };
   }
@@ -247,10 +271,25 @@
           try {
             ls.setItem(LS_INDEX, JSON.stringify(readIndex().filter(function (s) { return s.id !== id; })));
             ls.removeItem(LS_PREFIX + id);
+            ls.removeItem(LS_SNAP + id);
           } catch (err) { throw toSaveError(err); }
+        });
+      },
+      snapPut: function (rec) {
+        return Promise.resolve().then(function () {
+          var all = readSnaps(rec.id).filter(function (r) { return r.key !== rec.key; }).concat([rec]);
+          try { ls.setItem(LS_SNAP + rec.id, JSON.stringify(all)); } catch (err) { throw toSaveError(err); }
+        });
+      },
+      snapAll: function (id) { return Promise.resolve().then(function () { return readSnaps(id); }); },
+      snapDelete: function (key) {
+        return Promise.resolve().then(function () {
+          var id = key.split('|')[1], all = readSnaps(id).filter(function (r) { return r.key !== key; });
+          try { ls.setItem(LS_SNAP + id, JSON.stringify(all)); } catch (err) { throw toSaveError(err); }
         });
       }
     };
+    function readSnaps(id) { try { return JSON.parse(ls.getItem(LS_SNAP + id) || '[]'); } catch (err) { return []; } }
   }
 
   function localStorageOrNull() {
@@ -360,6 +399,7 @@
     return b.put(dynasty, summary, opts).then(function () { return summary; });
   }
 
+  function snapMeta(r) { return { key: r.key, label: r.label, createdAt: r.createdAt, date: r.date, seasonYear: r.seasonYear }; }
   function byRecent(a, b) {
     return (Date.parse(b.lastPlayedAt) || 0) - (Date.parse(a.lastPlayedAt) || 0);
   }
@@ -439,6 +479,46 @@
       }).then(function () {
         emit({ type: 'remove', id: id });
       });
+    },
+
+    // Recovery snapshots (Commissioner Mode): see RECOVERY SNAPSHOTS above
+    snapshot: function (dynasty, label) {
+      return backend().then(function (b) {
+        if (!dynasty || !dynasty.id || !dynasty.calendar) throw new SaveError('invalid');
+        var now = Date.now(), rec = {
+          key: 'snap|' + dynasty.id + '|' + String(now).padStart(15, '0'), snap: true, id: dynasty.id, label: String(label || 'Recovery point'),
+          createdAt: new Date(now).toISOString(), date: dynasty.calendar.currentDate, seasonYear: dynasty.calendar.seasonYear,
+          schemaVersion: dynasty.schemaVersion, data: D.splitArchive(clone(dynasty)).hot
+        };
+        return b.snapPut(rec).then(function () { return b.snapAll(dynasty.id); }).then(function (all) {
+          var old = all.sort(function (x, y) { return x.key < y.key ? 1 : -1; }).slice(SNAP_KEEP);
+          return old.reduce(function (c, r) { return c.then(function () { return b.snapDelete(r.key); }); }, Promise.resolve());
+        }).then(function () { return snapMeta(rec); });
+      });
+    },
+    snapshots: function (id) {
+      return backend().then(function (b) { return b.snapAll(id); }).then(function (all) {
+        return all.sort(function (x, y) { return x.key < y.key ? 1 : -1; }).map(snapMeta);
+      });
+    },
+    restoreSnapshot: function (id, key) {
+      return backend().then(function (b) {
+        return Promise.all([b.snapAll(id), loadFull(b, id)]).then(function (r) {
+          var rec = r[0].filter(function (x) { return x.key === key; })[0], current = r[1];
+          if (!rec || !current) throw new SaveError('not-found');
+          if (rec.seasonYear !== current.calendar.seasonYear) throw new SaveError('invalid', 'That snapshot is from an earlier season and can’t be restored.');
+          var parts = {};
+          D.splitArchive(current).parts.forEach(function (p) { parts[p.key] = p.data; });
+          var restored = D.joinArchive(clone(rec.data), parts);
+          if (restored.schemaVersion !== D.SCHEMA_VERSION) restored = D.migrate(restored);
+          var check = D.validateDynasty(restored);
+          if (!check.valid) throw new SaveError('invalid');
+          return write(b, restored).then(function () { emit({ type: 'update', id: id }); return clone(restored); });
+        });
+      });
+    },
+    removeSnapshot: function (key) {
+      return backend().then(function (b) { return b.snapDelete(key); });
     },
 
     exportFile: function (id) {

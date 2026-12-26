@@ -661,6 +661,8 @@
       $('[data-gs-date]').textContent = dom.gameDate(save.calendar.currentDate);
       $('[data-gs-date]').setAttribute('datetime', save.calendar.currentDate);
       $('[data-gs-phase]').textContent = save.calendar.seasonLabel + ' · ' + D_.phaseLabel(save.calendar.phase);
+      var cm = $('[data-gs-commish]');
+      if (cm) cm.hidden = !(window.HDCommissionerUI && window.HDCommissionerUI.indicator(save));
       // Today's slate for the Advance Day button
       var left = window.HDSchedule && save.schedule ? window.HDSchedule.gamesOn(save, save.calendar.currentDate).filter(function (g) { return g.status === 'scheduled' || g.status === 'in-progress'; }).length : 0;
       $('[data-gs-sim-note]').textContent = left ? left + (left === 1 ? ' game left today' : ' games left today') : 'No games left today';

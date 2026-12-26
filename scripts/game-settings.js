@@ -403,6 +403,18 @@
       el('button', { class: 'hd-btn', type: 'button', 'data-app-settings': '', text: 'Theme & text size' })
     ]));
 
+    /* --- Commissioner Mode (saved right away; scripts/commissioner-ui.js) --- */
+    if (window.HDCommissionerUI) {
+      container.appendChild(window.HDCommissionerUI.settingsSection(save, {
+        persist: function (copy, message) { return persist(copy, message); },
+        restore: function (key) {
+          status.textContent = 'Restoring…';
+          return window.HDSaves.restoreSnapshot(save.id, key).then(function (restored) { ctx.replaceSave(restored); rerender(restored, 'Recovery point restored.'); })
+            .catch(function (err) { status.textContent = 'The recovery point couldn’t be restored. ' + (err && err.message ? err.message : ''); status.classList.add('is-error'); });
+        }
+      }));
+    }
+
     /* --- behaviour ----------------------------------------------------- */
     function values() {
       var v = {};
