@@ -9,7 +9,7 @@
        illness (seeded per dynasty, date and team: game results are untouched).
    An injury lasts a number of calendar days rolled from its type (seeded per
    game or date and player); heal() clears it on its return date.
-     player.injury = { id, code, side ('L'|'R'|null), source ('game'|'practice'),
+     player.injury = { id, code, side ('L'|'R'|null), source ('game'|'practice'|'commissioner'),
                        date, returnDate, days, gameId?, seasonEnding }
      player.injuryHistory = [ same, newest last ]          (last HISTORY kept)
    An injured player is unavailable until returnDate: the game snapshot leaves
@@ -253,6 +253,6 @@
   }
 
   return { CATALOG: CATALOG, CONFIG: CONFIG, codes: codes, describe: describe, name: name, risk: risk, rollDays: rollDays, pickCode: pickCode,
-    seasonEnd: seasonEnd, status: status, estimate: estimate, isOut: isOut, fromGame: fromGame, practiceDay: practiceDay, heal: heal,
+    seasonEnd: seasonEnd, status: status, estimate: estimate, isOut: isOut, fromGame: fromGame, practiceDay: practiceDay, heal: heal, add: add,
     gameRoster: gameRoster, isValid: isValid };
 });

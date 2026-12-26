@@ -466,7 +466,11 @@
               el('h2', { class: 'pp-name', id: 'pp-name', tabindex: '-1', text: window.HDPlayerIdentity.fullName(player) }),
               window.HDWatchListUI ? window.HDWatchListUI.star('player', player.id, window.HDPlayerIdentity.fullName(player), { className: 'is-large' }) : null,
               // Player Comparisons (a draft prospect's OVR / POT there are your scouts' read, as here)
-              window.HDPlayerCompareUI && window.HDPlayerCompareUI.canOpen() ? el('button', { class: 'hd-btn is-quiet pp-compare', type: 'button', 'data-pp-compare': player.id, text: 'Compare' }) : null
+              window.HDPlayerCompareUI && window.HDPlayerCompareUI.canOpen() ? el('button', { class: 'hd-btn is-quiet pp-compare', type: 'button', 'data-pp-compare': player.id, text: 'Compare' }) : null,
+              // Commissioner Mode: edit this player (the current season's record only)
+              current && window.HDCommissionerUI && options.onSaveChange ? window.HDCommissionerUI.editButton(save, player, function (next) {
+                return options.onSaveChange(next).then(function () { state.save = next; render(); });
+              }) : null
             ]),
             el('p', { class: 'pp-sub', text: player.retired ? window.HDRoster.POSITION_NAMES[player.position] + (player.deceased && player.retirement && player.retirement.deceased ? ' · Deceased ' + dateLabel(player.deceased.date) : ' · Retired ' + dateLabel(player.retiredDate))
               : player.prospect ? 'Draft prospect · ' + player.prospect.year + ' Draft · ' + window.HDRoster.POSITION_NAMES[player.position] + (window.HDDraft ? ' · ' + window.HDDraft.background(player) : '')
