@@ -1411,7 +1411,7 @@
      Management (HDDynasty.updateTeam), as before. Commissioner Mode adds: */
   // 'the Boston Ironsides’' / 'the Utah Jazz’s'
   function possessive(name) { return 'the ' + name + (/s$/.test(name) ? '’' : '’s'); }
-  function cap(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function capFirst(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
   function teamOf(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
   function seasonLabelOf(Y) { var S = mod('season'); return S && S.label ? S.label(Y) : String(Y); }
   function editable(save, id) { return mod('dynasty').editableTeams(save).filter(function (t) { return t.id === id; })[0] || null; }
@@ -1501,9 +1501,9 @@
       var words = planWords(save, cur, plan), was = teamName(save, tid);
       if (r.ok && !se.length) {
         D.updateTeam(save, input, { ignoreLocks: true, noSchedule: true });
-        out.push(record(save, { type: 'teams', text: cap(possessive(was)) + ' planned ' + words.join(', ') + ' took effect for the ' + seasonLabelOf(Y) + ' season.', teamIds: [tid], changes: [] }));
+        out.push(record(save, { type: 'teams', text: capFirst(possessive(was)) + ' planned ' + words.join(', ') + ' took effect for the ' + seasonLabelOf(Y) + ' season.', teamIds: [tid], changes: [] }));
       } else {
-        out.push(record(save, { type: 'teams', text: cap(possessive(teamName(save, tid))) + ' planned ' + words.join(', ') + ' couldn’t take effect (' + (r.ok ? se[0] : r.errors[Object.keys(r.errors)[0]]) + ').', teamIds: [tid], changes: [] }));
+        out.push(record(save, { type: 'teams', text: capFirst(possessive(teamName(save, tid))) + ' planned ' + words.join(', ') + ' couldn’t take effect (' + (r.ok ? se[0] : r.errors[Object.keys(r.errors)[0]]) + ').', teamIds: [tid], changes: [] }));
       }
     });
     delete c.teamPlans;
