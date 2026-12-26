@@ -14,6 +14,7 @@
      HDGameSim.simulateDay(save)            -> the rest of today's games
      HDGameSim.advanceDay(save)             -> finish today, move to tomorrow
      HDGameSim.simulateUntil(save, gameId)  -> advance until that game's date
+     HDGameSim.FORCE_TRIES                  streams tried for a Commissioner Mode forced outcome (start)
      HDGameSim.simulateWeekend(save)        -> during All-Star Weekend: every event left, day by day
                                                through the All-Star Game (the calendar stops on game day)
    start() records the matchup as it stood at tip-off (scripts/matchup-snapshots.js), read-only.
@@ -28,12 +29,12 @@
       engine: require('./game-engine.js'), log: require('./game-log.js'), schedule: require('./schedule.js'),
       season: require('./season.js'), dynasty: require('./dynasty.js'), news: require('./news.js'),
       contracts: require('./contracts.js'), stats: require('./stats.js'), morale: require('./morale.js'), allStar: require('./all-star.js'), standings: require('./standings.js'), energy: require('./energy.js'), leagueStats: require('./league-stats.js'),
-      careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), suspensions: require('./suspensions.js'), freeAgency: require('./free-agency.js'),
+      careerStats: require('./career-stats.js'), gameHighs: require('./game-highs.js'), injuries: require('./injuries.js'), suspensions: require('./suspensions.js'), commissioner: require('./commissioner.js'), freeAgency: require('./free-agency.js'),
       franchiseFinance: require('./franchise-finance.js'), awards: require('./awards.js'), newsEvents: require('./news-events.js'), trades: require('./trades.js'),
       draft: require('./draft.js'), expansion: require('./expansion.js'), snapshots: require('./matchup-snapshots.js'), honors: require('./honors.js'),
       gmOffice: require('./gm-office.js'), powerRankings: require('./power-rankings.js'), leagueRecords: require('./league-records.js'), teamOps: require('./team-ops.js'), reputation: require('./reputation.js'), watchlist: require('./watchlist.js'), rivalries: require('./rivalries.js'), development: require('./development.js'), retirement: require('./retirement.js'), hallOfFame: require('./hall-of-fame.js'), staff: require('./coaching-staff.js'), maternity: require('./maternity.js'), deaths: require('./deaths.js'), jerseys: require('./jerseys.js')
     } : { engine: root.HDEngine, log: root.HDGameLog, schedule: root.HDSchedule, season: root.HDSeason, dynasty: root.HDDynasty, news: root.HDNews,
-      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, suspensions: root.HDSuspensions, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, snapshots: root.HDMatchupSnapshots, honors: root.HDHonors, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, rivalries: root.HDRivalries, development: root.HDDevelopment, retirement: root.HDRetirement, hallOfFame: root.HDHallOfFame, staff: root.HDStaff, maternity: root.HDMaternity, deaths: root.HDDeaths, jerseys: root.HDJerseys };
+      contracts: root.HDContracts, stats: root.HDStats, morale: root.HDMorale, allStar: root.HDAllStar, standings: root.HDStandings, energy: root.HDEnergy, leagueStats: root.HDLeagueStats, careerStats: root.HDCareerStats, gameHighs: root.HDGameHighs, injuries: root.HDInjuries, suspensions: root.HDSuspensions, commissioner: root.HDCommissioner, freeAgency: root.HDFreeAgency, franchiseFinance: root.HDFranchiseFinance, awards: root.HDAwards, newsEvents: root.HDNewsEvents, trades: root.HDTrades, draft: root.HDDraft, expansion: root.HDExpansion, snapshots: root.HDMatchupSnapshots, honors: root.HDHonors, gmOffice: root.HDGMOffice, powerRankings: root.HDPowerRankings, leagueRecords: root.HDLeagueRecords, teamOps: root.HDTeamOps, reputation: root.HDReputation, watchlist: root.HDWatchList, rivalries: root.HDRivalries, development: root.HDDevelopment, retirement: root.HDRetirement, hallOfFame: root.HDHallOfFame, staff: root.HDStaff, maternity: root.HDMaternity, deaths: root.HDDeaths, jerseys: root.HDJerseys };
   });
   if (node) module.exports = api;
   else root.HDGameSim = api;
@@ -68,11 +69,31 @@
     var st = d.log.live(save, gameId);
     if (!st) {
       d.schedule.lockSpread(save, gameId, g.date);
-      st = d.engine.create(save, g);
+      var forced = d.commissioner && save.commissioner && save.commissioner.forced ? d.commissioner.forcedFor(save, g.id) : null;
+      st = forced ? forcedStart(save, g, forced) : d.engine.create(save, g);
       // the matchup as it stood at tip-off (scripts/matchup-snapshots.js; read-only, no randomness)
       if (d.snapshots && save.pregameSnapshots) d.snapshots.capture(save, g, st);
     }
     return st;
+  }
+
+  /**
+   * A game with a Commissioner Mode forced outcome: the same tip-off snapshot played from the natural
+   * stream, then salted streams (HDEngine.gameSeed), until one ends with the forced winner; the game
+   * is then played for real from that stream (nothing is edited afterwards). Scratch runs never touch
+   * the save. After FORCE_TRIES streams without one it is played naturally.
+   */
+  var FORCE_TRIES = 600;
+  function forcedStart(save, g, f) {
+    var E = deps().engine, base = JSON.stringify(E.snapshot(save, g)), want = f.winnerId === g.awayId ? 0 : 1;
+    var from = function (salt) { var sn = JSON.parse(base); sn.rng = E.gameSeed(save, g, salt); return E.restore(sn); };
+    for (var k = 0; k < FORCE_TRIES; k++) {
+      var salt = k ? 'cm' + k : '', t = from(salt);
+      E.run(t, 'end');
+      if (t.score[want] > t.score[1 - want]) { f.salt = salt; f.tries = k + 1; f.result = 'forced'; return from(salt); }
+    }
+    f.salt = ''; f.tries = FORCE_TRIES; f.result = 'natural';
+    return from('');
   }
 
   /** Persist an unfinished game so it can be resumed (score, clocks, lineups, RNG...). */
@@ -514,6 +535,6 @@
   }
 
   return { COMPETITION: COMPETITION, milestones: milestones, addMonth: addMonth, seasonComplete: seasonComplete, advanceTo: advanceTo, startNextSeason: startNextSeason,
-    canPlay: canPlay, canSimulateUntil: canSimulateUntil, start: start, suspend: suspend, finish: finish,
+    FORCE_TRIES: FORCE_TRIES, canPlay: canPlay, canSimulateUntil: canSimulateUntil, start: start, suspend: suspend, finish: finish,
     simulate: simulate, simulateDay: simulateDay, advanceDay: advanceDay, simulateUntil: simulateUntil, simulateWeekend: simulateWeekend, earlierUnplayed: earlierUnplayed, updatePhase: updatePhase };
 });

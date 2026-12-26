@@ -512,13 +512,17 @@
     var T = typeof module === 'object' && module.exports ? require('./sim-tendencies.js') : (typeof self !== 'undefined' ? self.HDSimTendencies : null);
     return T ? T.engineConfig(rules) : null;
   }
+  // A league game's starting RNG state; a salt gives another, equally natural stream (Commissioner Mode's forced outcomes)
+  function gameSeed(save, game, salt) {
+    return hashSeed('game:' + (save.seed != null && save.seed !== '' ? String(save.seed) : save.id) + ':' + game.id + ':' + (salt || ''));
+  }
   function snapshot(save, game, opts) {
     opts = opts || {};
     var rules = save.league.rules || {};
     var qMin = quarterMinutes(rules);
     return {
       v: VERSION, tz: tendConfig(rules) || undefined, gameId: game.id, seasonYear: game.seasonYear, phase: game.phase, date: game.date,
-      rng: hashSeed('game:' + (save.seed != null && save.seed !== '' ? String(save.seed) : save.id) + ':' + game.id + ':' + (opts.seedSalt || '')),
+      rng: gameSeed(save, game, opts.seedSalt),
       rules: { periods: 4, periodSec: qMin * 60, otSec: overtimeMinutes(rules) * 60, shotClock: Number(rules.shotClock) || 24, orbReset: 14, foulLimit: Number(rules.foulLimit) || 6, bonus: 5 },
       teams: [teamSide(save, game.awayId, false), teamSide(save, game.homeId, true)].map(function (t) {
         // second night of a back-to-back (no rest): the team starts a little tired
@@ -2300,5 +2304,5 @@
     });
   }
 
-  return { VERSION: VERSION, PARAMS: P, PLAYBOOK: PLAYBOOK, create: create, snapshot: snapshot, snapshotCustom: snapshotCustom, restore: restore, step: step, run: runUntil, box: box, statusLabel: statusLabel, hashSeed: hashSeed };
+  return { VERSION: VERSION, PARAMS: P, PLAYBOOK: PLAYBOOK, create: create, snapshot: snapshot, snapshotCustom: snapshotCustom, restore: restore, step: step, run: runUntil, box: box, statusLabel: statusLabel, hashSeed: hashSeed, gameSeed: gameSeed };
 });
