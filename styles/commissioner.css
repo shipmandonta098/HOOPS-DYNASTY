@@ -185,3 +185,24 @@ th.cm-col abbr { color: var(--award-gold); text-decoration: none; }
 .cm-tp-group > legend { float: left; width: 100%; padding: 0; margin-bottom: 0.25rem; font-size: 0.75rem; }
 .cm-tp-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 @media (max-width: 30rem) { .cm-team-panel { padding: 0.85rem; } .cm-tp-actions .hd-btn { flex: 1 1 100%; } }
+
+/* League administration (PR8, Settings › Commissioner Mode) */
+.cm-admin { border-top: 1px solid var(--border); padding-top: 1rem; display: flex; flex-direction: column; gap: 1rem; }
+.cm-ad-group { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem 0.9rem; }
+.cm-ad-group .cm-row { align-items: flex-end; }
+.cm-ad-group .cm-field { min-width: 12rem; flex: 0 1 18rem; }
+.cm-ad-num { max-width: 7rem; }
+.cm-ad-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.cm-ad-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border); font-size: 0.875rem; }
+.cm-ad-item:last-child { border-bottom: 0; }
+.cm-ad-item > span { min-width: 0; flex: 1 1 16rem; overflow-wrap: anywhere; }
+.cm-ad-item .cm-hint { display: block; }
+.cm-ad-table-wrap { max-height: 22rem; overflow: auto; margin-top: 0.5rem; }
+.cm-ad-table td, .cm-ad-table th { font-size: 0.8125rem; }
+.cm-ad-checks { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.25rem 1rem; }
+.cm-ad-checks .cm-check label { font-size: 0.8125rem; }
+@media (max-width: 30rem) {
+  .cm-ad-group { padding: 0.6rem; }
+  .cm-ad-group .cm-field { flex-basis: 100%; min-width: 0; }
+  .cm-ad-checks { grid-template-columns: 1fr; }
+}
