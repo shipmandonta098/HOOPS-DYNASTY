@@ -105,6 +105,27 @@
    apply if the mode is turned off before the game. Undo restores the previous
    entries ('forced' undo) while the stamp holds.
 
+   DRAFT LOTTERY AND DRAFT (the draft's order of phases is never skipped: the
+   lottery is held on its day, the draft on draft night)
+     lotteryInfo(save)   rigging is open once the field is set (regular season
+                  and play-in over) until the lottery is held
+     rigLottery(save, { position: teamId })   save.commissioner.lottery =
+                  { year, locks }: HDDraft.runLottery keeps the locked positions
+                  and draws the rest with the normal odds (one team = No. 1;
+                  every position = the whole order). resetLottery clears it.
+                  Pick owners, protections and swaps resolve afterwards exactly
+                  as for a natural lottery. Undo: 'cstore'.
+     reassignPick / removeProtection / voidSwap   the explicit overrides of
+                  ownership and agreements (any active pick)
+     forcePick(save, pickId, playerId | null)   save.commissioner.draftForce:
+                  that AI pick takes that prospect when it's made (if still
+                  there). draftPick(save, playerId): the pick on the clock, for
+                  any team (sel.commissioner on other teams' picks)
+     removeProspect / regenerateClass   HDDraft (family links and watch-list
+                  entries of removed prospects go too). Editing prospects and
+                  their ratings / potential: editPlayer; new prospects:
+                  createPlayer with destination 'draft'.
+
    Structural actions (all of the above) touch several stores at once, so
    their undo is a recovery point the UI saves right before the action
    (HDSaves.snapshot(save, label, { undo: true }), passed as opts.restoreKey):
@@ -135,7 +156,8 @@
     'player-mental': 'HDPlayerMental', morale: 'HDMorale', injuries: 'HDInjuries', jerseys: 'HDJerseys', roster: 'HDRoster', 'player-identity': 'HDPlayerIdentity',
     'free-agency': 'HDFreeAgency', contracts: 'HDContracts', transactions: 'HDTransactions', retirement: 'HDRetirement', family: 'HDFamily', draft: 'HDDraft',
     portraits: 'HDPortraits', 'player-bio': 'HDPlayerBio', 'player-career': 'HDPlayerCareer', random: 'HDRandom', personnel: 'HDPersonnel', 'financial-rules': 'HDFinancialRules',
-    suspensions: 'HDSuspensions', maternity: 'HDMaternity', deaths: 'HDDeaths', news: 'HDNews', schedule: 'HDSchedule' };
+    suspensions: 'HDSuspensions', maternity: 'HDMaternity', deaths: 'HDDeaths', news: 'HDNews', schedule: 'HDSchedule',
+    trades: 'HDTrades', watchlist: 'HDWatchList', 'draft-rules': 'HDDraftRules', 'pick-protections': 'HDPickProtections' };
   var cache = {};
   function mod(n) {
     if (cache[n]) return cache[n];
@@ -158,6 +180,9 @@
     discipline: 'Discipline',
     event: 'Player event',
     outcome: 'Forced outcome',
+    lottery: 'Draft lottery',
+    draft: 'Draft',
+    picks: 'Draft picks',
     undo: 'Undo'
   });
   var LIMITS = Object.freeze({ heightIn: [60, 96], weightLb: [120, 350], rating: [0, 100], experience: [0, 30], jersey: [0, 99], age: [15, 50] });
@@ -195,7 +220,17 @@
       if (!e || typeof e.id !== 'string' || ids[e.id] || typeof e.type !== 'string' || typeof e.text !== 'string') return false;
       ids[e.id] = true;
       return Array.isArray(e.playerIds) && Array.isArray(e.teamIds) && Array.isArray(e.changes);
-    }) && isForced(c.forced);
+    }) && isForced(c.forced) && isRig(c.lottery) && isDraftForce(c.draftForce);
+  }
+  function isRig(r) {
+    if (r == null) return true;
+    if (typeof r !== 'object' || !isInt(r.year) || !r.locks || typeof r.locks !== 'object' || Array.isArray(r.locks)) return false;
+    return Object.keys(r.locks).every(function (k) { return isInt(Number(k)) && Number(k) >= 1 && typeof r.locks[k] === 'string'; });
+  }
+  function isDraftForce(f) {
+    if (f === undefined) return true;
+    if (!f || typeof f !== 'object' || Array.isArray(f)) return false;
+    return Object.keys(f).every(function (k) { return typeof f[k] === 'string'; });
   }
 
   /* --- people ------------------------------------------------------------ */
@@ -927,6 +962,201 @@
     return { ok: true, applied: applied, skipped: skipped, entry: entry };
   }
   function abbrOf(save, id) { var t = (save.teams || []).filter(function (x) { return x.id === id; })[0]; return t ? t.abbreviation : id; }
+
+  /* --- draft lottery and draft (PR5) ----------------------------------------------------------------- */
+
+  // a store kept in save.commissioner (lottery, draftForce): its undo restores the previous value
+  function storeUndo(key, before) { return { kind: 'cstore', key: key, before: before === undefined ? null : clone(before) }; }
+  function pickName(save, pk) { return abbrOf(save, pk.originalTeamId) + '’s ' + pk.year + ' ' + mod('draft-rules').roundShort(pk.round) + ' round pick'; }
+  function prospectName(p) { return p ? fullName(p) : 'a prospect'; }
+
+  /**
+   * Can the lottery be rigged now? Once the field is set (the regular season and play-in are over)
+   * until the lottery is held. -> { ok, reason, year, teams (pre-lottery order), draws, odds: [[p1..pk]], locks }
+   */
+  function lotteryInfo(save) {
+    var Dr = mod('draft'), D = Dr.currentYear(save), y = Dr.yearRec(save, D), c = save.commissioner || {};
+    var out = { ok: false, year: D };
+    if (!y) { out.reason = 'No draft class yet.'; return out; }
+    if (y.lottery) { out.reason = 'The ' + D + ' lottery has been held: its results are final.'; return out; }
+    if (y.status !== 'scheduled') { out.reason = 'There’s no lottery to rig for the ' + D + ' draft.'; return out; }
+    var st = Dr.lotteryStatus(save, D);
+    if (st.key === 'off' || st.key === 'disabled') { out.reason = st.detail; return out; }
+    var f = Dr.lotteryField(save, D);
+    if (!f.official || f.teams.length < 2) { out.reason = 'The lottery field isn’t set yet: rigging opens once the regular season and the play-in are over.'; return out; }
+    var draws = Dr.drawsFor(save, f);
+    out.ok = true; out.teams = f.teams.slice(); out.draws = draws; out.odds = Dr.lotteryOdds(f.weights, draws);
+    out.locks = c.lottery && c.lottery.year === D ? clone(c.lottery.locks) : {};
+    return out;
+  }
+  /**
+   * Rigs the next lottery: locks = { position (1..lottery teams): teamId }. Locked positions are kept;
+   * the rest are drawn with the normal odds when the lottery is held (positions after the draws
+   * follow the pre-lottery order). Each team and position once. Replaces an earlier rig.
+   */
+  function rigLottery(save, locks) {
+    if (!enabled(save)) return refuse();
+    var info = lotteryInfo(save);
+    if (!info.ok) return errs({ _: info.reason });
+    var out = {}, seen = {}, keys = Object.keys(locks || {}).filter(function (k) { return locks[k]; });
+    for (var i = 0; i < keys.length; i++) {
+      var pos = Number(keys[i]), tid = locks[keys[i]];
+      if (!isInt(pos) || pos < 1 || pos > info.teams.length) return errs({ _: 'Position ' + keys[i] + ' isn’t a lottery position (1–' + info.teams.length + ').' });
+      if (info.teams.indexOf(tid) === -1) return errs({ _: (teamName(save, tid) || 'That team') + ' isn’t in the lottery.' });
+      if (seen[tid]) return errs({ _: 'The ' + teamName(save, tid) + ' can only hold one lottery position.' });
+      seen[tid] = true; out[pos] = tid;
+    }
+    var n = Object.keys(out).length;
+    if (!n) return errs({ _: 'Choose a team for at least one position (or reset the lottery).' });
+    var c = ensure(save), before = c.lottery && c.lottery.year === info.year ? c.lottery : null;
+    if (before && JSON.stringify(before.locks) === JSON.stringify(out)) return errs({ _: 'The lottery is already set that way.' });
+    c.lottery = { year: info.year, locks: out, date: save.calendar.currentDate };
+    var all = n >= info.teams.length - 1, list = Object.keys(out).map(Number).sort(function (a, b) { return a - b; });
+    var text = n === 1 && out[1] ? 'Commissioner rigged the ' + info.year + ' draft lottery: the ' + teamName(save, out[1]) + ' get the No. 1 pick.'
+      : all ? 'Commissioner set the whole ' + info.year + ' lottery order (' + info.teams.length + ' teams; the ' + teamName(save, out[1] || info.teams[0]) + ' pick first).'
+      : 'Commissioner locked ' + n + ' positions in the ' + info.year + ' draft lottery (' + list.slice(0, 3).map(function (k) { return 'No. ' + k + ': ' + abbrOf(save, out[k]); }).join(', ') + (n > 3 ? ', …' : '') + ').';
+    var entry = record(save, { type: 'lottery', text: text, teamIds: list.map(function (k) { return out[k]; }),
+      changes: list.map(function (k) { var b = before && before.locks[k]; return { key: 'lottery:' + k, label: 'No. ' + k, before: b || null, after: out[k], shownBefore: b ? teamName(save, b) : 'drawn', shownAfter: teamName(save, out[k]) }; }),
+      undo: storeUndo('lottery', before) });
+    return { ok: true, entry: entry, locks: out };
+  }
+  /** Back to the natural odds (before the lottery is held). */
+  function resetLottery(save) {
+    if (!enabled(save)) return refuse();
+    var info = lotteryInfo(save), c = ensure(save);
+    if (!info.ok) return errs({ _: info.reason });
+    if (!c.lottery || c.lottery.year !== info.year) return errs({ _: 'The lottery already uses its natural odds.' });
+    var before = c.lottery;
+    c.lottery = null;
+    var entry = record(save, { type: 'lottery', text: 'Commissioner reset the ' + info.year + ' draft lottery to its natural odds.', teamIds: Object.keys(before.locks).map(function (k) { return before.locks[k]; }),
+      changes: [{ key: 'lottery', label: 'lottery', before: 'rigged', after: 'natural', shownBefore: Object.keys(before.locks).length + ' locked', shownAfter: 'natural odds' }], undo: storeUndo('lottery', before) });
+    return { ok: true, entry: entry };
+  }
+
+  /* draft picks: explicit overrides of ownership and agreements */
+  function livePick(save, pickId) {
+    var pk = mod('trades').pickById(save, pickId);
+    if (!pk) return { error: 'Pick not found.' };
+    if (pk.status !== 'active') return { error: 'That pick has been ' + (pk.status === 'used' ? 'used' : 'lost') + '.' };
+    return { pick: pk };
+  }
+  /** Gives a pick to another team (no trade, no Stepien check). Protection terms end if it returns to its original team. */
+  function reassignPick(save, pickId, teamId, opts) {
+    if (!enabled(save)) return refuse();
+    var lp = livePick(save, pickId), pk = lp.pick;
+    if (!pk) return errs({ _: lp.error });
+    if (!teamName(save, teamId)) return errs({ teamId: 'Choose a team.' });
+    if (pk.ownerId === teamId) return errs({ teamId: 'The ' + teamName(save, teamId) + ' already own it.' });
+    var from = pk.ownerId, date = save.calendar.currentDate, dropped = false;
+    pk.ownerId = teamId;
+    if (teamId === pk.originalTeamId && pk.protection && !pk.resolution) { pk.protection = null; dropped = true; }
+    if (!Array.isArray(pk.history)) pk.history = [];
+    pk.history.push({ date: date, from: from, to: teamId, reason: 'commissioner' });
+    // off the user's trading block when it leaves the user
+    if (from === save.userTeamId && save.trades && save.trades.block && Array.isArray(save.trades.block.picks)) save.trades.block.picks = save.trades.block.picks.filter(function (x) { return x !== pickId; });
+    var entry = record(save, { type: 'picks', text: 'Commissioner reassigned ' + pickName(save, pk) + ' from the ' + teamName(save, from) + ' to the ' + teamName(save, teamId) + (dropped ? ' (its protection ends)' : '') + '.',
+      teamIds: [from, teamId], changes: [{ key: 'pick:' + pickId, label: pickName(save, pk), before: from, after: teamId, shownBefore: teamName(save, from), shownAfter: teamName(save, teamId) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+  /** Lifts a pick's protection terms (before they resolve): the pick conveys wherever it lands. */
+  function removeProtection(save, pickId, opts) {
+    if (!enabled(save)) return refuse();
+    var lp = livePick(save, pickId), pk = lp.pick;
+    if (!pk) return errs({ _: lp.error });
+    var P = mod('pick-protections');
+    if (!P.normalize(pk.protection) || pk.resolution) return errs({ _: pk.resolution ? 'Its protection has already been resolved.' : 'That pick isn’t protected.' });
+    var was = P.short(pk.protection);
+    pk.protection = null;
+    var entry = record(save, { type: 'picks', text: 'Commissioner removed the ' + was.toLowerCase() + ' terms from ' + pickName(save, pk) + ' (held by the ' + teamName(save, pk.ownerId) + ').',
+      teamIds: [pk.ownerId, pk.originalTeamId], changes: [{ key: 'protection:' + pickId, label: pickName(save, pk), before: was, after: null, shownBefore: was, shownAfter: 'Unprotected' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+  /** Cancels an active pick swap: both picks stay with their owners. */
+  function voidSwap(save, swapId, opts) {
+    if (!enabled(save)) return refuse();
+    var T = mod('trades'), book = save.draftPicks && save.draftPicks.swaps, x = book && book[swapId];
+    if (!x || x.status !== 'active') return errs({ _: 'No active swap to void.' });
+    var f = T.pickById(save, x.favored), j = T.pickById(save, x.subject);
+    x.status = 'void'; x.result = { date: save.calendar.currentDate, reason: 'commissioner' };
+    var holder = f ? f.ownerId : null, grantor = j ? j.ownerId : null;
+    var entry = record(save, { type: 'picks', text: 'Commissioner voided the ' + x.year + ' ' + mod('draft-rules').roundShort(x.round) + ' round pick swap between the ' + (teamName(save, holder) || 'holder') + ' and the ' + (teamName(save, grantor) || 'other team') + '.',
+      teamIds: [holder, grantor], changes: [{ key: 'swap:' + swapId, label: 'pick swap', before: 'active', after: 'void', shownBefore: 'active', shownAfter: 'void' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  /* the draft */
+  function classPick(save, pickId) {
+    var Dr = mod('draft'), D = Dr.currentYear(save), y = Dr.yearRec(save, D), lp = livePick(save, pickId), pk = lp.pick;
+    if (!y || !(y.status === 'scheduled' || y.status === 'in-progress')) return { error: 'There’s no draft to set picks for.' };
+    if (!pk) return { error: lp.error };
+    if (pk.year !== D) return { error: 'Only picks in the ' + D + ' draft.' };
+    return { pick: pk, year: D, rec: y };
+  }
+  /** Makes an AI team take a prospect with a pick of the current draft (applied when that pick is made automatically). playerId null clears. */
+  function forcePick(save, pickId, playerId) {
+    if (!enabled(save)) return refuse();
+    var cp = classPick(save, pickId), pk = cp.pick, c = ensure(save);
+    if (!pk) return errs({ _: cp.error });
+    var map = c.draftForce || {}, before = clone(map), was = map[pickId] || null;
+    if (!playerId) {
+      if (!was) return errs({ _: 'No selection is forced for that pick.' });
+      delete map[pickId];
+    } else {
+      if (pk.ownerId === save.userTeamId) return errs({ _: 'That’s your pick: make it yourself in the Draft Room.' });
+      var p = mod('draft').prospectById(save, playerId);
+      if (!p || !p.prospect || p.prospect.year !== cp.year) return errs({ _: 'Choose a prospect from the ' + cp.year + ' class.' });
+      if (was === playerId) return errs({ _: 'Already set.' });
+      var other = Object.keys(map).filter(function (k) { return k !== pickId && map[k] === playerId && (mod('trades').pickById(save, k) || {}).status === 'active'; })[0];
+      if (other) return errs({ _: prospectName(p) + ' is already forced at ' + pickName(save, mod('trades').pickById(save, other)) + '.' });
+      map[pickId] = playerId;
+    }
+    c.draftForce = map;
+    var pp = playerId ? mod('draft').prospectById(save, playerId) : mod('draft').prospectById(save, was);
+    var text = playerId ? 'Commissioner set the ' + teamName(save, pk.ownerId) + ' to select ' + prospectName(pp) + ' with ' + pickName(save, pk) + '.'
+      : 'Commissioner cleared the forced selection (' + prospectName(pp) + ') for ' + pickName(save, pk) + '.';
+    var entry = record(save, { type: 'draft', text: text, playerIds: [playerId || was], teamIds: [pk.ownerId],
+      changes: [{ key: 'force:' + pickId, label: pickName(save, pk), before: was, after: playerId || null, shownBefore: was ? prospectName(mod('draft').prospectById(save, was)) : 'AI choice', shownAfter: playerId ? prospectName(pp) : 'AI choice' }],
+      undo: storeUndo('draftForce', before) });
+    return { ok: true, entry: entry };
+  }
+  /** The commissioner makes the pick on the clock (any team), recorded like any selection. */
+  function draftPick(save, playerId, opts) {
+    if (!enabled(save)) return refuse();
+    var Dr = mod('draft'), cur = Dr.current(save);
+    if (!cur) return errs({ _: 'No pick is on the clock.' });
+    var p = Dr.prospectById(save, playerId), r = Dr.select(save, playerId, { commissioner: true });
+    if (!r.ok) return errs({ _: r.reason === 'unavailable' ? 'That prospect isn’t available.' : 'The pick couldn’t be made (' + r.reason + ').' });
+    var entry = record(save, { type: 'draft', text: 'Commissioner made the ' + teamName(save, cur.ownerId) + '’s pick: ' + prospectName(p) + ', No. ' + cur.overall + ' overall.', playerIds: [playerId], teamIds: [cur.ownerId],
+      changes: [{ key: 'pick:' + cur.pickId, label: 'No. ' + cur.overall, before: null, after: playerId, shownBefore: 'on the clock', shownAfter: prospectName(p) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry, selection: r.selection };
+  }
+  // a prospect is gone: off watch lists and forced picks
+  function dropProspectRefs(save, ids) {
+    var W = mod('watchlist'), c = save.commissioner;
+    ids.forEach(function (id) { if (W && save.watchlist) W.remove(save, 'player', id); });
+    if (c && c.draftForce) Object.keys(c.draftForce).forEach(function (k) { if (ids.indexOf(c.draftForce[k]) !== -1) delete c.draftForce[k]; });
+  }
+  /** Removes a prospect not yet drafted from the current class (the record is deleted). */
+  function removeProspect(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var r = mod('draft').removeProspect(save, id);
+    if (!r.ok) return errs({ _: r.reason });
+    dropProspectRefs(save, [id]);
+    var entry = record(save, { type: 'draft', text: 'Commissioner removed ' + prospectName(r.player) + ' from the ' + r.year + ' draft class.', playerIds: [id],
+      changes: [{ key: 'class', label: r.year + ' class', before: id, after: null, shownBefore: prospectName(r.player), shownAfter: 'removed' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+  /** A new class for a draft that hasn't started. */
+  function regenerateClass(save, opts) {
+    if (!enabled(save)) return refuse();
+    var r = mod('draft').regenerateClass(save);
+    if (!r.ok) return errs({ _: r.reason });
+    dropProspectRefs(save, r.removed);
+    var n = mod('draft').yearRec(save, r.year).ids.length;
+    var entry = record(save, { type: 'draft', text: 'Commissioner regenerated the ' + r.year + ' draft class (' + n + ' new prospects replace ' + r.removed.length + ').',
+      changes: [{ key: 'class', label: r.year + ' class', before: r.removed.length, after: n, shownBefore: r.removed.length + ' prospects', shownAfter: n + ' new prospects' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
   function dateText(d) { var S = mod('season'); return S && S.formatDate ? S.formatDate(d, 'medium') : d; }
 
   /** After the UI restored an entry's recovery point: the restored save keeps the entry (marked undone) and the undo. */
@@ -966,6 +1196,10 @@
     if (!chk.ok) return { ok: false, errors: { _: chk.reason } };
     var e = save.commissioner.log.filter(function (x) { return x.id === id; })[0], u = e.undo;
     if (u.kind === 'restore') return { ok: false, restore: u.key, entry: e, errors: { _: 'Restore the recovery point saved before this action.' } };
+    if (u.kind === 'cstore') {
+      var cs = ensure(save);
+      if (u.before == null) delete cs[u.key]; else cs[u.key] = clone(u.before);
+    }
     if (u.kind === 'forced') {
       var fc = ensure(save);
       fc.forced = fc.forced || {};
@@ -994,6 +1228,8 @@
     suspendPlayer: suspendPlayer, liftSuspension: liftSuspension, requestTrade: requestTrade, withdrawTradeRequest: withdrawTradeRequest,
     announceRetirement: announceRetirement, maternityEvent: maternityEvent, playerDeath: playerDeath,
     FORCE_MODES: FORCE_MODES, forceOutcome: forceOutcome, forcedFor: forcedFor, canForce: canForce,
+    lotteryInfo: lotteryInfo, rigLottery: rigLottery, resetLottery: resetLottery, reassignPick: reassignPick, removeProtection: removeProtection, voidSwap: voidSwap,
+    forcePick: forcePick, draftPick: draftPick, removeProspect: removeProspect, regenerateClass: regenerateClass,
     // Create Player's live preview: a randomPlayer record with editPlayer-style changes (nothing is saved)
     previewNew: function (save, p, ch, destination) { ch = Object.assign({}, ch || {}); delete ch.jerseyNumber; return prepare(save, p, ch, destination === 'draft' ? 'prospects' : 'freeAgents'); }
   };
