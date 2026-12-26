@@ -33,6 +33,8 @@
        rules: { protect, maxLoss, picks, order, rookie },       the league rules when it opened (frozen)
        teams: [franchise id],             selection order of round 1 (seeded coin)
        lists: { teamId: { ids: [playerId], confirmed, by: 'cpu'|'suggested'|'user', date, auto? } },
+         (only a 'human' team (HDControl) gets an open 'suggested' list; a delegated user
+         team's list is made by its staff, and its expansion picks by the AI)
        pool: [{ playerId, teamId }] | null,                  exposed players, fixed on draft day
        order: [franchise id] | null,      every selection's team (alternate or snake)
        selections: [{ overall, round, pick, teamId, playerId, fromTeamId, name, position, age, ovr, pot,
@@ -639,7 +641,7 @@
     existingTeams(save, S).forEach(function (tm) {
       var ids = suggest(save, tm.id, S, dr.rules.protect);
       // the team the user is leaving gets its list from its staff (the user can't expose players to themselves)
-      dr.lists[tm.id] = tm.id === save.userTeamId && !take ? { ids: ids, confirmed: false, by: 'suggested', date: null } : { ids: ids, confirmed: true, by: 'cpu', date: opened };
+      dr.lists[tm.id] = Ctl().human(save, tm.id) && !take ? { ids: ids, confirmed: false, by: 'suggested', date: null } : { ids: ids, confirmed: true, by: 'cpu', date: opened };
     });
     var names = teams.map(function (id) { return deps().Teams.fullName(byId(save, id).team); });
     news(save, 'expansion-protection:' + S, 3, 'The expansion protection period is open.',
@@ -703,6 +705,7 @@
       return p && !taken[e.playerId] && p.teamId === e.teamId && eligible(save, p, S) && (dr.losses[e.teamId] || 0) < dr.rules.maxLoss;
     }).map(function (e) { return playerById(save, e.playerId); });
   }
+  function Ctl() { return typeof HDControl !== 'undefined' ? HDControl : require('./control.js'); }
   /** The selection on the clock. -> { index, overall, round, pick, teamId, user } | null */
   function current(save, S) {
     var dr = draftOf(save, S);
@@ -710,7 +713,7 @@
     var i = dr.selections.length;
     if (i >= dr.order.length) return null;
     var n = dr.teams.length;
-    return { index: i, overall: i + 1, round: Math.floor(i / n) + 1, pick: i % n + 1, teamId: dr.order[i], user: dr.order[i] === save.userTeamId };
+    return { index: i, overall: i + 1, round: Math.floor(i / n) + 1, pick: i % n + 1, teamId: dr.order[i], user: Ctl().human(save, dr.order[i]) };
   }
 
   /**

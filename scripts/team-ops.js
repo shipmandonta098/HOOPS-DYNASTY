@@ -78,6 +78,7 @@
   'use strict';
 
   var cachedDeps = null;
+  function Ctl() { return typeof HDControl !== 'undefined' ? HDControl : require('./control.js'); }
   function deps() { return cachedDeps || (cachedDeps = depsFn()); }
 
   var VERSION = 1;
@@ -369,7 +370,7 @@
       if (s.agedIn !== Y(save)) { s.age++; s.agedIn = Y(save); }          // a year older, once per season
     });
     (save.teams || []).forEach(function (t) {
-      var r = st.teams[t.id], user = t.id === save.userTeamId;
+      var r = st.teams[t.id], user = Ctl().human(save, t.id);      // a delegated or frozen team's staff are handled by the AI
       ROLES.forEach(function (role) {
         var s = holder(save, t.id, role);
         if (s && s.contract && s.contract.endSeason < Y(save)) {

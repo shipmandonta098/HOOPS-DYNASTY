@@ -159,6 +159,7 @@
   function floorPenaltyMode(save) { var c = cfg(save), m = c.minPayrollPenalty; return c.minPayrollEnabled === false ? 'off' : m === 'pay' || m === 'distribute' ? m : 'warning'; }
   function ticketRange(save) { var c = cfg(save).tickets || MODEL.tickets, k = scale(save); return { min: Math.round(c.min * k), max: Math.round(c.max * k) }; }
 
+  function Ctl() { return typeof HDControl !== 'undefined' ? HDControl : require('./control.js'); }
   /* --- storage ------------------------------------------------------------------------ */
 
   function emptySeason(save, Y, team, date) {
@@ -427,7 +428,7 @@
           book(save, t.id, 'expenses', 'staff', (staffPayroll(save, t.id) + opsStaff(save, t.id)) / n);
         }
         s.paydays = due;
-        if (t.id !== save.userTeamId) teamRec(save, t.id).ticketPrice = recommendedPrice(save, t.id);   // CPU teams re-price
+        if (Ctl().ai(save, t.id)) teamRec(save, t.id).ticketPrice = recommendedPrice(save, t.id);   // CPU teams re-price (a frozen team keeps its price)
       }
       earned = earned || earningsBy(save, Y);
       var e = earned[t.id] || { salary: 0, dead: 0 };

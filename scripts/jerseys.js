@@ -116,6 +116,7 @@
   }
   function enabled(save) { var r = save.league && save.league.rules; return !r || r.aiJerseys !== 'off'; }
 
+  function Ctl() { return typeof HDControl !== 'undefined' ? HDControl : require('./control.js'); }
   /* --- the number ------------------------------------------------------------------- */
 
   /** The number the player wore most for the franchise (games), or null when it isn't on record. */
@@ -244,7 +245,7 @@
       var last = p.retirement && Number.isInteger(p.retirement.seasonYear) ? p.retirement.seasonYear : null;
       if (last == null || oldYear - last < CONFIG.waitSeasons) return;
       franchisesOf(save, p.id).forEach(function (f) {
-        if (f.seasons < CONFIG.minSeasons || f.teamId === save.userTeamId || !teamOf(save, f.teamId)) return;
+        if (f.seasons < CONFIG.minSeasons || Ctl().held(save, f.teamId) || !teamOf(save, f.teamId)) return;
         var key = f.teamId + '|' + p.id, prev = j.considered[key];
         if (prev && (prev.ok || prev.hof || !HOF.isMember(save, p.id))) return;   // decided (a "no" is reopened once, for a new Hall of Famer)
         var ev = evaluate(save, p, f.teamId, memo);

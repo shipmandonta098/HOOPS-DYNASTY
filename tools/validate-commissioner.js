@@ -9,6 +9,12 @@
    afterRestore) and undo points in the save manager. PR3: suspensions (store,
    migration, availability, served games, lift, technical fouls), trade
    requests, farewell announcements, deaths, pregnancy and maternity leave.
+   PR9: several controlled franchises (frozen while you run another: no trades,
+   no trade talks, claims kept; switching restores owner approval, direction,
+   mandates and designations), AI delegation, the mode-off fallback, a new job
+   carrying the list along, and a full season with one franchise frozen and the
+   user's team delegated (no roster moves for the frozen one; the delegated one
+   traded, signed and drafted on its own).
    PR8: switching franchises (career kept, user-only state settled), generated
    free agents, scheduled rules applied now (playoffs, roster, draft; the money
    rules refused), pending actions and cancel, protected lists and withdrawing
@@ -836,6 +842,76 @@ console.log('O) league administration (PR8)');
   ok(!C.cancelExpansion(e, ids[0]).ok, 'a franchise can’t be withdrawn once its expansion draft has started');
   var q = 0; while (!e.draft.years[EY + 1].lottery && q++ < 30) G.advanceDay(e);
   ok(!!e.draft.years[EY + 1].lottery && D.validateDynasty(e).valid, 'the lottery is held after the expansion draft (' + e.draft.years[EY + 1].lottery.date + ')');
+})();
+
+console.log('P) franchise control: several franchises, AI delegation (PR9)');
+(function () {
+  var K = require(R + '/scripts/control.js'), Tr = require(R + '/scripts/trades.js'), FA = require(R + '/scripts/free-agency.js'), GMO = require(R + '/scripts/gm-office.js');
+  var s = fresh(true), A = s.userTeamId, B = s.teams[4].id, X3 = s.teams[9].id, Y = s.calendar.seasonYear;
+  ok(K.mode(s, A) === 'human' && K.mode(s, B) === 'ai' && K.controlled(s).join() === A, 'no control store: the user’s team is run by the user, every other team by the AI');
+  var ad = C.addControlled(s, B);
+  ok(ad.ok && K.mode(s, B) === 'frozen' && K.controlled(s).join() === A + ',' + B && C.controlState(s).teams.length === 2, 'controlled: ' + ad.entry.text);
+  ok(!C.addControlled(s, B).ok && !C.addControlled(s, A).ok && !C.removeControlled(s, A).ok && !C.addControlled(s, 'nope').ok, 'refused: a team already controlled, the active team released, an unknown team');
+  // trading with a franchise you control is refused (switch, or force a trade)
+  var mineP = s.players.filter(function (p) { return p.teamId === A; })[3], theirs = s.players.filter(function (p) { return p.teamId === B; })[3];
+  var sub = Tr.submit(s, { teams: [A, B], assets: [{ kind: 'player', id: mineP.id, from: A, to: B }, { kind: 'player', id: theirs.id, from: B, to: A }] });
+  var fd = Tr.find(s, { assets: [{ kind: 'player', id: mineP.id }] });
+  ok(!sub.ok && sub.errors[0].code === 'frozen' && (fd.offers || []).every(function (o) { return o.teamId !== B; }), 'no trade talks with a frozen franchise: ' + sub.message);
+  // switching keeps each franchise as you left it
+  var oA = GMO.store(s), ownA = s.owners.filter(function (o) { return o.teamId === A; })[0], ownB = s.owners.filter(function (o) { return o.teamId === B; })[0];
+  ownA.confidence = 58; oA.approvalExact = 58; oA.direction = 'rebuilding';
+  var mand = JSON.stringify(oA.seasons[Y]), bConf = ownB.confidence;
+  s.trades.untouchable = [mineP.id]; s.trades.block.players = [s.players.filter(function (p) { return p.teamId === A; })[5].id];
+  var cut = s.players.filter(function (p) { return p.teamId === X3; }).sort(function (a, b) { return a.overall - b.overall; })[0];
+  FA.release(s, X3, cut.id, { date: s.calendar.currentDate });
+  FA.release(s, A, s.players.filter(function (p) { return p.teamId === A; }).sort(function (a, b) { return a.overall - b.overall; })[0].id, { date: s.calendar.currentDate });   // room for the claim
+  var pc = FA.placeClaim(s, A, cut.id);
+  var h0 = oA.history.length, sw = C.switchControlled(s, B);
+  ok(sw.ok && s.userTeamId === B && s.gm.teamId === B && K.mode(s, A) === 'frozen' && K.mode(s, B) === 'human' && D.validateDynasty(s).valid, 'switched: ' + sw.entry.text);
+  ok(GMO.store(s).history.length === h0 + 1 && ownB.confidence === 70 && ownA.confidence === 58 && !s.trades.untouchable.length && !s.trades.block.players.length,
+    'the first time, the new owner starts at 70; the team left keeps its owner’s view (58); designations are per franchise');
+  ok(pc.ok && FA.waiverList(s).filter(function (q) { return q.id === cut.id; })[0].fa.waivers.claims.indexOf(A) !== -1, 'the waiver claim you made for the team you left stands');
+  ownB.confidence = 81; GMO.store(s).approvalExact = 81;
+  var back = C.switchControlled(s, A);
+  ok(back.ok && s.userTeamId === A && ownA.confidence === 58 && ownB.confidence === 81 && GMO.store(s).direction === 'rebuilding' && JSON.stringify(GMO.store(s).seasons[Y]) === mand &&
+    s.trades.untouchable.join() === mineP.id && s.trades.block.players.length === 1 && GMO.approval(s) === 58, 'back to the first franchise: approval, direction, this season’s mandates, untouchables and block as they were');
+  ok(!C.switchControlled(s, X3).ok && !C.switchControlled(s, A).ok, 'refused: a team you don’t control, the team you run');
+  // delegation
+  var dl = C.setDelegated(s, true);
+  ok(dl.ok && K.mode(s, A) === 'ai' && K.delegated(s) && C.pendingActions(s).some(function (a) { return a.kind === 'delegation'; }), 'delegated: ' + dl.entry.text);
+  ok(!C.setDelegated(s, true).ok, 'delegating twice refused');
+  var off = clone(s); C.setEnabled(off, false);
+  ok(K.mode(off, A) === 'human' && K.mode(off, B) === 'ai', 'with the mode off nothing is frozen or delegated (and it all resumes when it’s back on)');
+  ok(C.cancelPending(s, 'delegation', A).ok && K.mode(s, A) === 'human' && !K.delegated(s), 'taken back from the pending list');
+  // taking another job carries the other controlled franchises along
+  var jb = C.switchFranchise(s, X3);
+  ok(jb.ok && s.userTeamId === X3 && K.controlled(s).sort().join() === [X3, B].sort().join() && K.mode(s, A) === 'ai' && K.mode(s, B) === 'frozen', 'a new job: the franchise left goes back to its GM; the others stay controlled');
+  ok(C.removeControlled(s, B).ok && K.controlled(s).join() === X3 && K.mode(s, B) === 'ai' && C.isValid(s.commissioner), 'released: the franchise’s GM runs it again');
+
+  // a full season with one franchise frozen and the user's team delegated
+  var e = fresh(true), U = e.userTeamId, FZ = e.teams[4].id, EY = e.calendar.seasonYear;
+  C.addControlled(e, FZ); C.setDelegated(e, true);
+  var exp0 = e.players.filter(function (p) { var c = p.teamId === FZ && require(R + '/scripts/contracts.js').activeContract(e, p.id); return c && c.endSeason === EY; }).map(function (p) { return p.id; });
+  var n = 0;
+  while (e.calendar.phase !== 'offseason' || !(e.draft.years[EY + 1] && e.draft.years[EY + 1].status === 'complete')) { if (e.gmOffice) e.gmOffice.fired = null; G.advanceDay(e); if (++n > 420) break; }
+  if (e.gmOffice) e.gmOffice.fired = null;
+  var st = G.startNextSeason(e);
+  var tx = e.transactions.items.filter(function (t) { return !t.preDynasty; });
+  // moves a team made itself: trades either way; signings, claims and re-signings into it; releases, waivers and buyouts out of it
+  // (another team signing a player it let go isn't its move; nor is the roster-floor minimum signing, which every user-held team gets)
+  var acts = function (t, tid) {
+    if (t.type === 'trade') return t.fromTeamIds.concat(t.toTeamIds).indexOf(tid) !== -1;
+    if (/^(released|waived|buyout)$/.test(t.type)) return t.fromTeamIds.indexOf(tid) !== -1;
+    return t.toTeamIds.indexOf(tid) !== -1 && !/^fa-floor:/.test(t.key || '');
+  };
+  var of = function (tid) { var c = {}; tx.filter(function (t) { return acts(t, tid); }).forEach(function (t) { c[t.type] = (c[t.type] || 0) + 1; }); return c; };
+  var fz = of(FZ), us = of(U), banned = ['trade', 'signed-free-agent', 'released', 'waived', 'buyout', 'signed-10-day', 're-signed', 'claimed', 'offer-sheet-matched', 'signed-hardship'];
+  ok(st && st.started && e.calendar.seasonYear === EY + 1 && D.validateDynasty(e).valid, 'the league plays the season, the draft and the rollover into ' + Sn.label(EY + 1));
+  ok(banned.every(function (k) { return !fz[k]; }) && (fz.drafted || 0) >= 1, 'the frozen franchise made no roster moves (' + JSON.stringify(fz) + ')');
+  ok(exp0.every(function (id) { var p = e.players.concat(e.freeAgents).filter(function (q) { return q.id === id; })[0]; return !p || p.teamId !== FZ || false; }) && e.players.filter(function (p) { return p.teamId === FZ; }).length >= FA.CONFIG.userRosterFloor,
+    'its expiring players weren’t re-signed (' + exp0.length + ' reached free agency), and its roster was kept at the floor');
+  var moves = (us.trade || 0) + (us['signed-free-agent'] || 0) + (us['re-signed'] || 0) + (us['signed-10-day'] || 0) + (us.buyout || 0);
+  ok(moves > 0 && (us.drafted || 0) >= 1 && e.draft.years[EY + 1].selections.filter(function (x) { return x.teamId === U; }).every(function (x) { return !x.user; }), 'the delegated team was run by its GM: ' + JSON.stringify(us));
 })();
 
 console.log('G) recovery snapshots (save manager, localStorage backend)');

@@ -11,6 +11,14 @@
    lists never copies a player. p.fa = { since, fromTeamId, fromTeamName, source }
    says where they came from ('initial' | 'supplemental' | 'expired' | 'waived').
 
+   Who decides a team's roster is HDControl's call (scripts/control.js): every
+   CPU branch (signings, claims, matched sheets, 10-day and hardship use, team
+   options, re-signing, trims, refills) runs for 'ai' teams, which includes the
+   user's team while Commissioner Mode delegates it. A 'frozen' franchise (one the
+   user controls but isn't running) is treated like the user's: no CPU moves, the
+   user's claims stand, its sheets go unmatched, expiring deals reach free agency
+   with Bird rights, and the roster floor is filled with minimum deals.
+
    Status comes from the contract record (scripts/contracts.js), never at
    random: a player whose rookie-scale deal expired at the latest rollover
    is a Restricted Free Agent and his former team holds the matching rights
@@ -223,7 +231,7 @@
   }
   // CPU MONEY: 'ok' | 'tight' | 'red' from the franchise's cash and its owner's spending trait (the user's team: 'ok')
   function cpuMoney(save, teamId) {
-    if (!teamId || teamId === save.userTeamId) return 'ok';
+    if (!teamId || Ctl().held(save, teamId)) return 'ok';
     var f = save.finances && save.finances.teams && save.finances.teams[teamId];
     if (!f || !isFinite(f.cash)) return 'ok';
     if (f.cash < 0) return 'red';
@@ -892,6 +900,8 @@
     for (var j = 0; j < 100; j++) if (!taken[j]) return j;
     return n;
   }
+  // who decides a team's roster (HDControl: the user, the AI, or nobody while a controlled franchise is frozen)
+  function Ctl() { return typeof HDControl !== 'undefined' ? HDControl : require('./control.js'); }
   function fixLineup(save, teamId, force) {
     var R = deps().Roster, list = roster(save, teamId);
     if (!save.lineups) return;
@@ -1060,7 +1070,7 @@
       var w = p.fa.waivers, when = force ? save.calendar.currentDate : w.clears, winner = null;
       var cut = null;
       for (var i = 0; i < order.length && !winner; i++) {
-        var tid = order[i], user = tid === save.userTeamId;
+        var tid = order[i], user = Ctl().held(save, tid);        // the user's claims only (a frozen team claims no one else)
         var chk = claimCheck(save, tid, p, { ignoreRoster: !user });
         if (!chk.ok) continue;
         if (user) { if (w.claims.indexOf(tid) !== -1) winner = tid; continue; }
@@ -1145,7 +1155,7 @@
     var names = {}; [s.teamId, rightsId].forEach(function (id) { var t = teamById(save, id); if (t) names[id] = t.fullName; });
     if (match) {
       if (roster(save, rightsId).length >= rosterMax(save)) {
-        var cut = rightsId === save.userTeamId ? null : cheapCut(save, rightsId, p);
+        var cut = Ctl().held(save, rightsId) ? null : cheapCut(save, rightsId, p);
         if (cut) release(save, rightsId, cut.id, { date: date }); else match = false;
       }
     }
@@ -1153,7 +1163,7 @@
     var c = sign(save, to, p.id, s.salary, s.years, { date: date, role: match ? null : s.role, batch: true,
       forceTxType: match ? 'offer-sheet-matched' : 'offer-sheet-signed', teamNames: names,
       meta: match ? { sheetTeamId: s.teamId } : { rightsTeamId: rightsId }, eventKey: 'offer-sheet:' + Y + ':' + p.id + ':' + s.teamId });
-    if (c) fixLineup(save, to, to !== save.userTeamId);
+    if (c) fixLineup(save, to, Ctl().ai(save, to));
     return { playerId: p.id, teamId: to, matched: !!(match && c), sheetTeamId: s.teamId, rightsTeamId: rightsId, signed: !!c };
   }
 
@@ -1181,7 +1191,7 @@
     if (!Array.isArray(save.freeAgents)) return out;
     date = date || save.calendar.currentDate;
     sheets(save).filter(function (r) { return force || d.Season.compareDates(r.sheet.decides, date) <= 0; }).forEach(function (r) {
-      var rid = r.rightsTeamId, match = rid && rid !== save.userTeamId ? cpuMatches(save, rid, r.player, r.sheet) : false;
+      var rid = r.rightsTeamId, match = rid && Ctl().ai(save, rid) ? cpuMatches(save, rid, r.player, r.sheet) : false;   // a frozen team never matches
       var res = settleSheet(save, r.player, match, force ? save.calendar.currentDate : r.sheet.decides);
       (res.matched ? out.matched : out.signed).push(res);
     });
@@ -1194,8 +1204,8 @@
   function cpuTender(save, teamId, p, salary, years, date) {
     var rid = status(save, p).rightsTeamId;
     tender(save, teamId, p, salary, years, null, date);
-    if (rid === save.userTeamId) return { pending: true, playerId: p.id, teamId: teamId };
-    return settleSheet(save, p, cpuMatches(save, rid, p, p.fa.sheet), date);
+    if (Ctl().human(save, rid)) return { pending: true, playerId: p.id, teamId: teamId };
+    return settleSheet(save, p, Ctl().ai(save, rid) ? cpuMatches(save, rid, p, p.fa.sheet) : false, date);
   }
 
   /* --- buyouts ------------------------------------------------------------------------------ */
@@ -1344,7 +1354,7 @@
     var s = d.Schedule.season(save, Y), deadline = s && s.calendar ? d.Schedule.keyDates(s).marketDeadline : null;
     save.teams.forEach(function (t) {
       var tid = t.id;
-      if (tid === save.userTeamId) return;
+      if (Ctl().held(save, tid)) return;
       var r = d.R.rng('fa-cpu:' + sd + ':' + tid + ':' + date);
       if (deadline && d.Season.compareDates(date, deadline) > 0 && roster(save, tid).length > 12 && buyoutsThisSeason(save, tid) < CONFIG.cpuBuyoutsPerTeam) {
         var bp = roster(save, tid).filter(function (p) { return !!cpuBuyoutDue(save, tid, p, date, deadline); })[0];
@@ -2019,13 +2029,14 @@
       if (c.term.kind === 'hardship') notice(save, tid, 'ten-day-over:' + c.id, pname(p) + '’s hardship 10-day contract has ended; ' + deps().Personnel.pronoun(p, 'subject') + ' ' + deps().Personnel.verb(p, 'is', 'are') + ' a free agent.', p.id, date);
       else if ((c.term.number || 1) < T.maxPerTeam) notice(save, tid, 'ten-day-over:' + c.id, pname(p) + '’s 10-day contract has ended. ' + deps().Personnel.pronoun(p, 'subject', { cap: true }) + ' ' + deps().Personnel.verb(p, 'is', 'are') + ' eligible for a second 10-day contract or a standard contract.', p.id, date);
       else notice(save, tid, 'ten-day-over:' + c.id, pname(p) + ' has played the maximum of ' + T.maxPerTeam + ' 10-day contracts with your team. Only a standard contract can keep ' + deps().Personnel.pronoun(p, 'object') + '.', p.id, date);
-      if (tid !== save.userTeamId && !force && save.calendar.phase === 'regular-season') cpuAfterTenDay(save, tid, p, c, date, out);
+      if (Ctl().ai(save, tid) && !force && save.calendar.phase === 'regular-season') cpuAfterTenDay(save, tid, p, c, date, out);
     });
     // CPU hardship use: only with a real qualifying injury situation (you are told when you qualify)
     // (or a player on maternity leave whose terms allow a temporary replacement)
     if (!force && (injuriesTracked(save) || save.maternity) && save.calendar.phase === 'regular-season') {
       save.teams.forEach(function (t) {
-        if (t.id === save.userTeamId) {
+        if (Ctl().frozen(save, t.id)) return;
+        if (Ctl().human(save, t.id)) {
           var mineHs = hardshipStatus(save, t.id, date);
           if (mineHs.qualifies && !mineHs.approval) notice(save, t.id, 'hardship-eligible:' + save.calendar.seasonYear + ':' + mineHs.out.slice().sort().join(','),
             mineHs.maternity.length && mineHs.out.length === mineHs.maternity.length
@@ -2054,7 +2065,7 @@
       });
     });
     if ((out.expired.length || out.signed.length) && save.morale) d.Morale.ensure(save);
-    if (out.expired.length || out.signed.length) save.teams.forEach(function (t) { if (t.id !== save.userTeamId) fixLineup(save, t.id, false); });
+    if (out.expired.length || out.signed.length) save.teams.forEach(function (t) { if (!Ctl().human(save, t.id)) fixLineup(save, t.id, false); });
     return out;
   }
 
@@ -2139,7 +2150,7 @@
       if (p.personality === 'competitor' && appeal(save, c.teamId) < 0.4 && p.overall >= 65) lean += 0.2;
       return lean + noise <= 0.35;                                       // opts out only with a clear gain
     }
-    if (c.teamId === save.userTeamId) return true;
+    if (Ctl().held(save, c.teamId)) return true;                     // the user's (and a frozen team's) options are kept
     var rank = rankOn(save, c.teamId, p);
     var keep = (market - 1) * 2.5 + (rank <= 5 ? 0.5 : rank <= 8 ? 0.25 : rank <= 11 ? 0 : -0.3);
     if (p.age <= 24 && (p.potential || p.overall) - p.overall >= 6) keep += 0.3;
@@ -2224,7 +2235,7 @@
   function trimRosters(save, Y, date) {
     var d = deps(), max = rosterMax(save), out = [];
     (save.teams || []).forEach(function (t) {
-      if (t.id === save.userTeamId) return;
+      if (Ctl().held(save, t.id)) return;
       var guard = 0;
       while (roster(save, t.id).length > max && guard++ < 10) {
         var list = roster(save, t.id).map(function (p) {
@@ -2249,8 +2260,8 @@
     // Expired deals
     save.players.slice().forEach(function (p) {
       if (!p.teamId || d.Contracts.activeContract(save, p.id)) return;
-      if (p.teamId === save.userTeamId) {
-        // the user's players who weren't extended reach free agency; his team keeps their Bird
+      if (Ctl().held(save, p.teamId)) {
+        // the user's players (and a frozen team's) who weren't extended reach free agency; his team keeps their Bird
         // rights there (and RFA rights for a rookie-scale deal), so he can still sign them over the cap
         toPool(save, p, 'expired', date); out.released++; out.userExpired = (out.userExpired || 0) + 1;
         return;
@@ -2291,7 +2302,7 @@
     var floor = Math.round(save.teams.length * CONFIG.poolFloorPerTeam);
     if (pool(save).length < floor) { var add = generate(save, floor - pool(save).length, 'supplemental'); save.freeAgents = save.freeAgents.concat(add); out.generated += add.length; }
     // CPU teams refill to the roster size: best player they can sign at his ask (cap room) or at the minimum
-    var order = d.R.rng('fa-order:' + sd + ':' + Y).shuffle(save.teams.filter(function (t) { return t.id !== save.userTeamId; }).map(function (t) { return t.id; }));
+    var order = d.R.rng('fa-order:' + sd + ':' + Y).shuffle(save.teams.filter(function (t) { return Ctl().ai(save, t.id); }).map(function (t) { return t.id; }));
     for (var round = 0; round < rosterMax(save); round++) {
       order.forEach(function (tid) {
         var held = sheetLoad(save, tid);
@@ -2322,16 +2333,19 @@
     settleWaivers();
     // The user's roster never starts a season short-handed: below the floor (expiring deals
     // nobody extended), the best available players are signed to 1-year minimum deals
-    var uid = save.userTeamId;
+    // (a frozen franchise too: the user controls it, its GM signs no one else)
     out.userSigned = [];
+    save.teams.filter(function (t) { return Ctl().held(save, t.id); }).map(function (t) { return t.id; }).forEach(function (uid) {
     while (uid && roster(save, uid).length < CONFIG.userRosterFloor) {
       var pickP = pool(save).filter(function (p) { var st = status(save, p); return !onWaivers(p) && !sheetOf(p) && (st.type !== 'RFA' || st.rightsTeamId === uid); })
         .sort(function (a, b) { return b.overall - a.overall; })[0];
       if (!pickP) { var gen = generate(save, 1, 'supplemental'); save.freeAgents = save.freeAgents.concat(gen); out.generated += gen.length; pickP = gen[0]; }
       var mn = d.Rules.minimumFor(pickP.experience || 0, C, save.league.rules);
       if (!sign(save, uid, pickP.id, mn, 1, { date: date, startSeason: Y, batch: true, eventKey: 'fa-floor:' + Y + ':' + pickP.id })) break;
-      out.userSigned.push(pickP.id); changed[uid] = true;
+      if (uid === save.userTeamId) out.userSigned.push(pickP.id);
+      changed[uid] = true;
     }
+    });
     // A team the pool couldn't fill gets generated players at the minimum (never below the roster size)
     order.forEach(function (tid) {
       var need = rosterMax(save) - roster(save, tid).length - sheetLoad(save, tid).count;
@@ -2345,7 +2359,7 @@
         if (sign(save, tid, p.id, m, 1, { date: date, startSeason: Y, batch: true })) { out.signed++; changed[tid] = true; }
       });
     });
-    save.teams.forEach(function (t) { fixLineup(save, t.id, t.id !== save.userTeamId && !!changed[t.id]); });
+    save.teams.forEach(function (t) { fixLineup(save, t.id, Ctl().ai(save, t.id) && !!changed[t.id]); });
     if (save.morale) d.Morale.ensure(save);
     // RFA rights and talks from last season are over; promises end with the deal they came with
     store(save).talks = {};

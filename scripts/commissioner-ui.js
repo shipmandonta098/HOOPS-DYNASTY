@@ -1533,10 +1533,25 @@
     var X = window.HDExpansion, Tr = window.HDTrades, DRu = window.HDDraftRules, D = window.HDDynasty;
 
     // franchise control
-    var tSel = teamSelect(save, id + '-team', null, save.userTeamId);
+    var tSel = teamSelect(save, id + '-team', null, save.userTeamId), cs = C().controlState(save);
+    var aSel = el('select', { class: 'hd-select', id: id + '-add' }, cs.others.slice().sort(function (a, b) { return a.name < b.name ? -1 : 1; }).map(function (t) { return el('option', { value: t.teamId, text: t.name }); }));
+    var me = full(save, save.userTeamId);
     box.appendChild(group('Franchise control', 'Run another franchise from today. Your GM’s career, reputation and history carry on; the team you leave is run by its own front office.', [
-      el('div', { class: 'cm-row' }, [labeled(id + '-team', 'Franchise', tSel), el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-ad-switch': '', text: 'Switch control' })])
-    ]));
+      el('div', { class: 'cm-row' }, [labeled(id + '-team', 'Franchise', tSel), el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-ad-switch': '', text: 'Switch control' })]),
+      el('h4', { class: 'cm-ad-h', text: 'AI management' }),
+      el('p', { class: 'cm-hint', text: cs.delegated ? 'The AI is running the ' + me + (cs.since ? ' since ' + Sn().formatDate(cs.since, 'medium') : '') + ': its GM signs, trades, re-signs and drafts for them, and the sim doesn’t stop for your decisions.'
+        : 'Let the ' + me + '’s own GM make every decision (signings, trades, re-signings, the draft, protected lists) until you take it back. Your GM job and owner approval carry on.' }),
+      el('div', { class: 'cm-row' }, [el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-ad-delegate': cs.delegated ? 'off' : 'on', text: cs.delegated ? 'Take back control' : 'Hand management to the AI' })]),
+      el('h4', { class: 'cm-ad-h', text: 'Controlled franchises' }),
+      el('p', { class: 'cm-hint', text: 'Control several franchises and switch between them at any time. While you manage one, the others are frozen: their GMs make no roster moves (no trades, signings, releases or re-signings). Lineups stay valid, draft picks are made for them and offer sheets go unmatched.' }),
+      el('ul', { class: 'cm-ad-list' }, cs.teams.map(function (t) {
+        return el('li', { class: 'cm-ad-item' }, [el('span', null, [el('strong', { text: t.name }), el('span', { class: 'cm-muted', text: t.active ? (t.mode === 'ai' ? ' · managing (AI)' : ' · managing') : ' · frozen' })]),
+          t.active ? null : el('span', { class: 'cm-ad-acts' }, [
+            el('button', { class: 'hd-btn cm-btn-gold tr-mini', type: 'button', 'data-cm-ad-cswitch': t.teamId, text: 'Switch' }),
+            el('button', { class: 'hd-btn tr-mini', type: 'button', 'data-cm-ad-release': t.teamId, text: 'Release' })])]);
+      })),
+      cs.others.length ? el('div', { class: 'cm-row' }, [labeled(id + '-add', 'Also control', aSel), el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-ad-add': '', text: 'Add franchise' })]) : null
+    ].filter(Boolean)));
 
     // free agents
     var G = C().GENERATE, nIn = el('input', { class: 'hd-input cm-ad-num', type: 'number', id: id + '-n', min: String(G.min), max: String(G.max), step: '1', value: '5', inputmode: 'numeric' });
@@ -1633,6 +1648,21 @@
         var to = tSel.value;
         go(function (c, o) { return C().switchFranchise(c, to, o); }, { structural: true, label: 'Switch to the ' + full(save, to),
           confirm: { title: 'Run the ' + full(save, to) + '?', confirmLabel: 'Switch control', message: 'From today you run the ' + full(save, to) + '. The ' + full(save, save.userTeamId) + ' are run by their own front office; your trading block, offers and waiver claims there are dropped.' } });
+      } else if ((v = b.getAttribute('data-cm-ad-cswitch'))) {
+        var cto = v;
+        go(function (c, o) { return C().switchControlled(c, cto, o); }, { structural: true, label: 'Switch to the ' + full(save, cto) });
+      } else if ((v = b.getAttribute('data-cm-ad-release'))) {
+        var rel = v;
+        go(function (c, o) { return C().removeControlled(c, rel, o); }, { structural: true, label: 'Release the ' + full(save, rel),
+          confirm: { title: 'Release the ' + full(save, rel) + '?', confirmLabel: 'Release', message: 'Their own GM runs them again from today, trades and signings included.' } });
+      } else if (b.hasAttribute('data-cm-ad-add')) {
+        var add = aSel.value;
+        go(function (c, o) { return C().addControlled(c, add, o); }, { structural: true, label: 'Control the ' + full(save, add),
+          confirm: { title: 'Also control the ' + full(save, add) + '?', confirmLabel: 'Add franchise', message: 'Their GM stops making roster moves while you manage another franchise. Switch to them here whenever you like.' } });
+      } else if ((v = b.getAttribute('data-cm-ad-delegate'))) {
+        var on = v === 'on';
+        go(function (c, o) { return C().setDelegated(c, on, o); }, { structural: true, label: on ? 'Hand management to the AI' : 'Take back control',
+          confirm: on ? { title: 'Hand the ' + me + ' to the AI?', confirmLabel: 'Hand over', message: 'Their GM makes every decision, trades included, until you take it back here.' } : null });
       } else if (b.hasAttribute('data-cm-ad-gen')) {
         var n = Number(nIn.value);
         go(function (c, o) { return C().generateFreeAgents(c, n, o); }, { structural: true, label: 'Generate free agents' });

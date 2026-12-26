@@ -716,7 +716,7 @@
       var yr = DRm.yearRec(s);
       if (!yr || yr.status === 'complete' || yr.status === 'skipped') return null;
       var stx = DRm.status(s);
-      return { year: yr.year, date: DRm.draftDate(yr.year), mine: DRm.upcomingFor(s, s.userTeamId).length, ready: stx.canStart || yr.status === 'in-progress', lottery: !!yr.lottery };
+      return { year: yr.year, date: DRm.draftDate(yr.year), mine: window.HDControl && !window.HDControl.human(s, s.userTeamId) ? 0 : DRm.upcomingFor(s, s.userTeamId).length, ready: stx.canStart || yr.status === 'in-progress', lottery: !!yr.lottery };
     }
     function shortDate(iso) { var p = window.HDSeason.parseDate(iso); return window.HDSeason.MONTHS[p.month - 1].slice(0, 3) + ' ' + p.day; }
     function preseasonTarget() {
@@ -789,7 +789,7 @@
       if (target.kind === 'season') {
         var nextLabel = window.HDSeason.label(save.calendar.seasonYear + 1);
         // your expiring contracts that weren't extended become free agents at the rollover
-        var unsigned = window.HDFreeAgency && save.contracts ? window.HDFreeAgency.expiring(save, save.userTeamId) : [];
+        var unsigned = window.HDFreeAgency && save.contracts && !(window.HDControl && !window.HDControl.human(save, save.userTeamId)) ? window.HDFreeAgency.expiring(save, save.userTeamId) : [];   // a delegated team re-signs like the AI
         var warn = unsigned.length ? '\n\n' + unsigned.length + ' of your players haven’t been re-signed and will become free agents: ' +
           unsigned.slice(0, 6).map(function (r) { return r.player.firstName + ' ' + r.player.lastName; }).join(', ') + (unsigned.length > 6 ? ' and ' + (unsigned.length - 6) + ' more' : '') +
           '. You keep their Bird rights in free agency; extend them first from Free Agents → Re-sign.' : '';
