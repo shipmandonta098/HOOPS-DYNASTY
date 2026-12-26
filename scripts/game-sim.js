@@ -472,6 +472,7 @@
     var nc = Sn.nextCalendar(save.calendar, nextInfo), Y = nc.seasonYear;
     save.calendar = nc;
     if (d.expansion && save.expansion) d.expansion.applyRealignment(save, Y);      // a planned realignment, before the schedule is made
+    if (d.commissioner && save.commissioner) d.commissioner.applyTeamPlans(save, Y);   // commissioner relocations / realignment held for the offseason
     save.players.forEach(function (p) {
       p.age = p.birthDate && Sn.ageOn ? Sn.ageOn(p.birthDate, nc.currentDate) : p.age + 1;
       if (Number.isInteger(p.experience) && p.teamId && !(p.draft && p.draft.year >= Y)) p.experience += 1;   // this summer's draftees are rookies

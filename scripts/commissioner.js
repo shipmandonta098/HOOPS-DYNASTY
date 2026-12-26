@@ -126,6 +126,23 @@
                   their ratings / potential: editPlayer; new prospects:
                   createPlayer with destination 'draft'.
 
+   Teams and staff (PR7; Team Management):
+     saveTeam(save, editableTeam)   Team Management's save: HDDynasty.updateTeam,
+                  except that once the season's first game is played, city /
+                  population / division changes are held in
+                  save.commissioner.teamPlans[teamId] (checked now on a copy, with
+                  next season's schedule config) and applied by applyTeamPlans(save,
+                  Y) in HDGameSim.startNextSeason after the expansion realignment,
+                  before the schedule is made; cancelTeamPlan
+     setCash (the ledger's 'League adjustments' lines, HDFranchiseFinance.adjustCash),
+                  setHype; setCaptain, teamMood (an off-court morale event for every
+                  rostered player, MOOD ranges); editOwner (objectives rebuilt when the
+                  personality or spending changes), replaceOwner (HDDynasty.successorOwner,
+                  confidence back to the start); editCoach, changeCoach (fire: interim,
+                  as a GM firing; hire: available, own staff, or another team's head
+                  coach, who leaves an interim behind; HDStaff, with its news);
+                  editGM (the user's name; a CPU GM's name and trade temperament)
+
    Structural actions (all of the above) touch several stores at once, so
    their undo is a recovery point the UI saves right before the action
    (HDSaves.snapshot(save, label, { undo: true }), passed as opts.restoreKey):
@@ -157,7 +174,8 @@
     'free-agency': 'HDFreeAgency', contracts: 'HDContracts', transactions: 'HDTransactions', retirement: 'HDRetirement', family: 'HDFamily', draft: 'HDDraft',
     portraits: 'HDPortraits', 'player-bio': 'HDPlayerBio', 'player-career': 'HDPlayerCareer', random: 'HDRandom', personnel: 'HDPersonnel', 'financial-rules': 'HDFinancialRules',
     suspensions: 'HDSuspensions', maternity: 'HDMaternity', deaths: 'HDDeaths', news: 'HDNews', schedule: 'HDSchedule',
-    trades: 'HDTrades', watchlist: 'HDWatchList', 'draft-rules': 'HDDraftRules', 'pick-protections': 'HDPickProtections' };
+    trades: 'HDTrades', watchlist: 'HDWatchList', 'draft-rules': 'HDDraftRules', 'pick-protections': 'HDPickProtections',
+    dynasty: 'HDDynasty', coaches: 'HDCoaches', 'coaching-staff': 'HDStaff', 'franchise-finance': 'HDFranchiseFinance', ownership: 'HDOwnership' };
   var cache = {};
   function mod(n) {
     if (cache[n]) return cache[n];
@@ -184,6 +202,8 @@
     draft: 'Draft',
     picks: 'Draft picks',
     trades: 'Trades',
+    teams: 'Teams',
+    staff: 'Staff',
     undo: 'Undo'
   });
   var LIMITS = Object.freeze({ heightIn: [60, 96], weightLb: [120, 350], rating: [0, 100], experience: [0, 30], jersey: [0, 99], age: [15, 50] });
@@ -221,7 +241,13 @@
       if (!e || typeof e.id !== 'string' || ids[e.id] || typeof e.type !== 'string' || typeof e.text !== 'string') return false;
       ids[e.id] = true;
       return Array.isArray(e.playerIds) && Array.isArray(e.teamIds) && Array.isArray(e.changes);
-    }) && isForced(c.forced) && isRig(c.lottery) && isDraftForce(c.draftForce) && isQueue(c.trades) && (c.tradeApproval === undefined || typeof c.tradeApproval === 'boolean');
+    }) && isForced(c.forced) && isRig(c.lottery) && isDraftForce(c.draftForce) && isQueue(c.trades) && (c.tradeApproval === undefined || typeof c.tradeApproval === 'boolean') && isPlans(c.teamPlans);
+  }
+  // structural team changes held for the next season (teamPlans: { teamId: { city, population, division, conference, date } })
+  function isPlans(p) {
+    if (p === undefined) return true;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return false;
+    return Object.keys(p).every(function (k) { var x = p[k]; return x && typeof x.city === 'string' && isInt(x.population) && typeof x.division === 'string' && typeof x.conference === 'string' && typeof x.date === 'string'; });
   }
   // AI-to-AI trades held for approval (scripts/trades.js queueForReview)
   function isQueue(q) {
@@ -1380,6 +1406,298 @@
     return { ok: true, entry: entry, approval: a };
   }
 
+  /* --- teams and staff (PR7) ----------------------------------------------------------
+     Identity (name, abbreviation, colors, logos, arena) is edited for any team in Team
+     Management (HDDynasty.updateTeam), as before. Commissioner Mode adds: */
+  // 'the Boston Ironsides’' / 'the Utah Jazz’s'
+  function possessive(name) { return 'the ' + name + (/s$/.test(name) ? '’' : '’s'); }
+  function cap(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function teamOf(save, id) { return (save.teams || []).filter(function (t) { return t.id === id; })[0] || null; }
+  function seasonLabelOf(Y) { var S = mod('season'); return S && S.label ? S.label(Y) : String(Y); }
+  function editable(save, id) { return mod('dynasty').editableTeams(save).filter(function (t) { return t.id === id; })[0] || null; }
+  var STRUCT = ['city', 'population', 'division'];   // HDDynasty TEAM_STRUCTURE_FIELDS (conference follows the division)
+
+  function teamPlans(save) { return (save.commissioner && save.commissioner.teamPlans) || {}; }
+  function divisionLabel(save, id) {
+    var d = (save.league.divisions || []).filter(function (x) { return x.id === id; })[0];
+    return d && d.name ? d.name : id;
+  }
+  function conferenceLabel(save, id) { var c = (save.league.conferences || []).filter(function (x) { return x.id === id; })[0]; return c && c.name ? c.name : id; }
+  function planWords(save, before, plan) {
+    var out = [];
+    if (plan.city !== before.city) out.push('relocation to ' + plan.city);
+    if (plan.division !== before.division) out.push('move to the ' + divisionLabel(save, plan.division) + (plan.conference !== before.conference ? ' (' + conferenceLabel(save, plan.conference) + ')' : ''));
+    if (plan.population !== before.population) out.push('market population ' + before.population.toLocaleString('en-US') + ' → ' + plan.population.toLocaleString('en-US'));
+    return out;
+  }
+  // next season's league with every held plan applied (and `extra`): schedule errors, or []
+  function planScheduleErrors(save, extra) {
+    var D = mod('dynasty'), Sc = mod('schedule'), x = clone(save), all = Object.assign({}, teamPlans(save), extra || {}), bad = null;
+    Object.keys(all).forEach(function (tid) {
+      if (bad) return;
+      var cur = editable(x, tid); if (!cur) return;
+      var r = D.updateTeam(x, Object.assign(cur, { city: all[tid].city, population: all[tid].population, division: all[tid].division }), { ignoreLocks: true, noSchedule: true });
+      if (!r.ok) bad = r.errors;
+    });
+    if (bad) return [bad[Object.keys(bad)[0]]];
+    var rules = D.nextSeasonRules ? D.nextSeasonRules(x) : x.league.rules;
+    return Sc && Sc.validateConfig ? Sc.validateConfig(x.teams, rules, x.calendar.seasonYear + 1) : [];
+  }
+
+  /**
+   * Save a team from Team Management. Outside a season that has started this is HDDynasty.updateTeam.
+   * Once it has started, city / population / division changes (they would invalidate the schedule) are
+   * held for the next season (applyTeamPlans, at the rollover) and the rest saves now.
+   * -> { ok, errors?, changed, regenerated, planned?, entry? }
+   */
+  function saveTeam(save, input, opts) {
+    if (!enabled(save)) return refuse();
+    var D = mod('dynasty'), before = editable(save, input && input.id);
+    if (!before) return errs({ name: 'That team isn’t in this league.' });
+    var locks = D.teamEditLocks(save), held = STRUCT.some(function (k) { return locks[k] && input[k] !== before[k]; });
+    if (!held) return D.updateTeam(save, input);
+    // validate the whole change on a scratch copy, as it will be next season
+    var probe = clone(save), pr = D.updateTeam(probe, input, { ignoreLocks: true, noSchedule: true });
+    if (!pr.ok) return { ok: false, errors: pr.errors, changed: [] };
+    var nt = teamOf(probe, before.id);
+    var plan = { city: nt.city, population: nt.population, division: nt.division, conference: nt.conference, date: save.calendar.currentDate };
+    var extra = {}; extra[before.id] = plan;
+    var se = planScheduleErrors(save, extra);
+    if (se.length) return { ok: false, errors: { division: 'Next season couldn’t be scheduled with this change: ' + se[0] }, changed: [] };
+    var now = Object.assign({}, input, { city: before.city, population: before.population, division: before.division });
+    var res = D.updateTeam(save, now);
+    if (!res.ok) return res;
+    var c = ensure(save), prev = c.teamPlans && c.teamPlans[before.id];
+    (c.teamPlans = c.teamPlans || {})[before.id] = plan;
+    var words = planWords(save, before, plan), Y = save.calendar.seasonYear + 1;
+    var entry = record(save, { type: 'teams', text: 'Commissioner scheduled ' + possessive(teamName(save, before.id)) + ' ' + words.join(', ') + ' for the ' + seasonLabelOf(Y) + ' season.',
+      teamIds: [before.id], changes: STRUCT.filter(function (k) { return plan[k] !== before[k]; }).map(function (k) {
+        return { key: 'plan.' + k, label: k === 'population' ? 'market population' : k, before: prev ? prev[k] : before[k], after: plan[k], shownBefore: String(before[k]), shownAfter: String(plan[k]) + ' (' + seasonLabelOf(Y) + ')' };
+      }), undo: restoreUndo(opts) });
+    return { ok: true, changed: res.changed, regenerated: false, planned: plan, entry: entry };
+  }
+  function cancelTeamPlan(save, teamId) {
+    if (!enabled(save)) return refuse();
+    var c = ensure(save), plan = c.teamPlans && c.teamPlans[teamId];
+    if (!plan) return errs({ _: 'Nothing is planned for that team.' });
+    var before = clone(c.teamPlans), cur = editable(save, teamId);
+    delete c.teamPlans[teamId];
+    if (!Object.keys(c.teamPlans).length) delete c.teamPlans;
+    var entry = record(save, { type: 'teams', text: 'Commissioner canceled ' + possessive(teamName(save, teamId)) + ' planned ' + planWords(save, cur, plan).join(', ') + '.',
+      teamIds: [teamId], changes: [{ key: 'plan', label: 'planned change', before: plan.city, after: null, shownBefore: plan.city, shownAfter: '—' }], undo: storeUndo('teamPlans', before) });
+    return { ok: true, entry: entry };
+  }
+  /** At the season rollover (HDGameSim.startNextSeason, after the calendar moves, before the schedule). */
+  function applyTeamPlans(save, Y) {
+    var c = save.commissioner, plans = c && c.teamPlans;
+    if (!plans || !Object.keys(plans).length) return [];
+    var D = mod('dynasty'), out = [];
+    Object.keys(plans).forEach(function (tid) {
+      var plan = plans[tid], cur = editable(save, tid);
+      if (!cur) return;
+      var probe = clone(save), input = Object.assign({}, cur, { city: plan.city, population: plan.population, division: plan.division });
+      var r = D.updateTeam(probe, input, { ignoreLocks: true, noSchedule: true }), se = [];
+      if (r.ok) { var Sc = mod('schedule'), rules = D.nextSeasonRules ? D.nextSeasonRules(probe) : probe.league.rules; se = Sc && Sc.validateConfig ? Sc.validateConfig(probe.teams, rules, Y) : []; }
+      var words = planWords(save, cur, plan), was = teamName(save, tid);
+      if (r.ok && !se.length) {
+        D.updateTeam(save, input, { ignoreLocks: true, noSchedule: true });
+        out.push(record(save, { type: 'teams', text: cap(possessive(was)) + ' planned ' + words.join(', ') + ' took effect for the ' + seasonLabelOf(Y) + ' season.', teamIds: [tid], changes: [] }));
+      } else {
+        out.push(record(save, { type: 'teams', text: cap(possessive(teamName(save, tid))) + ' planned ' + words.join(', ') + ' couldn’t take effect (' + (r.ok ? se[0] : r.errors[Object.keys(r.errors)[0]]) + ').', teamIds: [tid], changes: [] }));
+      }
+    });
+    delete c.teamPlans;
+    return out;
+  }
+
+  // cash: moved through the season ledger ('League adjustments'), so the books still balance
+  function setCash(save, teamId, amount, opts) {
+    if (!enabled(save)) return refuse();
+    var FF = mod('franchise-finance'), rec = save.finances && save.finances.teams && save.finances.teams[teamId];
+    if (!teamOf(save, teamId) || !rec) return errs({ _: 'That team has no finances on record.' });
+    if (!isInt(amount) || amount < -2e9 || amount > 5e9) return errs({ cash: 'Enter an amount between −$2,000M and $5,000M.' });
+    var before = rec.cash, delta = amount - before;
+    if (!delta) return errs({ cash: 'Already that amount.' });
+    if (!FF.adjustCash(save, teamId, delta)) return errs({ _: 'The ledger couldn’t record it.' });
+    var entry = record(save, { type: 'teams', text: 'Commissioner changed ' + possessive(teamName(save, teamId)) + ' cash from ' + money(before) + ' to ' + money(amount) + '.',
+      teamIds: [teamId], changes: [{ key: 'cash', label: 'cash', before: before, after: amount, shownBefore: money(before), shownAfter: money(amount) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+  function setHype(save, teamId, value, opts) {
+    if (!enabled(save)) return refuse();
+    var rec = save.finances && save.finances.teams && save.finances.teams[teamId];
+    if (!teamOf(save, teamId) || !rec) return errs({ _: 'That team has no finances on record.' });
+    if (typeof value !== 'number' || !isFinite(value) || value < 0 || value > 100) return errs({ hype: '0–100.' });
+    var v = Math.round(value * 10) / 10, before = rec.hype;
+    if (v === before) return errs({ hype: 'Already that level.' });
+    rec.hype = v;
+    var entry = record(save, { type: 'teams', text: 'Commissioner changed ' + possessive(teamName(save, teamId)) + ' fan hype from ' + before + ' to ' + v + '.',
+      teamIds: [teamId], changes: [{ key: 'hype', label: 'fan hype', before: before, after: v, shownBefore: String(before), shownAfter: String(v) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  // chemistry: the captain, and a locker-room mood every player on the roster feels (morale events)
+  function setCaptain(save, teamId, playerId, opts) {
+    if (!enabled(save)) return refuse();
+    var M = mod('morale'); M.ensure(save);
+    var p = (save.players || []).filter(function (x) { return x.id === playerId; })[0], prev = save.morale.captains[teamId];
+    if (!p || p.teamId !== teamId) return errs({ captain: 'Choose a player on the team.' });
+    if (prev === playerId) return errs({ captain: 'Already the captain.' });
+    M.setCaptain(save, teamId, playerId);
+    var old = prev ? find(save, prev) : null;
+    var entry = record(save, { type: 'teams', text: 'Commissioner named ' + fullName(p) + ' captain of the ' + teamName(save, teamId) + (old ? ' (was ' + fullName(old) + ')' : '') + '.',
+      playerIds: [playerId].concat(prev ? [prev] : []), teamIds: [teamId], changes: [{ key: 'captain', label: 'captain', before: prev || null, after: playerId, shownBefore: old ? fullName(old) : '—', shownAfter: fullName(p) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+  var MOOD = { delta: [-20, 20], days: [1, 60] };
+  function teamMood(save, teamId, delta, days, opts) {
+    if (!enabled(save)) return refuse();
+    var errors = {};
+    if (!teamOf(save, teamId)) errors._ = 'Choose a team.';
+    if (!isInt(delta) || !delta || delta < MOOD.delta[0] || delta > MOOD.delta[1]) errors.delta = MOOD.delta[0] + ' to +' + MOOD.delta[1] + ', not 0.';
+    if (!isInt(days) || days < MOOD.days[0] || days > MOOD.days[1]) errors.days = MOOD.days[0] + '–' + MOOD.days[1] + ' days.';
+    if (Object.keys(errors).length) return errs(errors);
+    var M = mod('morale'), date = save.calendar.currentDate, until = mod('season').addDays(date, days), c = ensure(save);
+    var roster = save.players.filter(function (p) { return p.teamId === teamId; });
+    if (!roster.length) return errs({ _: 'The roster is empty.' });
+    roster.forEach(function (p) {
+      M.recordEvent(save, { id: 'cm-mood-' + (c.seq + 1) + '-' + p.id, playerId: p.id, teamId: teamId, kind: 'off-court', delta: delta, date: date, expires: until,
+        reason: delta > 0 ? 'Upbeat mood in the locker room.' : 'Tension in the locker room.' });
+    });
+    var entry = record(save, { type: 'teams', text: 'Commissioner ' + (delta > 0 ? 'lifted' : 'soured') + ' ' + possessive(teamName(save, teamId)) + ' locker-room mood (' + (delta > 0 ? '+' : '') + delta + ' morale for ' + roster.length + ' players through ' + mod('season').formatDate(until, 'long') + ').',
+      teamIds: [teamId], playerIds: roster.map(function (p) { return p.id; }), changes: [{ key: 'mood', label: 'locker-room mood', before: 0, after: delta, shownBefore: '0', shownAfter: (delta > 0 ? '+' : '') + delta }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry, players: roster.length };
+  }
+
+  // owners
+  function ownerOf(save, teamId) { return (save.owners || []).filter(function (o) { return o.teamId === teamId; })[0] || null; }
+  var OWNER_TRAITS = ['ambition', 'patience', 'spending'];
+  function editOwner(save, teamId, f, opts) {
+    if (!enabled(save)) return refuse();
+    var D = mod('dynasty'), o = ownerOf(save, teamId), t = teamOf(save, teamId), errors = {};
+    if (!o || !t) return errs({ _: 'That team has no owner on record.' });
+    f = f || {};
+    var name = f.name == null ? o.name : String(f.name).trim(), title = f.title == null ? o.title : String(f.title).trim();
+    var pers = f.personality == null ? o.personality : f.personality, conf = f.confidence == null ? o.confidence : f.confidence;
+    var traits = {}; OWNER_TRAITS.forEach(function (k) { traits[k] = f.traits && f.traits[k] != null ? f.traits[k] : o.traits[k]; });
+    if (name.length < 2 || name.length > 80) errors.name = '2–80 characters.';
+    if (title.length < 2 || title.length > 60) errors.title = '2–60 characters.';
+    if (D.PERSONALITY_IDS.indexOf(pers) === -1) errors.personality = 'Choose a personality.';
+    OWNER_TRAITS.forEach(function (k) { if (!inRange(traits[k], [0, 100])) errors[k] = '0–100.'; });
+    if (!inRange(conf, [0, 100])) errors.confidence = '0–100.';
+    if (Object.keys(errors).length) return errs(errors);
+    var labels = { name: 'name', title: 'title', personality: 'personality', ambition: 'ambition', patience: 'patience', spending: 'spending', confidence: 'confidence in the GM' };
+    var next = { name: name, title: title, personality: pers, ambition: traits.ambition, patience: traits.patience, spending: traits.spending, confidence: conf };
+    var cur = { name: o.name, title: o.title, personality: o.personality, ambition: o.traits.ambition, patience: o.traits.patience, spending: o.traits.spending, confidence: o.confidence };
+    var changes = Object.keys(next).filter(function (k) { return next[k] !== cur[k]; }).map(function (k) { return { key: 'owner.' + k, label: labels[k], before: cur[k], after: next[k], shownBefore: String(cur[k]), shownAfter: String(next[k]) }; });
+    if (!changes.length) return errs({ _: 'No changes.' });
+    var oldName = o.name, rebuild = pers !== o.personality || traits.spending !== o.traits.spending;
+    o.name = name; o.title = title; o.personality = pers; o.traits = traits; o.confidence = conf;
+    if (rebuild) o.expectations = D.ownerExpectations(save, t, o);   // objectives follow the personality and spending
+    var entry = record(save, { type: 'teams', text: 'Commissioner edited ' + oldName + ' (' + teamName(save, teamId) + ' owner): ' + changes.map(function (x) { return x.label + ' ' + x.shownBefore + ' → ' + x.shownAfter; }).join(', ') + '.',
+      teamIds: [teamId], changes: changes, undo: restoreUndo(opts) });
+    return { ok: true, entry: entry, owner: o };
+  }
+  function replaceOwner(save, teamId, opts) {
+    if (!enabled(save)) return refuse();
+    var D = mod('dynasty'), o = ownerOf(save, teamId), t = teamOf(save, teamId), c = ensure(save);
+    if (!o || !t) return errs({ _: 'That team has no owner on record.' });
+    var next = D.successorOwner(save, t, o, save.calendar.currentDate + '-' + (c.seq + 1));   // a new owner who keeps the franchise's personality and objectives
+    if (!next) return errs({ _: 'No new owner could be found.' });
+    next.id = ('own-' + teamId + '-' + save.calendar.currentDate.replace(/-/g, '') + '-' + (c.seq + 1)).slice(0, 100);
+    next.succeeded = { ownerId: o.id, name: o.name, date: save.calendar.currentDate };
+    next.confidence = mod('ownership').INITIAL_CONFIDENCE;            // a new relationship with the GM
+    save.owners = save.owners.map(function (x) { return x === o ? next : x; });
+    var entry = record(save, { type: 'teams', text: 'Commissioner replaced ' + possessive(t.fullName) + ' owner: ' + o.name + ' → ' + next.name + '.',
+      teamIds: [teamId], changes: [{ key: 'owner', label: 'owner', before: o.name, after: next.name, shownBefore: o.name, shownAfter: next.name }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry, owner: next };
+  }
+
+  // head coaches
+  function editCoach(save, coachId, attrs, specialty, opts) {
+    if (!enabled(save)) return refuse();
+    var Co = mod('coaches'), c = Co.get(save, coachId), errors = {};
+    if (!c || c.status === 'deceased') return errs({ _: 'That coach isn’t in the league.' });
+    attrs = attrs || {};
+    Object.keys(attrs).forEach(function (k) {
+      if (Co.KEYS.indexOf(k) === -1) errors[k] = 'Unknown attribute.';
+      else if (!inRange(attrs[k], [1, 100])) errors[k] = '1–100.';
+    });
+    if (specialty != null && !Co.SPECIALTIES[specialty]) errors.specialty = 'Choose a specialty.';
+    if (Object.keys(errors).length) return errs(errors);
+    var label = {}; Co.ATTRIBUTES.forEach(function (a) { label[a.key] = a.label; });
+    var changes = Object.keys(attrs).filter(function (k) { return attrs[k] !== c.attributes[k]; }).map(function (k) { return { key: 'coach.' + k, label: label[k], before: c.attributes[k], after: attrs[k], shownBefore: String(c.attributes[k]), shownAfter: String(attrs[k]) }; });
+    if (specialty != null && specialty !== c.specialty) changes.push({ key: 'coach.specialty', label: 'specialty', before: c.specialty || null, after: specialty, shownBefore: c.specialty || '—', shownAfter: specialty });
+    if (!changes.length) return errs({ _: 'No changes.' });
+    changes.forEach(function (x) { if (x.key === 'coach.specialty') c.specialty = specialty; else c.attributes[x.key.slice(6)] = x.after; });
+    var entry = record(save, { type: 'staff', text: 'Commissioner edited coach ' + Co.fullName(c) + (c.teamId ? ' (' + teamName(save, c.teamId) + ')' : '') + ': ' + changes.map(function (x) { return x.label + ' ' + x.shownBefore + ' → ' + x.shownAfter; }).join(', ') + '.',
+      teamIds: c.teamId ? [c.teamId] : [], changes: changes, undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+  /**
+   * Force a coaching change: coachId null fires the head coach (the best assistant is interim, as
+   * when a GM fires one); otherwise that coach becomes head coach: an available coach, one of the
+   * team's own staff, or a head coach hired away from another team (that team gets an interim).
+   */
+  function changeCoach(save, teamId, coachId, opts) {
+    if (!enabled(save)) return refuse();
+    var Co = mod('coaches'), St = mod('coaching-staff'), t = teamOf(save, teamId), date = save.calendar.currentDate;
+    if (!t) return errs({ _: 'Choose a team.' });
+    var cur = Co.forTeam(save, teamId), target = coachId ? Co.get(save, coachId) : null, poached = null;
+    if (!coachId) {
+      if (!cur) return errs({ _: 'The team has no head coach.' });
+      if (cur.interim) return errs({ _: Co.fullName(cur) + ' is already the interim head coach. Hire a head coach instead.' });
+      var fr = St.terminate(save, cur.id, date);
+      if (!fr.done) return errs({ _: fr.reason === 'no-assistant' ? 'There’s no assistant to take over as interim head coach. Hire a head coach instead.' : 'The coach couldn’t be fired.' });
+      var e1 = record(save, { type: 'staff', text: 'Commissioner fired ' + Co.fullName(cur) + ' as head coach of the ' + t.fullName + (fr.interim ? '; ' + Co.fullName(fr.interim) + ' is the interim head coach' : '') + '.',
+        teamIds: [teamId], changes: [{ key: 'coach', label: 'head coach', before: cur.id, after: fr.interim ? fr.interim.id : null, shownBefore: Co.fullName(cur), shownAfter: fr.interim ? Co.fullName(fr.interim) + ' (interim)' : '—' }], undo: restoreUndo(opts) });
+      return { ok: true, entry: e1 };
+    }
+    if (!target || target.status === 'deceased') return errs({ coach: 'Choose a coach.' });
+    if (cur && cur.id === target.id && !cur.interim) return errs({ coach: Co.fullName(target) + ' is already the head coach.' });
+    if (target.status === 'employed' && target.teamId !== teamId) {
+      if (save.coaches.byTeam[target.teamId] !== target.id) return errs({ coach: 'Only another team’s head coach can be hired away.' });
+      poached = target.teamId;
+      var pr = St.terminate(save, target.id, date);
+      if (!pr.done) return errs({ coach: 'The ' + teamName(save, poached) + ' have no assistant to take over.' });
+    }
+    if (cur && !cur.interim && cur.id !== target.id) {
+      var tr = St.terminate(save, cur.id, date);
+      if (!tr.done) return errs({ _: 'There’s no assistant to step in while the change is made, so the current coach can’t be let go.' });
+    }
+    var hr = St.hireHead(save, teamId, target.id, date, 3);
+    if (!hr.done) return errs({ coach: 'That coach can’t be hired (' + hr.reason + ').' });
+    var entry = record(save, { type: 'staff', text: 'Commissioner made ' + Co.fullName(target) + ' head coach of the ' + t.fullName + (cur && cur.id !== target.id ? ' (replacing ' + Co.fullName(cur) + ')' : '') + (poached ? ', hired away from the ' + teamName(save, poached) : '') + '.',
+      teamIds: [teamId].concat(poached ? [poached] : []), changes: [{ key: 'coach', label: 'head coach', before: cur ? cur.id : null, after: target.id, shownBefore: cur ? Co.fullName(cur) : '—', shownAfter: Co.fullName(target) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  // general managers: the user's name; a CPU GM's name and trading temperament (scripts/trades.js gms)
+  var GM_RANGES = { lean: [-12, 12], aggression: [60, 140], stubborn: [0, 200] };   // shown as whole numbers; stored lean/100, aggression/100, stubborn/10000
+  function gmOf(save, teamId) {
+    if (teamId === save.userTeamId) return { user: true, name: save.gm && save.gm.name };
+    var g = save.trades && save.trades.gms && save.trades.gms[teamId];
+    return g ? { user: false, name: g.name, lean: Math.round(g.lean * 100), aggression: Math.round(g.aggression * 100), stubborn: Math.round(g.stubborn * 10000) } : null;
+  }
+  function editGM(save, teamId, f, opts) {
+    if (!enabled(save)) return refuse();
+    var cur = gmOf(save, teamId), errors = {};
+    if (!cur) return errs({ _: 'That team has no general manager on record.' });
+    f = f || {};
+    var next = { name: f.name == null ? cur.name : String(f.name).trim() };
+    if (next.name.length < 2 || next.name.length > 60) errors.name = '2–60 characters.';
+    if (!cur.user) Object.keys(GM_RANGES).forEach(function (k) { next[k] = f[k] == null ? cur[k] : f[k]; if (!inRange(next[k], GM_RANGES[k])) errors[k] = GM_RANGES[k][0] + ' to ' + GM_RANGES[k][1] + '.'; });
+    if (Object.keys(errors).length) return errs(errors);
+    var labels = { name: 'name', lean: 'trade lean', aggression: 'aggression', stubborn: 'stubbornness' };
+    var changes = Object.keys(next).filter(function (k) { return next[k] !== cur[k]; }).map(function (k) { return { key: 'gm.' + k, label: labels[k], before: cur[k], after: next[k], shownBefore: String(cur[k]), shownAfter: String(next[k]) }; });
+    if (!changes.length) return errs({ _: 'No changes.' });
+    if (cur.user) save.gm.name = next.name;
+    else { var g = save.trades.gms[teamId]; g.name = next.name; g.lean = next.lean / 100; g.aggression = next.aggression / 100; g.stubborn = next.stubborn / 10000; }
+    var entry = record(save, { type: 'staff', text: 'Commissioner edited ' + cur.name + ' (' + teamName(save, teamId) + ' general manager): ' + changes.map(function (x) { return x.label + ' ' + x.shownBefore + ' → ' + x.shownAfter; }).join(', ') + '.',
+      teamIds: [teamId], changes: changes, undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
   /* --- undo ----------------------------------------------------------------------- */
   function canUndo(save, id) {
     var c = save.commissioner;
@@ -1439,6 +1757,9 @@
     FORCE_MODES: FORCE_MODES, forceOutcome: forceOutcome, forcedFor: forcedFor, canForce: canForce,
     lotteryInfo: lotteryInfo, rigLottery: rigLottery, resetLottery: resetLottery, reassignPick: reassignPick, removeProtection: removeProtection, voidSwap: voidSwap,
     forcePick: forcePick, draftPick: draftPick, removeProspect: removeProspect, regenerateClass: regenerateClass,
+    saveTeam: saveTeam, teamPlans: teamPlans, cancelTeamPlan: cancelTeamPlan, applyTeamPlans: applyTeamPlans, planWords: planWords, setCash: setCash, setHype: setHype,
+    setCaptain: setCaptain, MOOD: MOOD, teamMood: teamMood, ownerOf: ownerOf, editOwner: editOwner, replaceOwner: replaceOwner, editCoach: editCoach, changeCoach: changeCoach,
+    GM_RANGES: GM_RANGES, gmOf: gmOf, editGM: editGM,
     OVERRIDE_WORDS: OVERRIDE_WORDS, ROSTER_CAP: ROSTER_CAP, rosterLimit: rosterLimit, tradeCheck: tradeCheck, forceTrade: forceTrade, dealText: dealText,
     setTradeApproval: setTradeApproval, tradeQueue: tradeQueue, reviewTrade: reviewTrade, setProtection: setProtection,
     deadMoney: deadMoney, editDeadMoney: editDeadMoney, grantHardship: grantHardship,

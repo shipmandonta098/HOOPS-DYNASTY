@@ -33,6 +33,9 @@
    HDCommissionerUI.indicator(save) -> boolean (the shell shows the gold
      "Commissioner Mode Active" tag when true)
    HDCommissionerUI.confirm({ title, message, confirmLabel, danger }) -> Promise<boolean>
+   Teams (PR7, Team Management): saveTeam(save, team, persist) (held city /
+   population / division changes), teamPanel(save, teamId, persist, say)
+   (planned changes, finances and fans, chemistry, owner, head coach, GM).
    Trades and FA (PR6): tradesBar (Force Trade, Review Pending Trades, Require
    Commissioner Trade Approval), forceTradeDialog, reviewDialog, financesBar
    (Dead Money, Grant Hardship Exception), signButton (Free Agents tab: opens
@@ -1340,8 +1343,165 @@
     return b;
   }
 
+  /* --- Team Management (PR7) ----------------------------------------------------------- */
+
+  /**
+   * Save a team from Team Management in Commissioner Mode (HDCommissioner.saveTeam): city /
+   * population / division changes made after the season's first game are held for next season
+   * (with an undo point); everything else saves as usual. -> Promise<{ ok, errors?, res }>
+   */
+  function saveTeam(save, team, persist) {
+    var test = C().saveTeam(window.HDDynasty.editableCopy(save), team);
+    if (!test.ok) return Promise.resolve(test);
+    return runAction(save, function (c, o) { return C().saveTeam(c, team, o); }, persist, { structural: !!test.planned, label: 'Planned team change' });
+  }
+
+  /** The commissioner panel under the Team Management editor for one team. say(text) reports. */
+  function teamPanel(save, teamId, persist, say) {
+    if (!C() || !C().enabled(save)) return null;
+    var t = save.teams.filter(function (x) { return x.id === teamId; })[0];
+    if (!t) return null;
+    var pid = 'cm-tp-' + (++uid), D = window.HDDynasty, Co = window.HDCoaches;
+    function act(label, run, confirm, msgEl) {
+      return runAction(save, run, persist, { structural: true, label: label, confirm: confirm }).then(function (r) {
+        if (r.cancelled) return;
+        if (!r.ok) { var e = r.errors || {}; (msgEl || {}).textContent = e._ || e[Object.keys(e)[0]] || 'Not saved.'; return; }
+        say(doneText(r));
+      }).catch(function () { if (msgEl) msgEl.textContent = 'The change couldn’t be saved.'; });
+    }
+    function err() { return el('p', { class: 'cm-form-error', role: 'alert' }); }
+    function num(id, v, min, max, step) { return el('input', { class: 'hd-input cm-num', id: id, type: 'number', inputmode: 'decimal', min: String(min), max: String(max), step: String(step || 1), value: v == null ? '' : String(v) }); }
+    function txt(id, v, max) { return el('input', { class: 'hd-input', id: id, type: 'text', maxlength: String(max), autocomplete: 'off', value: v == null ? '' : String(v) }); }
+    function gold(text, attr) { var a = { class: 'hd-btn cm-btn-gold', type: 'button', text: text }; if (attr) a[attr] = ''; return el('button', a); }
+    function danger(text, attr) { var a = { class: 'hd-btn cm-btn-danger', type: 'button', text: text }; if (attr) a[attr] = ''; return el('button', a); }
+    function group(title, kids) { return el('fieldset', { class: 'cm-group cm-tp-group' }, [el('legend', { class: 'cm-eyebrow', text: title })].concat(kids)); }
+    var sections = [];
+
+    // planned changes
+    var plan = C().teamPlans(save)[teamId], locks = D.teamEditLocks(save);
+    if (plan || locks.city) {
+      var pErr = err(), pk = [];
+      if (plan) {
+        var cancel = danger('Cancel planned change', 'data-cm-plan-cancel');
+        cancel.addEventListener('click', function () { act('Cancel planned change', function (c, o) { return C().cancelTeamPlan(c, teamId, o); }, null, pErr); });
+        pk.push(el('p', { class: 'cm-hint', text: 'Planned for ' + Sn().label(save.calendar.seasonYear + 1) + ': ' + C().planWords(save, D.editableTeams(save).filter(function (x) { return x.id === teamId; })[0], plan).join(', ') + '.' }), cancel);
+      } else pk.push(el('p', { class: 'cm-hint', text: 'City, population and division changes saved above now take effect when the ' + locks.unlocksIn + ' season starts (this season’s schedule stays as it is).' }));
+      sections.push(group('Planned changes', pk.concat([pErr])));
+    }
+
+    // finances and fans
+    var fin = save.finances && save.finances.teams && save.finances.teams[teamId];
+    if (fin) {
+      var fErr = err(), cash = num(pid + '-cash', Math.round(fin.cash / 1e4) / 100, -2000, 5000, 0.01), hype = num(pid + '-hype', fin.hype, 0, 100, 0.1);
+      var bc = gold('Set cash', 'data-cm-cash'), bh = gold('Set hype', 'data-cm-hype');
+      bc.addEventListener('click', function () { var v = Math.round(Number(cash.value) * 1e6); act('Team cash', function (c, o) { return C().setCash(c, teamId, v, o); }, null, fErr); });
+      bh.addEventListener('click', function () { var v = Number(hype.value); act('Fan hype', function (c, o) { return C().setHype(c, teamId, v, o); }, null, fErr); });
+      sections.push(group('Finances & fans', [
+        el('div', { class: 'cm-grid' }, [labeled(pid + '-cash', 'Cash ($M)', cash), labeled(pid + '-hype', 'Fan hype (0–100)', hype)]),
+        el('p', { class: 'cm-hint', text: 'Cash changes go on this season’s books as league adjustments, so the ledger still balances.' }),
+        el('div', { class: 'cm-tp-actions' }, [bc, bh]), fErr]));
+    }
+
+    // chemistry
+    var roster = save.players.filter(function (p) { return p.teamId === teamId; }).sort(function (a, b) { return b.overall - a.overall; });
+    if (roster.length) {
+      var cErr = err(), capId = save.morale && save.morale.captains ? save.morale.captains[teamId] : null;
+      var capSel = el('select', { class: 'hd-select', id: pid + '-cap' }, roster.map(function (p) { return el('option', { value: p.id, selected: p.id === capId, text: window.HDPlayerIdentity.fullName(p) + ' · ' + p.position + ' · ' + p.overall + ' OVR' }); }));
+      var moodSel = el('select', { class: 'hd-select', id: pid + '-mood' }, [20, 15, 10, 5, -5, -10, -15, -20].map(function (n) { return el('option', { value: String(n), selected: n === 10, text: (n > 0 ? '+' : '') + n + (n > 0 ? ' (upbeat)' : ' (tense)') }); }));
+      var days = num(pid + '-days', 14, 1, 60);
+      var bcap = gold('Name captain', 'data-cm-captain'), bmood = gold('Set the mood', 'data-cm-mood');
+      bcap.addEventListener('click', function () { var v = capSel.value; act('Captain', function (c, o) { return C().setCaptain(c, teamId, v, o); }, null, cErr); });
+      bmood.addEventListener('click', function () { var d = Number(moodSel.value), n = Number(days.value); act('Locker-room mood', function (c, o) { return C().teamMood(c, teamId, d, n, o); }, null, cErr); });
+      sections.push(group('Team chemistry', [
+        el('div', { class: 'cm-grid' }, [labeled(pid + '-cap', 'Captain', capSel), labeled(pid + '-mood', 'Locker-room mood', moodSel), labeled(pid + '-days', 'For (days)', days)]),
+        el('p', { class: 'cm-hint', text: 'The mood is a morale factor every player on the roster feels until it ends; morale moves toward it game by game.' }),
+        el('div', { class: 'cm-tp-actions' }, [bcap, bmood]), cErr]));
+    }
+
+    // owner
+    var o = C().ownerOf(save, teamId);
+    if (o) {
+      var oErr = err(), on = txt(pid + '-on', o.name, 80), ot = txt(pid + '-ot', o.title, 60);
+      var op = el('select', { class: 'hd-select', id: pid + '-op' }, D.PERSONALITY_IDS.map(function (k) { return el('option', { value: k, selected: k === o.personality, text: cap(k.replace(/-/g, ' ')) }); }));
+      var oa = num(pid + '-oa', o.traits.ambition, 0, 100), opa = num(pid + '-opa', o.traits.patience, 0, 100), os = num(pid + '-os', o.traits.spending, 0, 100), oc = num(pid + '-oc', o.confidence, 0, 100);
+      var bo = gold('Save owner', 'data-cm-owner'), br = danger('Replace owner', 'data-cm-owner-replace');
+      bo.addEventListener('click', function () {
+        var f = { name: on.value, title: ot.value, personality: op.value, traits: { ambition: Number(oa.value), patience: Number(opa.value), spending: Number(os.value) }, confidence: Number(oc.value) };
+        act('Owner edit', function (c, x) { return C().editOwner(c, teamId, f, x); }, null, oErr);
+      });
+      br.addEventListener('click', function () {
+        act('Replace owner', function (c, x) { return C().replaceOwner(c, teamId, x); }, { title: 'Replace the owner?', confirmLabel: 'Replace', danger: true,
+          message: o.name + ' sells the ' + t.fullName + '. A new principal owner keeps the franchise’s personality and objectives and starts a fresh relationship with the GM.' }, oErr);
+      });
+      sections.push(group('Owner', [
+        el('div', { class: 'cm-grid' }, [labeled(pid + '-on', 'Name', on), labeled(pid + '-ot', 'Title', ot), labeled(pid + '-op', 'Personality', op),
+          labeled(pid + '-oa', 'Ambition', oa), labeled(pid + '-opa', 'Patience', opa), labeled(pid + '-os', 'Spending', os), labeled(pid + '-oc', 'Confidence in the GM', oc)]),
+        el('p', { class: 'cm-hint', text: 'A new personality or spending level rewrites the owner’s objectives to match.' }),
+        el('div', { class: 'cm-tp-actions' }, [bo, br]), oErr]));
+    }
+
+    // head coach
+    var hc = Co.forTeam(save, teamId);
+    var hErr = err(), hk = [];
+    if (hc) {
+      var ins = {};
+      var grid = el('div', { class: 'cm-grid' }, Co.ATTRIBUTES.map(function (a) { ins[a.key] = num(pid + '-c-' + a.key, hc.attributes[a.key], 1, 100); return labeled(pid + '-c-' + a.key, a.label, ins[a.key]); }));
+      var spec = el('select', { class: 'hd-select', id: pid + '-cs' }, Object.keys(Co.SPECIALTIES).map(function (k) { return el('option', { value: k, selected: k === hc.specialty, text: Co.SPECIALTIES[k].split(' — ')[0] }); }));
+      grid.appendChild(labeled(pid + '-cs', 'Specialty', spec));
+      var bce = gold('Save coach', 'data-cm-coach'), bf = danger('Fire coach', 'data-cm-coach-fire');
+      bce.addEventListener('click', function () {
+        var a = {}; Object.keys(ins).forEach(function (k) { a[k] = Number(ins[k].value); });
+        var sp = spec.value;
+        act('Coach edit', function (c, x) { return C().editCoach(c, hc.id, a, sp, x); }, null, hErr);
+      });
+      bf.addEventListener('click', function () {
+        act('Fire coach', function (c, x) { return C().changeCoach(c, teamId, null, x); }, { title: 'Fire ' + Co.fullName(hc) + '?', confirmLabel: 'Fire', danger: true,
+          message: 'The best assistant becomes interim head coach. The rest of the contract is still owed.' }, hErr);
+      });
+      hk.push(el('p', { class: 'cm-hint', text: Co.fullName(hc) + (hc.interim ? ' (interim)' : '') + ', overall ' + Co.overall(hc) + '.' }), grid, el('div', { class: 'cm-tp-actions' }, hc.interim ? [bce] : [bce, bf]));
+    }
+    var cands = Co.available(save).filter(function (c) { return c.role !== 'assistant'; }).map(function (c) { return { c: c, note: 'available' }; })
+      .concat(((save.coaches.assistantsByTeam || {})[teamId] || []).map(function (id) { return { c: Co.get(save, id), note: 'assistant' }; }))
+      .concat(save.teams.filter(function (x) { return x.id !== teamId && save.coaches.byTeam[x.id]; }).map(function (x) { var c = Co.forTeam(save, x.id); return c && !c.interim ? { c: c, note: x.abbreviation + ' head coach' } : null; }))
+      .filter(function (x) { return x && x.c; });
+    if (cands.length) {
+      var hire = el('select', { class: 'hd-select', id: pid + '-hire' }, cands.map(function (x) { return el('option', { value: x.c.id, text: Co.fullName(x.c) + ' · ' + Co.overall(x.c) + ' OVR · ' + x.note }); }));
+      var bh2 = gold('Make head coach', 'data-cm-coach-hire');
+      bh2.addEventListener('click', function () {
+        var id = hire.value, pick = cands.filter(function (x) { return x.c.id === id; })[0];
+        act('Coaching change', function (c, x) { return C().changeCoach(c, teamId, id, x); }, { title: 'Make ' + Co.fullName(pick.c) + ' head coach?', confirmLabel: 'Hire',
+          message: (hc && !hc.interim ? Co.fullName(hc) + ' is let go (the rest of the contract is still owed). ' : '') + (/head coach/.test(pick.note) ? 'The ' + pick.note.split(' ')[0] + ' get an interim head coach.' : 'A 3-year deal.') }, hErr);
+      });
+      hk.push(el('div', { class: 'cm-grid' }, [labeled(pid + '-hire', 'Force a coaching change', hire)]), el('div', { class: 'cm-tp-actions' }, [bh2]));
+    }
+    sections.push(group('Head coach', hk.concat([hErr])));
+
+    // general manager
+    var g = C().gmOf(save, teamId);
+    if (g) {
+      var gErr = err(), gn = txt(pid + '-gn', g.name, 60), gk = [labeled(pid + '-gn', 'Name', gn)], gx = {};
+      if (!g.user) {
+        var R = C().GM_RANGES;
+        gx.lean = num(pid + '-gl', g.lean, R.lean[0], R.lean[1]); gx.aggression = num(pid + '-ga', g.aggression, R.aggression[0], R.aggression[1]); gx.stubborn = num(pid + '-gs', g.stubborn, R.stubborn[0], R.stubborn[1]);
+        gk.push(labeled(pid + '-gl', 'Trade lean (' + R.lean[0] + ' rebuild to +' + R.lean[1] + ' win now)', gx.lean), labeled(pid + '-ga', 'Aggression (' + R.aggression[0] + '–' + R.aggression[1] + ')', gx.aggression),
+          labeled(pid + '-gs', 'Stubbornness (' + R.stubborn[0] + '–' + R.stubborn[1] + ')', gx.stubborn));
+      }
+      var bg = gold('Save GM', 'data-cm-gm');
+      bg.addEventListener('click', function () {
+        var f = { name: gn.value }; Object.keys(gx).forEach(function (k) { f[k] = Number(gx[k].value); });
+        act('GM edit', function (c, x) { return C().editGM(c, teamId, f, x); }, null, gErr);
+      });
+      sections.push(group('General manager' + (g.user ? ' (you)' : ''), [el('div', { class: 'cm-grid' }, gk), el('div', { class: 'cm-tp-actions' }, [bg]), gErr]));
+    }
+
+    return el('section', { class: 'cm-team-panel', 'aria-label': 'Commissioner controls for the ' + t.fullName }, [
+      el('p', { class: 'hd-eyebrow cm-eyebrow', text: 'Commissioner' }),
+      el('h2', { class: 'cm-tp-title', text: t.fullName })
+    ].concat(sections));
+  }
+
   window.HDCommissionerUI = { tag: tag, tradesBar: tradesBar, forceTradeDialog: forceTradeDialog, reviewDialog: reviewDialog, financesBar: financesBar, deadMoneyDialog: deadMoneyDialog,
-    hardshipDialog: hardshipDialog, signButton: signButton, runAction: runAction, draftBar: draftBar, rigDialog: rigDialog, pickDialog: pickDialog, prospectAction: prospectAction,
+    hardshipDialog: hardshipDialog, signButton: signButton, saveTeam: saveTeam, teamPanel: teamPanel, runAction: runAction, draftBar: draftBar, rigDialog: rigDialog, pickDialog: pickDialog, prospectAction: prospectAction,
     outcomeTag: outcomeTag, outcomeControl: outcomeControl, applyOutcome: applyOutcome, selectBar: selectBar, markCards: markCards, seriesControl: seriesControl,
     settingsSection: settingsSection, editButton: editButton, createButton: createButton, openEditor: openEditor, indicator: indicator, confirm: confirmDialog, CONFIRM_TEXT: CONFIRM_TEXT };
 })();
