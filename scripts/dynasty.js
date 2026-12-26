@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 72;
+  var SCHEMA_VERSION = 73;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -126,6 +126,7 @@
       deaths: dep('HDDeaths', './deaths.js'),
       jerseys: dep('HDJerseys', './jerseys.js'),
       commissioner: dep('HDCommissioner', './commissioner.js'),
+      suspensions: dep('HDSuspensions', './suspensions.js'),
       compareSaved: dep('HDPlayerCompareSaved', './player-compare-saved.js'),
       rivalries: dep('HDRivalries', './rivalries.js')
     };
@@ -1876,6 +1877,7 @@
     if (!save.calendar.currentDate) save.calendar.currentDate = defaultDate(save.calendar.seasonYear, save.calendar.phase);
     if (!save.onboarding) save.onboarding = { ownerIntroCompleted: false, completedAt: null };
     if (!save.commissioner) save.commissioner = { version: 1, enabled: false, log: [], seq: 0 };   // Commissioner Mode: off
+    if (!save.suspensions) save.suspensions = { version: 1, items: [] };                              // league suspensions: none
     return save;
   }
 
@@ -2497,6 +2499,12 @@
       s.schemaVersion = 62;
       return s;
     },
+    // 72 -> 73: league suspensions (scripts/suspensions.js): none yet
+    72: function (s) {
+      if (!s.suspensions) s.suspensions = { version: 1, items: [] };
+      s.schemaVersion = 73;
+      return s;
+    },
     // 71 -> 72: Commissioner Mode (scripts/commissioner.js): off, with an empty activity log
     71: function (s) {
       if (!s.commissioner) s.commissioner = { version: 1, enabled: false, log: [], seq: 0 };
@@ -2873,6 +2881,7 @@
     req(!deps().deaths || deps().deaths.isValid(d.deaths), 'Invalid death event data.');
     req(!deps().jerseys || deps().jerseys.isValid(d.jerseys), 'Invalid retired jersey data.');
     req(!deps().commissioner || deps().commissioner.isValid(d.commissioner), 'Invalid Commissioner Mode data.');
+    req(!deps().suspensions || deps().suspensions.isValid(d.suspensions), 'Invalid suspension data.');
     req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
     req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
     req(d.pregameSnapshots === undefined || deps().snapshots.isValid(d.pregameSnapshots), 'Invalid pregame snapshots.');

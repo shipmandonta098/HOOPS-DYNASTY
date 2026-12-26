@@ -74,6 +74,9 @@
                                  team signs while a teammate is on leave
                                  (replacementSigned; later 10-day deals for the
                                  same leave are in the transaction log)
+   Commissioner Mode: trigger (a pregnancy announced today, outside the daily
+   roll), startLeave (an expecting player's leave begins today) and endLeave
+   (cleared to return today, once the birth has happened).
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -282,6 +285,44 @@
     return out;
   }
 
+  /* --- Commissioner Mode (scripts/commissioner.js) ------------------------------------- */
+
+  /** A pregnancy announced today for a woman on a roster or in free agency with no event running (age and cooldown aside). */
+  function trigger(save, p, date) {
+    date = date || today(save);
+    if (!p || p.gender !== 'F' || p.retired) return { ok: false, error: 'Only active women players can announce a pregnancy.' };
+    if (status(save, p, date)) return { ok: false, error: 'A pregnancy is already in progress.' };
+    var m = ensure(save), e = create(save, p, date, rules(save));
+    if (!m.last) m.last = date;            // today is processed: the timeline starts tomorrow
+    announce(save, e, p);
+    return { ok: true, event: e };
+  }
+  /** Maternity leave starts today for an expecting player (the cleared date stays). */
+  function startLeave(save, p, date) {
+    date = date || today(save);
+    var s = status(save, p, date);
+    if (!s || s.stage !== 'expecting' || !s.event.leave) return { ok: false, error: s && s.stage === 'expecting' ? 'Maternity Leave is off in this league.' : 'Only an expecting player can begin leave.' };
+    var e = s.event;
+    e.leave.start = date;
+    e.news.leave = true;
+    leaveNews(save, e, p);
+    return { ok: true, event: e };
+  }
+  /** Cleared to return today (Returning to Competition follows as usual). */
+  function endLeave(save, p, date) {
+    date = date || today(save);
+    var s = status(save, p, date);
+    if (!s || !s.out) return { ok: false, error: 'Not on leave.' };
+    var e = s.event;
+    if (!e.born) return { ok: false, error: 'The birth hasn’t happened yet (expected ' + D().Season.formatDate(e.birth) + ').' };
+    e.leave.end = date;
+    if (cmp(e.leave.recovery, date) > 0) e.leave.recovery = date;
+    e.ready = add(date, CONFIG.returnDays);
+    e.news.cleared = true;
+    clearedNews(save, e, p);
+    return { ok: true, event: e };
+  }
+
   function findPlayer(save, id) {
     return (save.players || []).filter(function (p) { return p.id === id; })[0] || (save.freeAgents || []).filter(function (p) { return p.id === id; })[0] ||
       (save.retiredPlayers || []).filter(function (p) { return p.id === id; })[0] || null;
@@ -387,5 +428,5 @@
   return { VERSION: VERSION, CONFIG: CONFIG, STAGES: STAGES, ensure: ensure, isValid: isValid, events: events, eventsOf: eventsOf,
     status: status, isOut: isOut, minutesCap: minutesCap, payShare: payShare, capRelief: capRelief, replacementIds: replacementIds,
     teamStatuses: teamStatuses, eligible: eligible, process: process, afterGame: afterGame, replacementSigned: replacementSigned,
-    expectedPerYear: expectedPerYear, eligibleCount: eligibleCount };
+    expectedPerYear: expectedPerYear, eligibleCount: eligibleCount, trigger: trigger, startLeave: startLeave, endLeave: endLeave };
 });

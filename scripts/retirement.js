@@ -68,6 +68,7 @@
      HDRetirement.process(save, date)            (daily, advanceDay)
      HDRetirement.completeForRollover(save, Y, date)
      HDRetirement.announce(save, S, date) -> [playerId]
+     HDRetirement.announceOne(save, p, date) -> bool   (Commissioner Mode: one more farewell this season)
      HDRetirement.retire(save, p, date, info) -> archived player
      HDRetirement.career(save, p) -> { seasons, since, g, pts, trb, ast, awards: {code: n} }
      HDRetirement.pendingReport(save) -> report | null;  markSeen(save, Y)
@@ -423,14 +424,23 @@
     cands.sort(function (a, b) { return b.q - a.q || (b.p.overall - a.p.overall); });
     var chosen = cands.slice(0, F.max);
     st.announced[S] = chosen.map(function (x) { return x.p.id; });
-    chosen.forEach(function (x) {
-      var p = x.p, t = teamOf(save, p.teamId);
-      p.retiring = { seasonYear: S, date: date };
-      story(save, 'farewell:' + S + ':' + p.id, date, S, { category: 'retirement', importance: 3, teamIds: p.teamId ? [p.teamId] : [], playerIds: [p.id],
-        headline: fullName(p) + ' will retire at the conclusion of the season.',
-        body: fullName(p) + (t ? ' of the ' + t.fullName : '') + ' says the ' + deps().Sn.label(S) + ' season will be the last of a ' + (seasonsPlayed(save, p, S, null)) + '-season career.' });
-    });
+    chosen.forEach(function (x) { farewellNews(save, x.p, S, date); });
     return st.announced[S];
+  }
+  function farewellNews(save, p, S, date) {
+    var t = teamOf(save, p.teamId);
+    p.retiring = { seasonYear: S, date: date };
+    story(save, 'farewell:' + S + ':' + p.id, date, S, { category: 'retirement', importance: 3, teamIds: p.teamId ? [p.teamId] : [], playerIds: [p.id],
+      headline: fullName(p) + ' will retire at the conclusion of the season.',
+      body: fullName(p) + (t ? ' of the ' + t.fullName : '') + ' says the ' + deps().Sn.label(S) + ' season will be the last of a ' + (seasonsPlayed(save, p, S, null)) + '-season career.' });
+  }
+  /** One more farewell this season (Commissioner Mode): a rostered player announces this is the last season. */
+  function announceOne(save, p, date) {
+    var st = ensure(save), S = save.calendar.seasonYear;
+    if (!p || !p.teamId || isRetiring(save, p)) return false;
+    st.announced[S] = (st.announced[S] || []).concat([p.id]);
+    farewellNews(save, p, S, date);
+    return true;
   }
 
   /* --- reading ----------------------------------------------------------------------- */
@@ -472,7 +482,7 @@
   return {
     VERSION: VERSION, CONFIG: CONFIG, ensure: ensure, isValid: isValid,
     careerStatus: careerStatus, isRetiring: isRetiring, chance: chance, career: career, accomplishments: accomplishments, isProminent: isProminent,
-    process: process, completeForRollover: completeForRollover, announce: announce, retire: retire,
+    process: process, completeForRollover: completeForRollover, announce: announce, announceOne: announceOne, retire: retire,
     pendingReport: pendingReport, markSeen: markSeen, replacementLevel: replacementLevel
   };
 });

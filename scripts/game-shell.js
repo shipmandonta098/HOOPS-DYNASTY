@@ -270,6 +270,13 @@
       var text = I.name(st.code, st.side) + ', ' + st.label;
       return el('span', { class: 'hd-inj-tag' + (st.dayToDay ? ' is-dtd' : ''), title: 'Injured: ' + text, 'aria-label': 'Injured: ' + text, text: st.dayToDay ? 'DTD' : 'OUT' });
     }
+    // Suspended (current season; scripts/suspensions.js): SUSP with the games left
+    function suspensionTag(p) {
+      var S = data.current && window.HDSuspensions && save.suspensions ? window.HDSuspensions : null, x = S ? S.active(save, p.id) : null;
+      if (!x) return null;
+      var text = S.label(x);
+      return el('span', { class: 'hd-inj-tag is-susp', title: text, 'aria-label': text, text: 'SUSP' });
+    }
     // Pregnancy and maternity (current season; scripts/maternity.js): a status tag, never the injury tag
     var Mat = data.current && window.HDMaternity && save.maternity ? window.HDMaternity : null;
     var MAT_TAG = { expecting: 'EXP', leave: 'LEAVE', recovery: 'LEAVE', returning: 'RTN' };
@@ -313,6 +320,7 @@
                 morale ? window.HDMoraleUI.icon(morale[p.id], { className: 'gs-morale' }) : null,
                 captainId === p.id ? el('span', { class: 'lr-c-badge', title: 'Team captain', 'aria-label': 'Team captain', text: 'C' }) : null,
                 injuryTag(p),
+                suspensionTag(p),
                 maternityTag(p),
                 data.current && window.HDRetirementUI ? window.HDRetirementUI.tag(save, p) : null
               ]),

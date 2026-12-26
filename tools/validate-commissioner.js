@@ -6,7 +6,9 @@
    and a season of simulation after edits. PR2: Create / Randomize Player
    (free agency, a team, the draft class), contract edits, move / release /
    sign, retire / bring back, family ties, structural undo (recovery point +
-   afterRestore) and undo points in the save manager.
+   afterRestore) and undo points in the save manager. PR3: suspensions (store,
+   migration, availability, served games, lift, technical fouls), trade
+   requests, farewell announcements, deaths, pregnancy and maternity leave.
    Run: node tools/validate-commissioner.js   (~3 min) */
 'use strict';
 var R = require('path').resolve(__dirname, '..');
@@ -319,6 +321,88 @@ function makeRoom(s, t) { return C.releasePlayer(s, teamRoster(s, t)[14].id); }
   ok(['create', 'contract', 'roster', 'retirement', 'family'].every(function (k) { return C.types(s).some(function (t) { return t.id === k; }) || C.TYPES[k]; }), 'the log filters know the new action types');
 })();
 
+console.log('J) player events and discipline (PR3)');
+(function () {
+  var Su = require(R + '/scripts/suspensions.js'), Mt = require(R + '/scripts/maternity.js'), Rt = require(R + '/scripts/retirement.js'), Rot = require(R + '/scripts/rotations.js');
+  var GL = require(R + '/scripts/game-log.js'), CS = require(R + '/scripts/career-stats.js'), K = require(R + '/scripts/contracts.js'), Dth = require(R + '/scripts/deaths.js');
+  var s = fresh(true);
+  // store + migration
+  var old = clone(s); old.schemaVersion = 72; delete old.suspensions;
+  var m = D.migrate(old);
+  ok(D.SCHEMA_VERSION >= 73 && m.suspensions && m.suspensions.items.length === 0 && D.validateDynasty(m).valid, 'schema 72 → 73: an empty suspension store, the save validates');
+  var bad = clone(s); bad.suspensions = { version: 1, items: [{ id: 'susp-1', playerId: 'x', games: 0, served: 0, gameIds: [], reason: 'conduct', status: 'active' }] };
+  ok(!D.validateDynasty(bad).valid, 'a malformed suspension fails validation');
+  // reach the regular season
+  var n = 0;
+  while (s.calendar.phase !== 'regular-season' && n < 200) { G.advanceDay(s); n++; }
+  var T = s.userTeamId, roster = s.players.filter(function (p) { return p.teamId === T; }), sp = roster[0];
+  ok(!C.suspendPlayer(s, sp.id, 0, 'conduct').ok && !C.suspendPlayer(s, sp.id, 3, 'nope').ok && !C.suspendPlayer(s, 'pl-none', 3, 'conduct').ok, 'games 1–82, a known reason and an active player are required');
+  var off = clone(s); C.setEnabled(off, false);
+  ok(!C.suspendPlayer(off, sp.id, 3, 'conduct').ok && !C.requestTrade(off, sp.id).ok && !C.playerDeath(off, sp.id).ok, 'every event action refuses while the mode is off');
+  var r = C.suspendPlayer(s, sp.id, 3, 'altercation', { restoreKey: 'snap|s|1' });
+  var story = s.news.items.filter(function (x) { return x.eventKey === 'suspension:' + r.item.id; })[0];
+  ok(r.ok && story && story.category === 'league' && /suspends .* 3 games for an on-court altercation\./.test(story.headline) && !/ommissioner/.test(story.headline), 'issuing reports “The league suspends …” under League Office, never naming the commissioner');
+  ok(I.isOut(s, sp) && I.gameRoster(s, T).players.every(function (p) { return p.id !== sp.id; }) && I.gameRoster(s, T).out.some(function (p) { return p.id === sp.id; }), 'a suspended player is out: HDInjuries.isOut and the game roster leave him out');
+  var rec = Rot.recommend(s, T);
+  ok(!rec.minutes[sp.id] && (rec.notes[sp.id] || []).some(function (t) { return /^Unavailable: suspended \(3 games left\)\.$/.test(t); }), 'the staff plan no minutes and note “Unavailable: suspended (3 games left).”');
+  ok(!C.suspendPlayer(s, sp.id, 2, 'conduct').ok, 'one active suspension at a time');
+  ok(C.canUndo(s, r.entry.id).restore === 'snap|s|1', 'a suspension’s undo is its recovery point');
+  // play through his team's games
+  var played = function (g) { var lg = GL.get ? GL.get(s, g.id) : s.gameLog.games[g.id]; return GL.statLines(lg, g.awayId === T ? 0 : 1).some(function (l) { return l.playerId === sp.id && l.mp > 0; }); };
+  var teamGames = function () { return s.schedule.seasons[s.calendar.seasonYear].games.filter(function (g) { return g.status === 'final' && g.phase === 'regular' && (g.awayId === T || g.homeId === T); }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }); };
+  var before = teamGames().length, d = 0;
+  while (teamGames().length < before + 5 && d < 30) { G.advanceDay(s); d++; }
+  var after = teamGames().slice(before), x = Su.list(s, sp.id)[0];
+  ok(after.length >= 5 && after.slice(0, 3).every(function (g) { return !played(g); }) && x.status === 'served' && x.served === 3 && x.gameIds.length === 3 && x.endDate === after[2].date, 'he sits out exactly his team’s next 3 games, then the suspension is served');
+  ok(after.slice(3).some(played) && !I.isOut(s, sp), 'and he plays again afterwards');
+  ok(D.validateDynasty(s).valid, 'the save validates after the games');
+  // a free agent serves nothing until he signs; lift
+  var fa = s.freeAgents[0];
+  C.suspendPlayer(s, fa.id, 2, 'conduct');
+  d = 0; var g0 = teamGames().length; while (teamGames().length < g0 + 2 && d < 10) { G.advanceDay(s); d++; }
+  ok(Su.active(s, fa.id) && Su.active(s, fa.id).served === 0, 'a suspended free agent serves no games while unsigned');
+  var lf = C.liftSuspension(s, fa.id);
+  ok(lf.ok && !Su.active(s, fa.id) && Su.list(s, fa.id)[0].status === 'lifted' && !C.liftSuspension(s, fa.id).ok, 'lifting ends it early (once)');
+  // technical fouls
+  var Y = s.calendar.seasonYear, tech = Su.technicals(s, Y), sumOf = function (pid) { return (s.careerStats.players[pid] || []).reduce(function (a, st) { return st.seasonYear === Y && st.competition !== 'preseason' ? a + (st.tf || 0) : a; }, 0); };
+  ok(tech.every(function (t, i) { return t.tf === sumOf(t.playerId) && (i === 0 || tech[i - 1].tf >= t.tf); }), 'the discipline list matches the season’s recorded technical fouls, most first (' + tech.length + ' players)');
+  // trade requests
+  var tp = roster[1];
+  r = C.requestTrade(s, tp.id);
+  ok(r.ok && tp.condition.tradeRequestAt === s.calendar.currentDate && s.news.items.some(function (x) { return x.eventKey === 'trade-request:' + tp.id + ':' + s.calendar.currentDate; }), 'a trade request sets morale’s marker and the usual News Feed story');
+  ok(!C.requestTrade(s, tp.id).ok && C.withdrawTradeRequest(s, tp.id).ok && !tp.condition.tradeRequestAt && !C.withdrawTradeRequest(s, tp.id).ok, 'one per season; withdrawing clears it');
+  ok(!C.requestTrade(s, s.freeAgents[1].id).ok, 'free agents can’t request a trade');
+  // farewell
+  var fp = roster[2];
+  r = C.announceRetirement(s, fp.id);
+  ok(r.ok && Rt.isRetiring(s, fp) && s.news.items.some(function (x) { return x.eventKey === 'story:farewell:' + Y + ':' + fp.id || (x.category === 'retirement' && x.playerIds[0] === fp.id); }), 'a farewell: “Retiring” status and the farewell story');
+  ok(!C.announceRetirement(s, fp.id).ok && Rt.chance(s, fp, Y).p === 1, 'only once, and he retires when the season ends (chance 1)');
+  // death
+  var dp = roster[3], dct = K.activeContract(s, dp.id);
+  r = C.playerDeath(s, dp.id, { restoreKey: 'snap|d|1' });
+  var dead = s.retiredPlayers.filter(function (q) { return q.id === dp.id; })[0];
+  ok(r.ok && dead && dead.deceased && Dth.isDeceased(s, dp.id) && !s.players.some(function (q) { return q.id === dp.id; }), 'a death: archived as Deceased, off the roster');
+  ok(!dct || K.activeContract(s, dp.id) === null, 'the contract ends');
+  ok(s.news.items.some(function (x) { return x.category === 'memorial' && x.playerIds.indexOf(dp.id) !== -1; }) && C.canUndo(s, r.entry.id).restore === 'snap|d|1', 'the league announces the passing; undo goes back to the recovery point');
+  ok(!C.playerDeath(s, dp.id).ok, 'nobody dies twice');
+  ok(D.validateDynasty(s).valid, 'the save validates after the events');
+  // pregnancy and maternity leave (a women's league)
+  var w = D.createDynasty({ leagueName: 'Commissioner W', gmName: 'Commissioner W', inauguralYear: '2026', franchiseId: 'fr-001', seed: 'cm-women', rules: Object.assign({}, D.DEFAULT_RULES, { playerGender: 'female' }) }, F);
+  C.setEnabled(w, true);
+  var wp = w.players.filter(function (p) { return p.teamId === w.userTeamId && p.gender === 'F'; })[0], mp = w.players.filter(function (p) { return p.gender !== 'F'; })[0];
+  ok(!C.maternityEvent(w, wp.id, 'leave').ok && !C.maternityEvent(w, wp.id, 'return').ok, 'leave and return need a pregnancy in progress');
+  r = C.maternityEvent(w, wp.id, 'announce');
+  ok(r.ok && Mt.status(w, wp).stage === 'expecting' && w.news.items.some(function (x) { return x.category === 'personal' && /expecting her first child/.test(x.headline); }), 'a pregnancy is announced (Expecting — Available, the usual story)');
+  ok(!C.maternityEvent(w, wp.id, 'announce').ok && (!mp || !C.maternityEvent(w, mp.id, 'announce').ok), 'one at a time, women players only');
+  r = C.maternityEvent(w, wp.id, 'leave');
+  ok(r.ok && Mt.isOut(w, wp) && I.isOut(w, wp) && I.gameRoster(w, w.userTeamId).players.every(function (p) { return p.id !== wp.id; }), 'leave starts today: unavailable for games');
+  ok(!C.maternityEvent(w, wp.id, 'return').ok, 'she can’t be cleared before the birth');
+  var ev = Mt.status(w, wp).event; ev.born = true; ev.birth = w.calendar.currentDate;   // the birth (the timeline would take months)
+  r = C.maternityEvent(w, wp.id, 'return');
+  ok(r.ok && Mt.status(w, wp).stage === 'returning' && !I.isOut(w, wp) && D.validateDynasty(w).valid, 'cleared to return: Returning to Competition, available, valid');
+  ok(['discipline', 'event'].every(function (k) { return C.TYPES[k]; }), 'the log filters know Discipline and Player event');
+})();
+
 console.log('G) recovery snapshots (save manager, localStorage backend)');
 var pending = (function () {
   var mem = {};
@@ -385,6 +469,9 @@ pending.then(function () {
   if (C.retirePlayer(s, rt.id).ok) pr2++;
   if (C.unretirePlayer(s, rt.id).ok) { pr2++; made.push(rt.id); }   // a new league has no other retired players
   if (C.addRelative(s, s.players[60].id, s.players[61].id, 'sibling', 'full').ok) pr2++;
+  // PR3: a farewell and a suspension carried across the season
+  var fw = teamRoster(s, T)[2], sus = teamRoster(s, T)[3];
+  var pr3 = (C.announceRetirement(s, fw.id).ok ? 1 : 0) + (C.suspendPlayer(s, sus.id, 4, 'conduct').ok ? 1 : 0);
   ok(pr2 === 8 && D.validateDynasty(s).valid, 'PR2 actions before the seasons: 3 creations, contract, move, retire, return, family (' + pr2 + ' of 8)');
   var n0 = s.commissioner.log.length, Y = s.calendar.seasonYear, games = 0, seasons = 0;
   for (var k = 0; k < 2; k++) {
@@ -401,7 +488,10 @@ pending.then(function () {
   ok(dupes === 0, 'nobody is on two lists');
   ok(made.every(function (id) { var at = C.locate(s, id); return at && (at.pool !== 'prospects'); }), 'created and returning players are still in the league after two seasons (the prospect was drafted or went undrafted)');
   ok(s.family.links.some(function (l) { return l.source === 'commissioner'; }) && Fm.isValid(s.family), 'the commissioner’s family tie survives two seasons');
-  ok(s.commissioner.log.length === n0 && n0 === 32 && C.enabled(s) && C.log(s, { seasonYear: Y }).length === n0, 'the log persists through the rollovers (' + n0 + ' entries, filed under ' + Sn.label(Y) + ')');
+  ok(pr3 === 2 && s.retiredPlayers.some(function (q) { return q.id === fw.id; }), 'the player who announced his final season retired at its end');
+  var su = require(R + '/scripts/suspensions.js').list(s, sus.id)[0];
+  ok(su && su.status === 'served' && su.served === 4, 'the preseason suspension was served in 4 regular-season games');
+  ok(s.commissioner.log.length === n0 && n0 === 34 && C.enabled(s) && C.log(s, { seasonYear: Y }).length === n0, 'the log persists through the rollovers (' + n0 + ' entries, filed under ' + Sn.label(Y) + ')');
   console.log('\n' + (fails ? fails + ' of ' + checks + ' checks FAILED' : 'All ' + checks + ' checks passed') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
   process.exit(fails ? 1 : 0);
 });

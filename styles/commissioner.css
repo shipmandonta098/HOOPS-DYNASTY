@@ -119,3 +119,6 @@
 .cm-table thead th { font-weight: 600; color: var(--text-muted); white-space: nowrap; }
 .cm-table tbody th { font-weight: 600; white-space: nowrap; }
 .cm-table .hd-input, .cm-table .hd-select { min-width: 7rem; }
+.cm-table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
+.cm-discipline { margin-top: 1rem; }
+.cm-discipline .cm-table td:last-child { white-space: nowrap; }

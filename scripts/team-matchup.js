@@ -386,9 +386,9 @@
     var lines = roster.map(function (p) {
       var ss = (b.c.players[p.id] || []).filter(function (s) { return s.seasonYear === Y && s.teamId === teamId && s.g > 0; });
       if (!ss.length) return null;
-      var L = d.CS.line(b.c, ss), inj = d.Inj.status(save, p, date), ml = !inj && onLeave(save, p, date);
+      var L = d.CS.line(b.c, ss), inj = d.Inj.status(save, p, date), ml = !inj && onLeave(save, p, date), su = !inj && !ml && d.Inj.isOut(save, p, date);
       return { id: p.id, name: nameOf(p), position: p.position, portrait: p.portrait || null, g: L.totals.g, pg: L.perGame, adv: L.advanced,
-        status: ml ? 'out' : !inj ? 'available' : inj.dayToDay ? 'day-to-day' : 'out', injury: ml ? 'Maternity leave' : inj ? inj.label : null };
+        status: ml || su ? 'out' : !inj ? 'available' : inj.dayToDay ? 'day-to-day' : 'out', injury: ml ? 'Maternity leave' : su ? 'Suspended' : inj ? inj.label : null };
     }).filter(Boolean);
     var maxG = lines.reduce(function (m, x) { return Math.max(m, x.g); }, 0), minG = Math.max(1, Math.floor(maxG * 0.3));
     var pool = lines.filter(function (x) { return x.g >= minG; });

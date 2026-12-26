@@ -15,7 +15,8 @@
    An injured player is unavailable until returnDate: the game snapshot leaves
    him out (gameRoster) and an injured starter is replaced for that game only.
    isOut / gameRoster also leave out players on maternity leave
-   (scripts/maternity.js), which is not an injury and has no injury record.
+   (scripts/maternity.js) and suspended players (scripts/suspensions.js):
+   neither is an injury or has an injury record, and neither ever fills in.
    Rates follow published NBA injury data (see CONFIG); checked by
    tools/validate-injuries.js.
    ========================================================================== */
@@ -141,7 +142,9 @@
   // status() and the injury report never show it.
   function maternity() { return typeof module === 'object' && module.exports ? require('./maternity.js') : (typeof self !== 'undefined' ? self.HDMaternity : null); }
   function onLeave(save, p, date) { var M = save && save.maternity ? maternity() : null; return !!(M && M.isOut(save, p, date)); }
-  function isOut(save, p, date) { return !!status(save, p, date) || onLeave(save, p, date); }
+  function suspensions() { return typeof module === 'object' && module.exports ? require('./suspensions.js') : (typeof self !== 'undefined' ? self.HDSuspensions : null); }
+  function suspended(save, p) { var S = save && save.suspensions ? suspensions() : null; return !!(S && S.isOut(save, p)); }
+  function isOut(save, p, date) { return !!status(save, p, date) || onLeave(save, p, date) || suspended(save, p); }
 
   /* --- creating injuries ------------------------------------------------------------- */
 
@@ -229,8 +232,8 @@
     var all = save.players.filter(function (p) { return p.teamId === teamId; });
     var healthy = all.filter(function (p) { return !isOut(save, p, date); });
     if (healthy.length < 5) {
-      // the closest to returning from injury fill in; a player on maternity leave never does
-      var hurt = all.filter(function (p) { return healthy.indexOf(p) === -1 && p.injury && !onLeave(save, p, date); }).sort(function (a, b) { return a.injury.returnDate < b.injury.returnDate ? -1 : 1; });
+      // the closest to returning from injury fill in; a player on maternity leave or suspended never does
+      var hurt = all.filter(function (p) { return healthy.indexOf(p) === -1 && p.injury && !onLeave(save, p, date) && !suspended(save, p); }).sort(function (a, b) { return a.injury.returnDate < b.injury.returnDate ? -1 : 1; });
       healthy = healthy.concat(hurt.slice(0, 5 - healthy.length));
     }
     var ids = {}; healthy.forEach(function (p) { ids[p.id] = p; });

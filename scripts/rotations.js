@@ -44,6 +44,7 @@
   // the person's own pronouns (scripts/personnel.js; they/them when no gender is on record)
   function Pers() { return typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js'); }  // eslint-disable-line no-undef
 
+  function suspOf(save, p) { var S = save.suspensions ? (typeof module === 'object' && module.exports ? require('./suspensions.js') : (typeof self !== 'undefined' ? self.HDSuspensions : null)) : null, x = S && S.active(save, p.id); return x ? S.label(x).replace(/^Suspended · /, '') : null; }
   function matOut(save, p) { var M = typeof module === 'object' && module.exports ? require('./maternity.js') : (typeof self !== 'undefined' ? self.HDMaternity : null); return !!(M && M.isOut(save, p)); }
   var POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C'];
   var TOTAL = 240, MAX = 48;          // regulation 48-minute game; see gameMinutes(save)
@@ -474,7 +475,7 @@
     var note = function (id, t) { (notes[id] = notes[id] || []).push(t); };
     var Inj = typeof module === 'object' && module.exports ? require('./injuries.js') : (typeof self !== 'undefined' ? self.HDInjuries : null);
     var avail = players.filter(function (p) { return !(Inj ? Inj.isOut(save, p) : false); });
-    players.filter(function (p) { return avail.indexOf(p) === -1; }).forEach(function (p) { var st = Inj && Inj.status(save, p); note(p.id, st ? 'Injured: ' + Inj.name(st.code, st.side) + ' (' + st.label + ').' : save.maternity && matOut(save, p) ? 'Unavailable: maternity leave.' : 'Unavailable.'); });
+    players.filter(function (p) { return avail.indexOf(p) === -1; }).forEach(function (p) { var st = Inj && Inj.status(save, p); note(p.id, st ? 'Injured: ' + Inj.name(st.code, st.side) + ' (' + st.label + ').' : save.maternity && matOut(save, p) ? 'Unavailable: maternity leave.' : suspOf(save, p) ? 'Unavailable: suspended (' + suspOf(save, p) + ').' : 'Unavailable.'); });
     // the energy each player should carry into the next game
     avail.forEach(function (p) {
       var e = E ? E.energyOf(p) : 100;

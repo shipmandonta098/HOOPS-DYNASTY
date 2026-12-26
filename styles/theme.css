@@ -249,6 +249,12 @@ html {
   border-color: color-mix(in srgb, var(--rating-below) 60%, transparent);
   background: color-mix(in srgb, var(--rating-below) 16%, transparent);
 }
+/* Suspended (scripts/suspensions.js): unavailable like OUT, drawn with a heavier border */
+.hd-inj-tag.is-susp {
+  border-width: 2px;
+  border-color: var(--rating-poor);
+  background: color-mix(in srgb, var(--rating-poor) 22%, transparent);
+}
 /* Maternity status tag: EXP / LEAVE / RTN, roster and player profile (scripts/maternity.js; not an injury) */
 .hd-mat-tag {
   display: inline-block;
