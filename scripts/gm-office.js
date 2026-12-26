@@ -46,6 +46,9 @@
    - Taking over an expansion franchise (HDExpansion, on its expansion-draft day, takeExpansion):
      the old job ends ('expansion'), a new deal starts with the new team, the new owner's approval
      starts at 70; standing, reviews and history carry over.
+   - Commissioner Mode moving the user to another franchise (commissionerMove): as above ('commissioner'),
+     with no news and no welcome; this season isn't reviewed against mandates the GM didn't set; a
+     fired GM's pending job offers are dropped (the commissioner chose the job).
    - Mandates: three per season, set when the season starts — a result goal
      from the owner's own objectives (or the direction's), a financial one
      (luxury tax, profit or attendance by the owner's spending), and one for
@@ -616,8 +619,8 @@
     g.contract = { teamId: teamId, startSeason: Y + 1, endSeason: Y + CONFIG.renewYears, signed: date };
     g.direction = 'auto'; g.directionSince = null;
     g.games = { teamId: teamId, n: userGamesFinal(save) };
-    if (reason === 'hired') {
-      g.standing = 0;
+    if (reason === 'hired' || reason === 'commissioner') {
+      if (reason === 'hired') g.standing = 0;
       g.seasons[Y] = { teamId: teamId, mandates: [], baseline: { firsts: extraFirsts(save) }, reviewed: true, hotSeat: null };
     }
     var oldOwner = ownerOf(save, old);
@@ -626,7 +629,7 @@
     if (o) {
       setApproval(save, o, 70);
       o.confidenceHistory = [{ date: date, value: 70 }];
-      if (!o.welcomeMessage) o.welcomeMessage = reason === 'hired'
+      if (!o.welcomeMessage && reason !== 'commissioner') o.welcomeMessage = reason === 'hired'
         ? 'Welcome to the organization, ' + (save.gm && save.gm.name || 'GM') + '. We know how your last job ended; we’re giving you a fresh start here. Show us a plan and results.'
         : 'Welcome to the organization, ' + (save.gm && save.gm.name || 'GM') + '. We’re starting from nothing: build us a team through the expansion draft and show us a plan.';
     }
@@ -775,6 +778,16 @@
   }
 
   /** True while a fired GM hasn't accepted a new job (the season can't advance). */
+  /** Commissioner Mode (scripts/commissioner.js): the user runs `teamId` from today. -> { ok, reason } */
+  function commissionerMove(save, teamId) {
+    var g = store(save), old = save.userTeamId;
+    if (!teamById(save, teamId) || teamId === old) return { ok: false, reason: 'invalid' };
+    var h = g.history[g.history.length - 1];
+    if (h && h.teamId === old && !h.to) { h.to = today(save); h.end = 'commissioner'; }
+    g.fired = null;
+    moveTo(save, teamId, 'commissioner');
+    return { ok: true };
+  }
   function blocked(save) { return !!(save.gmOffice && save.gmOffice.fired); }
 
   function overview(save) {
@@ -797,7 +810,7 @@
     VERSION: VERSION, CONFIG: CONFIG, DIRECTIONS: DIRECTIONS, KINDS: KINDS,
     ensure: ensure, store: store, process: process, review: review, onNewSeason: onNewSeason,
     approval: approval, target: target, security: security, mandates: mandates, mandateStatus: mandateStatus, buildMandates: buildMandates,
-    jobOffers: jobOffers, offerInfo: offerInfo, acceptJob: acceptJob, takeExpansion: takeExpansion, fire: fire, blocked: blocked,
+    jobOffers: jobOffers, offerInfo: offerInfo, acceptJob: acceptJob, takeExpansion: takeExpansion, commissionerMove: commissionerMove, fire: fire, blocked: blocked,
     directionState: directionState, setDirection: setDirection, effectiveDirection: effectiveDirection, tradeLean: tradeLean,
     capSnapshot: capSnapshot, blockSnapshot: blockSnapshot, inbox: inbox, dismiss: dismiss, overview: overview, isValid: isValid
   };
