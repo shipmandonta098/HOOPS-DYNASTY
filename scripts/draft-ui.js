@@ -23,6 +23,12 @@
          current owner, record, lottery, odds, protection, status.
        Draft History: a year's selections with draft-day OVR / POT apart from
          the current team, ratings and career stats.
+   - Commissioner Mode (scripts/commissioner-ui.js): a gold row with Create
+     Prospect / Regenerate Class / Rig Draft Lottery, Remove on Big Board rows
+     while the class is open, Pick for whoever is on the clock in the Draft
+     Room, Edit on each open pick in Draft Order (owner, forced selection,
+     protection, swap), and CM markers on a rigged lottery, forced picks and
+     the commissioner's selections.
    - Every change is made on a copy of the save and persisted (HDSaves.update,
      ctx.replaceSave). Names open profiles (delegated [data-player-id]).
 
@@ -33,6 +39,9 @@
 
   var dom = window.HDDom, el = dom.el;
   function DR() { return window.HDDraft; }
+  // Commissioner Mode (scripts/commissioner-ui.js): controls only while it's on
+  function CMU() { return window.HDCommissionerUI; }
+  function cmOn(save) { return !!(window.HDCommissioner && window.HDCommissioner.enabled(save) && CMU()); }
   function Sn() { return window.HDSeason; }
   function Id() { return window.HDPlayerIdentity; }
 
@@ -146,6 +155,10 @@
         return r;
       }).catch(function () { say('The change couldn’t be saved.'); return null; });
     }
+    // a copy changed by a commissioner action: saved like any change
+    function persist(copy) {
+      return window.HDSaves.update(copy).then(function () { save = copy; if (ctx && ctx.replaceSave) ctx.replaceSave(copy); draw(); });
+    }
     // ['1', '1st round'], … for every round of the rules
     function roundOpts(n) { var o = []; for (var r = 1; r <= n; r++) o.push([String(r), window.HDDraftRules.roundShort(r) + ' round']); return o; }
     function say(text) { if (msgHost) msgHost.textContent = text || ''; }
@@ -191,6 +204,7 @@
         stat('Status', statusWord, ov.yearStatus === 'in-progress' ? 'is-new' : st.canStart ? 'is-good' : '')
       ]));
       msgHost = el('p', { class: 'fa-msg', role: 'status', 'aria-live': 'polite', text: keepMsg });
+      if (cmOn(save)) { var bar = CMU().draftBar(save, persist, say); if (bar) root.appendChild(bar); }
       root.appendChild(msgHost);
 
       var tabs = TABS.filter(function (t) { return t[0] !== 'room' || running || done; });
@@ -253,6 +267,8 @@
         return;
       }
       var P = projections(), pr = P.byId;
+      // Commissioner: Remove on the Big Board while the class is open; Pick for the team on the clock in the Draft Room
+      var cy = DR().yearRec(save), cmCol = cmOn(save) && (roomCur ? !roomCur.user : DR().classOpen(cy));
       if (!roomCur) host.appendChild(el('p', { class: 'st-count dr-note', text: 'Prospects are ranked by ability, potential, age, size, athleticism and versatility, never by who owns the picks. Ratings don’t change before the draft, so ranks only move when an evaluation does. Projections come from the mock draft.' + (save.teamOps ? ' OVR and POT are your scouts’ read (a better Lead Scout and scouting budget read closer to the truth); true ratings show once a player is drafted.' : '') }));
       var nats = {};
       rows.forEach(function (r) { if (r.player.nationality) nats[r.player.nationality] = true; });
@@ -287,7 +303,8 @@
         return el('th', { scope: 'col', class: c[2] || null, 'aria-sort': active ? (state.sort.dir === 'asc' ? 'ascending' : 'descending') : null }, [
           el('button', { class: 'st-sort', type: 'button', 'data-dr-sort': c[0], title: c[3] || c[1] }, [el('abbr', { title: c[3] || c[1], text: c[1] }), el('span', { class: 'st-arrow', 'aria-hidden': 'true', text: active ? (state.sort.dir === 'asc' ? '▲' : '▼') : '' })])
         ]);
-      }).concat(roomCur && roomCur.user ? [el('th', { scope: 'col' }, [el('span', { class: 'hd-visually-hidden', text: 'Draft' })])] : []));
+      }).concat(roomCur && roomCur.user ? [el('th', { scope: 'col' }, [el('span', { class: 'hd-visually-hidden', text: 'Draft' })])] : [])
+        .concat(cmCol ? [el('th', { scope: 'col', class: 'cm-col' }, [el('span', { class: 'hd-visually-hidden', text: 'Commissioner' })])] : []));
       var body = list.map(function (r, i) {
         var p = r.player, sel = r.selection;
         var sub = sel ? 'Drafted ' + ord(sel.overall) + ' · ' + ((teamOf(save, sel.teamId) || {}).abbreviation || '') : 'Prospect · ' + (p.prospect ? p.prospect.year + ' Draft' : '');
@@ -298,6 +315,9 @@
         ];
         if (!roomCur) cells.push(el('td', { class: 'st-col-text', text: sel ? 'Drafted' : projText(pr[p.id]) }));
         if (roomCur && roomCur.user) cells.push(el('td', { class: 'tr-col-act' }, [el('button', { class: 'hd-btn is-primary tr-mini', type: 'button', 'data-dr-pick': p.id, 'aria-label': 'Draft ' + Id().fullName(p), text: 'Draft' })]));
+        if (cmCol) cells.push(el('td', { class: 'tr-col-act cm-col' }, sel || !p.prospect ? [] : roomCur
+          ? [el('button', { class: 'hd-btn cm-btn-gold tr-mini', type: 'button', 'data-cm-dr-pick': p.id, 'aria-label': 'Commissioner: pick ' + Id().fullName(p) + ' for the ' + cityName(teamOf(save, roomCur.ownerId)), text: 'Pick' })]
+          : [el('button', { class: 'hd-btn cm-btn-danger tr-mini', type: 'button', 'data-cm-dr-remove': p.id, 'aria-label': 'Commissioner: remove ' + Id().fullName(p) + ' from the class', text: 'Remove' })]));
         return el('tr', { class: (i % 2 ? 'is-alt' : '') + (sel ? ' is-off' : '') }, cells);
       });
       host.appendChild(table(roomCur ? 'Available prospects' : 'Big Board', head, body));
@@ -352,7 +372,7 @@
         sels.map(function (s) {
           var p = window.HDDraft.prospectById(save, s.playerId) || (save.players || []).concat(save.freeAgents || [], save.retiredPlayers || []).filter(function (x) { return x.id === s.playerId; })[0];
           return el('tr', { class: s.teamId === user ? 'is-user' : null }, [
-            el('td', { text: String(s.overall) }), el('td', { text: String(s.round) }),
+            el('td', null, [document.createTextNode(String(s.overall)), s.commissioner && CMU() ? CMU().tag('Commissioner’s selection') : null]), el('td', { text: String(s.round) }),
             el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, s.teamId), s.originalTeamId !== s.teamId ? 'via ' + (teamOf(save, s.originalTeamId) || {}).abbreviation : null)]),
             p ? playerCell(p, s.auto ? 'Picked automatically' : null) : el('th', { scope: 'row', class: 'st-col-id', text: s.name }),
             el('td', { class: 'st-col-text', text: s.position }), el('td', { text: String(s.age) }), ratingCell(s.ovr), ratingCell(s.pot),
@@ -392,10 +412,14 @@
     function drawOrder(host) {
       var o = DR().order(save), lot = DR().lotteryStatus(save), y = DR().yearRec(save);
       if (!o.rows.length) { host.appendChild(el('p', { class: 'tr-none', text: 'No draft order: ' + (y && y.status === 'skipped' ? 'no draft was held this year.' : 'there’s no draft yet.') })); return; }
-      var L = y && y.lottery;
+      var L = y && y.lottery, rg = save.commissioner && save.commissioner.lottery;
+      var rigNote = !L && rg && y && rg.year === y.year && cmOn(save) ? 'Commissioner: ' + Object.keys(rg.locks).length + (Object.keys(rg.locks).length === 1 ? ' position is' : ' positions are') + ' locked for this lottery.' : null;
+      var force = (save.commissioner && save.commissioner.draftForce) || {}, cmEdit = cmOn(save) && y && (y.status === 'scheduled' || y.status === 'in-progress');
       host.appendChild(el('section', { class: 'hd-panel dr-lottery', 'aria-label': 'Draft lottery' }, [
         el('div', { class: 'dr-lottery-head' }, [
-          el('div', null, [el('p', { class: 'hd-eyebrow', text: 'Draft lottery' }), el('p', { class: 'dr-lottery-status', text: lot.label }), el('p', { class: 'fa-sub', text: lot.detail })]),
+          el('div', null, [el('p', { class: 'hd-eyebrow' }, [document.createTextNode('Draft lottery'), L && L.rigged && CMU() ? CMU().tag('Lottery set by the commissioner') : null]),
+            el('p', { class: 'dr-lottery-status', text: lot.label }), el('p', { class: 'fa-sub', text: lot.detail }),
+            rigNote ? el('p', { class: 'cm-hint cm-rig-note', text: rigNote }) : null]),
           lot.key === 'awaiting' ? el('button', { class: 'hd-btn is-primary', type: 'button', 'data-dr-lottery': '', text: 'Hold the Lottery' }) : null
         ]),
         L ? el('ol', { class: 'dr-lottery-results' }, L.drawn.map(function (id, i) {
@@ -410,13 +434,14 @@
       host.appendChild(el('p', { class: 'st-count', text: o.label + (o.mode === 'projected' ? '. Provisional: lottery eligibility and odds follow the current standings.' : o.mode === 'final' ? '. Lottery teams are the teams out of the playoffs (play-in losers included).' : '.') + ' Protections: every pick is Unprotected.' }));
       var draws = L ? L.drawn.length : 4;
       var head = plainHead([['PICK'], ['RD'], ['ORIGINAL', 'st-col-text', 'Original team'], ['OWNER', 'st-col-text', 'Current owner'], ['RECORD'], ['LOTTERY', 'st-col-text', 'Lottery eligible'],
-        ['ODDS', 'st-col-text', 'Chance at No. 1 · top ' + draws], ['PROTECTION', 'st-col-text'], ['STATUS', 'st-col-text']]);
+        ['ODDS', 'st-col-text', 'Chance at No. 1 · top ' + draws], ['PROTECTION', 'st-col-text'], ['STATUS', 'st-col-text']].concat(cmEdit ? [['CM', 'cm-col', 'Commissioner'] ] : []));
       [1, 2].forEach(function (rd) {
         var rows = o.rows.filter(function (r) { return r.round === rd; });
         host.appendChild(el('h3', { class: 'tr-h3', text: rd === 1 ? 'Round 1' : 'Round 2' }));
         host.appendChild(table('Draft order, round ' + rd, head.cloneNode(true), rows.map(function (r) {
           var top = r.odds ? r.odds.reduce(function (s, v) { return s + v; }, 0) : null;
           var stt = r.selection ? 'Selected: ' + r.selection.name : r.status;
+          var fp = !r.selection && force[r.pickId] ? DR().prospectById(save, force[r.pickId]) : null;
           return el('tr', { class: (r.ownerId === user ? 'is-user' : '') + (r.status === 'On the clock' ? ' is-clock' : '') }, [
             el('td', null, [r.pickId ? wstar('pick', r.pickId, 'the No. ' + r.overall + ' pick in the ' + o.year + ' draft', el('span', { text: String(r.overall) })) : String(r.overall)]), el('td', { text: String(r.round) }),
             el('td', { class: 'st-col-text' }, [teamBadge(teamOf(save, r.originalTeamId))]),
@@ -425,7 +450,10 @@
             el('td', { class: 'st-col-text', text: rd === 1 ? (r.lottery ? 'Yes' + (r.seed ? ' (No. ' + r.seed + ')' : '') : 'No') : '—' }),
             el('td', { class: 'st-col-text', text: r.odds ? pct(r.odds[0]) + ' · ' + pct(top) : '—' }),
             el('td', { class: 'st-col-text', text: r.protection }),
-            el('td', { class: 'st-col-text dr-status' + (r.status === 'Projected' || r.status === 'Lottery pending' ? ' is-proj' : ''), text: stt })
+            el('td', { class: 'st-col-text dr-status' + (r.status === 'Projected' || r.status === 'Lottery pending' ? ' is-proj' : '') }, [document.createTextNode(stt),
+              r.selection && r.selection.commissioner && CMU() ? CMU().tag('Commissioner’s selection') : null,
+              fp ? el('span', { class: 'cm-forced' }, [CMU().tag('Forced selection'), document.createTextNode(' ' + Id().fullName(fp))]) : null]),
+            cmEdit ? el('td', { class: 'tr-col-act cm-col' }, r.selection || r.pickStatus !== 'active' ? [] : [el('button', { class: 'hd-btn cm-btn-gold tr-mini', type: 'button', 'data-cm-dr-edit': r.pickId, 'aria-haspopup': 'dialog', 'aria-label': 'Commissioner: pick ' + r.overall, text: 'Edit' })]) : null
           ]);
         })));
       });
@@ -498,6 +526,9 @@
         return;
       }
       if ((v = t.getAttribute('data-dr-sim'))) { simulate(v); return; }
+      if ((v = t.getAttribute('data-cm-dr-edit'))) { CMU().pickDialog(save, v, persist, say); return; }
+      if ((v = t.getAttribute('data-cm-dr-remove'))) { CMU().prospectAction(save, 'remove', v, persist, say); return; }
+      if ((v = t.getAttribute('data-cm-dr-pick'))) { CMU().prospectAction(save, 'pick', v, persist, say); return; }
       if ((v = t.getAttribute('data-dr-pick'))) {
         var p = DR().prospectById(save, v); if (!p) return;
         var cur = DR().current(save);

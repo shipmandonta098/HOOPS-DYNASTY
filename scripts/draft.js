@@ -77,6 +77,18 @@
    position, roster depth under contract, age and upside, plus seeded noise
    (reaches and slides happen). The mock uses the same model without noise.
 
+   Commissioner Mode (scripts/commissioner.js; the draft never calls it, it reads its stores):
+     save.commissioner.lottery = { year, locks: { position: teamId } } — runLottery
+     keeps the locked positions and draws the other drawn spots as usual among the
+     unlocked teams (positions after the draws follow the pre-lottery order);
+     y.lottery.rigged marks it. Owners, protections and swaps resolve afterwards
+     exactly as for a natural lottery.
+     save.commissioner.draftForce = { pickId: playerId } — autoChoice takes that
+     prospect for that pick if still available (else the usual choice).
+     select(…, { commissioner: true }) lets the commissioner pick for whoever is on
+     the clock; such picks for other teams carry sel.commissioner.
+     addProspect / removeProspect / regenerateClass change the open class.
+
    Rookie contracts (data/contract-rules.js, as for rosters at creation):
    first round → 4-year rookie scale by slot, team options in years 3 and 4;
    second round → two-year minimum, second year non-guaranteed. CPU teams
@@ -201,8 +213,9 @@
     return ids;
   }
 
-  function generateClass(save, D) {
-    var d = deps(), s = store(save), seed = s.seed, size = classSize(save);
+  // regen (Commissioner Mode's regenerated class, 1, 2, …): its own streams and ids; quiet: no news
+  function generateClass(save, D, regen, quiet) {
+    var d = deps(), s = store(save), seed = s.seed + (regen ? ':regen' + regen : ''), size = classSize(save);
     var share = d.Personnel.share(save.league && save.league.rules, 'players');     // the Players setting (scripts/personnel.js)
     var DRl = d.DRules, lr = save.league && save.league.rules, AW = (typeof HDRatingConfig !== 'undefined' ? HDRatingConfig : require('../data/rating-config.js')).DRAFT.AGE_WEIGHTS;   // eslint-disable-line no-undef
     // class quality (a 'random' level is drawn on its own stream) and ages: the standard class passes neither
@@ -214,8 +227,8 @@
     (save.players || []).concat(save.freeAgents || [], save.retiredPlayers || [], prospects(save)).forEach(function (p) { if (p.firstName) used[d.Identity.fold(fullName(p))] = true; });
     var jr = d.R.rng('draft-jersey:' + seed + ':' + D);
     rated.forEach(function (r, i) {
-      var id = 'pl-dr' + D + '-' + pad3(i + 1), k = 1;
-      while (ids[id]) id = 'pl-dr' + D + '-' + pad3(i + 1) + '-' + (k++);
+      var base = 'pl-dr' + D + (regen ? 'g' + regen : '') + '-' + pad3(i + 1), id = base, k = 1;
+      while (ids[id]) id = base + '-' + (k++);
       var p = {
         id: id, teamId: null, gender: r.gender || 'M', position: r.position, age: r.age, overall: r.overall, potential: r.potential,
         archetype: r.archetype, archetypeSecondary: r.archetypeSecondary, attributes: r.attributes, jerseyNumber: jr.pick(JERSEYS),
@@ -246,6 +259,7 @@
     // the rookie draft is off: the class is the year's incoming players, free agents on draft night
     if (!draftOn(save)) { y.status = 'skipped'; y.noDraft = true; }
     refreshBoard(save, D);
+    if (quiet) return y;
     newsClass(save, y);
     if (d.Family) d.Family.prospectNews(save, list, { year: D, freeAgent: !draftOn(save) });
     return y;
@@ -460,19 +474,54 @@
     if (!f.official) return { ran: false, reason: 'field-not-set' };
     var r = deps().R.rng('draft-lottery:' + store(save).seed + ':' + D);
     var draws = drawsFor(save, f), left = f.teams.map(function (id, i) { return { id: id, w: f.weights[i] }; }), drawn = [];
-    for (var k = 0; k < draws; k++) {
+    var locks = rigLocks(save, D, f), order;
+    function drawOne() {
       var total = left.reduce(function (s, x) { return s + x.w; }, 0), x = r.next() * total, i = 0;
       for (; i < left.length - 1; i++) { x -= left[i].w; if (x <= 0 && left[i].w > 0) break; }
       while (!(left[i].w > 0) && i > 0) i--;              // a 0% team is never drawn (custom odds)
-      drawn.push(left[i].id); left.splice(i, 1);
+      var id = left[i].id; left.splice(i, 1);
+      return id;
     }
-    var order = drawn.concat(f.teams.filter(function (id) { return drawn.indexOf(id) === -1; }));
+    if (!locks) {
+      for (var k = 0; k < draws; k++) drawn.push(drawOne());
+      order = drawn.concat(f.teams.filter(function (id) { return drawn.indexOf(id) === -1; }));
+    } else {
+      // Commissioner Mode: locked positions are fixed; the other drawn spots are drawn as usual
+      // among the unlocked teams, and the positions after the draws follow the pre-lottery order
+      var lockedIds = Object.keys(locks).map(function (k) { return locks[k]; });
+      left = left.filter(function (x) { return lockedIds.indexOf(x.id) === -1; });
+      order = [];
+      for (var q = 1; q <= f.teams.length; q++) {
+        if (locks[q]) order.push(locks[q]);
+        else if (q <= draws && left.length) order.push(drawOne());
+        else { var nx = left.shift(); if (nx) order.push(nx.id); }
+      }
+      drawn = order.slice(0, draws);
+    }
     var odds = {}, table = lotteryOdds(f.weights, draws);
     f.teams.forEach(function (id, i) { odds[id] = table[i].map(function (p) { return Math.round(p * 10000) / 10000; }); });
     y.lottery = { date: opts.date || today(save), teams: f.teams.slice(), weights: f.weights.slice(), drawn: drawn, order: order, odds: odds };
+    if (locks) y.lottery.rigged = true;
     newsLottery(save, y);
     settleProtections(save, D, y.lottery.date);
     return { ran: true, lottery: y.lottery };
+  }
+
+  /**
+   * Commissioner Mode's lottery locks for draft D (save.commissioner.lottery = { year, locks: { position: teamId } },
+   * set through HDCommissioner.rigLottery), checked against the field: -> { position: teamId } | null.
+   * Only positions 1..L of teams in the field, each team once; anything else is ignored.
+   */
+  function rigLocks(save, D, f) {
+    var rg = save.commissioner && save.commissioner.lottery;
+    if (!rg || rg.year !== D || !rg.locks) return null;
+    var out = {}, seen = {}, n = 0;
+    Object.keys(rg.locks).forEach(function (k) {
+      var pos = Number(k), id = rg.locks[k];
+      if (!(pos >= 1 && pos <= f.teams.length && pos === Math.floor(pos)) || f.teams.indexOf(id) === -1 || seen[id]) return;
+      seen[id] = true; out[pos] = id; n++;
+    });
+    return n ? out : null;
   }
 
   /**
@@ -722,6 +771,49 @@
     return { ok: true, year: D };
   }
 
+  // the class can still change: not drafted yet (a no-draft class until it's released)
+  function classOpen(y) { return !!y && (y.status === 'scheduled' || y.status === 'in-progress' || (y.status === 'skipped' && y.noDraft && !y.released)); }
+  // a prospect leaves the league's records: family links to it go, a birth it fulfilled waits again
+  function forget(save, id) {
+    var f = save.family;
+    if (f && Array.isArray(f.links)) f.links = f.links.filter(function (l) { return l.a !== id && l.b !== id; });
+    if (f && Array.isArray(f.births)) f.births.forEach(function (b) { if (b.childId === id) b.childId = null; });
+  }
+  /**
+   * Commissioner Mode (scripts/commissioner.js): removes a prospect not yet drafted from the
+   * current class (scheduled or under way). The record is deleted (never drafted, never signed). -> { ok, reason }
+   */
+  function removeProspect(save, id) {
+    var D = currentYear(save), y = yearRec(save, D), p = prospectById(save, id);
+    if (!classOpen(y)) return { ok: false, reason: 'The ' + D + ' draft class can’t change any more.' };
+    if (!p || !p.prospect || p.prospect.year !== D) return { ok: false, reason: 'Not a prospect in the ' + D + ' class.' };
+    store(save).prospects = prospects(save).filter(function (q) { return q.id !== id; });
+    y.ids = y.ids.filter(function (x) { return x !== id; }); y.size = y.ids.length;
+    forget(save, id);
+    y.mock = null;
+    refreshBoard(save, D);
+    return { ok: true, year: D, player: p };
+  }
+  /**
+   * Commissioner Mode: a new class for a draft that hasn't started (scheduled, or a no-draft class
+   * not yet released). Every current prospect is removed (created ones too); the new class is
+   * generated by the same pipeline on its own streams (ids 'pl-dr<D>g<n>-NNN') without news. The
+   * lottery and settled protections / swaps stay. -> { ok, reason, year, removed: [id], gen }
+   */
+  function regenerateClass(save) {
+    var D = currentYear(save), y = yearRec(save, D);
+    if (!y || !(y.status === 'scheduled' || (y.status === 'skipped' && y.noDraft && !y.released))) return { ok: false, reason: y && y.status === 'in-progress' ? 'The draft has started: the class can’t be regenerated.' : 'The ' + D + ' draft class can’t be regenerated.' };
+    var removed = prospects(save).filter(function (p) { return p.prospect && p.prospect.year === D; }).map(function (p) { return p.id; });
+    removed.forEach(function (id) { forget(save, id); });
+    store(save).prospects = prospects(save).filter(function (p) { return !(p.prospect && p.prospect.year === D); });
+    var keep = { lottery: y.lottery, protectionsSettled: y.protectionsSettled, swapsSettled: y.swapsSettled }, gen = (y.regenerated || 0) + 1;
+    var ny = generateClass(save, D, gen, true);
+    Object.keys(keep).forEach(function (k) { if (keep[k] !== undefined) ny[k] = keep[k]; });
+    ny.regenerated = gen;
+    if (y.status === 'skipped') { ny.status = 'skipped'; ny.noDraft = true; }
+    return { ok: true, year: D, removed: removed, gen: gen };
+  }
+
   function current(save) {
     var D = currentYear(save), y = yearRec(save, D);
     if (!y || y.status !== 'in-progress') return null;
@@ -795,7 +887,7 @@
     opts = opts || {};
     var d = deps(), D = currentYear(save), y = yearRec(save, D), cur = current(save);
     if (!cur) return { ok: false, reason: 'not-in-progress' };
-    if (cur.user && !opts.auto && !opts.user) return { ok: false, reason: 'user-pick' };
+    if (cur.user && !opts.auto && !opts.user && !opts.commissioner) return { ok: false, reason: 'user-pick' };
     if (!cur.user && opts.user) return { ok: false, reason: 'not-your-pick' };
     var p = prospectById(save, playerId);
     if (!p || !p.prospect || p.prospect.year !== D || y.selections.some(function (s) { return s.playerId === playerId; })) return { ok: false, reason: 'unavailable' };
@@ -808,6 +900,7 @@
     var sel = { overall: cur.overall, round: cur.round, pick: cur.pick, pickId: cur.pickId, teamId: cur.ownerId, originalTeamId: cur.originalTeamId,
       playerId: p.id, name: fullName(p), position: p.position, age: age, ovr: p.overall, pot: p.potential, background: background(p),
       nationality: p.nationality || null, rank: row ? row.rank : null, date: date, auto: !!opts.auto && cur.user, user: cur.user };
+    if (opts.commissioner && !cur.user) sel.commissioner = true;       // a commissioner's choice for another team (manual or forced)
     // the player joins the league
     store(save).prospects = prospects(save).filter(function (q) { return q.id !== p.id; });
     delete p.prospect;
@@ -834,6 +927,9 @@
   function autoChoice(save) {
     var D = currentYear(save), cur = current(save);
     if (!cur) return null;
+    // Commissioner Mode: a forced selection for this pick (save.commissioner.draftForce), if that prospect is still there
+    var fp = save.commissioner && save.commissioner.draftForce && save.commissioner.draftForce[cur.pickId];
+    if (fp && available(save, D).some(function (r) { return r.player.id === fp; })) return { row: { id: fp }, forced: true };
     return choose(save, cur.ownerId, available(save, D), D, { noiseSeed: 'draft-pick:' + store(save).seed + ':' + D + ':' + cur.overall });
   }
 
@@ -845,7 +941,7 @@
     if (cur.user && !opts.includeUser) return { ok: false, stopped: 'user' };
     var c = autoChoice(save);
     if (!c) { finish(save); return { ok: false, stopped: 'done' }; }
-    return select(save, c.row.id, { auto: true });
+    return select(save, c.row.id, { auto: true, commissioner: !!c.forced });
   }
   /** Simulates until the user is on the clock (or the end). -> { made, stopped } */
   function simUntilUser(save) {
@@ -1236,6 +1332,7 @@
     order: order, slotOf: slotOf, teamNeeds: teamNeeds, choose: choose, mock: mock,
     status: status, start: start, current: current, upcomingFor: upcomingFor, select: select, autoChoice: autoChoice,
     simNext: simNext, simUntilUser: simUntilUser, simRemaining: simRemaining, finish: finish, completeForRollover: completeForRollover,
-    onNewSeason: onNewSeason, onRulesChanged: onRulesChanged, release: release, addProspect: addProspect, process: process, historyYears: historyYears, history: history, overview: overview, isValid: isValid
+    onNewSeason: onNewSeason, onRulesChanged: onRulesChanged, release: release, addProspect: addProspect, removeProspect: removeProspect, regenerateClass: regenerateClass, classOpen: classOpen,
+    drawsFor: drawsFor, rigLocks: rigLocks, process: process, historyYears: historyYears, history: history, overview: overview, isValid: isValid
   };
 });
