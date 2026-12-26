@@ -760,7 +760,7 @@
       } else if (act === 'farewell') {
         guarded(function (c, o) { return C().announceRetirement(c, pid, o); }, { title: 'Announce the final season?', confirmLabel: 'Announce', message: who + fill(' announces this season will be {his} last; {he} retire{s} when it ends.') });
       } else if (/^mat-/.test(act)) {
-        var ma = act.slice(4), mt = { announce: ['Announce a pregnancy?', ' announces she is expecting.'], leave: ['Begin maternity leave?', ' goes on maternity leave today and is unavailable for games.'], return: ['Clear to return?', ' is cleared to return and begins Returning to Competition.'] }[ma];
+        var ma = act.slice(4), mt = { announce: ['Announce a pregnancy?', fill(' announce{s} {he} {is} expecting.')], leave: ['Begin maternity leave?', ' goes on maternity leave today and is unavailable for games.'], return: ['Clear to return?', ' is cleared to return and begins Returning to Competition.'] }[ma];
         guarded(function (c, o) { return C().maternityEvent(c, pid, ma, o); }, { title: mt[0], confirmLabel: 'Confirm', message: who + mt[1] });
       } else if (act === 'death') {
         confirmDialog({ title: 'Record this player’s death?', danger: true, confirmLabel: 'Continue', message: who + fill(' becomes Deceased: {he} leave{s} the league for good, {his} contract ends and the league announces {his} passing and holds memorials.') })
