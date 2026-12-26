@@ -7,6 +7,11 @@
    through HDDynasty.completeTrade (contracts transfer, one transaction record,
    news), so nothing here duplicates them.
 
+   HDControl (scripts/control.js): CPU-to-CPU trades and offers to the user run
+   for 'ai' teams, so a delegated user team trades like any CPU team (its
+   untouchables still respected) and gets no calls; a frozen franchise neither
+   trades nor talks (submit refuses with 'frozen', the Trade Finder skips it).
+
    Stored in the save:
      save.draftPicks = { version, picks: { [id]: Pick } }
        Pick = { id: 'pick-<year>-r<round>-<originalTeamId>' (permanent), year (draft year),
@@ -217,6 +222,7 @@
   var ISSUES = {
     'window-closed': 'Trading is closed until the Finals are over.',
     'teams': 'A trade needs two different teams.',
+    'frozen': 'You control that franchise too: switch to it in Settings › Commissioner Mode, or use Force Trade.',
     'empty': 'Add at least one player or pick.',
     'duplicate': 'An asset is listed twice.',
     'not-on-team': 'is no longer on that roster.',
@@ -361,6 +367,7 @@
     });
     return s.gms;
   }
+  function Ctl() { return typeof HDControl !== 'undefined' ? HDControl : require('./control.js'); }
   function gmOf(save, teamId) {
     if (teamId === save.userTeamId) return { name: save.gm && save.gm.name || 'You', lean: 0, aggression: 1, stubborn: 0, user: true };
     return ensureGMs(save)[teamId] || { name: 'The general manager', lean: 0, aggression: 1, stubborn: 0 };
@@ -1270,7 +1277,7 @@
     var d = deps(), excl = {};
     target.forEach(function (a) { excl[a.id] = true; });
     var cands = tradableAssets(save, buyer, C, excl);
-    var sellerUser = seller === save.userTeamId;
+    var sellerUser = opts.mode !== 'cpu' && seller === save.userTeamId;     // a delegated user team trades like any CPU team
     var bBefore = teamCtx(save, buyer, C, roster(save, buyer)), sBefore = teamCtx(save, seller, C, roster(save, seller));
     // seller's view of each candidate (as if added) and the buyer's cost of giving it
     var sAdd = function (p) { return teamCtx(save, seller, C, roster(save, seller).filter(function (q) { return !target.some(function (t) { return t.id === q.id; }); }).concat([p])); };
@@ -1429,7 +1436,7 @@
     if (!target.length) return { offers: [], reason: 'Select at least one player or pick to offer.' };
     var bad = target.filter(function (a) { return assetIssue(save, a, user, C) || (a.kind === 'player' && store(save).untouchable.indexOf(a.id) !== -1); });
     if (bad.length) return { offers: [], reason: assetName(save, bad[0], user) + ' can’t be offered right now.' };
-    var teams = (save.teams || []).filter(function (t) { return t.id !== user && (!opts.teamId || t.id === opts.teamId); });
+    var teams = (save.teams || []).filter(function (t) { return t.id !== user && !Ctl().frozen(save, t.id) && (!opts.teamId || t.id === opts.teamId); });
     var offers = [];
     teams.forEach(function (t) {
       var res = searchPackage(save, C, user, t.id, target, { mode: 'finder', pref: opts.pref || 'any', position: opts.position, allowEmpty: opts.pref === 'salary' });
@@ -1505,6 +1512,7 @@
     opts = opts || {};
     var C = context(save), user = save.userTeamId, cpuId = deal.teams[0] === user ? deal.teams[1] : deal.teams[0];
     if (deal.teams.indexOf(user) === -1 || !teamById(save, cpuId)) return { ok: false, accepted: false, message: ISSUES.teams, errors: [{ code: 'teams', text: ISSUES.teams }] };
+    if (Ctl().frozen(save, cpuId)) return { ok: false, accepted: false, message: ISSUES.frozen, errors: [{ code: 'frozen', text: ISSUES.frozen }] };
     var s = store(save);
     var prot = deal.assets.filter(function (a) { return a.kind === 'player' && a.from === user && s.untouchable.indexOf(a.id) !== -1; });
     if (prot.length) return { ok: false, accepted: false, message: name(playerById(save, prot[0].id)) + ' is untouchable. Remove the protection first.', errors: [{ code: 'untouchable', text: 'Remove untouchable status first.' }] };
@@ -1746,7 +1754,7 @@
     var pending = s.proposals.filter(function (p) { return p.status === 'pending' && p.kind === 'offer'; }).length;
     if (pending >= CONFIG.maxPending) return null;
     var teams = (save.teams || []).filter(function (t) {
-      if (t.id === user) return false;
+      if (!Ctl().ai(save, t.id)) return false;
       var x = s.teams[t.id];
       return !(x && x.userOffer && Sn.daysBetween(x.userOffer, date) < CONFIG.teamCooldownDays);
     });
@@ -1786,7 +1794,7 @@
   function cpuTrade(save, date, C, r) {
     var s = store(save), user = save.userTeamId, Sn = deps().Season;
     var teams = (save.teams || []).filter(function (t) {
-      if (t.id === user) return false;
+      if (!Ctl().ai(save, t.id)) return false;                 // a delegated user team trades; a frozen one doesn't
       var x = s.teams[t.id];
       return !(x && x.cpuTrade && Sn.daysBetween(x.cpuTrade, date) < CONFIG.cpuCooldownDays);
     });
@@ -1867,7 +1875,7 @@
     if (f > 1) { var left = base * f - Math.min(0.95, base * f); for (var x = 1; x < CONFIG.maxCpuTalks && left > 0; x++) { if (r.chance(Math.min(0.95, left))) extraTalks++; left -= 0.95; } }
     var weekly = Object.keys(s.teams).length === 0 || (save.teams || []).some(function (t) { var x = s.teams[t.id]; return !x || !x.checked || deps().Season.daysBetween(x.checked, date) >= CONFIG.directionDays; });
     if (weekly || wantOffer || wantTrade) { C = context(save); updateDirections(save, date, C); }
-    if (wantOffer) out.offer = userOffer(save, date, C, r);
+    if (wantOffer && Ctl().human(save, save.userTeamId)) out.offer = userOffer(save, date, C, r);   // no calls while it's delegated
     if (wantTrade) { out.trade = cpuTrade(save, date, C, r); }
     if (extraTalks) { C = context(save); if (!wantTrade && !weekly && !wantOffer) updateDirections(save, date, C); }
     for (var e = 0; e < extraTalks; e++) {

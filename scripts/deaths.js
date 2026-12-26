@@ -341,7 +341,7 @@
     var r = S && S.vacate ? S.vacate(save, c.id, date) : null;
     if (ev.kind === 'coach') ev.role = isHead ? 'head coach' : c.role === 'assistant' ? 'assistant coach' : 'coach';
     ev.coach = { coachId: c.id, teamId: teamId || null, head: isHead, interimId: r && r.interim ? r.interim.id : null };
-    if (teamId && teamId !== save.userTeamId) {
+    if (teamId && !Ctl().human(save, teamId)) {
       var Y = save.calendar.seasonYear, off = D().Season.dates(Y).offseason;
       ev.followUp = { teamId: teamId, due: cmp(date, off) >= 0 ? add(date, CONFIG.coachHire) : add(off, CONFIG.coachHire), head: isHead, done: false };
     }
@@ -353,7 +353,7 @@
       var f = e.followUp;
       if (!f || f.done || cmp(date, f.due) < 0) return;
       f.done = date;
-      if (f.teamId === save.userTeamId) return;          // the team changed hands: the user decides
+      if (Ctl().human(save, f.teamId)) return;          // the team changed hands: the user decides
       var S = D().Staff(), C = D().Coaches();
       if (!S || !C || !save.coaches) return;
       var head = C.forTeam(save, f.teamId);
@@ -375,6 +375,7 @@
 
   function story(save, key, s, date) { var NE = D().NE(); return NE && NE.story && save.news ? NE.story(save, key, s, { date: date }) : null; }
   function fill(text, ev) { return D().Personnel.fill(text, { gender: ev.gender }); }
+  function Ctl() { return typeof HDControl !== 'undefined' ? HDControl : require('./control.js'); }
   function importance(save, ev) { return ev.teamId === save.userTeamId || ev.tributes.some(function (t) { return t.teamId === save.userTeamId; }) ? 3 : ev.significant ? 3 : 2; }
   function ageText(ev) { return ev.age != null ? ' ' + ev.name + ' was ' + ev.age + '.' : ''; }
 

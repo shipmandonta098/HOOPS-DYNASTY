@@ -49,6 +49,11 @@
    - Commissioner Mode moving the user to another franchise (commissionerMove): as above ('commissioner'),
      with no news and no welcome; this season isn't reviewed against mandates the GM didn't set; a
      fired GM's pending job offers are dropped (the commissioner chose the job).
+   - Commissioner Mode switching between franchises the user controls (controlMove): the stint ends
+     ('commissioner') and a new one starts, but nothing is reset: the team left keeps its waiver
+     claims and offer sheets, and returning to a franchise restores its GM contract, direction,
+     this season's mandates and its owner's approval (officeState, kept by HDCommissioner). A
+     franchise controlled for the first time starts like commissionerMove (approval 70).
    - Mandates: three per season, set when the season starts — a result goal
      from the owner's own objectives (or the direction's), a financial one
      (luxury tax, profit or attendance by the owner's spending), and one for
@@ -603,33 +608,36 @@
   // The user now runs `teamId` (a new GM deal, a fresh owner relationship); the old team's
   // user-only state is settled: trading block, untouchables and pending offers dropped, waiver
   // claims withdrawn, offer sheets it had to match decided as a CPU team would.
-  function moveTo(save, teamId, reason) {
+  function moveTo(save, teamId, reason, restore) {
+    var ctl = reason === 'control';      // switching between franchises the user controls (Commissioner Mode)
     var g = store(save), d = deps(), old = save.userTeamId, date = today(save), Y = save.calendar.seasonYear;
     if (save.trades) {
       save.trades.block = { players: [], picks: [], preference: save.trades.block && save.trades.block.preference || null, position: null };
       save.trades.untouchable = [];
       (save.trades.proposals || []).forEach(function (p) { if (p.status === 'pending') { p.status = 'invalid'; p.note = 'GM change'; p.resolved = date; } });
     }
-    (save.freeAgents || []).forEach(function (p) { if (p.fa && p.fa.waivers && Array.isArray(p.fa.waivers.claims)) p.fa.waivers.claims = p.fa.waivers.claims.filter(function (x) { return x !== old; }); });
+    if (!ctl) (save.freeAgents || []).forEach(function (p) { if (p.fa && p.fa.waivers && Array.isArray(p.fa.waivers.claims)) p.fa.waivers.claims = p.fa.waivers.claims.filter(function (x) { return x !== old; }); });
     save.userTeamId = teamId;
     if (save.gm) save.gm.teamId = teamId;
     save.teams.forEach(function (t) { t.control = t.id === teamId ? 'human' : 'cpu'; });
-    if (d.FA && d.FA.processSheets) safe(function () { d.FA.processSheets(save, null, true); });
+    if (!ctl && d.FA && d.FA.processSheets) safe(function () { d.FA.processSheets(save, null, true); });
     g.history.push({ teamId: teamId, from: date, to: null, reason: reason });
-    g.contract = { teamId: teamId, startSeason: Y + 1, endSeason: Y + CONFIG.renewYears, signed: date };
-    g.direction = 'auto'; g.directionSince = null;
+    g.contract = restore && restore.contract ? restore.contract : { teamId: teamId, startSeason: Y + 1, endSeason: Y + CONFIG.renewYears, signed: date };
+    g.direction = restore && restore.direction || 'auto'; g.directionSince = restore && restore.directionSince || null;
     g.games = { teamId: teamId, n: userGamesFinal(save) };
-    if (reason === 'hired' || reason === 'commissioner') {
+    if (restore && restore.seasonYear === Y && restore.season) g.seasons[Y] = restore.season;
+    else if (reason === 'hired' || reason === 'commissioner' || ctl) {
       if (reason === 'hired') g.standing = 0;
       g.seasons[Y] = { teamId: teamId, mandates: [], baseline: { firsts: extraFirsts(save) }, reviewed: true, hotSeat: null };
     }
-    var oldOwner = ownerOf(save, old);
+    if (ctl && restore) return;                           // back to a franchise you control: its owner's view stands
+    var oldOwner = ctl ? null : ownerOf(save, old);
     if (oldOwner) oldOwner.confidence = 75;                // a fresh start for whoever replaces you there
     var o = ownerOf(save, teamId);
     if (o) {
       setApproval(save, o, 70);
       o.confidenceHistory = [{ date: date, value: 70 }];
-      if (!o.welcomeMessage && reason !== 'commissioner') o.welcomeMessage = reason === 'hired'
+      if (!o.welcomeMessage && reason !== 'commissioner' && !ctl) o.welcomeMessage = reason === 'hired'
         ? 'Welcome to the organization, ' + (save.gm && save.gm.name || 'GM') + '. We know how your last job ended; we’re giving you a fresh start here. Show us a plan and results.'
         : 'Welcome to the organization, ' + (save.gm && save.gm.name || 'GM') + '. We’re starting from nothing: build us a team through the expansion draft and show us a plan.';
     }
@@ -788,6 +796,25 @@
     moveTo(save, teamId, 'commissioner');
     return { ok: true };
   }
+  /**
+   * Commissioner Mode, several franchises: the user moves to another franchise they control.
+   * Their waiver claims and offer sheets stay with the team they leave; `restore` (from
+   * officeState when they last left `teamId`) brings back its contract, direction, this
+   * season's mandates and the owner's view. -> { ok, office } (office: the state left behind)
+   */
+  function controlMove(save, teamId, restore) {
+    var g = store(save), old = save.userTeamId;
+    if (!teamById(save, teamId) || teamId === old || g.fired) return { ok: false, reason: 'invalid' };
+    var office = officeState(save);
+    var h = g.history[g.history.length - 1];
+    if (h && h.teamId === old && !h.to) { h.to = today(save); h.end = 'commissioner'; }
+    moveTo(save, teamId, 'control', restore || null);
+    return { ok: true, office: office };
+  }
+  function officeState(save) {
+    var g = store(save), Y = save.calendar.seasonYear, cp = function (x) { return x == null ? null : JSON.parse(JSON.stringify(x)); };
+    return { teamId: save.userTeamId, contract: cp(g.contract), direction: g.direction, directionSince: g.directionSince || null, seasonYear: Y, season: cp(g.seasons[Y]) };
+  }
   function blocked(save) { return !!(save.gmOffice && save.gmOffice.fired); }
 
   function overview(save) {
@@ -810,7 +837,7 @@
     VERSION: VERSION, CONFIG: CONFIG, DIRECTIONS: DIRECTIONS, KINDS: KINDS,
     ensure: ensure, store: store, process: process, review: review, onNewSeason: onNewSeason,
     approval: approval, target: target, security: security, mandates: mandates, mandateStatus: mandateStatus, buildMandates: buildMandates,
-    jobOffers: jobOffers, offerInfo: offerInfo, acceptJob: acceptJob, takeExpansion: takeExpansion, commissionerMove: commissionerMove, fire: fire, blocked: blocked,
+    jobOffers: jobOffers, offerInfo: offerInfo, acceptJob: acceptJob, takeExpansion: takeExpansion, commissionerMove: commissionerMove, controlMove: controlMove, officeState: officeState, fire: fire, blocked: blocked,
     directionState: directionState, setDirection: setDirection, effectiveDirection: effectiveDirection, tradeLean: tradeLean,
     capSnapshot: capSnapshot, blockSnapshot: blockSnapshot, inbox: inbox, dismiss: dismiss, overview: overview, isValid: isValid
   };

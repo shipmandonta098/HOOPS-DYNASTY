@@ -95,6 +95,8 @@
    pushed over the roster maximum by their draftees release their least
    valuable players in free agency (HDFreeAgency.trimRosters, at the
    rollover); your roster is yours to set.
+   A pick of a team that isn't 'human' (HDControl: a delegated user team, a
+   frozen franchise) is made by the AI with that team's own scouts.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -668,7 +670,7 @@
     var needs = teamNeeds(save, teamId, D, opts.extra);
     var r = opts.noiseSeed ? deps().R.rng(opts.noiseSeed) : null;
     var best = null;
-    var own = teamId !== save.userTeamId && save.teamOps;          // CPU teams judge by their own scouts
+    var own = !Ctl().human(save, teamId) && save.teamOps;           // CPU teams (and the user's, delegated or frozen) judge by their own scouts
     avail.forEach(function (row, i) {
       var p = own ? view(save, teamId, row.player) : row.player, base = own ? evaluate(p).score : row.score;
       var tv = teamValue(save, teamId, p, base, needs, dir);
@@ -814,6 +816,7 @@
     return { ok: true, year: D, removed: removed, gen: gen };
   }
 
+  function Ctl() { return typeof HDControl !== 'undefined' ? HDControl : require('./control.js'); }
   function current(save) {
     var D = currentYear(save), y = yearRec(save, D);
     if (!y || y.status !== 'in-progress') return null;
@@ -821,7 +824,7 @@
     if (i >= y.order.length) return null;
     var pk = deps().Trades.pickById(save, y.order[i]);
     var n = y.order.slice(0, i + 1).filter(function (id) { var x = deps().Trades.pickById(save, id); return x && x.round === pk.round; }).length;
-    return { index: i, overall: i + 1, round: pk.round, pick: n, pickId: pk.id, ownerId: pk.ownerId, originalTeamId: pk.originalTeamId, user: pk.ownerId === save.userTeamId };
+    return { index: i, overall: i + 1, round: pk.round, pick: n, pickId: pk.id, ownerId: pk.ownerId, originalTeamId: pk.originalTeamId, user: Ctl().human(save, pk.ownerId) };
   }
   /** Picks still to come for a team in the draft under way (or the whole order before it starts). */
   function upcomingFor(save, teamId) {
