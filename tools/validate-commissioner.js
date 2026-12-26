@@ -9,6 +9,10 @@
    afterRestore) and undo points in the save manager. PR3: suspensions (store,
    migration, availability, served games, lift, technical fouls), trade
    requests, farewell announcements, deaths, pregnancy and maternity leave.
+   PR7: held relocation / division plans (refusals, cancel + undo, applied at
+   a real rollover in H), cash through the ledger, hype, captain, locker-room
+   mood (target and expiry), owner edits / replacement, coach edits, firing and
+   hiring another team's coach, GM edits.
    PR6: trade restriction overrides (and what is never overridable), Force
    Trade, untouchables, Require Commissioner Trade Approval (off = identical
    play; held deals, approve, veto, undo, invalidation), protection terms,
@@ -681,6 +685,74 @@ console.log('M) trades and contracts (PR6)');
   ok(ros(ro, U).length === C.ROSTER_CAP && Dy.validateDynasty(ro).valid && owners(ro), '10 days played with a 20-player roster; the save validates');
 })();
 
+console.log('N) teams and staff (PR7)');
+(function () {
+  var Co = require(R + '/scripts/coaches.js'), FF = require(R + '/scripts/franchise-finance.js'), Mo = require(R + '/scripts/morale.js');
+  var s = fresh(true), n = 0;
+  function played(x) { var y = x.calendar.seasonYear, se = x.schedule.seasons[y]; return se && se.games.some(function (g) { return g.status === 'final'; }); }
+  while (!played(s) && n++ < 80) { if (s.gmOffice) s.gmOffice.fired = null; G.advanceDay(s); }
+  var U = s.userTeamId, A = s.teams.filter(function (t) { return t.id !== U; })[1], tid = A.id, Y = s.calendar.seasonYear;
+  ok(D.teamEditLocks(s).city, 'the season has started: city / population / division are locked (' + s.calendar.currentDate + ')');
+  // planned structural changes
+  var ed = function () { return D.editableTeams(s).filter(function (t) { return t.id === tid; })[0]; };
+  var same = s.league.divisions.filter(function (d) { return d.conference === A.conference && d.id !== A.division; })[0];
+  var gamesBefore = JSON.stringify(s.schedule.seasons[Y].games.map(function (g) { return g.homeId + g.awayId + g.date; }));
+  var r = C.saveTeam(s, Object.assign(ed(), { city: 'Albuquerque', division: same.id, name: 'Roadrunners', population: 2200000 }));
+  ok(r.ok && r.planned && A.name === 'Roadrunners' && A.city !== 'Albuquerque' && A.division !== same.id, 'saved: the new name now, the relocation and division held (“' + (r.entry && r.entry.text) + '”)');
+  ok(JSON.stringify(s.schedule.seasons[Y].games.map(function (g) { return g.homeId + g.awayId + g.date; })) === gamesBefore && D.validateDynasty(s).valid && C.isValid(s.commissioner), 'this season’s schedule is untouched; the save validates');
+  var other = s.league.divisions.filter(function (d) { return d.conference !== A.conference; })[0];
+  var x1 = clone(s), bad = C.saveTeam(x1, Object.assign(D.editableTeams(x1).filter(function (t) { return t.id === tid; })[0], { division: other.id }));
+  ok(!bad.ok && /schedul/i.test(bad.errors.division || '') && JSON.stringify(C.teamPlans(x1)) === JSON.stringify(C.teamPlans(s)), 'a change next season couldn’t be scheduled with is refused (' + (bad.errors.division || '').slice(0, 70) + '…)');
+  var x2 = clone(s), cn = C.cancelTeamPlan(x2, tid);
+  ok(cn.ok && !C.teamPlans(x2)[tid] && C.undo(x2, cn.entry.id).ok && C.teamPlans(x2)[tid].city === 'Albuquerque', 'a plan can be canceled, and the cancel undone');
+  var x3 = clone(s), applied = C.applyTeamPlans(x3, Y + 1), A3 = x3.teams.filter(function (t) { return t.id === tid; })[0];
+  ok(applied.length === 1 && A3.city === 'Albuquerque' && A3.division === same.id && A3.population === 2200000 && !C.teamPlans(x3)[tid] && D.validateDynasty(x3).valid, 'applied: ' + applied[0].text);
+  var bp = clone(s.commissioner); bp.teamPlans = { x: { city: 3 } };
+  ok(!C.isValid(bp), 'malformed plans are rejected');
+  // cash, hype
+  var rec = s.finances.teams[tid], sr = rec.seasons[Y], cash0 = rec.cash;
+  function balanced() { var t = s.finances.teams[tid], q = t.seasons[Y], sum = function (o) { return Object.keys(o).reduce(function (a, k) { return a + (o[k] || 0); }, 0); }; return q.openingCash + sum(q.revenue) - sum(q.expenses) === t.cash; }
+  var bal0 = balanced();
+  ok(C.setCash(s, tid, cash0 + 12000000).ok && rec.cash === cash0 + 12000000 && sr.revenue.adjustIn === 12000000 && C.setCash(s, tid, cash0 - 3000000).ok && sr.expenses.adjustOut === 15000000 && balanced() === bal0,
+    'cash up $12M then down to $3M under: booked as league adjustments, the ledger still balances (' + bal0 + ')');
+  ok(!C.setCash(s, tid, rec.cash).ok && !C.setCash(s, tid, 9e9).ok && !C.setHype(s, tid, 101).ok && C.setHype(s, tid, 12.34).ok && rec.hype === 12.3, 'bounds; hype set (12.3)');
+  // chemistry
+  var roster = s.players.filter(function (p) { return p.teamId === tid; }), p0 = roster[5], t0 = Mo.evaluate(s, p0).target;
+  ok(C.setCaptain(s, tid, p0.id).ok && s.morale.captains[tid] === p0.id && !C.setCaptain(s, tid, s.players.filter(function (p) { return p.teamId === U; })[0].id).ok, 'captain named (another team’s player refused)');
+  var mood = C.teamMood(s, tid, -15, 3);
+  var t1 = Mo.evaluate(s, p0).target;
+  ok(mood.ok && mood.players === roster.length && t1 < t0 && Mo.isValid(s), 'a tense locker room lowers every player’s morale target (' + t0 + ' → ' + t1 + ')');
+  var xm = clone(s); for (var d = 0; d < 5; d++) G.advanceDay(xm);
+  var pm = xm.players.filter(function (p) { return p.id === p0.id; })[0];
+  ok(!pm || !Mo.evaluate(xm, pm).factors.some(function (f) { return f.id === 'off-court' && /Tension/.test(f.detail); }), 'the mood ends on its date');
+  ok(!C.teamMood(s, tid, 0, 5).ok && !C.teamMood(s, tid, 25, 5).ok && !C.teamMood(s, tid, 5, 61).ok, 'mood bounds');
+  // owner
+  var ow = C.ownerOf(s, tid), exp0 = JSON.stringify(ow.expectations.financial), pers = D.PERSONALITY_IDS.filter(function (k) { return k !== ow.personality; })[0];
+  var eo = C.editOwner(s, tid, { personality: pers, traits: { spending: 5 }, confidence: 20 });
+  ok(eo.ok && ow.personality === pers && ow.confidence === 20 && JSON.stringify(ow.expectations.financial) !== exp0 && D.validateDynasty(s).valid, 'owner edited; objectives rebuilt for the new personality and spending');
+  ok(!C.editOwner(s, tid, { confidence: 120 }).ok && !C.editOwner(s, tid, { personality: 'evil' }).ok && !C.editOwner(s, tid, { name: 'X' }).ok, 'owner bounds');
+  var rpo = C.replaceOwner(s, tid), no = C.ownerOf(s, tid);
+  ok(rpo.ok && no.id !== ow.id && no.name !== ow.name && no.confidence === 75 && s.owners.length === s.teams.length && D.validateDynasty(s).valid, 'owner replaced: ' + ow.name + ' → ' + no.name);
+  // coaches
+  var hc = Co.forTeam(s, tid), ec = C.editCoach(s, hc.id, { offense: 97, clutch: 3 }, 'post');
+  ok(ec.ok && hc.attributes.offense === 97 && hc.specialty === 'post' && !C.editCoach(s, hc.id, { offense: 0 }).ok && !C.editCoach(s, hc.id, { nope: 5 }).ok, 'coach attributes edited (bounds and unknown keys refused)');
+  var fr = C.changeCoach(s, tid, null), interim = Co.forTeam(s, tid);
+  ok(fr.ok && interim.interim && interim.id !== hc.id && hc.status === 'available' && !C.changeCoach(s, tid, null).ok, 'fired: ' + Co.fullName(interim) + ' is interim (firing an interim is refused)');
+  var B = s.teams.filter(function (t) { return t.id !== U && t.id !== tid; })[2], bc = Co.forTeam(s, B.id);
+  var ph = C.changeCoach(s, tid, bc.id);
+  ok(ph.ok && Co.forTeam(s, tid).id === bc.id && Co.forTeam(s, B.id).interim && interim.role === 'assistant' && !interim.interim, 'hired another team’s coach: they get an interim, our interim returns to the staff');
+  var heads = {}, dupHead = false; Object.keys(s.coaches.byTeam).forEach(function (t) { var id = s.coaches.byTeam[t]; if (heads[id]) dupHead = true; heads[id] = true; });
+  ok(!dupHead && Co.isValid(s) && D.validateDynasty(s).valid, 'no coach heads two teams; coaches and the save validate');
+  // general managers
+  var g0 = C.gmOf(s, tid), eg = C.editGM(s, tid, { name: 'Morgan Vale', lean: -12, aggression: 140, stubborn: 0 }), gm = s.trades.gms[tid];
+  ok(eg.ok && gm.name === 'Morgan Vale' && gm.lean === -0.12 && gm.aggression === 1.4 && gm.stubborn === 0 && !C.editGM(s, tid, { aggression: 300 }).ok, 'CPU GM edited (' + g0.name + ' → Morgan Vale; bounds)');
+  ok(C.editGM(s, U, { name: 'The Commish' }).ok && s.gm.name === 'The Commish' && !C.editGM(s, U, { name: 'Q' }).ok, 'the user’s GM name');
+  var off = clone(s); C.setEnabled(off, false);
+  ok(!C.setCash(off, tid, 1).ok && !C.changeCoach(off, tid, null).ok && !C.editOwner(off, tid, { confidence: 50 }).ok && !C.saveTeam(off, D.editableTeams(off)[0]).ok, 'refused while the mode is off');
+  for (var dd = 0; dd < 10; dd++) G.advanceDay(s);
+  ok(D.validateDynasty(s).valid && C.isValid(s.commissioner), '10 days played after every team / staff action; the save validates');
+})();
+
 console.log('G) recovery snapshots (save manager, localStorage backend)');
 var pending = (function () {
   var mem = {};
@@ -751,10 +823,21 @@ pending.then(function () {
   var fw = teamRoster(s, T)[2], sus = teamRoster(s, T)[3];
   var pr3 = (C.announceRetirement(s, fw.id).ok ? 1 : 0) + (C.suspendPlayer(s, sus.id, 4, 'conduct').ok ? 1 : 0);
   ok(pr2 === 8 && D.validateDynasty(s).valid, 'PR2 actions before the seasons: 3 creations, contract, move, retire, return, family (' + pr2 + ' of 8)');
-  var n0 = s.commissioner.log.length, Y = s.calendar.seasonYear, games = 0, seasons = 0;
+  var n0 = s.commissioner.log.length, Y = s.calendar.seasonYear, games = 0, seasons = 0, pr7 = 0, planTeam = null, planDiv = null;
   for (var k = 0; k < 2; k++) {
     var days = 0, y = s.calendar.seasonYear;
-    while (s.calendar.phase !== 'offseason' && days < 500) { G.advanceDay(s); days++; }
+    while (s.calendar.phase !== 'offseason' && days < 500) {
+      G.advanceDay(s); days++;
+      // PR7, a month in: a relocation and division move held for next season, a coaching change, a new owner, cash
+      if (k === 0 && days === 40 && D.teamEditLocks(s).city) {
+        var pt = s.teams.filter(function (t) { return t.id !== T; })[5], dv = s.league.divisions.filter(function (d) { return d.conference === pt.conference && d.id !== pt.division; })[0];
+        var pe = D.editableTeams(s).filter(function (t) { return t.id === pt.id; })[0];
+        if (C.saveTeam(s, Object.assign(pe, { city: 'Omaha', division: dv.id, population: 1300000 })).planned) { pr7++; planTeam = pt.id; planDiv = dv.id; }
+        if (C.changeCoach(s, pt.id, null).ok) pr7++;
+        if (C.replaceOwner(s, pt.id).ok) pr7++;
+        if (C.setCash(s, pt.id, s.finances.teams[pt.id].cash + 5000000).ok) pr7++;
+      }
+    }
     games += s.schedule.seasons[y].games.filter(function (g) { return g.status === 'final'; }).length;
     if (s.gmOffice) s.gmOffice.fired = null;   // the user GM's job isn't under test
     var r = G.startNextSeason(s);
@@ -769,7 +852,10 @@ pending.then(function () {
   ok(pr3 === 2 && s.retiredPlayers.some(function (q) { return q.id === fw.id; }), 'the player who announced his final season retired at its end');
   var su = require(R + '/scripts/suspensions.js').list(s, sus.id)[0];
   ok(su && su.status === 'served' && su.served === 4, 'the preseason suspension was served in 4 regular-season games');
-  ok(s.commissioner.log.length === n0 && n0 === 34 && C.enabled(s) && C.log(s, { seasonYear: Y }).length === n0, 'the log persists through the rollovers (' + n0 + ' entries, filed under ' + Sn.label(Y) + ')');
+  var pt2 = s.teams.filter(function (t) { return t.id === planTeam; })[0];
+  ok(pr7 === 4 && pt2 && pt2.city === 'Omaha' && pt2.division === planDiv && !C.teamPlans(s)[planTeam] && s.schedule.seasons[Y + 1].teams[planTeam].city === 'Omaha',
+    'the held relocation took effect at the first rollover and next season’s schedule has them in Omaha, in their new division (' + pr7 + ' of 4 PR7 actions)');
+  ok(s.commissioner.log.length === n0 + pr7 + 1 && n0 === 34 && C.enabled(s) && C.log(s, { seasonYear: Y }).length === n0 + pr7 && C.log(s, { seasonYear: Y + 1 }).length === 1, 'the log persists through the rollovers (' + n0 + ' + ' + pr7 + ' entries filed under ' + Sn.label(Y) + ', the plan taking effect under ' + Sn.label(Y + 1) + ')');
   console.log('\n' + (fails ? fails + ' of ' + checks + ' checks FAILED' : 'All ' + checks + ' checks passed') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
   process.exit(fails ? 1 : 0);
 });

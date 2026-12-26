@@ -174,3 +174,14 @@ th.cm-col abbr { color: var(--award-gold); text-decoration: none; }
 .cm-num { width: 7rem; }
 .cm-prot-grid { margin: 0.4rem 0; }
 .cm-draft-dialog { width: min(48rem, calc(100vw - 2rem)); }
+
+/* PR7: Team Management commissioner panel */
+.cm-tp-host { max-width: 55rem; margin-top: 1.5rem; }
+.cm-tp-msg:empty { display: none; }
+.cm-tp-msg { margin: 0 0 0.75rem; padding: 0.5rem 0.75rem; border-left: 3px solid var(--award-gold); background: var(--award-gold-bg); font-size: 0.875rem; }
+.cm-team-panel { border: 1px solid var(--award-gold); border-radius: var(--radius-lg, 0.75rem); padding: 1rem 1.25rem; display: grid; gap: 1.25rem; background: var(--surface); }
+.cm-tp-title { margin: -0.75rem 0 0; font-family: var(--font-display); font-size: 1.25rem; }
+.cm-tp-group { border-top: 1px solid var(--border); padding-top: 0.9rem; display: grid; gap: 0.6rem; }
+.cm-tp-group > legend { float: left; width: 100%; padding: 0; margin-bottom: 0.25rem; font-size: 0.75rem; }
+.cm-tp-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+@media (max-width: 30rem) { .cm-team-panel { padding: 0.85rem; } .cm-tp-actions .hd-btn { flex: 1 1 100%; } }

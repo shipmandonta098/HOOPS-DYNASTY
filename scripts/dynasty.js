@@ -1611,6 +1611,16 @@
     });
   }
 
+  // An owner's objectives rebuilt for their (edited) personality and spending (Commissioner Mode);
+  // the tier still comes from the team's strength, so nothing else about the owner changes.
+  function ownerExpectations(save, t, owner) {
+    var x = deps(), rules = save.league.rules || DEFAULT_RULES, market = x.franchises.marketSize(t.marketSize);
+    var base = { id: owner.id, franchiseId: owner.franchiseId, gender: owner.gender, name: owner.name, title: owner.title, personality: owner.personality,
+      traits: owner.traits, portrait: owner.portrait };
+    return x.ownership.buildOwner(base, t, { gmName: save.gm.name, conferenceName: conferenceName(save, t.conference), marketLabel: market ? market.label : 'local',
+      seed: seedOf(save), seasonGames: rules.seasonGames, isUserTeam: false }).expectations;
+  }
+
   /**
    * Adds a new franchise to a running dynasty (league expansion, scripts/expansion.js): the team,
    * its conference and division, an owner, standings, a head coach and assistants, finances,
@@ -1734,7 +1744,7 @@
    * @param input  an editable team (HDTeams shape) with the team's id
    * @returns {{ ok, errors: { field: message }, changed: [field], regenerated }}
    */
-  function updateTeam(save, input) {
+  function updateTeam(save, input, opts) {
     var T = deps().teams, F = deps().franchises;
     var team = save.teams.filter(function (t) { return t.id === input.id; })[0];
     var result = { ok: false, errors: {}, changed: [], regenerated: false };
@@ -1742,7 +1752,7 @@
     var before = editableTeam(team);
     var next = T.normalize(Object.assign(T.copy(input), { id: team.id, franchiseId: before.franchiseId, overall: before.overall }));
     var errors = T.validateTeam(next, editableTeams(save));
-    var locks = teamEditLocks(save);
+    var locks = opts && opts.ignoreLocks ? {} : teamEditLocks(save);   // ignoreLocks: a commissioner plan (checked now, applied at rollover)
     TEAM_STRUCTURE_FIELDS.forEach(function (k) {
       if (locks[k] && next[k] !== before[k]) errors[k] = 'This can only change between seasons (from the ' + locks.unlocksIn + ' preseason).';
     });
@@ -1777,7 +1787,7 @@
     }
     var Y = save.calendar.seasonYear;
     var season = save.schedule && save.schedule.seasons && save.schedule.seasons[Y];
-    if (structural && season) {
+    if (structural && season && !(opts && opts.noSchedule)) {
       var regen = deps().schedule.regenerateSeason(save, Y);
       if (!regen.regenerated) {
         // put the team back exactly as it was
@@ -3182,7 +3192,7 @@
     archiveRosters: archiveRosters,
     splitArchive: splitArchive,
     joinArchive: joinArchive,
-    editableCopy: editableCopy, successorOwner: successorOwner,
+    editableCopy: editableCopy, successorOwner: successorOwner, ownerExpectations: ownerExpectations, PERSONALITY_IDS: PERSONALITY_IDS,
     defaultDate: defaultDate,
     nextSeasonCalendar: nextSeasonCalendar,
     summarize: summarize,

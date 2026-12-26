@@ -127,14 +127,15 @@
     openingCash: { small: 125000000, medium: 175000000, large: 250000000 },
     defaultCapacity: 18000
   };
-  var REVENUE = ['tickets', 'concessions', 'playoffs', 'broadcast', 'sponsorship', 'merchandise', 'sharingIn', 'taxShare', 'floorShare'];
-  var EXPENSES = ['salaries', 'dead', 'tax', 'floor', 'sharingOut', 'staff', 'arena', 'travel', 'operations'];
+  var REVENUE = ['tickets', 'concessions', 'playoffs', 'broadcast', 'sponsorship', 'merchandise', 'sharingIn', 'taxShare', 'floorShare', 'adjustIn'];
+  var EXPENSES = ['salaries', 'dead', 'tax', 'floor', 'sharingOut', 'staff', 'arena', 'travel', 'operations', 'adjustOut'];
   // ledger lines shown only when they hold money (most teams never see them)
-  var RARE = ['floorShare', 'floor', 'sharingIn', 'sharingOut', 'taxShare'];
+  var RARE = ['floorShare', 'floor', 'sharingIn', 'sharingOut', 'taxShare', 'adjustIn', 'adjustOut'];
   var LABELS = {
     tickets: 'Ticket sales', concessions: 'Concessions & arena', playoffs: 'Playoff gate', broadcast: 'Broadcasting', sponsorship: 'Sponsorship', merchandise: 'Merchandise',
     floorShare: 'Minimum payroll distribution', floor: 'Minimum payroll shortfall',
     sharingIn: 'Revenue sharing received', sharingOut: 'Revenue sharing paid', taxShare: 'Luxury tax distribution',
+    adjustIn: 'League adjustments', adjustOut: 'League adjustments',
     salaries: 'Player salaries', dead: 'Dead money (waived players)', tax: 'Luxury tax', staff: 'Coaching & support staff', arena: 'Arena operations', travel: 'Travel', operations: 'Front office & operations'
   };
   var HYPE_TIERS = [[90, 'Extremely High'], [80, 'High'], [65, 'Strong'], [50, 'Moderate'], [35, 'Low'], [0, 'Very Low']];
@@ -385,6 +386,14 @@
   // the operations figure already pays for Standard budgets: only the difference from Standard is booked
   function opsBudget(save, id) { var T = TO(); return T && save.teamOps ? T.budgetCost(save, id).total - T.standardBudgetCost(save) : 0; }
   /** A one-off expense (e.g. a fired staff member's remaining contract) in the current season's books. */
+  // Commissioner Mode (scripts/commissioner.js): move a team's cash by `delta` through the season's
+  // ledger ('League adjustments' lines), so opening cash + revenue − expenses still equals cash.
+  function adjustCash(save, id, delta) {
+    ensure(save);
+    if (!teamRec(save, id) || !seasonRec(save, id) || !delta) return false;
+    book(save, id, delta > 0 ? 'revenue' : 'expenses', delta > 0 ? 'adjustIn' : 'adjustOut', Math.abs(delta));
+    return true;
+  }
   function bookExpense(save, id, key, amount) { if (EXPENSES.indexOf(key) === -1) return false; ensure(save); book(save, id, 'expenses', key, amount); return true; }
   function annualRevenue(save, id) {
     var A = MODEL.annual, m = market(save, id), t = teamRec(save, id), h = t ? t.hype : 50, k = scale(save);
@@ -690,7 +699,7 @@
   }
 
   return {
-    MODEL: MODEL, LABELS: LABELS, REVENUE: REVENUE, EXPENSES: EXPENSES, RARE: RARE, floorPenaltyMode: floorPenaltyMode, HYPE_TIERS: HYPE_TIERS,
+    adjustCash: adjustCash, MODEL: MODEL, LABELS: LABELS, REVENUE: REVENUE, EXPENSES: EXPENSES, RARE: RARE, floorPenaltyMode: floorPenaltyMode, HYPE_TIERS: HYPE_TIERS,
     ensure: ensure, capHistory: capHistory, inflationStatus: inflationStatus, sharingProjection: sharingProjection, localRevenue: localRevenue, hypeLabel: hypeLabel, hypeTarget: hypeTarget, hypeParts: hypeParts, salaryFloor: salaryFloor, ticketRange: ticketRange,
     capacity: capacity, demandShare: demandShare, projection: projection, recommendedPrice: recommendedPrice, setTicketPrice: setTicketPrice,
     recordGame: recordGame, accrue: accrue, closeSeason: closeSeason, attendanceRanks: attendanceRanks, summary: summary, history: history,
