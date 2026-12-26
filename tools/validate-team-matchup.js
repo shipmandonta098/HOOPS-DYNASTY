@@ -39,7 +39,7 @@ function near(a, b, eps) { return a != null && b != null && Math.abs(a - b) <= (
 function row(st, id) { return st.rows.filter(function (r) { return r.id === id; })[0]; }
 
 var t0 = Date.now();
-var base = D.createDynasty({ leagueName: 'Matchup League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-004' }, F);
+var base = D.createDynasty({ leagueName: 'Matchup League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-004', seed: 'matchup-' + SEED }, F);
 var user = base.userTeamId, N = base.teams.length, Y = base.calendar.seasonYear;
 console.log('League (seed ' + SEED + ') on ' + base.calendar.currentDate + ', ' + N + ' teams');
 
