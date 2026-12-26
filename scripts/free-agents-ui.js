@@ -194,6 +194,13 @@
     var tableHost, msgHost, rowsCache = null;
 
     function rows() { return rowsCache || (rowsCache = FA().available(save, user)); }
+    // Commissioner Mode: "Sign" opens Edit Player's Sign section (the commissioner's terms, roster override)
+    function cmSign(p) {
+      var U = window.HDCommissionerUI;
+      return U && U.signButton ? U.signButton(save, p, function (copy) {
+        return window.HDSaves.update(copy).then(function () { save = copy; rowsCache = null; if (ctx && ctx.replaceSave) ctx.replaceSave(copy); draw(); });
+      }) : null;
+    }
 
     function draw() {
       root.textContent = '';
@@ -545,7 +552,8 @@
             el('td', { class: 'st-col-text', text: FA().roleLabel(r.role) }),
             el('td', { class: 'fa-col-act' }, [el('button', { class: 'hd-btn is-primary fa-negotiate', type: 'button', 'data-fa-negotiate': p.id,
               disabled: r.check.reason === 'sheet-pending', title: r.check.reason === 'sheet-pending' || r.check.reason === 'agent-refuses' ? reasonFor(REASONS, r.check.reason, p) : rfaOther ? 'Offer sheet: ' + (rights ? rights.city + ' ' + rights.name : Pn().pronoun(p, 'possessive') + ' team') + ' can match' : 'Negotiate with ' + name(p),
-              'aria-label': (rfaOther ? 'Offer sheet to ' : 'Negotiate with ') + name(p), text: r.check.reason === 'sheet-pending' ? 'Sheet pending' : r.check.reason === 'agent-refuses' ? 'Won’t talk' : rfaOther ? 'Offer Sheet' : 'Negotiate' })])
+              'aria-label': (rfaOther ? 'Offer sheet to ' : 'Negotiate with ') + name(p), text: r.check.reason === 'sheet-pending' ? 'Sheet pending' : r.check.reason === 'agent-refuses' ? 'Won’t talk' : rfaOther ? 'Offer Sheet' : 'Negotiate' }),
+              cmSign(p)])
           ]);
         }))
       ]);

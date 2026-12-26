@@ -84,6 +84,12 @@
        may be left without a first-round pick in two consecutive future drafts
        in any conveyance scenario (Stepien rule)
      · the trade window
+   Commissioner Mode (scripts/commissioner.js): validate / execute take opts.override =
+   { window, salary, roster, contracts, picks } to lift those restriction groups (OVERRIDES);
+   ownership, duplicates, protections and swaps always apply, and HDDynasty.completeTrade
+   re-checks ownership. With Require Commissioner Trade Approval on, cpuTrade puts an agreed
+   CPU-to-CPU deal in save.commissioner.trades (status pending) instead of executing it;
+   process re-checks held deals daily (window excepted) and marks broken ones invalid.
    Not implemented (no game mechanic): aprons and hard caps, trade exceptions,
    aggregation limits, cash in trades, sign-and-trades, pick swaps.
 
@@ -924,10 +930,24 @@
    * -> { ok, errors: [{ code, text, teamId?, assetId? }], teams: { id: { salaryIn, salaryOut, payrollBefore, payrollAfter,
    *      cap, capSpaceAfter, tax, taxBefore, taxAfter, rosterBefore, rosterAfter, rosterMax, overCap } } }
    */
-  function validate(save, deal, C) {
+  /**
+   * Restrictions Commissioner Mode may lift (opts.override = { window, salary, roster, contracts, picks }).
+   * Ownership, duplicates, the two teams, protections and swaps are never overridable.
+   */
+  var OVERRIDES = {
+    window: ['window-closed'],
+    salary: ['salary-match', 'hard-cap'],
+    roster: ['roster-full', 'roster-min'],
+    contracts: ['ten-day', 'no-trade', 'recently-signed', 'expiring'],
+    picks: ['stepien', 'beyond-horizon', 'encumbered']
+  };
+  function overridden(code, ov) {
+    return !!ov && Object.keys(OVERRIDES).some(function (k) { return ov[k] && OVERRIDES[k].indexOf(code) !== -1; });
+  }
+  function validate(save, deal, C, opts) {
     C = C || context(save);
-    var d = deps(), errors = [], W = tradeWindow(save), teams = (deal && deal.teams) || [];
-    function err(code, text, extra) { errors.push(Object.assign({ code: code, text: text }, extra || {})); }
+    var d = deps(), errors = [], lifted = [], W = tradeWindow(save), teams = (deal && deal.teams) || [], ov = opts && opts.override;
+    function err(code, text, extra) { (overridden(code, ov) ? lifted : errors).push(Object.assign({ code: code, text: text }, extra || {})); }
     if (!W.open) err('window-closed', W.detail);
     if (teams.length !== 2 || teams[0] === teams[1] || !teamById(save, teams[0]) || !teamById(save, teams[1])) { err('teams', ISSUES.teams); return { ok: false, errors: errors, teams: {} }; }
     var assets = (deal.assets || []).filter(function (a) { return a && (a.kind === 'player' || a.kind === 'pick'); });
@@ -963,7 +983,7 @@
       if (cp) err(cp, 'The ' + nm + ' ' + (cp === 'salary-match' ? matchText(C) : ISSUES[cp]), { teamId: tid });
       if (stepien(save, tid, assets, C)) err('stepien', 'The ' + nm + ' ' + ISSUES.stepien, { teamId: tid });
     });
-    return { ok: !errors.length, errors: errors, teams: summary };
+    return { ok: !errors.length, errors: errors, teams: summary, overridden: lifted };
   }
   // New protection terms in a deal: who may attach them, valid terms, and the later picks a rollover
   // could claim (still the original team's, uncommitted, not moving in this deal). Also: a pick this
@@ -1562,7 +1582,7 @@
   function execute(save, deal, opts) {
     opts = opts || {};
     var d = deps(), C = context(save);
-    var v = validate(save, deal, C);
+    var v = validate(save, deal, C, opts.override ? { override: opts.override } : null);
     if (!v.ok) return { completed: false, reason: 'invalid', message: v.errors[0].text, errors: v.errors };
     var id = opts.id || nextId(save, 'tr');
     // headline player first (news and the transaction text lead with him)
@@ -1784,11 +1804,40 @@
         var target = [{ kind: cands[j].a.kind, id: cands[j].a.id }];
         var res = searchPackage(save, C, seller.id, buyer.id, target, { mode: 'cpu', maxSize: 3 });
         if (!res) continue;
+        if (reviewOn(save)) return queueForReview(save, res.deal, date);
         var done = execute(save, res.deal, { source: 'cpu' });
         if (done.completed) return done;
       }
     }
     return null;
+  }
+
+  /* --- Commissioner Mode: AI-to-AI trades held for approval ---------------------------------------- */
+  // Require Commissioner Trade Approval (save.commissioner.tradeApproval, only while the mode is on):
+  // a CPU-to-CPU deal the two GMs agreed goes into save.commissioner.trades instead of executing.
+  // Both teams start their usual cooldown, so the queue doesn't fill with the same pair.
+  function reviewOn(save) { var c = save.commissioner; return !!(c && c.enabled && c.tradeApproval); }
+  function queueForReview(save, deal, date) {
+    var c = save.commissioner, q = c.trades = Array.isArray(c.trades) ? c.trades : [], s = store(save);
+    var item = { id: nextId(save, 'rv'), date: date, teams: deal.teams.slice(), assets: deal.assets.map(function (a) { var o = { kind: a.kind, id: a.id, from: a.from, to: a.to }; if (a.protection) o.protection = a.protection; return o; }),
+      swaps: (deal.swaps || []).map(function (x) { return Object.assign({}, x); }), status: 'pending' };
+    q.push(item);
+    deal.teams.forEach(function (tid) { var t = s.teams[tid] || (s.teams[tid] = {}); t.cpuTrade = date; });
+    return { completed: false, queued: true, item: item };
+  }
+  function reviewDeal(item) { return { teams: item.teams.slice(), assets: item.assets.map(function (a) { return Object.assign({}, a); }), swaps: (item.swaps || []).map(function (x) { return Object.assign({}, x); }) }; }
+  // a held deal was legal on the day it was agreed: the trade window doesn't bar approving it later
+  function reviewCheck(save, item, C) { return validate(save, reviewDeal(item), C, { override: { window: true } }); }
+  function reviewQueue(save) {
+    var c = save.commissioner, q = c && Array.isArray(c.trades) ? c.trades : [];
+    if (!q.length) return;
+    var C = null;
+    q.forEach(function (it) {
+      if (it.status !== 'pending') return;
+      if (!reviewCheck(save, it, C || (C = context(save))).ok) { it.status = 'invalid'; it.resolved = today(save); }
+    });
+    var done = q.filter(function (it) { return it.status !== 'pending'; });
+    if (done.length > CONFIG.keepResolved) { var drop = done.slice(0, done.length - CONFIG.keepResolved); c.trades = q.filter(function (it) { return drop.indexOf(it) === -1; }); }
   }
 
   /**
@@ -1806,6 +1855,7 @@
       if (cmp(date, p.expires) > 0) { p.status = 'expired'; p.resolved = date; }
     });
     var out = { offer: null, trade: null };
+    reviewQueue(save);
     if (!W.open) return out;
     var r = deps().R.rng('trade-day:' + s.seed + ':' + date);
     var m = activity(save, date);
@@ -1901,6 +1951,7 @@
     searchPackage: searchPackage,    submit: submit, respond: respond, execute: execute,   // searchPackage: internal (tools/validate-star-trades.js)
     proposals: proposals, proposalState: proposalState, proposalDeal: proposalDeal, makeDeal: makeDeal, why: why,
     setStatus: setStatus, statusOf: statusOf, setPreference: setPreference, talksLeft: talksLeft,
+    OVERRIDES: OVERRIDES, reviewOn: reviewOn, reviewDeal: reviewDeal, reviewCheck: reviewCheck,
     process: process, tradeFrequency: tradeFrequency, aiTradeCount: aiTradeCount, onNewSeason: onNewSeason, overview: overview, pickBook: pickBook, history: history, isValid: isValid
   };
 });

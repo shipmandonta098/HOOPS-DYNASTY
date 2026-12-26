@@ -183,6 +183,7 @@
     lottery: 'Draft lottery',
     draft: 'Draft',
     picks: 'Draft picks',
+    trades: 'Trades',
     undo: 'Undo'
   });
   var LIMITS = Object.freeze({ heightIn: [60, 96], weightLb: [120, 350], rating: [0, 100], experience: [0, 30], jersey: [0, 99], age: [15, 50] });
@@ -220,7 +221,18 @@
       if (!e || typeof e.id !== 'string' || ids[e.id] || typeof e.type !== 'string' || typeof e.text !== 'string') return false;
       ids[e.id] = true;
       return Array.isArray(e.playerIds) && Array.isArray(e.teamIds) && Array.isArray(e.changes);
-    }) && isForced(c.forced) && isRig(c.lottery) && isDraftForce(c.draftForce);
+    }) && isForced(c.forced) && isRig(c.lottery) && isDraftForce(c.draftForce) && isQueue(c.trades) && (c.tradeApproval === undefined || typeof c.tradeApproval === 'boolean');
+  }
+  // AI-to-AI trades held for approval (scripts/trades.js queueForReview)
+  function isQueue(q) {
+    if (q === undefined) return true;
+    if (!Array.isArray(q)) return false;
+    var ids = {};
+    return q.every(function (it) {
+      if (!it || typeof it.id !== 'string' || ids[it.id] || !Array.isArray(it.teams) || it.teams.length !== 2 || !Array.isArray(it.assets) || typeof it.status !== 'string') return false;
+      ids[it.id] = true;
+      return it.assets.every(function (a) { return a && (a.kind === 'player' || a.kind === 'pick') && typeof a.id === 'string'; });
+    });
   }
   function isRig(r) {
     if (r == null) return true;
@@ -511,9 +523,13 @@
     if (!isInt(salary) || salary < r.min || salary > r.max) errors.salary = 'Salary must be ' + money(r.min) + '–' + money(r.max) + '.';
     if (!isInt(years) || years < 1 || years > my) errors.years = 'Contracts run 1–' + my + ' seasons.';
   }
-  function checkTeam(save, teamId, errors) {
+  // Commissioner roster override: past the league's roster size, up to ROSTER_CAP (the sim's own floor of 5 always holds)
+  var ROSTER_CAP = 20;
+  function rosterLimit(save, override) { var n = save.league.rules.rosterSize; return override ? Math.max(ROSTER_CAP, n) : n; }
+  function checkTeam(save, teamId, errors, override) {
     if (!(save.teams || []).some(function (t) { return t.id === teamId; })) { errors.teamId = 'Choose a team.'; return; }
-    if (rosterOf(save, teamId).length >= save.league.rules.rosterSize) errors.teamId = teamName(save, teamId) + ' already have a full roster (' + save.league.rules.rosterSize + ').';
+    var lim = rosterLimit(save, override);
+    if (rosterOf(save, teamId).length >= lim) errors.teamId = override ? teamName(save, teamId) + ' already have ' + lim + ' players, the most a roster override allows.' : teamName(save, teamId) + ' already have a full roster (' + lim + '). Override the roster limit to go past it.';
   }
   var JERSEYS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35, 40, 41, 42, 43, 44, 45, 50, 51, 55, 77, 88];
 
@@ -577,7 +593,7 @@
     var p = r.next, nm = fullName(p).toLowerCase();
     if (!errors.lastName && people(save).some(function (q) { return fullName(q).toLowerCase() === nm; })) errors.lastName = 'Someone in the league already has that name.';
     if (jersey !== undefined && dest === 'team') { if (!inRange(jersey, LIMITS.jersey)) errors.jerseyNumber = 'Jersey numbers are 0–99.'; else p.jerseyNumber = jersey; }
-    if (dest === 'team') { checkTeam(save, spec.teamId, errors); checkTerms(save, p, spec.salary, spec.years, errors); }
+    if (dest === 'team') { checkTeam(save, spec.teamId, errors, opts && opts.overrideRoster); checkTerms(save, p, spec.salary, spec.years, errors); }
     if (dest === 'draft') {
       var y = save.draft && save.draft.years && save.draft.years[save.calendar.seasonYear + 1];
       if (!y || !(y.status === 'scheduled' || (y.status === 'skipped' && y.noDraft && !y.released))) errors.destination = 'The ' + (save.calendar.seasonYear + 1) + ' draft class isn’t open.';
@@ -690,7 +706,7 @@
     if (!at || at.pool !== 'players') return errs({ _: 'Only rostered players can be moved to another team.' });
     var p = at.p, from = p.teamId;
     if (teamId === from) return errs({ teamId: fullName(p) + ' is already on that team.' });
-    checkTeam(save, teamId, errors);
+    checkTeam(save, teamId, errors, opts && opts.overrideRoster);
     if (rosterOf(save, from).length <= 5) errors.teamId = teamName(save, from) + ' need at least 5 players.';
     if (Object.keys(errors).length) return errs(errors);
     var taken = {};
@@ -727,7 +743,7 @@
     var at = locate(save, id), errors = {};
     if (!at || at.pool !== 'freeAgents') return errs({ _: 'Only free agents can be signed.' });
     if (at.p.fa && at.p.fa.waivers) return errs({ _: fullName(at.p) + ' is on waivers until ' + mod('season').formatDate(at.p.fa.waivers.clears, 'long') + '.' });
-    checkTeam(save, teamId, errors);
+    checkTeam(save, teamId, errors, opts && opts.overrideRoster);
     checkTerms(save, at.p, salary, years, errors);
     if (Object.keys(errors).length) return errs(errors);
     var c = mod('free-agency').sign(save, teamId, id, salary, years, { eventKey: 'cm-sign:' + id + ':' + save.calendar.currentDate });
@@ -1174,6 +1190,196 @@
     return { ok: true, entry: entry };
   }
 
+  /* --- trades and free agency (PR6) --------------------------------------------------- */
+
+  var OVERRIDE_WORDS = { window: 'the trade window', salary: 'salary rules', roster: 'roster limits', contracts: 'contract restrictions', picks: 'pick rules', untouchable: 'untouchable status' };
+  function assetLabel(save, a) {
+    if (a.kind === 'player') { var p = find(save, a.id); return p ? fullName(p) : 'a player'; }
+    var pk = mod('trades').pickById(save, a.id);
+    return pk ? pickName(save, pk) : 'a pick';
+  }
+  /** "X and Y to the CHI; Z to the BOS" */
+  function dealText(save, deal) {
+    return deal.teams.map(function (tid) {
+      var got = deal.assets.filter(function (a) { return a.to === tid; }).map(function (a) { return assetLabel(save, a); });
+      if (!got.length) return null;
+      var list = got.length > 1 ? got.slice(0, -1).join(', ') + ' and ' + got[got.length - 1] : got[0];
+      return list + ' to ' + abbrOf(save, tid);
+    }).filter(Boolean).join('; ');
+  }
+  function cleanOverride(o) {
+    var out = {};
+    Object.keys(OVERRIDE_WORDS).forEach(function (k) { if (o && o[k]) out[k] = true; });
+    return out;
+  }
+  function cleanDeal(deal) {
+    var teams = deal && Array.isArray(deal.teams) ? deal.teams.slice(0, 2) : [];
+    var assets = (deal && Array.isArray(deal.assets) ? deal.assets : []).filter(function (a) { return a && (a.kind === 'player' || a.kind === 'pick') && typeof a.id === 'string'; })
+      .map(function (a) { return { kind: a.kind, id: a.id, from: a.from, to: a.to }; });
+    return { teams: teams, assets: assets };
+  }
+  /**
+   * A commissioner trade's legality with the chosen overrides (the Force Trade dialog's live check).
+   * Acceptance is never asked: a forced trade ignores both teams' willingness. Restrictions are lifted
+   * only group by group (override { window, salary, roster, contracts, picks, untouchable }); ownership,
+   * duplicates, protections and swaps always hold. -> trades.validate's result (+ untouchable errors)
+   */
+  function tradeCheck(save, deal, override) {
+    var T = mod('trades'), d = cleanDeal(deal), ov = cleanOverride(override);
+    var v = T.validate(save, d, null, { override: ov });
+    var user = save.userTeamId, unt = (save.trades && save.trades.untouchable) || [];
+    d.assets.forEach(function (a) {
+      if (a.kind !== 'player' || a.from !== user || unt.indexOf(a.id) === -1) return;
+      var e = { code: 'untouchable', text: assetLabel(save, a) + ' is marked untouchable on your roster.', teamId: user, assetId: a.id };
+      if (ov.untouchable) v.overridden.push(e); else { v.errors.push(e); v.ok = false; }
+    });
+    return v;
+  }
+  function liftedWords(v) {
+    var groups = {}, T = mod('trades');
+    (v.overridden || []).forEach(function (e) {
+      if (e.code === 'untouchable') { groups.untouchable = true; return; }
+      Object.keys(T.OVERRIDES).forEach(function (k) { if (T.OVERRIDES[k].indexOf(e.code) !== -1) groups[k] = true; });
+    });
+    return Object.keys(OVERRIDE_WORDS).filter(function (k) { return groups[k]; }).map(function (k) { return OVERRIDE_WORDS[k]; });
+  }
+  /** Executes a trade between any two teams as built: deal { teams: [a, b], assets: [{ kind, id, from, to }] }. */
+  function forceTrade(save, deal, override, opts) {
+    if (!enabled(save)) return refuse();
+    var d = cleanDeal(deal), v = tradeCheck(save, d, override);
+    if (!v.ok) return { ok: false, errors: { _: v.errors[0].text }, check: v };
+    var moves = d.assets.map(function (a) { return { a: a, label: assetLabel(save, a) }; }), text = dealText(save, d);
+    var r = mod('trades').execute(save, d, { source: 'commissioner', override: cleanOverride(override) });
+    if (!r.completed) return errs({ _: r.message || 'The trade couldn’t be completed.' });
+    var lifted = liftedWords(v);
+    var entry = record(save, { type: 'trades', text: 'Commissioner forced a trade between the ' + teamName(save, d.teams[0]) + ' and the ' + teamName(save, d.teams[1]) + ': ' + text + (lifted.length ? ' (overriding ' + lifted.join(', ') + ')' : '') + '.',
+      playerIds: d.assets.filter(function (a) { return a.kind === 'player'; }).map(function (a) { return a.id; }), teamIds: d.teams.slice(),
+      changes: moves.map(function (m) { return { key: m.a.kind + ':' + m.a.id, label: m.label, before: m.a.from, after: m.a.to, shownBefore: teamName(save, m.a.from), shownAfter: teamName(save, m.a.to) }; }),
+      undo: restoreUndo(opts) });
+    return { ok: true, entry: entry, transaction: r.transaction };
+  }
+
+  /* Require Commissioner Trade Approval */
+  function setTradeApproval(save, on) {
+    if (!enabled(save)) return refuse();
+    var c = ensure(save), was = !!c.tradeApproval;
+    if (was === !!on) return errs({ _: 'Already ' + (on ? 'on' : 'off') + '.' });
+    var undoRec = storeUndo('tradeApproval', c.tradeApproval);
+    c.tradeApproval = !!on;
+    var entry = record(save, { type: 'trades', text: on ? 'Commissioner turned on trade approval: AI-to-AI trades now wait for review.' : 'Commissioner turned off trade approval: AI-to-AI trades go through on their own again.',
+      changes: [{ key: 'tradeApproval', label: 'trade approval', before: was, after: !!on, shownBefore: was ? 'on' : 'off', shownAfter: on ? 'on' : 'off' }], undo: undoRec });
+    return { ok: true, entry: entry };
+  }
+  /** The approval queue, newest first: [{ item, deal, text, check }] (check: legality today, window excepted). */
+  function tradeQueue(save, opts) {
+    var T = mod('trades'), q = (save.commissioner && save.commissioner.trades) || [], C = null;
+    return q.slice().reverse().filter(function (it) { return !(opts && opts.pending) || it.status === 'pending'; }).map(function (it) {
+      var deal = T.reviewDeal(it);
+      return { item: it, deal: deal, text: dealText(save, deal), check: it.status === 'pending' ? T.reviewCheck(save, it, C || (C = T.context(save))) : null };
+    });
+  }
+  /** action 'approve' (the trade executes now) | 'veto' (it never happens; no news). */
+  function reviewTrade(save, id, action, opts) {
+    if (!enabled(save)) return refuse();
+    var T = mod('trades'), c = ensure(save), q = c.trades || [], it = q.filter(function (x) { return x.id === id; })[0];
+    if (!it || it.status !== 'pending') return errs({ _: 'That trade is no longer waiting for review.' });
+    var deal = T.reviewDeal(it), text = dealText(save, deal), between = 'the ' + teamName(save, it.teams[0]) + ' and the ' + teamName(save, it.teams[1]), date = save.calendar.currentDate;
+    var base = { playerIds: deal.assets.filter(function (a) { return a.kind === 'player'; }).map(function (a) { return a.id; }), teamIds: it.teams.slice() };
+    if (action === 'veto') {
+      var undoRec = storeUndo('trades', q);
+      it.status = 'vetoed'; it.resolved = date;
+      return { ok: true, entry: record(save, Object.assign(base, { type: 'trades', text: 'Commissioner vetoed a proposed trade between ' + between + ' (' + text + ').',
+        changes: [{ key: 'review:' + id, label: 'proposed trade', before: 'pending', after: 'vetoed', shownBefore: 'pending', shownAfter: 'vetoed' }], undo: undoRec })) };
+    }
+    if (action !== 'approve') return errs({ _: 'Approve or veto.' });
+    var v = T.reviewCheck(save, it);
+    if (!v.ok) { it.status = 'invalid'; it.resolved = date; return errs({ _: 'This trade is no longer valid: ' + v.errors[0].text }); }
+    var r = T.execute(save, deal, { source: 'cpu', override: { window: true } });
+    if (!r.completed) return errs({ _: r.message || 'The trade couldn’t be completed.' });
+    it.status = 'approved'; it.resolved = date; it.txId = r.transaction && r.transaction.id;
+    return { ok: true, transaction: r.transaction, entry: record(save, Object.assign(base, { type: 'trades', text: 'Commissioner approved a trade between ' + between + ' (' + text + ').',
+      changes: [{ key: 'review:' + id, label: 'proposed trade', before: 'pending', after: 'approved', shownBefore: 'pending', shownAfter: 'approved' }], undo: restoreUndo(opts) })) };
+  }
+
+  /** Sets (or replaces) the protection terms on a pick another team holds, before they resolve. spec null = remove. */
+  function setProtection(save, pickId, spec, opts) {
+    if (spec == null) return removeProtection(save, pickId, opts);
+    if (!enabled(save)) return refuse();
+    var lp = livePick(save, pickId), pk = lp.pick, P = mod('pick-protections'), T = mod('trades');
+    if (!pk) return errs({ _: lp.error });
+    if (pk.ownerId === pk.originalTeamId) return errs({ _: 'A pick its original team holds can’t carry protection.' });
+    if (pk.resolution) return errs({ _: 'Its protection has already been resolved.' });
+    if (T.swapOf(save, pickId)) return errs({ _: 'It’s part of a pick swap, so it can’t be protected.' });
+    var y = mod('draft').yearRec(save, pk.year);
+    if (y && (y.protectionsSettled || y.order)) return errs({ _: 'The ' + pk.year + ' draft order is official: protections have been settled.' });
+    var bad = P.validate(spec, { round: pk.round, teams: (save.teams || []).length });
+    if (bad) return errs({ _: bad });
+    var norm = P.normalize(spec);
+    if (norm.kind === 'lottery' && !mod('draft-rules').lotteryOn(save.league.rules)) return errs({ _: 'Lottery protection needs a draft lottery (League Rules › Draft & Lottery).' });
+    var cur = P.normalize(pk.protection);
+    if (cur && P.label(cur) === P.label(norm)) return errs({ _: 'Already set that way.' });
+    var was = cur ? P.label(cur) : 'Unprotected', now = P.label(norm);
+    pk.protection = Object.assign({}, norm, { agreed: save.calendar.currentDate, commissioner: true });
+    var entry = record(save, { type: 'picks', text: 'Commissioner set ' + pickName(save, pk) + ' (held by the ' + teamName(save, pk.ownerId) + ') to ' + now.charAt(0).toLowerCase() + now.slice(1) + '.',
+      teamIds: [pk.ownerId, pk.originalTeamId], changes: [{ key: 'protection:' + pickId, label: pickName(save, pk), before: was, after: now, shownBefore: was, shownAfter: now }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  /* dead money (scripts/contracts.js: c.dead [{ seasonYear, teamId, amount }] is the cap charge; y.payable the cash owed) */
+  function deadMoney(save, teamId) {
+    var Y = save.calendar.seasonYear, all = (save.contracts && save.contracts.contracts) || {}, out = [];
+    Object.keys(all).forEach(function (cid) {
+      var c = all[cid];
+      if (c.status !== 'waived' && c.status !== 'bought-out') return;
+      (c.dead || []).forEach(function (d) {
+        if (d.seasonYear < Y || (teamId && d.teamId !== teamId)) return;
+        var y = (c.years || []).filter(function (x) { return x.seasonYear === d.seasonYear; })[0], p = find(save, c.playerId);
+        out.push({ contractId: cid, playerId: c.playerId, name: p ? fullName(p) : '—', teamId: d.teamId, seasonYear: d.seasonYear, amount: d.amount,
+          min: y ? (y.paid || 0) : 0, max: y ? Math.max(y.salary, d.amount) : d.amount, status: c.status });
+      });
+    });
+    return out.sort(function (a, b) { return a.seasonYear - b.seasonYear || b.amount - a.amount; });
+  }
+  /** New dead-money amount for one season (cap charge and cash owed together): at least what was already paid, at most that season's salary; 0 removes it. */
+  function editDeadMoney(save, contractId, seasonYear, amount, opts) {
+    if (!enabled(save)) return refuse();
+    var row = deadMoney(save).filter(function (x) { return x.contractId === contractId && x.seasonYear === seasonYear; })[0];
+    if (!row) return errs({ _: 'No dead money for that season.' });
+    if (!isInt(amount) || amount < row.min || amount > row.max) return errs({ amount: 'Between ' + money(row.min) + (row.min ? ' (already paid)' : '') + ' and ' + money(row.max) + '.' });
+    if (amount === row.amount) return errs({ amount: 'That’s the current amount.' });
+    var c = save.contracts.contracts[contractId], d = c.dead.filter(function (x) { return x.seasonYear === seasonYear && x.teamId === row.teamId; })[0];
+    var y = c.years.filter(function (x) { return x.seasonYear === seasonYear; })[0];
+    if (amount === 0) c.dead = c.dead.filter(function (x) { return x !== d; }); else d.amount = amount;
+    if (y) y.payable = amount;
+    var lab = mod('season').label(seasonYear);
+    var entry = record(save, { type: 'contract', text: 'Commissioner ' + (amount === 0 ? 'removed the ' + lab + ' dead money the ' + teamName(save, row.teamId) + ' owe ' + row.name + ' (' + money(row.amount) + ')' : 'changed the ' + lab + ' dead money the ' + teamName(save, row.teamId) + ' owe ' + row.name + ' from ' + money(row.amount) + ' to ' + money(amount)) + '.',
+      playerIds: [row.playerId], teamIds: [row.teamId], changes: [{ key: 'dead.' + contractId + '.' + seasonYear, label: lab + ' dead money', before: row.amount, after: amount, shownBefore: money(row.amount), shownAfter: money(amount) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  /** Grants a hardship exception: `spots` extra roster spots for hardship 10-day deals through `days` days (regular season). */
+  function grantHardship(save, teamId, spots, days, opts) {
+    if (!enabled(save)) return refuse();
+    var FA = mod('free-agency'), R = FA.hardshipRules(save), date = save.calendar.currentDate, errors = {};
+    if (!R.on) return errs({ _: 'Hardship exceptions are off (League Rules › Financial Rules; they also need 10-day contracts).' });
+    if (save.calendar.phase !== 'regular-season') return errs({ _: 'Hardship exceptions are for the regular season.' });
+    if (!(save.teams || []).some(function (t) { return t.id === teamId; })) errors.teamId = 'Choose a team.';
+    if (!isInt(spots) || spots < 1 || spots > R.maxSpots) errors.spots = '1–' + R.maxSpots + ' spots.';
+    if (!isInt(days) || days < 1 || days > 60) errors.days = '1–60 days.';
+    if (Object.keys(errors).length) return errs(errors);
+    var until = mod('season').addDays(date, days), st = FA.hardshipStatus(save, teamId, date), a = st.approval;
+    if (a) { a.spots = Math.max(a.spots, spots); a.commissioner = true; a.until = a.until && mod('season').compareDates(a.until, until) > 0 ? a.until : until; }
+    else {
+      var H = save.hardship = save.hardship || { version: 1, teams: {} }, list = H.teams[teamId] = H.teams[teamId] || [];
+      a = { id: 'hs-' + teamId + '-' + date + '-cm', date: date, seasonYear: save.calendar.seasonYear, players: [], spots: spots, signings: [], ended: null, commissioner: true, until: until };
+      list.push(a);
+      mod('transactions').log(save, { type: 'hardship-approved', key: 'hardship:' + a.id, date: date, toTeamIds: [teamId], meta: { spots: a.spots, players: [], maternity: [] } });
+    }
+    var entry = record(save, { type: 'roster', text: 'Commissioner granted the ' + teamName(save, teamId) + ' a hardship exception: +' + a.spots + ' roster spot' + (a.spots > 1 ? 's' : '') + ' for hardship 10-day deals through ' + mod('season').formatDate(a.until, 'long') + '.',
+      teamIds: [teamId], changes: [{ key: 'hardship.' + teamId, label: 'hardship spots', before: st.spots || 0, after: a.spots, shownBefore: String(st.spots || 0), shownAfter: String(a.spots) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry, approval: a };
+  }
+
   /* --- undo ----------------------------------------------------------------------- */
   function canUndo(save, id) {
     var c = save.commissioner;
@@ -1233,6 +1439,9 @@
     FORCE_MODES: FORCE_MODES, forceOutcome: forceOutcome, forcedFor: forcedFor, canForce: canForce,
     lotteryInfo: lotteryInfo, rigLottery: rigLottery, resetLottery: resetLottery, reassignPick: reassignPick, removeProtection: removeProtection, voidSwap: voidSwap,
     forcePick: forcePick, draftPick: draftPick, removeProspect: removeProspect, regenerateClass: regenerateClass,
+    OVERRIDE_WORDS: OVERRIDE_WORDS, ROSTER_CAP: ROSTER_CAP, rosterLimit: rosterLimit, tradeCheck: tradeCheck, forceTrade: forceTrade, dealText: dealText,
+    setTradeApproval: setTradeApproval, tradeQueue: tradeQueue, reviewTrade: reviewTrade, setProtection: setProtection,
+    deadMoney: deadMoney, editDeadMoney: editDeadMoney, grantHardship: grantHardship,
     // Create Player's live preview: a randomPlayer record with editPlayer-style changes (nothing is saved)
     previewNew: function (save, p, ch, destination) { ch = Object.assign({}, ch || {}); delete ch.jerseyNumber; return prepare(save, p, ch, destination === 'draft' ? 'prospects' : 'freeAgents'); }
   };
