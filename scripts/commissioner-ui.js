@@ -33,6 +33,10 @@
    HDCommissionerUI.indicator(save) -> boolean (the shell shows the gold
      "Commissioner Mode Active" tag when true)
    HDCommissionerUI.confirm({ title, message, confirmLabel, danger }) -> Promise<boolean>
+   League administration (PR8, Settings): adminTools(save, host, status) inside
+   settingsSection: franchise control, free agents, the draft (class, every
+   future pick via pickDialog), expansion (withdraw, protected lists),
+   restricted settings (apply now), pending actions.
    Teams (PR7, Team Management): saveTeam(save, team, persist) (held city /
    population / division changes), teamPanel(save, teamId, persist, say)
    (planned changes, finances and fans, chemistry, owner, head coach, GM).
@@ -124,6 +128,9 @@
       }).catch(function () { snapList.textContent = ''; snapList.appendChild(el('li', { class: 'cm-muted', text: 'Recovery points aren’t available in this browser.' })); });
     }
     loadSnaps();
+
+    // league administration (PR8)
+    if (on) sec.appendChild(adminTools(save, host, status));
 
     // discipline: the season's technical fouls and active suspensions
     if (on) sec.appendChild(disciplineBox(save));
@@ -1498,6 +1505,160 @@
       el('p', { class: 'hd-eyebrow cm-eyebrow', text: 'Commissioner' }),
       el('h2', { class: 'cm-tp-title', text: t.fullName })
     ].concat(sections));
+  }
+
+  /* --- League administration (PR8, Settings › Commissioner Mode) ------------------------------ */
+
+  /**
+   * Admin tools: franchise control, free agents, the draft (class and every future pick), expansion
+   * (withdraw, any team's protected list), scheduled rule changes that can apply now, pending actions.
+   * Each action runs on a copy first (runAction); the settings screen saves and redraws with its result.
+   */
+  function adminTools(save, host, status) {
+    var id = 'cm-ad' + (++uid), pend = null;
+    function persist(copy) { pend = copy; return Promise.resolve(); }
+    function say(msg) { if (pend) { var c = pend; pend = null; host.persist(c, msg); } else status.textContent = msg; }
+    function go(run, o, after) {
+      runAction(save, run, persist, o).then(function (r) {
+        if (r.cancelled) return;
+        if (!r.ok) { status.textContent = errText(r) || (r.errors && r.errors[Object.keys(r.errors)[0]]) || 'That couldn’t be done.'; return; }
+        say(doneText(r) + (after ? after(r) : ''));
+      }).catch(function () { status.textContent = 'The change couldn’t be saved.'; });
+    }
+    function group(title, hint, kids) {
+      return el('fieldset', { class: 'cm-group cm-ad-group' }, [el('legend', { class: 'cm-legend', text: title })].concat(hint ? [el('p', { class: 'cm-hint', text: hint })] : [], kids));
+    }
+    var box = el('div', { class: 'cm-admin' }, [el('h3', { class: 'cm-sub', text: 'League administration' }),
+      el('p', { class: 'cm-text', text: 'Administrative tools for the whole league. Nothing here resets the dynasty: seasons, records, stats and history stay as they are.' })]);
+    var X = window.HDExpansion, Tr = window.HDTrades, DRu = window.HDDraftRules, D = window.HDDynasty;
+
+    // franchise control
+    var tSel = teamSelect(save, id + '-team', null, save.userTeamId);
+    box.appendChild(group('Franchise control', 'Run another franchise from today. Your GM’s career, reputation and history carry on; the team you leave is run by its own front office.', [
+      el('div', { class: 'cm-row' }, [labeled(id + '-team', 'Franchise', tSel), el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-ad-switch': '', text: 'Switch control' })])
+    ]));
+
+    // free agents
+    var G = C().GENERATE, nIn = el('input', { class: 'hd-input cm-ad-num', type: 'number', id: id + '-n', min: String(G.min), max: String(G.max), step: '1', value: '5', inputmode: 'numeric' });
+    box.appendChild(group('Free agents', 'Random players of every position and level, added to free agency with agents and asking prices like anyone else.', [
+      el('div', { class: 'cm-row' }, [labeled(id + '-n', 'Players (' + G.min + '–' + G.max + ')', nIn), el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-ad-gen': '', text: 'Generate free agents' })])
+    ]));
+
+    // the draft: the coming class and every pick still to be made
+    var DY = save.calendar.seasonYear + 1, picks = Tr && Tr.picks ? Object.keys(Tr.picks(save)).map(function (k) { return Tr.picks(save)[k]; }).filter(function (k) { return k.status === 'active'; }) : [];
+    var years = picks.map(function (k) { return k.year; }).filter(function (y, i, a) { return a.indexOf(y) === i; }).sort();
+    var ySel = el('select', { class: 'hd-select', id: id + '-yr' }, years.map(function (y) { return el('option', { value: String(y), text: y + ' draft' }); }));
+    var pickList = el('div', { class: 'cm-ad-picks' });
+    function drawPicks() {
+      pickList.textContent = '';
+      var Y = Number(ySel.value), rows = picks.filter(function (k) { return k.year === Y; }).sort(function (a, b) { return a.round - b.round || (abbr(save, a.originalTeamId) < abbr(save, b.originalTeamId) ? -1 : 1); });
+      if (!rows.length) { pickList.appendChild(el('p', { class: 'cm-muted', text: 'No picks.' })); return; }
+      pickList.appendChild(el('div', { class: 'hd-table-wrap cm-ad-table-wrap' }, [el('table', { class: 'hd-table cm-ad-table' }, [
+        el('thead', null, [el('tr', null, [el('th', { scope: 'col', text: 'Pick' }), el('th', { scope: 'col', text: 'Owner' }), el('th', { scope: 'col', text: 'Terms' }), el('th', { scope: 'col', class: 'cm-col', text: '' })])]),
+        el('tbody', null, rows.map(function (k) {
+          var terms = [k.protection && window.HDPickProtections ? window.HDPickProtections.short(k.protection) : null].filter(Boolean).join(' · ') || '—';
+          return el('tr', null, [el('td', { text: abbr(save, k.originalTeamId) + ' ' + DRu.roundShort(k.round) }), el('td', { text: full(save, k.ownerId) }), el('td', { text: terms }),
+            el('td', { class: 'cm-col' }, [el('button', { class: 'hd-btn cm-btn-gold tr-mini', type: 'button', 'data-cm-ad-pick': k.id, 'aria-haspopup': 'dialog', 'aria-label': 'Edit ' + abbr(save, k.originalTeamId) + ' ' + k.year + ' ' + DRu.roundShort(k.round) + ' round pick', text: 'Edit' })])]);
+        }))
+      ])]));
+    }
+    ySel.addEventListener('change', drawPicks);
+    var cy = save.draft && save.draft.years && save.draft.years[DY];
+    var canRegen = !!(cy && (cy.status === 'scheduled' || (cy.status === 'skipped' && cy.noDraft && !cy.released)));
+    box.appendChild(group('Draft', 'Only the coming class exists: later classes are generated when their season begins. Pick owners, protections and swaps for every draft still to come are edited here or in the Draft tab.', [
+      el('div', { class: 'cm-row' }, canRegen ? [el('button', { class: 'hd-btn cm-btn-danger', type: 'button', 'data-cm-ad-regen': '', text: 'Regenerate the ' + DY + ' class' })]
+        : [el('span', { class: 'cm-muted', text: 'The ' + DY + ' class can’t be regenerated now (its draft has started or is over).' })]),
+      years.length ? el('div', { class: 'cm-row' }, [labeled(id + '-yr', 'Picks', ySel)]) : el('p', { class: 'cm-muted', text: 'No draft picks to edit.' }),
+      pickList
+    ]));
+    if (years.length) drawPicks();
+
+    // expansion
+    var xa = C().expansionAdmin(save);
+    if (xa.length) {
+      var kids = [el('ul', { class: 'cm-ad-list' }, xa.map(function (a) {
+        var f = a.franchise, nm = window.HDTeams.fullName(f.team);
+        return el('li', { class: 'cm-ad-item' }, [el('span', null, [el('strong', { text: nm }), el('span', { class: 'cm-muted', text: ' · joins ' + Sn().label(f.inaugural) + (a.draft ? ' · ' + (a.draft.status === 'protection' ? 'protection period' : 'expansion draft ' + a.draft.status) : '') })]),
+          a.cancel ? el('button', { class: 'hd-btn cm-btn-danger tr-mini', type: 'button', 'data-cm-ad-xcancel': f.id, 'data-name': nm, text: 'Withdraw' }) : el('span', { class: 'cm-muted', text: 'Its expansion draft has started.' })]);
+      }))];
+      var S = X.processingSeason(save), dr = S && X.draftOf(save, S);
+      if (dr && dr.status === 'protection') {
+        var pSel = el('select', { class: 'hd-select', id: id + '-pt' }, Object.keys(dr.lists).map(function (tid) { return el('option', { value: tid, text: full(save, tid) }); }));
+        var plist = el('div', { class: 'cm-ad-protect' });
+        var drawProt = function () {
+          plist.textContent = '';
+          var tid = pSel.value, L = dr.lists[tid], roster = save.players.filter(function (p) { return p.teamId === tid && X.eligible(save, p, S); }).sort(function (a, b) { return b.overall - a.overall; });
+          var count = el('p', { class: 'cm-hint', role: 'status', 'aria-live': 'polite' });
+          var upd = function () { var n = plist.querySelectorAll('[data-cm-ad-prot]:checked').length; count.textContent = n + ' of ' + dr.rules.protect + ' protected' + (L.confirmed ? ' · list confirmed' : '') + (L.by === 'commissioner' ? ' · set by the commissioner' : ''); };
+          plist.appendChild(el('ul', { class: 'cm-ad-checks' }, roster.map(function (p) {
+            var cid = id + '-pp-' + p.id.replace(/[^a-z0-9]/gi, '');
+            return el('li', { class: 'cm-check' }, [el('input', { type: 'checkbox', id: cid, 'data-cm-ad-prot': p.id, checked: L.ids.indexOf(p.id) !== -1 }),
+              el('label', { for: cid, text: window.HDPlayerIdentity.fullName(p) + ' · ' + p.position + ' · ' + p.overall + ' OVR · age ' + p.age })]);
+          })));
+          plist.appendChild(count);
+          plist.appendChild(el('div', { class: 'cm-row' }, [el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-ad-protsave': tid, text: 'Save protected list' })]));
+          plist.addEventListener('change', upd); upd();
+        };
+        pSel.addEventListener('change', drawProt);
+        kids.push(el('div', { class: 'cm-row' }, [labeled(id + '-pt', 'Protected list', pSel)]), plist);
+        setTimeout(drawProt, 0);
+      }
+      box.appendChild(group('Expansion', 'Franchises are created, edited and approved in the Expansion tab. Here an approved franchise can be withdrawn until its expansion draft starts, and any team’s protected list changed during the protection period (confirmed or not).', kids));
+    }
+
+    // scheduled rule changes
+    var rg = C().ruleGroups(save), names = D.RULE_LABELS || {};
+    box.appendChild(group('Restricted league settings', 'Rule changes made in Settings that wait for next season. Some can be brought into the season under way.', [
+      rg.length ? el('ul', { class: 'cm-ad-list' }, rg.map(function (g) {
+        var vals = D.nextSeasonRules(save);
+        return el('li', { class: 'cm-ad-item' }, [el('span', null, [el('strong', { text: g.label }), el('span', { class: 'cm-muted', text: ': ' + g.keys.map(function (k) { return (names[k] || k) + ' → ' + (D.ruleValueLabel ? D.ruleValueLabel(k, vals[k]) : vals[k]); }).join(', ') })].concat(g.can ? [] : [el('span', { class: 'cm-hint', text: g.reason })])),
+          g.can ? el('button', { class: 'hd-btn cm-btn-gold tr-mini', type: 'button', 'data-cm-ad-rules': g.group, 'data-label': g.label, text: 'Apply now' }) : null]);
+      })) : el('p', { class: 'cm-muted', text: 'No rule changes are waiting for next season.' })
+    ]));
+
+    // pending commissioner actions
+    var pa = C().pendingActions(save);
+    box.appendChild(group('Pending commissioner actions', 'What you’ve set up that hasn’t happened yet.', [
+      pa.length ? el('ul', { class: 'cm-ad-list' }, pa.map(function (a) {
+        return el('li', { class: 'cm-ad-item' }, [el('span', { text: a.text }), a.kind === 'trade' ? el('span', { class: 'cm-muted', text: 'Approve or veto it in Trades › Review queue.' })
+          : el('button', { class: 'hd-btn tr-mini', type: 'button', 'data-cm-ad-cancel': a.kind, 'data-id': a.id, text: 'Cancel' })]);
+      })) : el('p', { class: 'cm-muted', text: 'Nothing pending.' })
+    ]));
+
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      var v;
+      if (b.hasAttribute('data-cm-ad-switch')) {
+        var to = tSel.value;
+        go(function (c, o) { return C().switchFranchise(c, to, o); }, { structural: true, label: 'Switch to the ' + full(save, to),
+          confirm: { title: 'Run the ' + full(save, to) + '?', confirmLabel: 'Switch control', message: 'From today you run the ' + full(save, to) + '. The ' + full(save, save.userTeamId) + ' are run by their own front office; your trading block, offers and waiver claims there are dropped.' } });
+      } else if (b.hasAttribute('data-cm-ad-gen')) {
+        var n = Number(nIn.value);
+        go(function (c, o) { return C().generateFreeAgents(c, n, o); }, { structural: true, label: 'Generate free agents' });
+      } else if (b.hasAttribute('data-cm-ad-regen')) {
+        go(function (c, o) { return C().regenerateClass(c, o); }, { structural: true, label: 'Regenerate the ' + DY + ' class',
+          confirm: { title: 'Regenerate the ' + DY + ' class?', danger: true, confirmLabel: 'Regenerate', message: 'Every prospect in the class is replaced by a new one; scouting and Big Board rankings start over.' } });
+      } else if ((v = b.getAttribute('data-cm-ad-pick'))) {
+        pickDialog(save, v, persist, say);
+      } else if ((v = b.getAttribute('data-cm-ad-xcancel'))) {
+        var fid = v, nm = b.getAttribute('data-name');
+        go(function (c, o) { return C().cancelExpansion(c, fid, o); }, { structural: true, label: 'Withdraw the ' + nm,
+          confirm: { title: 'Withdraw the ' + nm + '?', danger: true, confirmLabel: 'Withdraw', message: 'The league withdraws its approval: the franchise won’t join, and its place in the expansion draft goes.' } },
+          function (r) { return r.warnings && r.warnings.length ? ' Next season can’t start until this is fixed: ' + r.warnings[0] : ''; });
+      } else if ((v = b.getAttribute('data-cm-ad-protsave'))) {
+        var tid = v, ids = Array.prototype.map.call(box.querySelectorAll('[data-cm-ad-prot]:checked'), function (x) { return x.getAttribute('data-cm-ad-prot'); });
+        go(function (c, o) { return C().setExpansionProtection(c, tid, ids, o); }, { structural: true, label: 'Protected list' });
+      } else if ((v = b.getAttribute('data-cm-ad-rules'))) {
+        var gp = v, lb = b.getAttribute('data-label');
+        go(function (c, o) { return C().applyRulesNow(c, gp, o); }, { structural: true, label: 'Apply ' + lb + ' now',
+          confirm: { title: 'Apply the ' + lb.toLowerCase() + ' changes now?', confirmLabel: 'Apply now', message: 'They take effect this season instead of next.' } });
+      } else if ((v = b.getAttribute('data-cm-ad-cancel'))) {
+        var kind = v, pid = b.getAttribute('data-id');
+        go(function (c, o) { return C().cancelPending(c, kind, pid, o); }, { label: 'Cancel a pending action' });
+      }
+    });
+    return box;
   }
 
   window.HDCommissionerUI = { tag: tag, tradesBar: tradesBar, forceTradeDialog: forceTradeDialog, reviewDialog: reviewDialog, financesBar: financesBar, deadMoneyDialog: deadMoneyDialog,

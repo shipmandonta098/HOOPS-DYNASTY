@@ -175,7 +175,8 @@
     portraits: 'HDPortraits', 'player-bio': 'HDPlayerBio', 'player-career': 'HDPlayerCareer', random: 'HDRandom', personnel: 'HDPersonnel', 'financial-rules': 'HDFinancialRules',
     suspensions: 'HDSuspensions', maternity: 'HDMaternity', deaths: 'HDDeaths', news: 'HDNews', schedule: 'HDSchedule',
     trades: 'HDTrades', watchlist: 'HDWatchList', 'draft-rules': 'HDDraftRules', 'pick-protections': 'HDPickProtections',
-    dynasty: 'HDDynasty', coaches: 'HDCoaches', 'coaching-staff': 'HDStaff', 'franchise-finance': 'HDFranchiseFinance', ownership: 'HDOwnership' };
+    dynasty: 'HDDynasty', coaches: 'HDCoaches', 'coaching-staff': 'HDStaff', 'franchise-finance': 'HDFranchiseFinance', ownership: 'HDOwnership',
+    'gm-office': 'HDGMOffice', expansion: 'HDExpansion', teams: 'HDTeams' };
   var cache = {};
   function mod(n) {
     if (cache[n]) return cache[n];
@@ -204,6 +205,7 @@
     trades: 'Trades',
     teams: 'Teams',
     staff: 'Staff',
+    admin: 'League administration',
     undo: 'Undo'
   });
   var LIMITS = Object.freeze({ heightIn: [60, 96], weightLb: [120, 350], rating: [0, 100], experience: [0, 30], jersey: [0, 99], age: [15, 50] });
@@ -598,6 +600,13 @@
     return p;
   }
 
+  function toFreeAgency(save, p, date) {
+    p.fa = { since: date, fromTeamId: null, fromTeamName: null, source: 'commissioner' };
+    (save.freeAgents = save.freeAgents || []).push(p);
+    mod('transactions').addDraftHistory(Object.assign({}, save, { players: [p] }));
+    mod('free-agency').ensure(save);                            // desired role and agent, as every pooled player
+  }
+
   /**
    * spec { player (from randomPlayer), changes (as editPlayer), destination 'fa'|'team'|'draft',
    *        teamId, salary, years }  -> { ok, errors, entry, player }
@@ -631,10 +640,7 @@
       if (!a.ok) return errs({ destination: a.reason });
       where = 'added to the ' + a.year + ' draft class';
     } else {
-      p.fa = { since: date, fromTeamId: null, fromTeamName: null, source: 'commissioner' };
-      (save.freeAgents = save.freeAgents || []).push(p);
-      mod('transactions').addDraftHistory(Object.assign({}, save, { players: [p] }));
-      mod('free-agency').ensure(save);                            // desired role and agent, as every pooled player
+      toFreeAgency(save, p, date);
       where = 'added to free agency';
       if (dest === 'team') {
         var c = mod('free-agency').sign(save, spec.teamId, p.id, spec.salary, spec.years, { eventKey: 'cm-sign:' + p.id });
@@ -1698,6 +1704,156 @@
     return { ok: true, entry: entry };
   }
 
+  /* --- league administration (PR8) ----------------------------------------------------- */
+
+  /** The user runs another franchise from today (HDGMOffice.commissionerMove: the career carries on). */
+  function switchFranchise(save, teamId, opts) {
+    if (!enabled(save)) return refuse();
+    var from = save.userTeamId;
+    if (!teamName(save, teamId)) return errs({ teamId: 'Choose a team.' });
+    if (teamId === from) return errs({ teamId: 'You already run the ' + teamName(save, teamId) + '.' });
+    var X = mod('expansion'), x = save.expansion;
+    if (x && x.drafts) Object.keys(x.drafts).forEach(function (S) {
+      var dr = x.drafts[S];
+      // a pending takeover of a new franchise is dropped: the commissioner chose the job
+      if (dr.control && !dr.control.date) { dr.control = null; (x.franchises || []).forEach(function (f) { f.userControl = false; }); }
+      if (dr.status !== 'protection') return;
+      var old = dr.lists[from], mine = dr.lists[teamId];
+      if (old && !old.confirmed) { old.ids = X.suggest(save, from, Number(S), dr.rules.protect); old.confirmed = true; old.by = 'cpu'; old.date = save.calendar.currentDate; }
+      if (mine && mine.by === 'cpu') { mine.confirmed = false; mine.by = 'suggested'; mine.date = null; }
+    });
+    (x && x.franchises || []).forEach(function (f) { if (f.status !== 'joined') f.userControl = false; });
+    var cf = save.commissioner && save.commissioner.draftForce, T = mod('trades');
+    if (cf) Object.keys(cf).forEach(function (pid) { var pk = T.pickById(save, pid); if (pk && pk.ownerId === teamId) delete cf[pid]; });   // the user makes the user's picks
+    var r = mod('gm-office').commissionerMove(save, teamId);
+    if (!r.ok) return errs({ teamId: 'The move couldn’t be made.' });
+    var entry = record(save, { type: 'admin', text: 'Commissioner moved control from the ' + teamName(save, from) + ' to the ' + teamName(save, teamId) + '.',
+      teamIds: [from, teamId], changes: [{ key: 'userTeam', label: 'your team', before: from, after: teamId, shownBefore: teamName(save, from), shownAfter: teamName(save, teamId) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  var GENERATE = Object.freeze({ min: 1, max: 30 });
+  /** `count` random free agents (as randomPlayer), in one entry. */
+  function generateFreeAgents(save, count, opts) {
+    if (!enabled(save)) return refuse();
+    if (!isInt(count) || count < GENERATE.min || count > GENERATE.max) return errs({ count: 'Generate ' + GENERATE.min + '–' + GENERATE.max + ' players.' });
+    var c = ensure(save), date = save.calendar.currentDate, made = [];
+    for (var i = 0; i < count; i++) {
+      var p = prepare(save, randomPlayer(save, { nonce: 'gen' + (c.seq + 1) + '-' + i, destination: 'fa' }), {}, 'freeAgents').next;
+      toFreeAgency(save, p, date);
+      made.push(find(save, p.id));
+    }
+    var best = made.slice().sort(function (a, b) { return b.overall - a.overall; })[0];
+    var entry = record(save, { type: 'create', text: 'Commissioner generated ' + count + ' free agent' + (count === 1 ? '' : 's') + ' (best: ' + fullName(best) + ', ' + best.position + ', ' + best.overall + ' OVR).',
+      playerIds: made.map(function (q) { return q.id; }), changes: [{ key: 'created', label: 'free agents', before: 0, after: count, shownBefore: '—', shownAfter: count + ' players' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry, players: made };
+  }
+
+  /** Expansion franchises still to join, with what the commissioner can do: [{ franchise, draft, cancel, protect }] */
+  function expansionAdmin(save) {
+    var x = save.expansion;
+    if (!x) return [];
+    return (x.franchises || []).filter(function (f) { return f.status === 'approved'; }).map(function (f) {
+      var dr = x.drafts && x.drafts[f.inaugural];
+      return { franchise: f, draft: dr || null, cancel: !dr || dr.status === 'protection', protect: !!(dr && dr.status === 'protection') };
+    });
+  }
+  /** Withdraws an approved franchise until its expansion draft starts (the Expansion tab can until the protection period). */
+  function cancelExpansion(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var X = mod('expansion'), x = save.expansion, f = x && X.byId(save, id);
+    if (!f || f.status !== 'approved') return errs({ _: 'Only an approved franchise that hasn’t joined can be withdrawn.' });
+    var S = f.inaugural, dr = x.drafts[S];
+    if (dr && dr.status !== 'protection') return errs({ _: 'The ' + S + ' expansion draft has started: the franchise can’t be withdrawn.' });
+    if (dr) {
+      dr.teams = dr.teams.filter(function (t) { return t !== id; });
+      if (dr.control && dr.control.franchiseId === id) dr.control = null;
+      if (!dr.teams.length) delete x.drafts[S];
+    }
+    var a = x.realign && x.realign[S];
+    if (a && !a.applied && a.divisions) { delete a.divisions[id]; if (!Object.keys(a.divisions).length) delete x.realign[S]; }
+    var name = mod('teams').fullName(f.team);
+    f.status = 'canceled'; f.canceled = save.calendar.currentDate; f.userControl = false;
+    var N = mod('news');
+    if (N) N.record(save, { type: 'story', key: 'expansion-canceled:' + f.id, importance: 3, data: {
+      category: 'franchise', importance: 3, teamIds: [], playerIds: [],
+      headline: 'The ' + save.league.name + ' withdraws its approval of the ' + name + '.',
+      body: 'The ' + name + ' will not join the league in ' + seasonLabelOf(S) + '.' } });
+    var warn = X.seasonBlockers(save, S).map(function (i) { return i.text; });
+    var entry = record(save, { type: 'admin', text: 'Commissioner withdrew the ' + name + ' expansion franchise' + (dr ? ' during the protection period' : '') + '.',
+      changes: [{ key: 'expansion:' + id, label: name, before: 'approved', after: 'canceled', shownBefore: 'Approved', shownAfter: 'Withdrawn' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry, warnings: warn };
+  }
+  /** Any team's protected list during the protection period (confirmed or not; it stays as it was). */
+  function setExpansionProtection(save, teamId, ids, opts) {
+    if (!enabled(save)) return refuse();
+    var X = mod('expansion'), S = X.processingSeason(save), dr = S && X.draftOf(save, S), L = dr && dr.lists[teamId];
+    if (!dr || dr.status !== 'protection') return errs({ _: 'Protected lists can only be changed during the protection period.' });
+    if (!L) return errs({ teamId: (teamName(save, teamId) || 'That team') + ' doesn’t take part in this expansion draft.' });
+    var uniq = [];
+    (ids || []).forEach(function (pid) { if (uniq.indexOf(pid) === -1) uniq.push(pid); });
+    var bad = uniq.filter(function (pid) { var q = find(save, pid); return !q || q.teamId !== teamId || !X.eligible(save, q, S); });
+    if (bad.length) return errs({ ids: 'Only players under contract with the ' + teamName(save, teamId) + ' can be protected.' });
+    if (uniq.length > dr.rules.protect) return errs({ ids: 'A team can protect at most ' + dr.rules.protect + ' players.' });
+    var before = L.ids.slice(), added = uniq.filter(function (q) { return before.indexOf(q) === -1; }), dropped = before.filter(function (q) { return uniq.indexOf(q) === -1; });
+    if (!added.length && !dropped.length) return errs({ _: 'No changes.' });
+    L.ids = uniq; L.by = 'commissioner'; L.date = save.calendar.currentDate;
+    var nm = function (pid) { return fullName(find(save, pid)); };
+    var entry = record(save, { type: 'admin', text: 'Commissioner changed ' + possessive(teamName(save, teamId)) + ' protected list' + (added.length ? ': protected ' + added.map(nm).join(', ') : '') + (dropped.length ? (added.length ? '; exposed ' : ': exposed ') + dropped.map(nm).join(', ') : '') + '.',
+      playerIds: added.concat(dropped), teamIds: [teamId], changes: [{ key: 'protect:' + teamId, label: 'protected list', before: before.length, after: uniq.length, shownBefore: before.length + ' players', shownAfter: uniq.length + ' players' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  /** Scheduled rule changes by group, and whether they can apply now (HDDynasty.pendingGroups). */
+  function ruleGroups(save) { return mod('dynasty').pendingGroups(save); }
+  function applyRulesNow(save, group, opts) {
+    if (!enabled(save)) return refuse();
+    var D = mod('dynasty'), r = D.applyPendingNow(save, group);
+    if (!r.ok) return errs({ _: r.reason });
+    var label = function (k, v) { return D.ruleValueLabel ? D.ruleValueLabel(k, v) : String(v); }, names = D.RULE_LABELS || {};
+    var changes = r.applied.map(function (a) { return { key: 'rule:' + a.key, label: names[a.key] || a.key, before: a.from, after: a.to, shownBefore: label(a.key, a.from), shownAfter: label(a.key, a.to) }; });
+    var entry = record(save, { type: 'admin', text: 'Commissioner applied scheduled rule changes this season: ' + changes.map(function (x) { return x.label + ' ' + x.shownBefore + ' → ' + x.shownAfter; }).join(', ') + '.',
+      changes: changes, undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  /**
+   * What the commissioner has set up that hasn't happened yet: [{ kind, id, text, date? }]
+   * kinds: outcome (a game not yet played), lottery, pick (a forced selection), trade (waiting for review), plan.
+   */
+  function pendingActions(save) {
+    var c = save.commissioner, out = [];
+    if (!c) return out;
+    var S = mod('schedule');
+    Object.keys(c.forced || {}).forEach(function (gid) {
+      var g = S.get(save, gid), f = c.forced[gid];
+      if (!g || g.status === 'final') return;
+      var lose = f.winnerId === g.homeId ? g.awayId : g.homeId;
+      out.push({ kind: 'outcome', id: gid, date: g.date, text: 'Forced outcome: the ' + teamName(save, f.winnerId) + ' beat the ' + teamName(save, lose) + ' (' + dateText(g.date) + ').' });
+    });
+    var info = lotteryInfo(save);
+    if (c.lottery && info.ok && c.lottery.year === info.year) out.push({ kind: 'lottery', id: String(info.year), text: 'The ' + info.year + ' draft lottery is rigged.' });
+    var T = mod('trades');
+    Object.keys(c.draftForce || {}).forEach(function (pid) {
+      var pk = T.pickById(save, pid), q = find(save, c.draftForce[pid]);
+      if (pk && pk.status === 'active') out.push({ kind: 'pick', id: pid, text: pickName(save, pk) + ' will take ' + (q ? fullName(q) : 'a removed prospect') + '.' });
+    });
+    (c.trades || []).forEach(function (it) { if (it.status === 'pending') out.push({ kind: 'trade', id: it.id, text: 'Waiting for review: ' + dealText(save, mod('trades').reviewDeal(it)) }); });
+    Object.keys(c.teamPlans || {}).forEach(function (tid) {
+      var t = teamOf(save, tid);
+      if (t) out.push({ kind: 'plan', id: tid, text: capFirst(possessive(t.fullName)) + ' ' + planWords(save, t, c.teamPlans[tid]).join(', ') + ' (next season).' });
+    });
+    return out;
+  }
+  /** Cancels a pending action (trades are approved or vetoed in their review instead). */
+  function cancelPending(save, kind, id, opts) {
+    if (kind === 'outcome') return forceOutcome(save, [id], 'clear');
+    if (kind === 'lottery') return resetLottery(save);
+    if (kind === 'pick') return forcePick(save, id, null);
+    if (kind === 'plan') return cancelTeamPlan(save, id, opts);
+    return errs({ _: 'That action can’t be canceled here.' });
+  }
+
   /* --- undo ----------------------------------------------------------------------- */
   function canUndo(save, id) {
     var c = save.commissioner;
@@ -1760,6 +1916,8 @@
     saveTeam: saveTeam, teamPlans: teamPlans, cancelTeamPlan: cancelTeamPlan, applyTeamPlans: applyTeamPlans, planWords: planWords, setCash: setCash, setHype: setHype,
     setCaptain: setCaptain, MOOD: MOOD, teamMood: teamMood, ownerOf: ownerOf, editOwner: editOwner, replaceOwner: replaceOwner, editCoach: editCoach, changeCoach: changeCoach,
     GM_RANGES: GM_RANGES, gmOf: gmOf, editGM: editGM,
+    switchFranchise: switchFranchise, GENERATE: GENERATE, generateFreeAgents: generateFreeAgents, expansionAdmin: expansionAdmin, cancelExpansion: cancelExpansion,
+    setExpansionProtection: setExpansionProtection, ruleGroups: ruleGroups, applyRulesNow: applyRulesNow, pendingActions: pendingActions, cancelPending: cancelPending,
     OVERRIDE_WORDS: OVERRIDE_WORDS, ROSTER_CAP: ROSTER_CAP, rosterLimit: rosterLimit, tradeCheck: tradeCheck, forceTrade: forceTrade, dealText: dealText,
     setTradeApproval: setTradeApproval, tradeQueue: tradeQueue, reviewTrade: reviewTrade, setProtection: setProtection,
     deadMoney: deadMoney, editDeadMoney: editDeadMoney, grantHardship: grantHardship,

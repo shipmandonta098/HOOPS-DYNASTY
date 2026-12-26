@@ -9,6 +9,11 @@
    afterRestore) and undo points in the save manager. PR3: suspensions (store,
    migration, availability, served games, lift, technical fouls), trade
    requests, farewell announcements, deaths, pregnancy and maternity leave.
+   PR8: switching franchises (career kept, user-only state settled), generated
+   free agents, scheduled rules applied now (playoffs, roster, draft; the money
+   rules refused), pending actions and cancel, protected lists and withdrawing
+   an expansion franchise in a real protection period (the expansion draft
+   honours the list, the lottery follows).
    PR7: held relocation / division plans (refusals, cancel + undo, applied at
    a real rollover in H), cash through the ledger, hype, captain, locker-room
    mood (target and expiry), owner edits / replacement, coach edits, firing and
@@ -751,6 +756,86 @@ console.log('N) teams and staff (PR7)');
   ok(!C.setCash(off, tid, 1).ok && !C.changeCoach(off, tid, null).ok && !C.editOwner(off, tid, { confidence: 50 }).ok && !C.saveTeam(off, D.editableTeams(off)[0]).ok, 'refused while the mode is off');
   for (var dd = 0; dd < 10; dd++) G.advanceDay(s);
   ok(D.validateDynasty(s).valid && C.isValid(s.commissioner), '10 days played after every team / staff action; the save validates');
+})();
+
+console.log('O) league administration (PR8)');
+(function () {
+  var Tr = require(R + '/scripts/trades.js'), X = require(R + '/scripts/expansion.js'), TM = require(R + '/scripts/teams.js'), GMO = require(R + '/scripts/gm-office.js');
+  var s = fresh(true), n = 0;
+  while (!(s.schedule.seasons[s.calendar.seasonYear].games.some(function (g) { return g.status === 'final'; })) && n++ < 80) G.advanceDay(s);
+  var U = s.userTeamId, Y = s.calendar.seasonYear;
+  // switching franchises
+  var to = s.teams.filter(function (t) { return t.id !== U; })[4].id;
+  var pk = Object.keys(Tr.picks(s)).map(function (k) { return Tr.picks(s)[k]; }).filter(function (k) { return k.ownerId === to && k.year === Y + 1; })[0];
+  var cl = s.draft.years[Y + 1], pros = s.draft.prospects[0];
+  var fp = C.forcePick(s, pk.id, pros.id);
+  s.trades.block.players = [s.players.filter(function (p) { return p.teamId === U; })[0].id];
+  var hist0 = s.gmOffice.history.length, standing = s.gmOffice.standing;
+  var sw = C.switchFranchise(s, to);
+  var h = s.gmOffice.history;
+  ok(sw.ok && s.userTeamId === to && s.gm.teamId === to && s.teams.filter(function (t) { return t.control === 'human'; }).map(function (t) { return t.id; }).join() === to && D.validateDynasty(s).valid,
+    'control switched: ' + sw.entry.text);
+  ok(h.length === hist0 + 1 && h[h.length - 2].end === 'commissioner' && h[h.length - 1].teamId === to && h[h.length - 1].reason === 'commissioner' && s.gmOffice.standing === standing && !s.gmOffice.fired,
+    'the GM’s career carries on: the old stint ends (commissioner), a new one starts, standing kept (' + standing + ')');
+  ok(fp.ok && !(s.commissioner.draftForce || {})[pk.id] && !s.trades.block.players.length, 'the new team’s forced selection goes (the user makes their picks); the old trading block is cleared');
+  ok(!C.switchFranchise(s, to).ok && !C.switchFranchise(s, 'nope').ok, 'refused: your own team, an unknown team');
+  // free agents
+  var fa0 = s.freeAgents.length, gen = C.generateFreeAgents(s, 6), made = gen.players || [];
+  var names = {}, dupName = false; s.players.concat(s.freeAgents).forEach(function (p) { var k = PI.fullName(p).toLowerCase(); if (names[k]) dupName = true; names[k] = true; });
+  ok(gen.ok && s.freeAgents.length === fa0 + 6 && made.every(function (p) { return !p.teamId && p.fa && p.fa.source === 'commissioner' && /^pl-cm/.test(p.id); }) && !dupName && D.validateDynasty(s).valid,
+    'generated: ' + gen.entry.text);
+  ok(!C.generateFreeAgents(s, 0).ok && !C.generateFreeAgents(s, 31).ok && !C.generateFreeAgents(s, 2.5).ok, 'free-agent count bounds (1–30)');
+  // restricted rules
+  var inp = Object.assign({}, D.nextSeasonRules(s), { playoffPlayIn: s.league.rules.playoffPlayIn === 'on' ? 'off' : 'on', rosterSize: 16, draftRounds: 3, salaryCap: Math.round(s.league.rules.salaryCap * 1.04) });
+  var ch = D.changeRules(s, inp);
+  var gs = C.ruleGroups(s), byG = {}; gs.forEach(function (g) { byG[g.group] = g; });
+  ok(ch.ok && byG.playoffs && byG.playoffs.can && byG.roster && byG.roster.can && byG.draft && byG.draft.can && byG.fixed && !byG.fixed.can, 'scheduled: playoffs, roster, draft can apply now; the cap waits (' + byG.fixed.reason + ')');
+  var pf = s.league.rules.playoffPlayIn, a1 = C.applyRulesNow(s, 'playoffs'), cs = s.schedule.seasons[Y];
+  ok(a1.ok && s.league.rules.playoffPlayIn !== pf && cs.config.playoff.playIn === (s.league.rules.playoffPlayIn === 'on') && cs.calendar.playoffStart === Sn.addDays(cs.calendar.finale, cs.config.playoff.playIn ? 7 : 4), 'applied now: ' + a1.entry.text);
+  var r3 = function (x) { return Object.keys(Tr.picks(x)).filter(function (k) { var q = Tr.picks(x)[k]; return q.year === Y + 1 && q.round === 3; }).length; };
+  ok(C.applyRulesNow(s, 'roster').ok && s.league.rules.rosterSize === 16 && C.applyRulesNow(s, 'draft').ok && s.league.rules.draftRounds === 3 && r3(s) === s.teams.length, 'roster size 16 and a third round (' + r3(s) + ' picks) this season');
+  ok(!C.applyRulesNow(s, 'fixed').ok && s.league.pendingRules && s.league.pendingRules.values.salaryCap === inp.salaryCap && D.validateDynasty(s).valid, 'the cap change still waits for next season');
+  var x4 = clone(s), in2 = Object.assign({}, D.nextSeasonRules(x4), { rosterSize: 13 }); D.changeRules(x4, in2);
+  var g13 = C.ruleGroups(x4).filter(function (g) { return g.group === 'roster'; })[0];
+  ok(g13 && !g13.can && !C.applyRulesNow(x4, 'roster').ok, 'a smaller roster size can’t apply while teams are over it (' + (g13 && g13.reason) + ')');
+  // pending actions
+  var game = cs.games.filter(function (g) { return g.status !== 'final' && g.phase === 'regular'; })[5];
+  C.forceOutcome(s, [game.id], 'home');
+  var A = s.teams.filter(function (t) { return t.id !== s.userTeamId; })[6], dv = s.league.divisions.filter(function (d) { return d.conference === A.conference && d.id !== A.division; })[0];
+  C.saveTeam(s, Object.assign(D.editableTeams(s).filter(function (t) { return t.id === A.id; })[0], { division: dv.id }));
+  var pa = C.pendingActions(s), kinds = pa.map(function (a) { return a.kind; }).sort().join();
+  ok(kinds === 'outcome,plan', 'pending: ' + pa.map(function (a) { return a.text; }).join(' | '));
+  ok(C.cancelPending(s, 'outcome', game.id).ok && C.cancelPending(s, 'plan', A.id).ok && !C.pendingActions(s).length && !C.forcedFor(s, game.id) && !C.cancelPending(s, 'trade', 'x').ok, 'canceled from the list (trades are reviewed in the Trades tab)');
+  var off = clone(s); C.setEnabled(off, false);
+  ok(!C.switchFranchise(off, U).ok && !C.generateFreeAgents(off, 2).ok && !C.applyRulesNow(off, 'fixed').ok, 'refused while the mode is off');
+  for (var d = 0; d < 10; d++) G.advanceDay(s);
+  ok(D.validateDynasty(s).valid && C.isValid(s.commissioner) && s.players.filter(function (p) { return p.teamId === to; }).length >= 13, '10 days played on the new team; the save validates');
+
+  // an expansion year: protected lists and withdrawing a franchise
+  var e = D.createDynasty({ leagueName: 'Commissioner X', gmName: 'Commissioner X', inauguralYear: '2026', franchiseId: 'fr-001', seed: 'cm-x', rules: Object.assign({}, D.DEFAULT_RULES) }, F);
+  C.setEnabled(e, true);
+  var cat = TM.availableExpansion(X.otherTeams(e, null)), ids = [];
+  [0, 1].forEach(function (i) { var f = X.create(e, { source: cat[i].id }).franchise; X.update(e, f.id, null, { region: 'Region ' + i }); if (X.approve(e, f.id).ok) ids.push(f.id); });
+  var EY = e.calendar.seasonYear, m = 0;
+  while (!X.draftOf(e, EY + 1) && m++ < 400) { if (e.gmOffice) e.gmOffice.fired = null; G.advanceDay(e); }
+  var dr = X.draftOf(e, EY + 1), cpu = e.teams.filter(function (t) { return t.id !== e.userTeamId; })[2].id, L = dr && dr.lists[cpu];
+  ok(ids.length === 2 && dr && dr.status === 'protection' && L.confirmed && C.expansionAdmin(e).every(function (a) { return a.cancel && a.protect; }), 'the protection period is open (' + e.calendar.currentDate + '), two franchises can be withdrawn');
+  var elig = e.players.filter(function (p) { return p.teamId === cpu && X.eligible(e, p, EY + 1); }).sort(function (a, b) { return b.overall - a.overall; }).map(function (p) { return p.id; });
+  var star = L.ids.indexOf(elig[0]) !== -1 ? elig[0] : null, swapIn = elig.filter(function (q) { return L.ids.indexOf(q) === -1; })[0];
+  var nl = L.ids.filter(function (q) { return q !== star; }).slice(0, dr.rules.protect - 1).concat([swapIn]);
+  var sp = C.setExpansionProtection(e, cpu, nl);
+  ok(sp.ok && L.ids.indexOf(swapIn) !== -1 && L.by === 'commissioner' && L.confirmed && (!star || L.ids.indexOf(star) === -1), 'a CPU team’s confirmed list changed: ' + sp.entry.text);
+  ok(!C.setExpansionProtection(e, cpu, elig).ok && !C.setExpansionProtection(e, cpu, [e.players.filter(function (p) { return p.teamId === e.userTeamId; })[0].id]).ok && !C.setExpansionProtection(e, ids[0], []).ok, 'refused: too many, another team’s player, a team not in the draft');
+  var cn = C.cancelExpansion(e, ids[1]), f2 = X.byId(e, ids[1]);
+  ok(cn.ok && f2.status === 'canceled' && dr.teams.join() === ids[0] && e.news.items.some(function (it) { return /withdraws its approval/.test(it.headline || (it.data && it.data.headline) || ''); }) && X.isValid(e.expansion) && D.validateDynasty(e).valid,
+    'withdrawn in the protection period: ' + cn.entry.text + (cn.warnings.length ? ' (warned: ' + cn.warnings[0].slice(0, 60) + '…)' : ''));
+  ok(!C.cancelExpansion(e, ids[1]).ok, 'withdrawing twice refused');
+  var k = 0; while (dr.status !== 'complete' && k++ < 60) G.advanceDay(e);
+  var taken = dr.selections.filter(function (x) { return x.fromTeamId === cpu || x.from === cpu; });
+  ok(dr.status === 'complete' && dr.selections.length === dr.rules.picks && dr.selections.every(function (x) { return L.ids.indexOf(x.playerId) === -1; }), 'the expansion draft ran with one franchise (' + dr.selections.length + ' picks) and took no one the commissioner protected');
+  ok(!C.cancelExpansion(e, ids[0]).ok, 'a franchise can’t be withdrawn once its expansion draft has started');
+  var q = 0; while (!e.draft.years[EY + 1].lottery && q++ < 30) G.advanceDay(e);
+  ok(!!e.draft.years[EY + 1].lottery && D.validateDynasty(e).valid, 'the lottery is held after the expansion draft (' + e.draft.years[EY + 1].lottery.date + ')');
 })();
 
 console.log('G) recovery snapshots (save manager, localStorage backend)');

@@ -1159,6 +1159,79 @@
     });
   }
 
+  /**
+   * Commissioner Mode (scripts/commissioner.js): scheduled rule changes that can still reach the season
+   * under way, grouped. A group applies whole, while it still can: the draft and lottery rules before
+   * this year's lottery is drawn (and with no rigged lottery), the playoff format before the postseason
+   * starts (it must still fit the calendar), the roster size when every roster already fits it. The
+   * schedule and calendar rules (the games are set) and the money rules (a season's cap, tax and contract
+   * rules are fixed once it starts) can't. -> [{ group, label, keys, can, reason }]
+   */
+  var NOW_GROUPS = [
+    { group: 'draft', label: 'Draft and lottery', test: function (k) { return RULE_TIMING[k] === 'draft'; } },
+    { group: 'playoffs', label: 'Playoff format', test: function (k) { return /^playoff/.test(k); } },
+    { group: 'roster', label: 'Roster size', test: function (k) { return k === 'rosterSize'; } }
+  ];
+  function nowGroupOf(key) { var g = NOW_GROUPS.filter(function (x) { return x.test(key); })[0]; return g ? g.group : 'fixed'; }
+  function pendingGroups(save) {
+    var p = save.league && save.league.pendingRules, vals = p && p.values || {}, out = {};
+    Object.keys(vals).forEach(function (k) {
+      if (vals[k] === save.league.rules[k]) return;
+      var g = nowGroupOf(k);
+      (out[g] = out[g] || []).push(k);
+    });
+    return Object.keys(out).map(function (g) {
+      var meta = NOW_GROUPS.filter(function (x) { return x.group === g; })[0], chk = applyNowCheck(save, g, out[g]);
+      return { group: g, label: meta ? meta.label : 'Schedule, calendar and money rules', keys: out[g], can: chk.ok, reason: chk.reason || null };
+    });
+  }
+  function applyNowCheck(save, group, keys) {
+    var Y = save.calendar.seasonYear, want = nextSeasonRules(save);
+    if (group === 'draft') {
+      var y = save.draft && save.draft.years && save.draft.years[Y + 1];
+      if (!y || y.status !== 'scheduled' || y.lottery || y.order) return { ok: false, reason: 'This year’s lottery has been drawn: the change waits for next season’s draft.' };
+      if (save.commissioner && save.commissioner.lottery) return { ok: false, reason: 'Reset the rigged lottery first.' };
+      var dp = deps().draftRules.problem(want, save.teams) || draftObligation(save, want);
+      return dp ? { ok: false, reason: dp.text } : { ok: true };
+    }
+    if (group === 'playoffs') {
+      var cs = save.schedule && save.schedule.seasons && save.schedule.seasons[Y];
+      if (!cs || cs.postseason || save.calendar.phase === 'playoffs' || save.calendar.phase === 'offseason') return { ok: false, reason: 'This season’s postseason has started: the change waits for next season.' };
+      var Sch = deps().schedule, cur = clone(save.league.rules);
+      keys.forEach(function (k) { cur[k] = want[k]; });
+      var an = Sch && Sch.analyze ? Sch.analyze(save.teams, cur, Y) : { errors: [] };
+      return an.errors.length ? { ok: false, reason: an.errors[0].text } : { ok: true };
+    }
+    if (group === 'roster') {
+      var n = want.rosterSize, over = (save.teams || []).filter(function (t) { return (save.players || []).filter(function (q) { return q.teamId === t.id; }).length > n; });
+      return over.length ? { ok: false, reason: over.length + ' team' + (over.length === 1 ? ' has' : 's have') + ' more than ' + n + ' players (' + over.slice(0, 3).map(function (t) { return t.abbreviation; }).join(', ') + (over.length > 3 ? '…' : '') + ').' } : { ok: true };
+    }
+    return { ok: false, reason: 'The schedule, the calendar and a season’s money rules are set once it starts: these wait for next season.' };
+  }
+  /** Applies a pending group now (see pendingGroups). -> { ok, reason, applied: [{ key, from, to }] } */
+  function applyPendingNow(save, group) {
+    var g = pendingGroups(save).filter(function (x) { return x.group === group; })[0];
+    if (!g) return { ok: false, reason: 'Nothing in that group is scheduled.' };
+    if (!g.can) return { ok: false, reason: g.reason };
+    var p = save.league.pendingRules, rules = save.league.rules, applied = [];
+    withLaterRules(rules);
+    g.keys.forEach(function (k) {
+      var from = rules[k], to = p.values[k];
+      rules[k] = to; delete p.values[k];
+      applyRuleEffects(save, k, from, to);
+      applied.push({ key: k, from: from, to: to });
+    });
+    if (!Object.keys(p.values).length) delete save.league.pendingRules;
+    if (group === 'playoffs') {
+      var cs = save.schedule.seasons[save.calendar.seasonYear];
+      if (cs && cs.config) {
+        cs.config.playoff = deps().playoffFormat.snapshot(rules);
+        if (cs.calendar && cs.calendar.finale) cs.calendar.playoffStart = deps().season.addDays(cs.calendar.finale, cs.config.playoff.playIn ? 7 : 4);
+      }
+    }
+    return { ok: true, applied: applied };
+  }
+
   // Drop one scheduled change (e.g. "Cancel" next to it in Settings)
   function cancelPendingRule(save, key) {
     var p = save.league.pendingRules;
@@ -3166,7 +3239,7 @@
     ruleLocked: ruleLocked,
     nextSeasonRules: nextSeasonRules,
     ruleValueLabel: ruleValueLabel,
-    changeRules: changeRules,
+    changeRules: changeRules, pendingGroups: pendingGroups, applyPendingNow: applyPendingNow,
     cancelPendingRule: cancelPendingRule,
     applyPendingRules: applyPendingRules, applyCapGrowth: applyCapGrowth, recordFinanceSeason: recordFinanceSeason,
     DEFAULT_RULES: DEFAULT_RULES,
