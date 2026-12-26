@@ -47,8 +47,46 @@
    use the injury model's own record (HDInjuries.add path, source
    'commissioner'), so availability, lineups and the injury report follow.
 
+   CREATE  randomPlayer(save, { nonce, destination }) builds a player through
+   the league's own generators (ratings, portrait, identity, bio, career,
+   personality, mental, tendencies; same nonce = same player); "Randomize" is
+   a new nonce. createPlayer(save, { player, changes, destination 'fa' |
+   'team' | 'draft', teamId, salary, years }) applies editPlayer-style changes
+   and places the player: the free-agent pool (role + agent, like every pooled
+   player), a team (an ordinary FA signing: contract, transaction, lineup) or
+   the upcoming draft class while it's open (HDDraft.addProspect: Big Board).
+   Ids 'pl-cm<season>-NNN'. No family ties or news are generated for them.
+
+   CONTRACTS  editContract(save, id, { years: [{ seasonYear, salary, guarantee,
+   option }] }) rewrites the active contract from this season on: salaries
+   (league minimum for the player's experience … the cap), full / non-guaranteed,
+   a new player/team option on the final season only, seasons added at the end
+   or dropped (1 … the league's longest own-player deal). Earned pay and past
+   seasons stay; logged as a 'renegotiated' transaction. 10-day deals: no.
+
+   ROSTER  movePlayer (contract transfers, logged 'acquired'; jersey re-picked;
+   lineups fixed), releasePlayer (the normal waive: waivers, dead money),
+   signPlayer (a free agent on the commissioner's terms: no demand, cap or
+   Bird-rights checks). Roster limits still hold (15 max, 5 min).
+   RETIREMENT  retirePlayer (HDRetirement.retire: contract ends, archive,
+   maybe coaching); unretirePlayer back to free agency (not Hall of Famers,
+   the deceased, or anyone now coaching; logged 'unretired').
+   FAMILY  addRelative(save, a, b, 'parent' | 'child' | 'sibling', kind):
+   HDFamily.addLink, source 'commissioner'; a parent ≥ 15 years older,
+   twins share a birth date, never two ties between the same pair.
+
+   Structural actions (all of the above) touch several stores at once, so
+   their undo is a recovery point the UI saves right before the action
+   (HDSaves.snapshot(save, label, { undo: true }), passed as opts.restoreKey):
+   canUndo answers { ok, restore: key }; after the restore, afterRestore(save,
+   entry) re-adds the entry as undone and logs the undo. Without a key the
+   action is final.
+
    API  enabled, ensure, setEnabled, editPlayer, healInjury, assignInjury,
-        log(filter), types, canUndo, undo, find, isValid, TYPES, LIMITS
+        randomPlayer, createPlayer, editContract, movePlayer, releasePlayer,
+        signPlayer, retirePlayer, unretirePlayer, addRelative, afterRestore,
+        salaryRange, maxYears, previewNew, log(filter), types, canUndo, undo, find,
+        isValid, TYPES, LIMITS
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -61,7 +99,9 @@
 
   var VERSION = 1;
   var G = { season: 'HDSeason', 'player-ratings': 'HDPlayerRatings', 'player-attributes': 'HDPlayerAttributes', 'player-tendencies': 'HDTendencies',
-    'player-mental': 'HDPlayerMental', morale: 'HDMorale', injuries: 'HDInjuries', jerseys: 'HDJerseys', roster: 'HDRoster', 'player-identity': 'HDPlayerIdentity' };
+    'player-mental': 'HDPlayerMental', morale: 'HDMorale', injuries: 'HDInjuries', jerseys: 'HDJerseys', roster: 'HDRoster', 'player-identity': 'HDPlayerIdentity',
+    'free-agency': 'HDFreeAgency', contracts: 'HDContracts', transactions: 'HDTransactions', retirement: 'HDRetirement', family: 'HDFamily', draft: 'HDDraft',
+    portraits: 'HDPortraits', 'player-bio': 'HDPlayerBio', 'player-career': 'HDPlayerCareer', random: 'HDRandom', personnel: 'HDPersonnel', 'financial-rules': 'HDFinancialRules' };
   var cache = {};
   function mod(n) {
     if (cache[n]) return cache[n];
@@ -76,6 +116,11 @@
     mode: 'Commissioner Mode',
     'player-edit': 'Player edit',
     injury: 'Injury',
+    create: 'Create player',
+    contract: 'Contract',
+    roster: 'Roster move',
+    retirement: 'Retirement',
+    family: 'Family',
     undo: 'Undo'
   });
   var LIMITS = Object.freeze({ heightIn: [60, 96], weightLb: [120, 350], rating: [0, 100], experience: [0, 30], jersey: [0, 99], age: [15, 50] });
@@ -368,6 +413,327 @@
     return { ok: true, entry: entry, injury: inj };
   }
 
+  /* --- PR2: create, contracts, roster moves, retirement, family --------------------------------------------- */
+  // Structural actions change several stores at once (contracts, transactions, lineups, the draft class). Their
+  // undo is the recovery point the UI saves right before the action (opts.restoreKey): restoring it is exact,
+  // and canUndo still demands that nothing has happened since. Without a recovery point the action is final.
+  function restoreUndo(opts) { return opts && opts.restoreKey ? { kind: 'restore', key: opts.restoreKey } : null; }
+  function errs(o) { return { ok: false, errors: o }; }
+  function people(save) { return pools(save).reduce(function (a, x) { return a.concat(x.list); }, []); }
+  function cap(save) { return (save.finances && save.finances.config && save.finances.config.salaryCap) || save.league.rules.salaryCap; }
+  function money(n) { return '$' + (Math.round(n / 10000) / 100).toFixed(2) + 'M'; }
+  /** Salary bounds a commissioner may set: the league minimum for the player's experience up to the whole cap. */
+  function salaryRange(save, p) {
+    var FR = mod('financial-rules');
+    return { min: FR.minimumFor(save.league.rules, (p && p.experience) || 0, cap(save)), max: Math.round(cap(save)) };
+  }
+  function maxYears(save) { return mod('financial-rules').maxYears(save.league.rules, true); }
+  function rosterOf(save, teamId) { return (save.players || []).filter(function (q) { return q.teamId === teamId; }); }
+  function checkTerms(save, p, salary, years, errors) {
+    var r = salaryRange(save, p), my = maxYears(save);
+    if (!isInt(salary) || salary < r.min || salary > r.max) errors.salary = 'Salary must be ' + money(r.min) + '–' + money(r.max) + '.';
+    if (!isInt(years) || years < 1 || years > my) errors.years = 'Contracts run 1–' + my + ' seasons.';
+  }
+  function checkTeam(save, teamId, errors) {
+    if (!(save.teams || []).some(function (t) { return t.id === teamId; })) { errors.teamId = 'Choose a team.'; return; }
+    if (rosterOf(save, teamId).length >= save.league.rules.rosterSize) errors.teamId = teamName(save, teamId) + ' already have a full roster (' + save.league.rules.rosterSize + ').';
+  }
+  var JERSEYS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35, 40, 41, 42, 43, 44, 45, 50, 51, 55, 77, 88];
+
+  /**
+   * A new random player built through the league's generators (ratings, portrait, identity, bio, career,
+   * personality, mental, tendencies), not yet in the league. opts { nonce, destination 'fa'|'team'|'draft' }.
+   * The same nonce on the same save gives the same player.
+   */
+  function randomPlayer(save, opts) {
+    opts = opts || {};
+    var R = mod('random'), PR = mod('player-ratings'), Y = save.calendar.seasonYear, sd = R.seedOf(save);
+    var nonce = opts.nonce != null ? String(opts.nonce) : '0', draft = opts.destination === 'draft';
+    var rng = R.rng('cm-player:' + sd + ':' + Y + ':' + nonce), key = sd + ':cm:' + nonce;
+    var ids = {}, used = {}, I = mod('player-identity');
+    people(save).forEach(function (q) { ids[q.id] = true; if (q.firstName) used[I.fold(fullName(q))] = true; });
+    var n = ensure(save).seq + 1, id;
+    do { id = 'pl-cm' + Y + '-' + String(n++).padStart(3, '0'); } while (ids[id]);
+    var share = mod('personnel').share(save.league.rules, 'players');
+    var gender = PR.genderFor(rng, share), pos = rng.pick(mod('roster').POSITIONS);
+    var age = draft ? rng.int(19, 22) : rng.int(21, 33), heightIn = PR.heightFor(rng, pos, gender);
+    var rated = PR.generatePlayer(rng, { position: pos, age: age, heightIn: heightIn, targetOverall: draft ? rng.int(40, 58) : rng.int(45, 76), gender: gender });
+    var p = { id: id, teamId: null, gender: gender, position: pos, age: age, overall: rated.overall, potential: rated.potential,
+      archetype: rated.archetype, archetypeSecondary: rated.archetypeSecondary, attributes: rated.attributes,
+      jerseyNumber: rng.pick(JERSEYS), heightIn: heightIn, portrait: mod('portraits').generate(id + ':cm:' + nonce, { female: gender === 'F' }) };
+    var who = I.generateIdentity(p, key, { used: used });
+    Object.keys(who).forEach(function (k) { p[k] = who[k]; });
+    if (draft && p.pathway) { p.pathway.entryAge = p.age; if (p.pathway.type === 'ncaa') p.pathway.collegeYears = Math.max(1, Math.min(5, p.age - 18)); }
+    mod('player-bio').addBios([p], key, draft ? Y + 1 : Y);
+    if (draft) { p.experience = 0; p.debut = null; }
+    else {
+      if (!p.experience) p.draft = { year: Y, undrafted: true };
+      mod('player-career').addCareers({ id: key, calendar: save.calendar, teams: save.teams, players: (save.players || []).concat(save.freeAgents || [], [p]) });
+      if (p.debut === undefined) p.debut = null;
+    }
+    if (!Array.isArray(p.relatives)) p.relatives = [];
+    mod('morale').addPersonalities([p], key);
+    mod('player-mental').addMissing([p], key);
+    mod('player-tendencies').addMissing([p], key);
+    if (p.birthDate) p.age = mod('season').ageOn(p.birthDate, save.calendar.currentDate);
+    return p;
+  }
+
+  /**
+   * spec { player (from randomPlayer), changes (as editPlayer), destination 'fa'|'team'|'draft',
+   *        teamId, salary, years }  -> { ok, errors, entry, player }
+   * A created player is an ordinary record: free agents get a role and an agent, a team signing is a normal
+   * contract and transaction, a prospect joins the open draft class and its Big Board.
+   */
+  function createPlayer(save, spec, opts) {
+    if (!enabled(save)) return refuse();
+    spec = spec || {};
+    var base = spec.player, dest = spec.destination, errors = {};
+    if (!base || typeof base.id !== 'string' || base.id.indexOf('pl-cm') !== 0) return errs({ _: 'Randomize a player first.' });
+    if (locate(save, base.id) || people(save).some(function (q) { return q.id === base.id; })) return errs({ _: 'That player is already in the league.' });
+    if (['fa', 'team', 'draft'].indexOf(dest) === -1) errors.destination = 'Choose where the player goes.';
+    var ch = Object.assign({}, spec.changes || {}), jersey = ch.jerseyNumber;
+    delete ch.jerseyNumber;
+    if (dest === 'draft') { delete ch.morale; delete ch.energy; delete ch.experience; }
+    var r = prepare(save, base, ch, dest === 'draft' ? 'prospects' : 'freeAgents');
+    Object.keys(r.errors).forEach(function (k) { errors[k] = r.errors[k]; });
+    var p = r.next, nm = fullName(p).toLowerCase();
+    if (!errors.lastName && people(save).some(function (q) { return fullName(q).toLowerCase() === nm; })) errors.lastName = 'Someone in the league already has that name.';
+    if (jersey !== undefined && dest === 'team') { if (!inRange(jersey, LIMITS.jersey)) errors.jerseyNumber = 'Jersey numbers are 0–99.'; else p.jerseyNumber = jersey; }
+    if (dest === 'team') { checkTeam(save, spec.teamId, errors); checkTerms(save, p, spec.salary, spec.years, errors); }
+    if (dest === 'draft') {
+      var y = save.draft && save.draft.years && save.draft.years[save.calendar.seasonYear + 1];
+      if (!y || !(y.status === 'scheduled' || (y.status === 'skipped' && y.noDraft && !y.released))) errors.destination = 'The ' + (save.calendar.seasonYear + 1) + ' draft class isn’t open.';
+    }
+    if (Object.keys(errors).length) return errs(errors);
+    var date = save.calendar.currentDate, where;
+    if (dest === 'draft') {
+      var a = mod('draft').addProspect(save, p);
+      if (!a.ok) return errs({ destination: a.reason });
+      where = 'added to the ' + a.year + ' draft class';
+    } else {
+      p.fa = { since: date, fromTeamId: null, fromTeamName: null, source: 'commissioner' };
+      (save.freeAgents = save.freeAgents || []).push(p);
+      mod('transactions').addDraftHistory(Object.assign({}, save, { players: [p] }));
+      mod('free-agency').ensure(save);                            // desired role and agent, as every pooled player
+      where = 'added to free agency';
+      if (dest === 'team') {
+        var c = mod('free-agency').sign(save, spec.teamId, p.id, spec.salary, spec.years, { eventKey: 'cm-sign:' + p.id });
+        if (!c) return errs({ _: 'The contract couldn’t be created.' });
+        where = 'signed with the ' + teamName(save, spec.teamId) + ' (' + spec.years + ' yr, ' + money(spec.salary) + ')';
+      }
+    }
+    var placed = find(save, p.id);
+    var entry = record(save, { type: 'create', text: 'Commissioner created ' + fullName(placed) + ' (' + placed.position + ', ' + placed.overall + ' OVR), ' + where + '.',
+      playerIds: [p.id], teamIds: [placed.teamId], changes: [{ key: 'created', label: 'player', before: null, after: p.id, shownBefore: '—', shownAfter: fullName(placed) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry, player: placed };
+  }
+
+  /**
+   * Remaining seasons of the active contract. spec.years: [{ seasonYear, salary, guarantee 'full'|'none', option null|'player'|'team' }],
+   * this season on, consecutive; add seasons at the end or drop future ones. Past seasons and pay already earned stay.
+   */
+  function editContract(save, id, spec, opts) {
+    if (!enabled(save)) return refuse();
+    var K = mod('contracts'), at = locate(save, id), errors = {};
+    if (!at || at.pool !== 'players') return errs({ _: 'Only rostered players have a contract to edit.' });
+    var c = K.activeContract(save, id), Y = save.calendar.seasonYear;
+    if (!c) return errs({ _: 'No active contract.' });
+    if (c.term) return errs({ _: '10-day contracts can’t be edited.' });
+    var rows = (spec && spec.years) || [], my = maxYears(save), rg = salaryRange(save, at.p);
+    if (!rows.length || rows.length > my) errors.years = 'Keep 1–' + my + ' seasons from this one on.';
+    var had = {};
+    c.years.forEach(function (y) { had[y.seasonYear] = y.option || null; });
+    rows.forEach(function (row, i) {
+      var changed = (row.option || null) !== (had[row.seasonYear] === undefined ? null : had[row.seasonYear]);
+      if (row.seasonYear !== Y + i) errors.years = 'Seasons must run from this season on, one after another.';
+      if (!isInt(row.salary) || row.salary < rg.min || row.salary > rg.max) errors['salary.' + i] = money(rg.min) + '–' + money(rg.max) + '.';
+      if (['full', 'none', 'partial'].indexOf(row.guarantee) === -1) errors['guarantee.' + i] = 'Choose a guarantee.';
+      if (row.option && row.option !== 'player' && row.option !== 'team') errors['option.' + i] = 'Choose an option.';
+      if (row.option && changed && i !== rows.length - 1) errors['option.' + i] = 'Only the final season can carry a new option.';
+      if (changed && i === 0) errors['option.' + i] = 'This season has started: its option can’t change.';
+    });
+    if (Object.keys(errors).length) return errs(errors);
+    var before = clone(c), date = save.calendar.currentDate, old = {};
+    c.years.forEach(function (y) { old[y.seasonYear] = y; });
+    var past = c.years.filter(function (y) { return y.seasonYear < Y; });
+    var next = rows.map(function (row) {
+      var y = old[row.seasonYear];
+      if (!y) {
+        var o = row.option ? { 0: row.option } : null;
+        return K.previewYears([row.salary], { startSeason: row.seasonYear, options: o, guarantee: { kind: row.guarantee === 'partial' ? 'none' : row.guarantee }, date: date })[0];
+      }
+      y = clone(y);
+      y.capHit = row.salary + (y.capHit - y.salary);
+      y.salary = row.salary;
+      if (row.guarantee !== y.guarantee && row.guarantee !== 'partial') K.applyGuarantee(y, { kind: row.guarantee }, date);
+      else if (y.guarantee === 'partial') y.guaranteedAmount = Math.min(y.guaranteedAmount || 0, y.salary);
+      if ((row.option || null) !== (y.option || null)) {
+        if (row.option) { var d0 = K.previewYears([row.salary], { startSeason: row.seasonYear, options: { 0: row.option } })[0]; y.option = row.option; y.optionStatus = 'pending'; y.optionDeadline = d0.optionDeadline; }
+        else { y.option = null; y.optionStatus = null; y.optionDeadline = null; }
+      }
+      return y;
+    });
+    c.years = past.concat(next);
+    c.endSeason = c.years[c.years.length - 1].seasonYear;
+    var changes = [];
+    var oldLive = before.years.filter(function (y) { return y.seasonYear >= Y; });
+    if (oldLive.length !== next.length) changes.push({ key: 'length', label: 'contract length', before: oldLive.length, after: next.length, shownBefore: oldLive.length + ' seasons', shownAfter: next.length + ' seasons' });
+    next.forEach(function (y) {
+      var o = old[y.seasonYear], lab = mod('season').label(y.seasonYear);
+      if (!o || o.salary !== y.salary) changes.push({ key: 'salary.' + y.seasonYear, label: lab + ' salary', before: o ? o.salary : null, after: y.salary, shownBefore: o ? money(o.salary) : '—', shownAfter: money(y.salary) });
+      if (o && o.guarantee !== y.guarantee) changes.push({ key: 'guarantee.' + y.seasonYear, label: lab + ' guarantee', before: o.guarantee, after: y.guarantee, shownBefore: o.guarantee, shownAfter: y.guarantee });
+      if (o && (o.option || null) !== (y.option || null)) changes.push({ key: 'option.' + y.seasonYear, label: lab + ' option', before: o.option || null, after: y.option || null, shownBefore: o.option || 'none', shownAfter: y.option || 'none' });
+    });
+    if (!changes.length) { save.contracts.contracts[c.id] = before; return { ok: true, unchanged: true }; }
+    mod('transactions').log(save, { type: 'renegotiated', key: 'renegotiated:' + c.id + ':' + date + ':' + (ensure(save).seq + 1), date: date, playerIds: [id],
+      fromTeamIds: [], toTeamIds: [c.teamId], contractIds: [c.id], money: K.terms(c) });
+    var entry = record(save, { type: 'contract', text: 'Commissioner edited ' + fullName(at.p) + '’s contract: ' + changes[0].label + ' from ' + changes[0].shownBefore + ' to ' + changes[0].shownAfter + (changes.length > 1 ? ' (' + (changes.length - 1) + ' more change' + (changes.length > 2 ? 's' : '') + ')' : '') + '.', playerIds: [id], teamIds: [c.teamId], changes: changes, undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  function fixLineups(save, teamIds) {
+    var Ro = mod('roster');
+    teamIds.forEach(function (t) {
+      if (!t || !save.lineups) return;
+      var list = rosterOf(save, t);
+      if (!Ro.validateLineup(save.lineups[t], list)) save.lineups[t] = Ro.bestLineup(list);
+    });
+  }
+  function dropFromBlock(save, id) {
+    if (!save.trades) return;
+    if (save.trades.block && Array.isArray(save.trades.block.players)) save.trades.block.players = save.trades.block.players.filter(function (x) { return x !== id; });
+    if (Array.isArray(save.trades.untouchable)) save.trades.untouchable = save.trades.untouchable.filter(function (x) { return x !== id; });
+  }
+
+  /** A rostered player to another team, contract and all (logged 'acquired', like any move of a contract). */
+  function movePlayer(save, id, teamId, opts) {
+    if (!enabled(save)) return refuse();
+    var at = locate(save, id), errors = {};
+    if (!at || at.pool !== 'players') return errs({ _: 'Only rostered players can be moved to another team.' });
+    var p = at.p, from = p.teamId;
+    if (teamId === from) return errs({ teamId: fullName(p) + ' is already on that team.' });
+    checkTeam(save, teamId, errors);
+    if (rosterOf(save, from).length <= 5) errors.teamId = teamName(save, from) + ' need at least 5 players.';
+    if (Object.keys(errors).length) return errs(errors);
+    var taken = {};
+    rosterOf(save, teamId).forEach(function (q) { taken[q.jerseyNumber] = true; });
+    p.teamId = teamId;
+    p.jerseyNumber = mod('jerseys').pick(save, teamId, p.jerseyNumber, taken, JERSEYS);
+    delete p.promise;
+    if (p.condition) delete p.condition.expect;
+    if (save.morale && Array.isArray(save.morale.events)) save.morale.events = save.morale.events.filter(function (e) { return e.playerId !== id; });
+    mod('contracts').transfer(save, id, teamId, save.calendar.currentDate);
+    dropFromBlock(save, id);
+    fixLineups(save, [from, teamId]);
+    if (save.morale) mod('morale').ensure(save);
+    var entry = record(save, { type: 'roster', text: 'Commissioner moved ' + fullName(p) + ' from the ' + teamName(save, from) + ' to the ' + teamName(save, teamId) + '.',
+      playerIds: [id], teamIds: [from, teamId], changes: [{ key: 'teamId', label: 'team', before: from, after: teamId, shownBefore: teamName(save, from), shownAfter: teamName(save, teamId) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  /** Waives a rostered player (the normal release: waivers, dead money for guaranteed pay). */
+  function releasePlayer(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var at = locate(save, id);
+    if (!at || at.pool !== 'players') return errs({ _: 'Only rostered players can be released.' });
+    var from = at.p.teamId, r = mod('free-agency').release(save, from, id);
+    if (!r.released) return errs({ _: r.reason === 'roster-size' ? teamName(save, from) + ' need at least 5 players.' : 'The release didn’t go through.' });
+    var entry = record(save, { type: 'roster', text: 'Commissioner released ' + fullName(at.p) + ' from the ' + teamName(save, from) + (r.waivers ? ' (placed on waivers)' : '') + '.',
+      playerIds: [id], teamIds: [from], changes: [{ key: 'teamId', label: 'team', before: from, after: null, shownBefore: teamName(save, from), shownAfter: 'free agency' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  /** A free agent signs with a team on the commissioner's terms (demands, cap room and Bird rights don't apply). */
+  function signPlayer(save, id, teamId, salary, years, opts) {
+    if (!enabled(save)) return refuse();
+    var at = locate(save, id), errors = {};
+    if (!at || at.pool !== 'freeAgents') return errs({ _: 'Only free agents can be signed.' });
+    if (at.p.fa && at.p.fa.waivers) return errs({ _: fullName(at.p) + ' is on waivers until ' + mod('season').formatDate(at.p.fa.waivers.clears, 'long') + '.' });
+    checkTeam(save, teamId, errors);
+    checkTerms(save, at.p, salary, years, errors);
+    if (Object.keys(errors).length) return errs(errors);
+    var c = mod('free-agency').sign(save, teamId, id, salary, years, { eventKey: 'cm-sign:' + id + ':' + save.calendar.currentDate });
+    if (!c) return errs({ _: 'The contract couldn’t be created.' });
+    var entry = record(save, { type: 'roster', text: 'Commissioner signed ' + fullName(at.p) + ' to the ' + teamName(save, teamId) + ' (' + years + ' yr, ' + money(salary) + ').',
+      playerIds: [id], teamIds: [teamId], changes: [{ key: 'teamId', label: 'team', before: null, after: teamId, shownBefore: 'free agency', shownAfter: teamName(save, teamId) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  /** Retires a rostered player or free agent now, through the retirement model (contract ends, archive, maybe coaching). */
+  function retirePlayer(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var at = locate(save, id);
+    if (!at || (at.pool !== 'players' && at.pool !== 'freeAgents')) return errs({ _: 'Only active players and free agents can retire.' });
+    var p = at.p, team = p.teamId;
+    if (team && rosterOf(save, team).length <= 5) return errs({ _: teamName(save, team) + ' need at least 5 players.' });
+    mod('retirement').retire(save, p, save.calendar.currentDate, { seasonYear: save.calendar.seasonYear, reasons: [] });
+    var entry = record(save, { type: 'retirement', text: 'Commissioner retired ' + fullName(p) + '.', playerIds: [id], teamIds: [team],
+      changes: [{ key: 'status', label: 'status', before: 'active', after: 'retired', shownBefore: team ? teamName(save, team) : 'free agent', shownAfter: 'retired' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  /** Brings a retired player back as a free agent (not a Hall of Famer, not someone who passed away or now coaches). */
+  function unretirePlayer(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var at = locate(save, id);
+    if (!at || at.pool !== 'retiredPlayers') return errs({ _: 'Only retired players can return.' });
+    var p = at.p;
+    if (p.deceased) return errs({ _: fullName(p) + ' has passed away.' });
+    if (save.hallOfFame && save.hallOfFame.members && save.hallOfFame.members[id]) return errs({ _: fullName(p) + ' is in the Hall of Fame.' });
+    var items = save.coaches && save.coaches.items, coach = items && Object.keys(items).some(function (k) { var x = items[k]; return x && x.asPlayer && x.asPlayer.playerId === id && x.status !== 'retired'; });
+    if (coach) return errs({ _: fullName(p) + ' now coaches.' });
+    var age = mod('season').ageOn(p.birthDate, save.calendar.currentDate);
+    if (age > LIMITS.age[1]) return errs({ _: fullName(p) + ' is ' + age + '.' });
+    var date = save.calendar.currentDate;
+    save.retiredPlayers.splice(at.index, 1);
+    delete p.retired; delete p.retiredDate; delete p.retirement; delete p.retiring;
+    p.teamId = null; p.age = age;
+    p.fa = { since: date, fromTeamId: null, fromTeamName: null, source: 'unretired' };
+    (save.freeAgents = save.freeAgents || []).push(p);
+    if (save.contracts && save.contracts.retired) delete save.contracts.retired[id];
+    if (save.hallOfFame && save.hallOfFame.ballot) delete save.hallOfFame.ballot[id];
+    mod('free-agency').ensure(save);
+    mod('transactions').log(save, { type: 'unretired', key: 'unretired:' + id + ':' + date, date: date, playerIds: [id], fromTeamIds: [], toTeamIds: [] });
+    var entry = record(save, { type: 'retirement', text: 'Commissioner brought ' + fullName(p) + ' out of retirement (free agent).', playerIds: [id], teamIds: [],
+      changes: [{ key: 'status', label: 'status', before: 'retired', after: 'free agent', shownBefore: 'retired', shownAfter: 'free agent' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  /** A family tie between two people in the league's history. type 'parent' (a = parent) or 'sibling' (kind full / half / twin). */
+  function addRelative(save, a, b, type, kind, opts) {
+    if (!enabled(save)) return refuse();
+    var A = find(save, a), B = find(save, b), Fm = mod('family'), S = mod('season');
+    if (!A || !B) return errs({ relative: 'Choose a player.' });
+    if (a === b) return errs({ relative: 'Choose someone else.' });
+    if (type !== 'parent' && type !== 'sibling' && type !== 'child') return errs({ type: 'Choose a relationship.' });
+    if (type === 'child') { var t = A; A = B; B = t; type = 'parent'; }
+    if (type === 'sibling' && ['full', 'half', 'twin'].indexOf(kind) === -1) return errs({ kind: 'Choose full, half or twin.' });
+    if (Fm.related(save, A.id, B.id)) return errs({ relative: fullName(A) + ' and ' + fullName(B) + ' are already related.' });
+    var gap = A.birthDate && B.birthDate ? S.daysBetween(A.birthDate, B.birthDate) / 365.25 : null;
+    if (type === 'parent' && !(gap >= 15)) return errs({ relative: 'A parent must be at least 15 years older than the child.' });
+    if (type === 'sibling' && kind === 'twin' && A.birthDate !== B.birthDate) return errs({ kind: 'Twins share a birth date.' });
+    if (type === 'sibling' && gap != null && Math.abs(gap) > 25) return errs({ relative: 'Siblings more than 25 years apart aren’t believable.' });
+    var l = Fm.addLink(save, type, A.id, B.id, type === 'sibling' ? kind : null, save.calendar.currentDate, 'commissioner');
+    if (!l) return errs({ relative: 'That tie couldn’t be added.' });
+    var what = type === 'parent' ? fullName(A) + ' as the parent of ' + fullName(B) : fullName(A) + ' and ' + fullName(B) + ' as ' + (kind === 'twin' ? 'twins' : kind + ' siblings');
+    var entry = record(save, { type: 'family', text: 'Commissioner recorded ' + what + '.', playerIds: [A.id, B.id], teamIds: [A.teamId, B.teamId],
+      changes: [{ key: 'family', label: 'family', before: null, after: l.id, shownBefore: '—', shownAfter: what }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+
+  /** After the UI restored an entry's recovery point: the restored save keeps the entry (marked undone) and the undo. */
+  function afterRestore(save, e) {
+    var c = ensure(save);
+    if (c.log.some(function (x) { return x.id === e.id; })) return { ok: false };
+    var copy = clone(e);
+    copy.undone = { date: save.calendar.currentDate };
+    c.log.push(copy);
+    c.seq = Math.max(c.seq, e.seq);
+    var entry = record(save, { type: 'undo', text: 'Commissioner undid: ' + e.text.replace(/^Commissioner /, '').replace(/\.$/, '') + '.', playerIds: e.playerIds, teamIds: e.teamIds, changes: [] });
+    return { ok: true, entry: entry };
+  }
+
   /* --- undo ----------------------------------------------------------------------- */
   function canUndo(save, id) {
     var c = save.commissioner;
@@ -386,12 +752,13 @@
     if (last.after.log !== now.log) return { ok: false, reason: 'The log changed since.' };
     if (!sameStamp(last.after, now)) return { ok: false, reason: 'The league has moved on since.' };
     if (e.undo.kind === 'player' && !locate(save, e.undo.id)) return { ok: false, reason: 'The player is no longer in the league.' };
-    return { ok: true };
+    return { ok: true, restore: e.undo.kind === 'restore' ? e.undo.key : null };
   }
   function undo(save, id) {
     var chk = canUndo(save, id);
     if (!chk.ok) return { ok: false, errors: { _: chk.reason } };
     var e = save.commissioner.log.filter(function (x) { return x.id === id; })[0], u = e.undo;
+    if (u.kind === 'restore') return { ok: false, restore: u.key, entry: e, errors: { _: 'Restore the recovery point saved before this action.' } };
     if (u.kind === 'player') {
       var at = locate(save, u.id);
       at.list[at.index] = clone(u.before);
@@ -408,6 +775,11 @@
     enabled: enabled, ensure: ensure, isValid: isValid, setEnabled: setEnabled,
     find: find, locate: locate, editPlayer: editPlayer, preview: function (save, id, ch) { var at = locate(save, id); return at ? prepare(save, at.p, ch || {}, at.pool) : null; },
     healInjury: healInjury, assignInjury: assignInjury,
-    log: log, types: types, canUndo: canUndo, undo: undo, stamp: stamp
+    log: log, types: types, canUndo: canUndo, undo: undo, stamp: stamp,
+    randomPlayer: randomPlayer, createPlayer: createPlayer, editContract: editContract, movePlayer: movePlayer, releasePlayer: releasePlayer,
+    signPlayer: signPlayer, retirePlayer: retirePlayer, unretirePlayer: unretirePlayer, addRelative: addRelative, afterRestore: afterRestore,
+    salaryRange: salaryRange, maxYears: maxYears,
+    // Create Player's live preview: a randomPlayer record with editPlayer-style changes (nothing is saved)
+    previewNew: function (save, p, ch, destination) { ch = Object.assign({}, ch || {}); delete ch.jerseyNumber; return prepare(save, p, ch, destination === 'draft' ? 'prospects' : 'freeAgents'); }
   };
 });

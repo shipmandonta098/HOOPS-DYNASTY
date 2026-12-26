@@ -534,7 +534,7 @@
     VERSION: VERSION, CONFIG: CONFIG,
     ensure: ensure, isValid: isValid, links: links, related: related, addLink: addLink,
     parentsOf: parentsOf, childrenOf: childrenOf, siblingLinks: siblingLinks, surnameFor: surnameFor,
-    assign: assign, migrateLegacy: migrateLegacy, members: members, hasFamily: hasFamily, accomplishments: accomplishments, age: age, label: label,
+    assign: assign, migrateLegacy: migrateLegacy, addLink: addLink, related: related, members: members, hasFamily: hasFamily, accomplishments: accomplishments, age: age, label: label,
     prospectNews: prospectNews, drafted: drafted, afterGame: afterGame, hallOfFame: hallOfFame,
     births: births, recordBirth: recordBirth, birthRecords: birthRecords, hasBirths: hasBirths
   };

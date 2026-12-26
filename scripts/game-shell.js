@@ -893,6 +893,14 @@
         },
         openAppSettings: function () { options.onSettings(); }
       });
+      // Commissioner Mode: Create Player in the League and Roster headers
+      if ((active === 'league' || active === 'roster') && window.HDCommissionerUI) {
+        var cb = window.HDCommissionerUI.createButton(save, function (next) {
+          return window.HDSaves.update(next).then(function () { save = next; renderChrome(); renderNews(); show(active, false); });
+        });
+        var head = content.querySelector('.gs-section-head');
+        if (cb && head) head.appendChild(el('div', { class: 'cm-head-actions' }, [cb]));
+      }
       main.scrollTop = 0;
       if (focus) {
         var h = content.querySelector('h1');

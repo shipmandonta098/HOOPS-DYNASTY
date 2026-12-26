@@ -108,3 +108,14 @@
 .pp-ident .wt-name-row:has(.cm-btn-edit) > .pp-name { flex: 1 1 12rem; }
 .cm-jump { flex: none; }
 .cm-jump-link { line-height: 1.4; }
+
+/* PR2: Create Player, contract table, placement */
+.cm-head-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.75rem; }
+.cm-grid.is-flat { display: contents; }
+.cm-team-only[hidden] { display: none; }
+.cm-table-wrap { overflow-x: auto; }
+.cm-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.cm-table th, .cm-table td { padding: 0.35rem 0.4rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+.cm-table thead th { font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+.cm-table tbody th { font-weight: 600; white-space: nowrap; }
+.cm-table .hd-input, .cm-table .hd-select { min-width: 7rem; }

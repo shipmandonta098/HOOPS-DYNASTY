@@ -407,9 +407,12 @@
     if (window.HDCommissionerUI) {
       container.appendChild(window.HDCommissionerUI.settingsSection(save, {
         persist: function (copy, message) { return persist(copy, message); },
-        restore: function (key) {
+        restore: function (key, after, message) {
           status.textContent = 'Restoring…';
-          return window.HDSaves.restoreSnapshot(save.id, key).then(function (restored) { ctx.replaceSave(restored); rerender(restored, 'Recovery point restored.'); })
+          return window.HDSaves.restoreSnapshot(save.id, key).then(function (restored) {
+            if (after) return persist(after(restored), message || 'Restored.');
+            ctx.replaceSave(restored); rerender(restored, 'Recovery point restored.');
+          })
             .catch(function (err) { status.textContent = 'The recovery point couldn’t be restored. ' + (err && err.message ? err.message : ''); status.classList.add('is-error'); });
         }
       }));

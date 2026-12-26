@@ -8,12 +8,24 @@
      (create, restore one from this season), and the Activity Log with
      filters (season, action type, team, player) and Undo for recent actions.
      The log stays readable while the mode is off.
-     host: { persist(copy, message) -> Promise, restore(key) -> Promise }
+     host: { persist(copy, message) -> Promise, restore(key, after?, message?) -> Promise }
+     (after(restored) -> copy to save: a structural action's undo restores its
+     undo point, then re-adds the log entry as undone)
    HDCommissionerUI.editButton(save, player, onChange) -> button | null
      "Edit Player" on a player profile (current season, mode on). Opens the
      editor: biography, physical, ratings (live overall from the existing
      formula), potential, tendencies, personality, condition, career, and
-     immediate injury actions (heal / assign). onChange(copy) persists.
+     immediate injury actions (heal / assign), and immediate structural
+     actions: contract (seasons, salaries, guarantees, options), move /
+     release / sign, retire / bring back, add a relative. Each structural
+     action is validated, confirmed, then an undo point is saved
+     (HDSaves.snapshot …, { undo: true }) and passed as restoreKey.
+     onChange(copy) persists.
+   HDCommissionerUI.createButton(save, onChange) -> button | null
+     "Create Player" (League and Roster headers, mode on): the same editor on a
+     random player from the league's generators, with a Placement group (free
+     agency / a team with salary, seasons and jersey / the open draft class)
+     and Randomize Player.
    HDCommissionerUI.indicator(save) -> boolean (the shell shows the gold
      "Commissioner Mode Active" tag when true)
    HDCommissionerUI.confirm({ title, message, confirmLabel, danger }) -> Promise<boolean>
@@ -137,6 +149,13 @@
       var u = b.getAttribute('data-cm-undo');
       if (u) {
         var cp = window.HDDynasty.editableCopy(save), r = C().undo(cp, u);
+        if (!r.ok && r.restore) {
+          // a structural action: go back to the undo point saved just before it, keep the log
+          var entry = r.entry;
+          confirmDialog({ title: 'Undo this action?', confirmLabel: 'Undo', message: 'The league goes back to just before: ' + entry.text })
+            .then(function (yes) { if (yes) host.restore(r.restore, function (restored) { var c2 = window.HDDynasty.editableCopy(restored); C().afterRestore(c2, entry); return c2; }, 'Undone.'); });
+          return;
+        }
         if (!r.ok) { status.textContent = r.errors._; return; }
         host.persist(cp, 'Undone.');
       }
@@ -208,20 +227,35 @@
     return b;
   }
 
-  function openEditor(save, pid, onChange, returnFocus) {
-    var at = C().locate(save, pid);
-    if (!at) return;
-    var p = at.p, pool = at.pool, id = 'cme' + (++uid);
+  // create: { nonce, destination, teamId } opens the editor on a new random player (Create Player)
+  function createButton(save, onChange) {
+    if (!C() || !C().enabled(save) || !onChange) return null;
+    var b = el('button', { class: 'hd-btn cm-btn-gold cm-btn-create', type: 'button', 'aria-haspopup': 'dialog', text: 'Create Player' });
+    b.addEventListener('click', function () { openEditor(save, null, onChange, b, { nonce: Date.now() % 100000, destination: 'fa', returnFocus: b }); });
+    return b;
+  }
+
+  function openEditor(save, pid, onChange, returnFocus, create) {
+    var p, pool, id = 'cme' + (++uid);
+    if (create) {
+      p = C().randomPlayer(save, { nonce: create.nonce, destination: create.destination });
+      pool = create.destination === 'draft' ? 'prospects' : 'freeAgents';
+    } else {
+      var at = C().locate(save, pid);
+      if (!at) return;
+      p = at.p; pool = at.pool;
+    }
     var active = pool === 'players' || pool === 'freeAgents';
     var PA = window.HDPlayerAttributes, PT = window.HDTendencies, PM = window.HDPlayerMental, M = window.HDMorale, N = window.HDNationalities, R = window.HDRoster, I = window.HDInjuries;
     var errBox = el('p', { class: 'cm-form-error', role: 'alert' });
     function field(key, label, input, hint) {
-      input.id = id + '-' + key.replace(/\./g, '-');
+      var ctl = /^(INPUT|SELECT|TEXTAREA)$/.test(input.tagName) ? input : input.querySelector('input, select, textarea') || input;
+      ctl.id = id + '-' + key.replace(/\./g, '-');
       return el('div', { class: 'hd-field cm-field' }, [
-        el('label', { class: 'hd-label', for: input.id, text: label }),
+        el('label', { class: 'hd-label', for: ctl.id, text: label }),
         input,
-        hint ? el('p', { class: 'cm-hint', id: input.id + '-hint', text: hint }) : null,
-        el('p', { class: 'cm-field-error', id: input.id + '-error', 'data-cm-err': key })
+        hint ? el('p', { class: 'cm-hint', id: ctl.id + '-hint', text: hint }) : null,
+        el('p', { class: 'cm-field-error', id: ctl.id + '-error', 'data-cm-err': key })
       ]);
     }
     function num(key, v, min, max) { return el('input', { class: 'hd-input cm-num', type: 'number', inputmode: 'numeric', min: String(min), max: String(max), step: '1', value: v == null ? '' : String(v), 'data-cm': key }); }
@@ -307,16 +341,139 @@
       ], 'inj');
     }
 
-    var form = el('form', { class: 'cm-form', novalidate: true }, groups.concat(injBox ? [injBox] : []));
-    var nav = el('nav', { class: 'cm-jump', 'aria-label': 'Editor sections' }, Array.prototype.map.call(groups.concat(injBox ? [injBox] : []), function (g) {
+    if (create) injBox = null;
+    var Cn = window.HDContracts, Y = save.calendar.seasonYear, rng = C().salaryRange(save, p), maxY = C().maxYears(save);
+    var teamsSorted = save.teams.slice().sort(function (a, b) { return a.fullName < b.fullName ? -1 : 1; });
+    function teamOpts(skip) {
+      var size = save.league.rules.rosterSize;
+      return [['', 'Choose…']].concat(teamsSorted.filter(function (t) { return t.id !== skip; }).map(function (t) {
+        return [t.id, t.fullName + ' (' + save.players.filter(function (q) { return q.teamId === t.id; }).length + '/' + size + ')'];
+      }));
+    }
+    function withLabel(n, t) { n.setAttribute('aria-label', t); return n; }
+    function millions(n) { return (Math.round(n / 10000) / 100).toFixed(2); }
+    function moneyIn(key, dollars) {
+      var i = el('input', { class: 'hd-input cm-num', type: 'number', inputmode: 'decimal', min: millions(rng.min), max: millions(rng.max), step: '0.01', value: dollars == null ? '' : millions(dollars), 'data-cm': key });
+      if (dollars != null) { i.setAttribute('data-orig', String(dollars)); i.setAttribute('data-orig-shown', millions(dollars)); }
+      return i;
+    }
+    function dollarsOf(inp) {
+      if (!inp || inp.value === '') return NaN;
+      if (inp.getAttribute('data-orig-shown') === inp.value) return Number(inp.getAttribute('data-orig'));
+      return Math.round(Number(inp.value) * 100) * 10000;
+    }
+    function fill(t) { return window.HDPersonnel ? window.HDPersonnel.fill(t, p) : t; }
+    var salaryHint = 'In $ millions: ' + millions(rng.min) + '–' + millions(rng.max) + ' (the league minimum for this player’s experience up to the cap).';
+    var moveBox = null, famBox = null, placeBox = null, d0ct = null;
+
+    if (create) {
+      placeBox = group('Placement', [
+        el('p', { class: 'cm-hint', text: 'A created player is a normal player: same development, contracts, morale and simulation as everyone else. Randomize re-rolls a new one from the league’s own generators.' }),
+        el('div', { class: 'cm-grid' }, [
+          field('place.destination', 'Goes to', wrapSel(select('place.destination', create.destination, [['fa', 'Free agency'], ['team', 'A team (signed now)'], ['draft', 'The ' + (Y + 1) + ' draft class']]))),
+          el('div', { class: 'cm-team-only cm-grid is-flat' }, [
+            field('place.teamId', 'Team', wrapSel(select('place.teamId', create.teamId || '', teamOpts(null)))),
+            field('place.salary', 'Salary per season', moneyIn('place.salary', rng.min), salaryHint),
+            field('place.years', 'Seasons', num('place.years', 1, 1, maxY), '1–' + maxY + '.'),
+            field('place.jerseyNumber', 'Jersey number', num('place.jerseyNumber', p.jerseyNumber, 0, 99))
+          ])
+        ])
+      ], 'place');
+    } else if (pool !== 'prospects') {
+      var kids = [el('p', { class: 'cm-hint', text: 'These apply right away. Each one saves an undo point first: it can be undone from the Activity Log until the league moves on.' })];
+      if (pool === 'players') {
+        var ct = Cn.activeContract(save, p.id);
+        if (ct && !ct.term) {
+          var live = ct.years.filter(function (y) { return y.seasonYear >= Y; });
+          var tbody = el('tbody');
+          var addRow = function (y, i) {
+            var lab = Sn().label(y.seasonYear), g = y.guarantee || 'full', gOpts = [['full', 'Guaranteed'], ['none', 'Non-guaranteed']].concat(g === 'partial' ? [['partial', 'Partial (kept)']] : []);
+            tbody.appendChild(el('tr', { 'data-ct-row': String(y.seasonYear) }, [
+              el('th', { scope: 'row', text: Sn().label(y.seasonYear) }),
+              el('td', null, [withLabel(moneyIn('ct.salary.' + i, y.salary), lab + ' salary, $ millions'), el('p', { class: 'cm-field-error', 'data-cm-err': 'ct.salary.' + i })]),
+              el('td', null, [wrapSel(withLabel(select('ct.guarantee.' + i, g, gOpts), lab + ' guarantee')), el('p', { class: 'cm-field-error', 'data-cm-err': 'ct.guarantee.' + i })]),
+              el('td', null, [wrapSel(withLabel(select('ct.option.' + i, y.option || '', [['', 'None'], ['player', 'Player option'], ['team', 'Team option']]), lab + ' option')), el('p', { class: 'cm-field-error', 'data-cm-err': 'ct.option.' + i })])
+            ]));
+          };
+          live.forEach(addRow);
+          kids.push(el('div', { class: 'cm-subgroup' }, [
+            el('h4', { class: 'cm-h4', text: 'Contract' }),
+            el('p', { class: 'cm-hint', text: 'This season on. ' + salaryHint }),
+            el('div', { class: 'cm-table-wrap' }, [el('table', { class: 'cm-table', 'aria-label': 'Contract, this season on' }, [
+              el('thead', null, [el('tr', null, ['Season', 'Salary ($M)', 'Guarantee', 'Option'].map(function (h) { return el('th', { scope: 'col', text: h }); }))]),
+              tbody
+            ])]),
+            el('p', { class: 'cm-field-error', 'data-cm-err': 'ct.years' }),
+            el('div', { class: 'cm-row' }, [
+              el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-ct-add': '', text: 'Add a season' }),
+              el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-ct-drop': '', text: 'Remove the last season' }),
+              el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'contract', text: 'Apply contract' })
+            ])
+          ]));
+          d0ct = { tbody: tbody, addRow: addRow };
+        } else kids.push(el('p', { class: 'cm-hint', text: ct ? '10-day contracts can’t be edited.' : 'No active contract.' }));
+        kids.push(el('div', { class: 'cm-subgroup' }, [
+          el('h4', { class: 'cm-h4', text: 'Team' }),
+          el('div', { class: 'cm-grid' }, [field('ct.teamId', 'Move to', wrapSel(select('ct.teamId', '', teamOpts(p.teamId))), fill('{His} contract goes with {him}.'))]),
+          el('div', { class: 'cm-row' }, [
+            el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'move', text: 'Move player' }),
+            el('button', { class: 'hd-btn cm-btn-danger', type: 'button', 'data-cm-act': 'release', text: 'Release' })
+          ])
+        ]));
+      } else if (pool === 'freeAgents') {
+        kids.push(el('div', { class: 'cm-subgroup' }, [
+          el('h4', { class: 'cm-h4', text: 'Sign' }),
+          el('p', { class: 'cm-hint', text: fill('On your terms: {his} asking price, cap room and Bird rights don’t apply. Roster limits do.') }),
+          el('div', { class: 'cm-grid' }, [
+            field('ct.teamId', 'Team', wrapSel(select('ct.teamId', '', teamOpts(null)))),
+            field('ct.salary', 'Salary per season', moneyIn('ct.salary', rng.min), salaryHint),
+            field('ct.years', 'Seasons', num('ct.years', 1, 1, maxY), '1–' + maxY + '.')
+          ]),
+          el('div', { class: 'cm-row' }, [el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'sign', text: 'Sign player' })])
+        ]));
+      }
+      kids.push(el('div', { class: 'cm-subgroup' }, [
+        el('h4', { class: 'cm-h4', text: 'Retirement' }),
+        el('div', { class: 'cm-row' }, [pool === 'retiredPlayers'
+          ? el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'unretire', text: 'Bring out of retirement' })
+          : el('button', { class: 'hd-btn cm-btn-danger', type: 'button', 'data-cm-act': 'retire', text: 'Retire now' })])
+      ]));
+      moveBox = group(pool === 'retiredPlayers' ? 'Career status' : 'Contract, team & career', kids, 'move');
+    }
+    if (!create) {
+      var people = [];
+      ['players', 'freeAgents', 'retiredPlayers'].forEach(function (k) { (save[k] || []).forEach(function (q) { if (q.id !== p.id) people.push(q); }); });
+      ((save.draft && save.draft.prospects) || []).forEach(function (q) { if (q.id !== p.id) people.push(q); });
+      var listId = id + '-people';
+      famBox = group('Family', [
+        el('p', { class: 'cm-hint', text: 'Adds a tie to the league’s family records (it shows on both profiles). A parent is at least 15 years older; twins share a birth date.' }),
+        el('div', { class: 'cm-grid' }, [
+          field('fam.type', 'Relationship', wrapSel(select('fam.type', 'sibling', [['sibling', 'Sibling of…'], ['child', 'Child of… (the other is the parent)'], ['parent', 'Parent of…']]))),
+          field('fam.kind', 'Siblings', wrapSel(select('fam.kind', 'full', [['full', 'Full siblings'], ['half', 'Half siblings'], ['twin', 'Twins']]))),
+          field('fam.person', 'Relative', el('input', { class: 'hd-input', type: 'text', list: listId, autocomplete: 'off', 'data-cm': 'fam.person', placeholder: 'Type a name' }), 'Anyone in the league’s records: players, free agents, retired players, prospects.')
+        ]),
+        el('datalist', { id: listId }, people.map(function (q) { return el('option', { value: window.HDPlayerIdentity.fullName(q) }); })),
+        el('div', { class: 'cm-row' }, [el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-act': 'family', text: 'Add relative' })])
+      ], 'fam');
+      var byName = {};
+      people.forEach(function (q) { byName[window.HDPlayerIdentity.fullName(q).toLowerCase()] = q.id; });
+    }
+    if (placeBox) groups.unshift(placeBox);
+    var extra = [injBox, moveBox, famBox].filter(Boolean);
+
+    var form = el('form', { class: 'cm-form', novalidate: true }, groups.concat(extra));
+    var nav = el('nav', { class: 'cm-jump', 'aria-label': 'Editor sections' }, Array.prototype.map.call(groups.concat(extra), function (g) {
       return el('a', { href: '#' + g.id, class: 'cm-jump-link', text: g.querySelector('legend').textContent });
     }));
-    var saveBtn = el('button', { class: 'hd-btn cm-btn-gold', type: 'submit', text: 'Save changes' });
+    var saveBtn = el('button', { class: 'hd-btn cm-btn-gold', type: 'submit', text: create ? 'Create player' : 'Save changes' });
     var d = el('dialog', { class: 'hd-dialog cm-editor', 'aria-labelledby': id + '-t' }, [
       el('div', { class: 'cm-editor-sheet' }, [
         el('header', { class: 'cm-editor-head' }, [
-          el('div', null, [el('p', { class: 'hd-eyebrow cm-eyebrow', text: 'Commissioner · Edit Player' }), el('h2', { class: 'hd-dialog-title', id: id + '-t', text: window.HDPlayerIdentity.fullName(p) })]),
-          el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-cm-close': '', 'aria-label': 'Close without saving', text: 'Close' })
+          el('div', null, [el('p', { class: 'hd-eyebrow cm-eyebrow', text: create ? 'Commissioner · Create Player' : 'Commissioner · Edit Player' }), el('h2', { class: 'hd-dialog-title', id: id + '-t', text: window.HDPlayerIdentity.fullName(p) })]),
+          el('div', { class: 'cm-row' }, [
+            create ? el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-random': '', text: 'Randomize Player' }) : null,
+            el('button', { class: 'hd-btn is-quiet', type: 'button', 'data-cm-close': '', 'aria-label': 'Close without saving', text: 'Close' })
+          ])
         ]),
         nav,
         el('div', { class: 'cm-editor-body' }, [form]),
@@ -331,7 +488,7 @@
       var ch = { attributes: {}, tendencies: {}, traits: {}, mental: {} };
       d.querySelectorAll('[data-cm]').forEach(function (inp) {
         var k = inp.getAttribute('data-cm'), v = inp.value;
-        if (/^inj\./.test(k)) return;
+        if (/^(inj|ct|fam|place)\./.test(k)) return;
         if (/^attr\./.test(k)) { ch.attributes[k.slice(5)] = intOf(v); return; }
         if (/^tend\./.test(k)) { ch.tendencies[k.slice(5)] = intOf(v); return; }
         if (/^trait\./.test(k)) { ch.traits[k.slice(6)] = intOf(v); return; }
@@ -354,12 +511,19 @@
       if (keys.length) { var first = d.querySelector('[aria-invalid="true"]'); if (first) first.focus(); }
     }
     function live() {
-      var r = C().preview(save, pid, collect());
+      var r = create ? C().previewNew(save, p, collect(), placeVal('destination')) : C().preview(save, pid, collect());
       if (!r) return;
       ovr.textContent = String(r.next.overall);
       ageOut.textContent = 'Age ' + (r.errors.birthDate ? '—' : r.next.age);
       var h = Number(d.querySelector('[data-cm="heightIn"]').value);
       heightOut.textContent = h >= 60 && h <= 96 ? R.heightLabel(h) : '—';
+    }
+    function placeVal(k) { var n = d.querySelector('[data-cm="place.' + k + '"]'); return n ? n.value : null; }
+    function syncPlace() {
+      var t = d.querySelector('.cm-team-only');
+      if (t) t.hidden = placeVal('destination') !== 'team';
+      var g = document.getElementById(id + '-g-cond');
+      if (g) g.hidden = placeVal('destination') === 'draft';
     }
     form.addEventListener('input', live);
     form.addEventListener('change', live);
@@ -372,6 +536,7 @@
     }
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      if (create) { submitCreate(); return; }
       var copy = window.HDDynasty.editableCopy(save), res = C().editPlayer(copy, pid, collect());
       if (!res.ok) { showErrors(res.errors); return; }
       showErrors({});
@@ -382,6 +547,22 @@
       var b = e.target.closest('button');
       if (!b) return;
       if (b.hasAttribute('data-cm-close')) { close(); return; }
+      if (b.hasAttribute('data-cm-random')) { reopen(create.nonce + 1); return; }
+      if (b.hasAttribute('data-ct-add') && d0ct) {
+        var rows = d0ct.tbody.querySelectorAll('tr');
+        if (rows.length >= maxY) { showErrors({ 'ct.years': 'Contracts run at most ' + maxY + ' seasons.' }); return; }
+        var lastSal = rows.length ? dollarsOf(rows[rows.length - 1].querySelector('[data-cm^="ct.salary."]')) : rng.min;
+        d0ct.addRow({ seasonYear: Y + rows.length, salary: isFinite(lastSal) ? lastSal : rng.min, guarantee: 'full', option: null }, rows.length);
+        return;
+      }
+      if (b.hasAttribute('data-ct-drop') && d0ct) {
+        var rs = d0ct.tbody.querySelectorAll('tr');
+        if (rs.length <= 1) { showErrors({ 'ct.years': fill('Keep at least this season (or release {him}).') }); return; }
+        rs[rs.length - 1].remove();
+        return;
+      }
+      var act = b.getAttribute('data-cm-act');
+      if (act) { structural(act); return; }
       if (b.hasAttribute('data-cm-heal')) {
         var c1 = window.HDDynasty.editableCopy(save), r1 = C().healInjury(c1, pid);
         if (!r1.ok) { errBox.textContent = r1.errors._; return; }
@@ -396,10 +577,92 @@
           .then(function (yes) { if (yes) commit(c2); });
       }
     });
+    function reopen(nonce) {
+      var keep = { nonce: nonce, destination: placeVal('destination') || create.destination, teamId: placeVal('teamId') || create.teamId };
+      returnFocus = null; close();
+      setTimeout(function () { openEditor(save, null, onChange, create.returnFocus, keep); }, 0);
+    }
+    function val(key) { var n = d.querySelector('[data-cm="' + key + '"]'); return n ? n.value : ''; }
+    function prefixErrors(errs, pre, keys) {
+      var o = {};
+      Object.keys(errs).forEach(function (k) { o[keys.indexOf(k.split('.')[0]) !== -1 ? pre + k : k] = errs[k]; });
+      return o;
+    }
+    // Validate on a scratch copy, confirm, save an undo point, then apply for real
+    function guarded(run, conf, mapErr) {
+      var test = run(window.HDDynasty.editableCopy(save), {});
+      if (!test.ok) { showErrors(mapErr ? mapErr(test.errors) : test.errors); return; }
+      showErrors({});
+      Promise.resolve(conf ? confirmDialog(conf) : true).then(function (yes) {
+        if (!yes) return;
+        errBox.textContent = 'Saving an undo point…';
+        var snap = window.HDSaves && window.HDSaves.snapshot ? window.HDSaves.snapshot(save, 'Before: ' + (conf ? conf.title.replace(/\?$/, '') : 'Commissioner action'), { undo: true }).catch(function () { return null; }) : Promise.resolve(null);
+        snap.then(function (meta) {
+          var copy = window.HDDynasty.editableCopy(save), res = run(copy, meta ? { restoreKey: meta.key } : {});
+          if (!res.ok) { showErrors(mapErr ? mapErr(res.errors) : res.errors); return; }
+          errBox.textContent = meta ? '' : 'No undo point could be saved on this device: this action is final.';
+          commit(copy);
+        });
+      });
+    }
+    var who = window.HDPlayerIdentity.fullName(p);
+    function teamLabel(t) { var x = save.teams.filter(function (q) { return q.id === t; })[0]; return x ? x.fullName : 'the team'; }
+    function structural(act) {
+      if (act === 'contract') {
+        var rows = Array.prototype.map.call(d0ct.tbody.querySelectorAll('tr'), function (tr, i) {
+          return { seasonYear: Number(tr.getAttribute('data-ct-row')), salary: dollarsOf(tr.querySelector('[data-cm="ct.salary.' + i + '"]')), guarantee: val('ct.guarantee.' + i), option: val('ct.option.' + i) || null };
+        });
+        guarded(function (c, o) { return C().editContract(c, pid, { years: rows }, o); },
+          { title: 'Apply this contract?', confirmLabel: 'Apply contract', message: who + '’s contract becomes ' + rows.length + (rows.length === 1 ? ' season' : ' seasons') + ' from this one on. It’s recorded as a renegotiation; pay already earned stays.' },
+          function (e) { return prefixErrors(e, 'ct.', ['salary', 'guarantee', 'option', 'years']); });
+      } else if (act === 'move') {
+        var t = val('ct.teamId');
+        guarded(function (c, o) { return C().movePlayer(c, pid, t, o); },
+          { title: 'Move this player?', confirmLabel: 'Move player', message: who + fill(' and {his} contract go to the ') + teamLabel(t) + ' now.' },
+          function (e) { return prefixErrors(e, 'ct.', ['teamId']); });
+      } else if (act === 'release') {
+        guarded(function (c, o) { return C().releasePlayer(c, pid, o); },
+          { title: 'Release this player?', danger: true, confirmLabel: 'Release', message: who + ' is waived like any release: guaranteed money stays on the books as dead money, and other teams can claim ' + fill('{him}') + ' on waivers.' });
+      } else if (act === 'sign') {
+        var st = val('ct.teamId'), sal = dollarsOf(d.querySelector('[data-cm="ct.salary"]')), yrs = Number(val('ct.years'));
+        guarded(function (c, o) { return C().signPlayer(c, pid, st, sal, yrs, o); },
+          { title: 'Sign this player?', confirmLabel: 'Sign player', message: who + ' signs with the ' + teamLabel(st) + ' for ' + yrs + (yrs === 1 ? ' season' : ' seasons') + '.' },
+          function (e) { return prefixErrors(e, 'ct.', ['teamId', 'salary', 'years']); });
+      } else if (act === 'retire') {
+        guarded(function (c, o) { return C().retirePlayer(c, pid, o); },
+          { title: 'Retire this player?', danger: true, confirmLabel: 'Retire now', message: who + fill(' retires today: {his} contract ends and {he} join{s} the retired players (and may go into coaching). You can bring {him} back later.') });
+      } else if (act === 'unretire') {
+        guarded(function (c, o) { return C().unretirePlayer(c, pid, o); },
+          { title: 'Bring this player back?', confirmLabel: 'Bring back', message: who + ' comes out of retirement as a free agent.' });
+      } else if (act === 'family') {
+        var other = byName[val('fam.person').trim().toLowerCase()], type = val('fam.type'), kind = val('fam.kind');
+        if (!other) { showErrors({ 'fam.person': 'Choose someone from the list.' }); return; }
+        guarded(function (c, o) { return C().addRelative(c, pid, other, type, kind, o); }, null,
+          function (e) { var o = prefixErrors(e, 'fam.', ['type', 'kind']); if (e.relative) { o['fam.person'] = e.relative; delete o.relative; } return o; });
+      }
+    }
+    function submitCreate() {
+      var dest = placeVal('destination'), ch = collect();
+      var jn = intOf(val('place.jerseyNumber'));
+      if (dest === 'team' && jn !== undefined) ch.jerseyNumber = jn;
+      var spec = { player: p, changes: ch, destination: dest, teamId: placeVal('teamId'), salary: dollarsOf(d.querySelector('[data-cm="place.salary"]')), years: Number(placeVal('years')) };
+      var where = dest === 'team' ? 'signs with the ' + teamLabel(spec.teamId) : dest === 'draft' ? 'joins the ' + (Y + 1) + ' draft class' : 'enters free agency';
+      guarded(function (c, o) { return C().createPlayer(c, spec, o); },
+        { title: 'Create this player?', confirmLabel: 'Create player', message: window.HDPlayerIdentity.fullName(C().previewNew(save, p, ch, dest).next) + ' ' + where + '.' },
+        function (e) { var o = prefixErrors(e, 'place.', ['destination', 'teamId', 'salary', 'years', 'jerseyNumber']); return o; });
+    }
+    if (create) {
+      d.addEventListener('change', function (e) {
+        if (e.target.getAttribute('data-cm') !== 'place.destination') return;
+        if ((e.target.value === 'draft') !== (pool === 'prospects')) reopen(create.nonce);   // a draft-age player is generated differently
+        else syncPlace();
+      });
+      syncPlace();
+    }
     d.showModal();
     var first = d.querySelector('[data-cm="firstName"]');
     if (first) first.focus();
   }
 
-  window.HDCommissionerUI = { settingsSection: settingsSection, editButton: editButton, openEditor: openEditor, indicator: indicator, confirm: confirmDialog, CONFIRM_TEXT: CONFIRM_TEXT };
+  window.HDCommissionerUI = { settingsSection: settingsSection, editButton: editButton, createButton: createButton, openEditor: openEditor, indicator: indicator, confirm: confirmDialog, CONFIRM_TEXT: CONFIRM_TEXT };
 })();
