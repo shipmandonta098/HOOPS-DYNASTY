@@ -88,7 +88,7 @@
     'offer-sheet-signed': T('Offer Sheet Signed', 'free-agency', true, true),
     'offer-sheet-matched': T('Offer Sheet Matched', 'free-agency', true, true),
     'expired': T('Contract Expired', 'free-agency', true, true),
-    'renegotiated': T('Renegotiation', 'contracts', false, true),
+    'renegotiated': T('Renegotiation', 'contracts', true, true),
     'terminated': T('Contract Terminated', 'contracts', true, true),
     // roster movement
     'trade': T('Trade', 'trades', true, true),
@@ -104,7 +104,7 @@
     // career status
     'retirement-announced': T('Retirement Announced', 'retirement', false, false),
     'retired': T('Retired', 'retirement', true, true),
-    'unretired': T('Returned from Retirement', 'retirement', false, false),
+    'unretired': T('Returned from Retirement', 'retirement', true, false),
     'entered-coaching': T('Entered Coaching', 'retirement', true, false),
     'passed-away': T('Passed Away', 'roster', true, true)
   };

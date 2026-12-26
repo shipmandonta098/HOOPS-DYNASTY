@@ -26,7 +26,7 @@ var t0 = Date.now(), fails = 0, checks = 0;
 function ok(c, msg) { checks++; console.log((c ? '  PASS ' : '  FAIL ') + msg); if (!c) fails++; }
 function f(x, d) { return x.toFixed(d == null ? 1 : d); }
 
-var save = D.createDynasty({ leagueName: 'Guard Check', gmName: 'Guard Check', inauguralYear: '2026', franchiseId: 'fr-001' }, F);
+var save = D.createDynasty({ leagueName: 'Guard Check', gmName: 'Guard Check', inauguralYear: '2026', franchiseId: 'fr-001', seed: 'guard-check' }, F);
 var games = save.schedule.seasons[save.calendar.seasonYear].games.filter(function (g) { return g.phase === 'regular'; }).slice(0, N);
 var SELF = /pull-up|stepback|fadeaway|running jumper|driving/;
 

@@ -27,7 +27,7 @@ var Rules = require('../data/contract-rules.js');
 var N = Number(process.argv[2]) || 12;
 var fails = 0;
 function ok(c, m) { console.log((c ? '  ok   ' : '  FAIL ') + m); if (!c) fails++; }
-function mk(i) { return D.createDynasty({ leagueName: 'Free Agency League ' + i, gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-00' + (1 + i % 9) }, F); }
+function mk(i) { return D.createDynasty({ leagueName: 'Free Agency League ' + i, gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-00' + (1 + i % 9), seed: 'fa-check-' + i }, F); }
 function valid(s) { var v = D.validateDynasty(s); if (!v.valid) console.log('       ', JSON.stringify(v.errors).slice(0, 300)); return v.valid; }
 
 /* --- the initial pool ------------------------------------------------------------- */

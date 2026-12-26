@@ -706,6 +706,22 @@
   }
 
   /** The pick on the clock. -> { index, overall, round, pick, pickId, ownerId, originalTeamId, user } | null */
+  /**
+   * Commissioner Mode (scripts/commissioner.js): a created player joins the upcoming class
+   * while it's still open (scheduled, or a no-draft class not yet released). -> { ok, reason, year }
+   */
+  function addProspect(save, p) {
+    var D = currentYear(save), y = yearRec(save, D);
+    if (!y || !(y.status === 'scheduled' || (y.status === 'skipped' && y.noDraft && !y.released))) return { ok: false, reason: 'The ' + D + ' draft class isn’t open.' };
+    p.teamId = null; p.experience = 0; p.debut = null; p.prospect = { year: D };
+    if (!Array.isArray(p.relatives)) p.relatives = [];
+    delete p.draft; delete p.fa; delete p.agentId;
+    store(save).prospects.push(p);
+    y.ids.push(p.id); y.size = y.ids.length;
+    refreshBoard(save, D);
+    return { ok: true, year: D };
+  }
+
   function current(save) {
     var D = currentYear(save), y = yearRec(save, D);
     if (!y || y.status !== 'in-progress') return null;
@@ -1220,6 +1236,6 @@
     order: order, slotOf: slotOf, teamNeeds: teamNeeds, choose: choose, mock: mock,
     status: status, start: start, current: current, upcomingFor: upcomingFor, select: select, autoChoice: autoChoice,
     simNext: simNext, simUntilUser: simUntilUser, simRemaining: simRemaining, finish: finish, completeForRollover: completeForRollover,
-    onNewSeason: onNewSeason, onRulesChanged: onRulesChanged, release: release, process: process, historyYears: historyYears, history: history, overview: overview, isValid: isValid
+    onNewSeason: onNewSeason, onRulesChanged: onRulesChanged, release: release, addProspect: addProspect, process: process, historyYears: historyYears, history: history, overview: overview, isValid: isValid
   };
 });

@@ -44,7 +44,7 @@
      parseImport(text)       -> dynasty   (throws HDDynasty.ImportError)
      importDynasty(d, mode)  -> summary   mode: 'new' | 'replace' | 'separate'
      subscribe(fn)           -> unsubscribe; fn({ type, id }) after changes
-     snapshot(dynasty, label)   -> snapshot meta   (a recovery point: Commissioner Mode)
+     snapshot(dynasty, label, opts)-> snapshot meta   (a recovery point: Commissioner Mode)
      snapshots(id)              -> meta[] newest first: { key, label, createdAt, date, seasonYear }
      restoreSnapshot(id, key)   -> full dynasty, written back   (rejects 'invalid' for a snapshot
                                    from an earlier season: its archived seasons no longer line up)
@@ -53,7 +53,10 @@
    RECOVERY SNAPSHOTS  the dynasty's hot record (HDDynasty.splitArchive) as it
    stood, keyed "snap|<id>|<time>" in the archives store (outside "<id>|", so
    saving never prunes them) or "hoopsDynasty.snap.<id>" in localStorage. The
-   newest SNAP_KEEP per dynasty are kept; remove(id) deletes them too. A
+   newest SNAP_KEEP per dynasty are kept; remove(id) deletes them too.
+   snapshot(dynasty, label, { undo: true }) saves a Commissioner undo point:
+   the newest UNDO_KEEP of those are kept on their own budget (they never push
+   out a recovery point) and snapshots() doesn't list them. A
    restore joins the snapshot with the dynasty's current archived seasons, so
    only a snapshot from the current season can be restored.
 
@@ -73,6 +76,7 @@
   var LS_INDEX = 'hoopsDynasty.dynasties';
   var LS_SNAP = 'hoopsDynasty.snap.';
   var SNAP_KEEP = 5;
+  var UNDO_KEEP = 10;   // Commissioner undo points (opts.undo): pruned on their own, never listed as recovery points
 
   /* --- Errors ---------------------------------------------------------------- */
 
@@ -482,7 +486,8 @@
     },
 
     // Recovery snapshots (Commissioner Mode): see RECOVERY SNAPSHOTS above
-    snapshot: function (dynasty, label) {
+    snapshot: function (dynasty, label, opts) {
+      var undo = !!(opts && opts.undo);
       return backend().then(function (b) {
         if (!dynasty || !dynasty.id || !dynasty.calendar) throw new SaveError('invalid');
         var now = Date.now(), rec = {
@@ -490,15 +495,16 @@
           createdAt: new Date(now).toISOString(), date: dynasty.calendar.currentDate, seasonYear: dynasty.calendar.seasonYear,
           schemaVersion: dynasty.schemaVersion, data: D.splitArchive(clone(dynasty)).hot
         };
+        if (undo) rec.undo = true;
         return b.snapPut(rec).then(function () { return b.snapAll(dynasty.id); }).then(function (all) {
-          var old = all.sort(function (x, y) { return x.key < y.key ? 1 : -1; }).slice(SNAP_KEEP);
+          var old = all.filter(function (x) { return !!x.undo === undo; }).sort(function (x, y) { return x.key < y.key ? 1 : -1; }).slice(undo ? UNDO_KEEP : SNAP_KEEP);
           return old.reduce(function (c, r) { return c.then(function () { return b.snapDelete(r.key); }); }, Promise.resolve());
         }).then(function () { return snapMeta(rec); });
       });
     },
     snapshots: function (id) {
       return backend().then(function (b) { return b.snapAll(id); }).then(function (all) {
-        return all.sort(function (x, y) { return x.key < y.key ? 1 : -1; }).map(snapMeta);
+        return all.filter(function (x) { return !x.undo; }).sort(function (x, y) { return x.key < y.key ? 1 : -1; }).map(snapMeta);
       });
     },
     restoreSnapshot: function (id, key) {

@@ -3,7 +3,10 @@
    store + migration, gating, player edits (overall always from the formula,
    validation, nothing changes on errors), injuries, the activity log and its
    filters, undo rules, recovery snapshots (save-manager, localStorage backend),
-   and a season of simulation after edits.
+   and a season of simulation after edits. PR2: Create / Randomize Player
+   (free agency, a team, the draft class), contract edits, move / release /
+   sign, retire / bring back, family ties, structural undo (recovery point +
+   afterRestore) and undo points in the save manager.
    Run: node tools/validate-commissioner.js   (~3 min) */
 'use strict';
 var R = require('path').resolve(__dirname, '..');
@@ -195,6 +198,127 @@ console.log('F) log filters');
   ok(!(s.news.items || []).some(function (n) { return /commissioner/i.test(JSON.stringify(n.data || {})); }), 'the News Feed never mentions the commissioner');
 })();
 
+console.log('I) create, contracts, roster moves, retirement, family (PR2)');
+var K = require(R + '/scripts/contracts.js'), Fm = require(R + '/scripts/family.js'), Tx = require(R + '/scripts/transactions.js'), Ro = require(R + '/scripts/roster.js');
+function teamRoster(s, t) { return s.players.filter(function (q) { return q.teamId === t; }); }
+function makeRoom(s, t) { return C.releasePlayer(s, teamRoster(s, t)[14].id); }
+(function () {
+  var s = fresh(true);
+  var a = C.randomPlayer(s, { nonce: 7 }), b = C.randomPlayer(s, { nonce: 7 }), c = C.randomPlayer(s, { nonce: 8 });
+  ok(JSON.stringify(a) === JSON.stringify(b) && a.id !== undefined && (a.firstName + a.lastName) !== (c.firstName + c.lastName || ''), 'Randomize: the same nonce gives the same player, a new nonce a new one');
+  ok(!C.locate(s, a.id) && a.overall === PR.overallFromAttributes(a.attributes, a.position, a.gender) && a.potential >= a.overall, 'a random player isn’t in the league yet; overall comes from the formula, potential ≥ overall');
+  ok(a.birthDate && a.age === Sn.ageOn(a.birthDate, s.calendar.currentDate) && a.personality && a.tendencies && a.mental && a.portrait && a.heightIn && a.weightLb && Array.isArray(a.relatives), 'built through the generators: bio, personality, tendencies, mental, portrait');
+
+  var off = fresh(false);
+  ok(!C.createPlayer(off, { player: C.randomPlayer(off, { nonce: 1 }), destination: 'fa' }).ok, 'creating needs the mode on');
+
+  var before = JSON.stringify(s);
+  var r = C.createPlayer(s, { player: a, destination: 'fa', changes: { attributes: { threePoint: 99, midRange: 99 }, potential: 90, lastName: 'Createdson' } });
+  var p = C.find(s, a.id);
+  ok(r.ok && s.freeAgents.indexOf(p) !== -1 && p.lastName === 'Createdson' && p.overall === PR.overallFromAttributes(p.attributes, p.position, p.gender) && p.attributes.threePoint === 99, 'created into free agency with edits; overall recomputed');
+  ok(p.fa && p.fa.role && p.fa.role.season === s.calendar.seasonYear && p.agentId && p.fa.source === 'commissioner', 'a created free agent has a desired role and an agent, like every pooled player');
+  ok(r.entry.type === 'create' && /created .*Createdson.*free agency/.test(r.entry.text) && D.validateDynasty(s).valid, 'logged; the save validates (' + r.entry.text + ')');
+  ok(!C.createPlayer(s, { player: a, destination: 'fa' }).ok, 'the same player can’t be created twice');
+  var dup = C.randomPlayer(s, { nonce: 99 }), b4 = JSON.stringify(s);
+  r = C.createPlayer(s, { player: dup, destination: 'fa', changes: { firstName: p.firstName, lastName: 'Createdson' } });
+  ok(!r.ok && r.errors.lastName && JSON.stringify(s) === b4, 'a name already in the league is refused and nothing changes');
+
+  var T = s.userTeamId, q = C.randomPlayer(s, { nonce: 11 }), rg = C.salaryRange(s, q);
+  b4 = JSON.stringify(s);
+  r = C.createPlayer(s, { player: q, destination: 'team', teamId: T, salary: rg.min, years: 2 });
+  ok(!r.ok && /full roster/.test(r.errors.teamId) && JSON.stringify(s) === b4, 'a full roster (15) is refused');
+  r = C.createPlayer(s, { player: q, destination: 'team', teamId: T, salary: rg.min - 1, years: C.maxYears(s) + 1 });
+  ok(!r.ok && r.errors.salary && r.errors.years, 'salary below the minimum and too many seasons are refused');
+  makeRoom(s, T);
+  var txN = s.transactions.items.length;
+  r = C.createPlayer(s, { player: q, destination: 'team', teamId: T, salary: rg.min * 3, years: 3 });
+  var qp = C.find(s, q.id), qc = K.activeContract(s, q.id);
+  ok(r.ok && qp.teamId === T && qc && qc.teamId === T && qc.years.length === 3 && qc.years[0].salary === rg.min * 3, 'created onto a team: an ordinary contract (3 seasons at the chosen salary)');
+  ok(s.transactions.items.slice(txN).some(function (t) { return t.playerIds[0] === q.id && /^signed/.test(t.type); }), 'the signing is in the transaction log');
+  ok(teamRoster(s, T).filter(function (x) { return x.jerseyNumber === qp.jerseyNumber; }).length === 1 && Ro.validateLineup(s.lineups[T], teamRoster(s, T)), 'unique jersey; the lineup is valid');
+
+  var y = s.draft.years[s.calendar.seasonYear + 1], dn = y.ids.length, dp = C.randomPlayer(s, { nonce: 12, destination: 'draft' });
+  r = C.createPlayer(s, { player: dp, destination: 'draft' });
+  var dpp = C.find(s, dp.id);
+  ok(r.ok && dpp.prospect && dpp.prospect.year === s.calendar.seasonYear + 1 && y.ids.length === dn + 1 && y.ids.indexOf(dp.id) !== -1 && dpp.experience === 0 && dpp.age >= 18 && dpp.age <= 23, 'created into the open draft class (' + dpp.age + ' years old)');
+  ok(y.board && y.board.rows.some(function (x) { return x.id === dp.id; }), 'the prospect is on the Big Board');
+  ok(D.validateDynasty(s).valid, 'the save validates after three creations');
+
+  // contracts
+  var me = teamRoster(s, T)[0], ct = K.activeContract(s, me.id), Y = s.calendar.seasonYear;
+  var live = ct.years.filter(function (x) { return x.seasonYear >= Y; });
+  var rows = live.map(function (x) { return { seasonYear: x.seasonYear, salary: x.salary, guarantee: x.guarantee, option: x.option }; });
+  rows[0].salary += 250000;
+  rows.push({ seasonYear: Y + rows.length, salary: rg.min * 2, guarantee: 'none', option: 'team' });
+  b4 = JSON.stringify(s);
+  var bad = clone(rows); bad[0].salary = 1;
+  ok(!C.editContract(s, me.id, { years: bad }).ok && JSON.stringify(s) === b4, 'a salary under the minimum is refused, nothing changes');
+  bad = clone(rows); bad[0].option = bad[0].option ? null : 'player';
+  ok(!C.editContract(s, me.id, { years: bad }).ok, 'this season’s option can’t change');
+  txN = s.transactions.items.length;
+  r = C.editContract(s, me.id, { years: rows });
+  ct = K.activeContract(s, me.id);
+  var last = ct.years[ct.years.length - 1];
+  ok(r.ok && ct.years.filter(function (x) { return x.seasonYear >= Y; }).length === rows.length && ct.endSeason === last.seasonYear && last.option === 'team' && last.optionStatus === 'pending' && last.guarantee === 'none', 'contract extended a season with a non-guaranteed team option');
+  ok(ct.years[ct.years.length - rows.length].salary === rows[0].salary && s.transactions.items.slice(txN).some(function (t) { return t.type === 'renegotiated'; }) && Tx.TYPES.renegotiated.supported, 'salary changed; logged as a renegotiation');
+  ok(r.entry.type === 'contract' && /contract/.test(r.entry.text) && D.validateDynasty(s).valid, 'contract edit logged; validates (' + r.entry.text + ')');
+
+  // move / release / sign
+  var other = s.teams.filter(function (t) { return t.id !== T; })[0];
+  ok(!C.movePlayer(s, me.id, other.id).ok, 'moving to a full roster is refused');
+  makeRoom(s, other.id);
+  r = C.movePlayer(s, me.id, other.id);
+  ok(r.ok && me.teamId === other.id && K.activeContract(s, me.id).teamId === other.id, 'moved with the contract');
+  ok(teamRoster(s, other.id).filter(function (x) { return x.jerseyNumber === me.jerseyNumber; }).length === 1 && Ro.validateLineup(s.lineups[other.id], teamRoster(s, other.id)) && Ro.validateLineup(s.lineups[T], teamRoster(s, T)), 'jersey unique on the new team; both lineups valid');
+  r = C.releasePlayer(s, me.id);
+  ok(r.ok && s.freeAgents.some(function (x) { return x.id === me.id; }) && !K.activeContract(s, me.id), 'released to free agency (waived)');
+  var fa = s.freeAgents.filter(function (x) { return !(x.fa && x.fa.waivers); })[0];
+  ok(!C.signPlayer(s, me.id, T, rg.min, 1).ok, 'a player on waivers can’t be signed yet');
+  r = C.signPlayer(s, fa.id, T, rg.min, 2);
+  ok(r.ok && C.find(s, fa.id).teamId === T && K.activeContract(s, fa.id).years.length === 2, 'a free agent signed on the commissioner’s terms');
+
+  // retirement
+  var vet = teamRoster(s, other.id)[2];
+  r = C.retirePlayer(s, vet.id);
+  var rv = C.locate(s, vet.id);
+  ok(r.ok && rv.pool === 'retiredPlayers' && rv.p.retired && !K.activeContract(s, vet.id) && Ro.validateLineup(s.lineups[other.id], teamRoster(s, other.id)), 'retired now: archived, contract ended, lineup fixed');
+  s.hallOfFame = s.hallOfFame || {}; s.hallOfFame.members = s.hallOfFame.members || {};
+  s.hallOfFame.members[vet.id] = { classYear: 0 };
+  ok(!C.unretirePlayer(s, vet.id).ok, 'a Hall of Famer can’t come back');
+  delete s.hallOfFame.members[vet.id];
+  txN = s.transactions.items.length;
+  r = C.unretirePlayer(s, vet.id);
+  var back = C.locate(s, vet.id);
+  ok(r.ok && back.pool === 'freeAgents' && !back.p.retired && !back.p.retirement && back.p.fa && s.transactions.items.slice(txN).some(function (t) { return t.type === 'unretired'; }), 'brought back as a free agent (logged ‘unretired’)');
+  ok(D.validateDynasty(s).valid, 'validates after moves and retirements');
+
+  // family
+  var A = s.players[40], B = s.players[41];
+  r = C.addRelative(s, A.id, B.id, 'sibling', 'half');
+  ok(r.ok && Fm.related(s, A.id, B.id) && s.family.links.some(function (l) { return l.source === 'commissioner' && l.kind === 'half'; }), 'half siblings recorded (source commissioner)');
+  ok(!C.addRelative(s, B.id, A.id, 'sibling', 'full').ok, 'never two ties between the same pair');
+  var young = s.players.filter(function (x) { return x.age <= 22; })[0], old = s.retiredPlayers.concat(s.players).filter(function (x) { return x.birthDate && Sn.daysBetween(x.birthDate, young.birthDate) > 20 * 365 && !Fm.related(s, x.id, young.id); })[0];
+  ok(!C.addRelative(s, young.id, old ? old.id : A.id, 'parent', null).ok, 'a parent must be at least 15 years older');
+  if (old) { r = C.addRelative(s, young.id, old.id, 'child', null); ok(r.ok && s.family.links.some(function (l) { return l.type === 'parent' && l.a === old.id && l.b === young.id; }), '“child of” records the older person as the parent'); }
+  var C2 = s.players[50], D2 = s.players[51];
+  ok(C2.birthDate === D2.birthDate || !C.addRelative(s, C2.id, D2.id, 'sibling', 'twin').ok, 'twins must share a birth date');
+  ok(D.validateDynasty(s).valid && Fm.isValid(s.family), 'the family store validates');
+
+  // undo of structural actions: the restore key, then afterRestore
+  var pre = clone(s), t3 = C.randomPlayer(s, { nonce: 21 });
+  r = C.createPlayer(s, { player: t3, destination: 'fa' }, { restoreKey: 'snap|x|1' });
+  var u = C.canUndo(s, r.entry.id);
+  ok(u.ok && u.restore === 'snap|x|1' && C.undo(s, r.entry.id).restore === 'snap|x|1', 'a structural action’s undo points at its recovery point');
+  ok(!C.canUndo(s, s.commissioner.log[s.commissioner.log.length - 2].id).ok, 'older actions wait for newer ones');
+  var res = C.afterRestore(pre, r.entry);
+  var tail = pre.commissioner.log.slice(-2);
+  ok(res.ok && tail[0].id === r.entry.id && tail[0].undone && tail[1].type === 'undo' && !C.locate(pre, t3.id) && D.validateDynasty(pre).valid, 'after the restore the entry is kept (undone) and the undo is logged');
+  ok(!C.afterRestore(pre, r.entry).ok, 'afterRestore runs once');
+  var plain = C.retirePlayer(s, teamRoster(s, T)[1].id);
+  ok(plain.ok && !C.canUndo(s, plain.entry.id).ok, 'without a recovery point the action is final');
+  ok(['create', 'contract', 'roster', 'retirement', 'family'].every(function (k) { return C.types(s).some(function (t) { return t.id === k; }) || C.TYPES[k]; }), 'the log filters know the new action types');
+})();
+
 console.log('G) recovery snapshots (save manager, localStorage backend)');
 var pending = (function () {
   var mem = {};
@@ -225,6 +349,15 @@ var pending = (function () {
         return S.restoreSnapshot(s.id, next.key).then(function () { ok(false, 'a snapshot from another season is refused'); }, function (err) { ok(err && err.code === 'invalid', 'a snapshot from another season is refused'); });
       });
     }).then(function () {
+      // Commissioner undo points: their own budget, never listed, never push out a recovery point
+      var chain = Promise.resolve(), keys = [];
+      for (var i = 0; i < 12; i++) chain = chain.then(function () { return new Promise(function (r) { setTimeout(r, 2); }); }).then(function () { return S.snapshot(s, 'undo', { undo: true }).then(function (m) { keys.push(m.key); }); });
+      return chain.then(function () { return S.snapshots(s.id); }).then(function (rows) {
+        ok(rows.length === 5 && rows.every(function (x) { return x.label !== 'undo'; }), 'undo points don’t push out recovery points and aren’t listed (' + rows.length + ')');
+        return S.restoreSnapshot(s.id, keys[keys.length - 1]).then(function (r) { ok(D.validateDynasty(r).valid, 'the newest undo point restores'); return S.restoreSnapshot(s.id, keys[0]); })
+          .then(function () { ok(false, 'old undo points are pruned (10 kept)'); }, function (err) { ok(err && err.code === 'not-found', 'old undo points are pruned (10 kept)'); });
+      });
+    }).then(function () {
       return S.remove(s.id).then(function () { return S.snapshots(s.id); }).then(function (rows) { ok(rows.length === 0, 'deleting the dynasty deletes its recovery points'); });
     });
   }).catch(function (err) { ok(false, 'snapshot flow threw: ' + (err && err.stack || err)); });
@@ -236,6 +369,23 @@ pending.then(function () {
   var edited = 0;
   s.players.slice(0, 20).forEach(function (p, i) { if (C.editPlayer(s, p.id, { attributes: { threePoint: 30 + i }, morale: 30 + i }).ok) edited++; });
   C.assignInjury(s, s.players[25].id, { code: 'knee-sprain', side: 'R', days: 15 });
+  // PR2: created players in all three places, a contract edit, a move, a retirement and a return, a family tie
+  var T = s.userTeamId, made = [], pr2 = 0;
+  makeRoom(s, T);
+  [['fa', 31], ['team', 32], ['draft', 33]].forEach(function (x) {
+    var np = C.randomPlayer(s, { nonce: x[1], destination: x[0] }), rg = C.salaryRange(s, np);
+    if (C.createPlayer(s, { player: np, destination: x[0], teamId: T, salary: rg.min * 2, years: 2 }).ok) { made.push(np.id); pr2++; }
+  });
+  var ctp = teamRoster(s, T)[0], cc = K.activeContract(s, ctp.id), Yc = s.calendar.seasonYear;
+  if (C.editContract(s, ctp.id, { years: cc.years.filter(function (y) { return y.seasonYear >= Yc; }).map(function (y) { return { seasonYear: y.seasonYear, salary: y.salary + 100000, guarantee: y.guarantee, option: y.option }; }) }).ok) pr2++;
+  var o2 = s.teams.filter(function (t) { return t.id !== T; })[3];
+  makeRoom(s, o2.id);
+  if (C.movePlayer(s, teamRoster(s, T)[4].id, o2.id).ok) pr2++;
+  var rt = teamRoster(s, o2.id)[6];
+  if (C.retirePlayer(s, rt.id).ok) pr2++;
+  if (C.unretirePlayer(s, rt.id).ok) { pr2++; made.push(rt.id); }   // a new league has no other retired players
+  if (C.addRelative(s, s.players[60].id, s.players[61].id, 'sibling', 'full').ok) pr2++;
+  ok(pr2 === 8 && D.validateDynasty(s).valid, 'PR2 actions before the seasons: 3 creations, contract, move, retire, return, family (' + pr2 + ' of 8)');
   var n0 = s.commissioner.log.length, Y = s.calendar.seasonYear, games = 0, seasons = 0;
   for (var k = 0; k < 2; k++) {
     var days = 0, y = s.calendar.seasonYear;
@@ -249,7 +399,9 @@ pending.then(function () {
   var ids = {}, dupes = 0;
   s.players.concat(s.freeAgents).forEach(function (p) { if (ids[p.id]) dupes++; ids[p.id] = true; });
   ok(dupes === 0, 'nobody is on two lists');
-  ok(s.commissioner.log.length === n0 && n0 === 22 && C.enabled(s) && C.log(s, { seasonYear: Y }).length === n0, 'the log persists through the rollovers (' + n0 + ' entries, filed under ' + Sn.label(Y) + ')');
+  ok(made.every(function (id) { var at = C.locate(s, id); return at && (at.pool !== 'prospects'); }), 'created and returning players are still in the league after two seasons (the prospect was drafted or went undrafted)');
+  ok(s.family.links.some(function (l) { return l.source === 'commissioner'; }) && Fm.isValid(s.family), 'the commissioner’s family tie survives two seasons');
+  ok(s.commissioner.log.length === n0 && n0 === 32 && C.enabled(s) && C.log(s, { seasonYear: Y }).length === n0, 'the log persists through the rollovers (' + n0 + ' entries, filed under ' + Sn.label(Y) + ')');
   console.log('\n' + (fails ? fails + ' of ' + checks + ' checks FAILED' : 'All ' + checks + ' checks passed') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
   process.exit(fails ? 1 : 0);
 });
