@@ -33,6 +33,10 @@
    HDCommissionerUI.indicator(save) -> boolean (the shell shows the gold
      "Commissioner Mode Active" tag when true)
    HDCommissionerUI.confirm({ title, message, confirmLabel, danger }) -> Promise<boolean>
+   Draft (Draft tab): draftBar (Create Prospect, Regenerate Class, Rig Draft
+   Lottery), rigDialog, pickDialog (owner, forced selection, protection, swap),
+   prospectAction ('remove' | 'pick'), tag(title), runAction(save, run, persist,
+   { structural, confirm, label }).
    Forced outcomes (Schedule and Playoffs): outcomeTag(save, g) (the gold CM
    marker, shown whenever a game has one), outcomeControl(save, g, apply) (the
    game dialog block), selectBar / markCards (select several games in the
@@ -900,6 +904,186 @@
     return box;
   }
 
-  window.HDCommissionerUI = { outcomeTag: outcomeTag, outcomeControl: outcomeControl, applyOutcome: applyOutcome, selectBar: selectBar, markCards: markCards, seriesControl: seriesControl,
+  /* --- draft lottery and draft (Draft tab) ---------------------------------------------------------- */
+
+  /** The small gold CM marker with a title. */
+  function tag(title) { return el('span', { class: 'cm-out-tag', title: title, 'aria-label': title, role: 'img', text: 'CM' }); }
+  /**
+   * Runs a commissioner action: tried on a scratch copy first (errors come back untouched), confirmed,
+   * then (structural) an undo point is saved and the action runs on a fresh copy that persist(copy) saves.
+   * -> Promise<result> (result.cancelled when declined; result.final when no undo point could be saved)
+   */
+  function runAction(save, run, persist, o) {
+    o = o || {};
+    var test = run(window.HDDynasty.editableCopy(save), {});
+    if (!test.ok) return Promise.resolve(test);
+    return Promise.resolve(o.confirm ? confirmDialog(o.confirm) : true).then(function (yes) {
+      if (!yes) return { ok: false, cancelled: true, errors: {} };
+      var snap = o.structural && window.HDSaves && window.HDSaves.snapshot ? window.HDSaves.snapshot(save, 'Before: ' + (o.label || 'Commissioner action'), { undo: true }).catch(function () { return null; }) : Promise.resolve(null);
+      return snap.then(function (meta) {
+        var copy = window.HDDynasty.editableCopy(save), res = run(copy, meta ? { restoreKey: meta.key } : {});
+        if (!res.ok) return res;
+        res.final = !!o.structural && !meta;
+        return Promise.resolve(persist(copy)).then(function () { return res; });
+      });
+    });
+  }
+  function errText(r) { return (r && r.errors && (r.errors._ || r.errors.teamId || r.errors.mode)) || ''; }
+  function doneText(r) { return r.entry ? r.entry.text.replace(/^Commissioner /, 'Done: ') + (r.final ? ' (No undo point could be saved on this device: this is final.)' : '') : ''; }
+  // a dialog shell: eyebrow, title, body, actions; returns { d, msg, close }
+  function shell(title, body, actions) {
+    var id = 'cm-dlg-' + (++uid), msg = el('p', { class: 'cm-form-error', role: 'alert' });
+    var d = el('dialog', { class: 'hd-dialog cm-dialog cm-draft-dialog', 'aria-labelledby': id }, [
+      el('p', { class: 'hd-eyebrow cm-eyebrow', text: 'Commissioner' }),
+      el('h2', { class: 'hd-dialog-title', id: id, text: title })
+    ].concat(body, [msg, el('div', { class: 'hd-dialog-actions' }, [el('button', { class: 'hd-btn', type: 'button', 'data-cm-close': '', text: 'Close' })].concat(actions))]));
+    document.body.appendChild(d);
+    d.addEventListener('click', function (e) { if (e.target.closest('[data-cm-close]') || e.target === d) d.close(); });
+    d.addEventListener('close', function () { setTimeout(function () { d.remove(); }, 0); });
+    d.showModal();
+    return { d: d, msg: msg };
+  }
+
+  /** Rig Draft Lottery: a team or "drawn" for every lottery position. say(text) reports in the tab. */
+  function rigDialog(save, persist, say) {
+    var info = C().lotteryInfo(save);
+    if (!info.ok) { say(info.reason); return; }
+    var pct = function (v) { return (Math.round(v * 1000) / 10).toFixed(1) + '%'; };
+    var opts = function (k) {
+      return [el('option', { value: '', text: k <= info.draws ? 'Drawn with the normal odds' : 'Pre-lottery order' })].concat(info.teams.map(function (t, i) {
+        return el('option', { value: t, selected: info.locks[k] === t, text: '(' + (i + 1) + ') ' + full(save, t) + ' · ' + pct(info.odds[i][0]) + ' at No. 1' });
+      }));
+    };
+    var rows = info.teams.map(function (t, i) {
+      var k = i + 1, sid = 'cm-rig-' + uid + '-' + k;
+      return el('div', { class: 'cm-rig-row' }, [
+        el('label', { class: 'cm-rig-pos', for: sid, text: 'No. ' + k + (k <= info.draws ? ' · drawn' : '') }),
+        el('div', { class: 'hd-select-wrap' }, [el('select', { class: 'hd-select', id: sid, 'data-cm-rig': String(k) }, opts(k))])
+      ]);
+    });
+    var rigged = Object.keys(info.locks).length > 0;
+    var apply = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', text: 'Apply' });
+    var reset = rigged ? el('button', { class: 'hd-btn', type: 'button', text: 'Reset to natural odds' }) : null;
+    var sh = shell('Rig the ' + info.year + ' draft lottery', [
+      el('p', { class: 'hd-dialog-text', text: 'Pick a team for any position and leave the rest alone: the lottery keeps those positions and draws the other ' + (info.draws > 1 ? 'top ' + info.draws + ' spots' : 'top spot') + ' with the normal odds when it’s held; after that the pre-lottery order follows. One team for No. 1 only, or every position for the whole order. Pick owners, protections and swaps then resolve as usual.' }),
+      el('div', { class: 'cm-rig-grid' }, rows)
+    ], [reset, apply].filter(Boolean));
+    function go(run) {
+      runAction(save, run, persist).then(function (r) {
+        if (r.cancelled) return;
+        if (!r.ok) { sh.msg.textContent = errText(r); return; }
+        sh.d.close(); say(doneText(r));
+      }).catch(function () { sh.msg.textContent = 'The change couldn’t be saved.'; });
+    }
+    apply.addEventListener('click', function () {
+      var locks = {};
+      sh.d.querySelectorAll('[data-cm-rig]').forEach(function (n) { if (n.value) locks[n.getAttribute('data-cm-rig')] = n.value; });
+      go(function (c) { return C().rigLottery(c, locks); });
+    });
+    if (reset) reset.addEventListener('click', function () { go(function (c) { return C().resetLottery(c); }); });
+  }
+
+  /** The commissioner's row of draft actions (Create Prospect, Regenerate Class, Rig Draft Lottery). */
+  function draftBar(save, persist, say) {
+    if (!C() || !C().enabled(save)) return null;
+    var Dr = window.HDDraft, y = Dr.yearRec(save), D = Dr.currentYear(save);
+    var open = y && (y.status === 'scheduled' || (y.status === 'skipped' && y.noDraft && !y.released));
+    var btns = [];
+    if (open) {
+      var cb = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'aria-haspopup': 'dialog', text: 'Create Prospect' });
+      cb.addEventListener('click', function () { openEditor(save, null, persist, cb, { nonce: Date.now() % 100000, destination: 'draft', returnFocus: cb }); });
+      btns.push(cb);
+      var rb = el('button', { class: 'hd-btn cm-btn-danger', type: 'button', text: 'Regenerate Class' });
+      rb.addEventListener('click', function () {
+        runAction(save, function (c, o) { return C().regenerateClass(c, o); }, persist, { structural: true, label: 'Regenerate the ' + D + ' class',
+          confirm: { title: 'Regenerate the ' + D + ' draft class?', danger: true, confirmLabel: 'Regenerate', message: 'All ' + y.ids.length + ' prospects (created ones too) are replaced by a new class from the same generator. The lottery and the draft order stay; watch-list entries and forced picks for the old prospects go.' } })
+          .then(function (r) { if (!r.cancelled) say(r.ok ? doneText(r) : errText(r)); });
+      });
+      btns.push(rb);
+    }
+    if (C().lotteryInfo(save).ok) {
+      var lb = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'aria-haspopup': 'dialog', 'data-cm-rig-open': '', text: 'Rig Draft Lottery' });
+      lb.addEventListener('click', function () { rigDialog(save, persist, say); });
+      btns.push(lb);
+    }
+    if (!btns.length) return null;
+    return el('div', { class: 'cm-draft-bar', role: 'group', 'aria-label': 'Commissioner draft controls' }, [el('span', { class: 'cm-eyebrow cm-draft-bar-label', text: 'Commissioner' })].concat(btns));
+  }
+
+  /** A pick's commissioner dialog (Draft Order): owner, forced selection, protection, swap. */
+  function pickDialog(save, pickId, persist, say) {
+    var T = window.HDTrades, Dr = window.HDDraft, P = window.HDPickProtections, pk = T.pickById(save, pickId);
+    if (!pk) return;
+    var label = abbr(save, pk.originalTeamId) + '’s ' + pk.year + ' ' + window.HDDraftRules.roundShort(pk.round) + ' round pick';
+    var body = [], acts = [], sid = 'cm-pk-' + (++uid);
+    function go(run, o) {
+      runAction(save, run, persist, o).then(function (r) {
+        if (r.cancelled) return;
+        if (!r.ok) { sh.msg.textContent = errText(r); return; }
+        sh.d.close(); say(doneText(r));
+      }).catch(function () { sh.msg.textContent = 'The change couldn’t be saved.'; });
+    }
+    // owner
+    var own = el('select', { class: 'hd-select', id: sid + '-own' }, save.teams.slice().sort(function (a, b) { return a.fullName < b.fullName ? -1 : 1; }).map(function (t) { return el('option', { value: t.id, selected: t.id === pk.ownerId, text: t.fullName }); }));
+    var ownBtn = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', text: 'Reassign' });
+    body.push(el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: 'Owner' }),
+      el('p', { class: 'cm-hint', text: 'Held by the ' + full(save, pk.ownerId) + '. Reassigning skips trade rules (no Stepien check); a pick back with its original team loses its protection.' }),
+      el('div', { class: 'cm-row' }, [el('label', { class: 'hd-visually-hidden', for: sid + '-own', text: 'New owner' }), el('div', { class: 'hd-select-wrap' }, [own]), ownBtn])]));
+    ownBtn.addEventListener('click', function () {
+      var to = own.value;
+      go(function (c, o) { return C().reassignPick(c, pickId, to, o); }, { structural: true, label: 'Reassign ' + label, confirm: { title: 'Reassign this pick?', confirmLabel: 'Reassign', message: label + ' goes to the ' + full(save, to) + '.' } });
+    });
+    // forced selection (the current draft, an AI owner)
+    var y = Dr.yearRec(save), cmf = (save.commissioner && save.commissioner.draftForce) || {};
+    if (y && pk.year === y.year && (y.status === 'scheduled' || y.status === 'in-progress') && pk.ownerId !== save.userTeamId) {
+      var avail = Dr.available(save), cur = cmf[pickId] || '';
+      var fsel = el('select', { class: 'hd-select', id: sid + '-f' }, [el('option', { value: '', text: 'The team’s own choice' })].concat(avail.map(function (r) {
+        var p = r.player;
+        return el('option', { value: p.id, selected: p.id === cur, text: 'No. ' + r.rank + ' · ' + window.HDPlayerIdentity.fullName(p) + ' (' + p.position + ', ' + p.overall + ' / ' + p.potential + ')' });
+      })));
+      var fBtn = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', text: 'Apply' });
+      body.push(el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: 'Forced selection' }),
+        el('p', { class: 'cm-hint', text: 'When this pick is made automatically, the team takes this prospect (if still available). Board rank, true OVR / POT.' }),
+        el('div', { class: 'cm-row' }, [el('label', { class: 'hd-visually-hidden', for: sid + '-f', text: 'Prospect' }), el('div', { class: 'hd-select-wrap' }, [fsel]), fBtn])]));
+      fBtn.addEventListener('click', function () { var v = fsel.value || null; go(function (c) { return C().forcePick(c, pickId, v); }); });
+    }
+    // protection
+    if (P.normalize(pk.protection) && !pk.resolution) {
+      var pBtn = el('button', { class: 'hd-btn cm-btn-danger', type: 'button', text: 'Remove protection' });
+      body.push(el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: 'Protection' }),
+        el('p', { class: 'cm-hint', text: P.label(pk.protection) }), el('div', { class: 'cm-row' }, [pBtn])]));
+      pBtn.addEventListener('click', function () { go(function (c, o) { return C().removeProtection(c, pickId, o); }, { structural: true, label: 'Remove protection', confirm: { title: 'Remove this protection?', danger: true, confirmLabel: 'Remove', message: label + ' becomes unprotected: it conveys wherever it lands.' } }); });
+    }
+    // swap
+    var sw = T.swapOf(save, pickId);
+    if (sw) {
+      var sBtn = el('button', { class: 'hd-btn cm-btn-danger', type: 'button', text: 'Void swap' });
+      body.push(el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: 'Pick swap' }),
+        el('p', { class: 'cm-hint', text: T.swapLabel(save, pk) + '.' }), el('div', { class: 'cm-row' }, [sBtn])]));
+      sBtn.addEventListener('click', function () { go(function (c, o) { return C().voidSwap(c, sw.id, o); }, { structural: true, label: 'Void swap', confirm: { title: 'Void this swap?', danger: true, confirmLabel: 'Void', message: 'The swap right ends: both picks stay with their owners.' } }); });
+    }
+    var sh = shell(label, body, acts);
+  }
+
+  /** Commissioner actions on a prospect row: remove (open class) / pick for the team on the clock. */
+  function prospectAction(save, kind, playerId, persist, say) {
+    var Dr = window.HDDraft, p = Dr.prospectById(save, playerId);
+    if (!p) return;
+    var who = window.HDPlayerIdentity.fullName(p);
+    if (kind === 'remove') {
+      runAction(save, function (c, o) { return C().removeProspect(c, playerId, o); }, persist, { structural: true, label: 'Remove ' + who,
+        confirm: { title: 'Remove ' + who + '?', danger: true, confirmLabel: 'Remove', message: who + ' leaves the ' + Dr.currentYear(save) + ' draft class for good: never drafted, never a free agent.' } })
+        .then(function (r) { if (!r.cancelled) say(r.ok ? doneText(r) : errText(r)); });
+    } else {
+      var cur = Dr.current(save);
+      if (!cur) return;
+      runAction(save, function (c, o) { return C().draftPick(c, playerId, o); }, persist, { structural: true, label: 'Pick ' + who,
+        confirm: { title: 'Make this pick?', confirmLabel: 'Make pick', message: 'The ' + full(save, cur.ownerId) + ' select ' + who + ' with the No. ' + cur.overall + ' pick. It’s recorded like any selection: profile, draft history, transactions and a rookie contract.' } })
+        .then(function (r) { if (!r.cancelled) say(r.ok ? doneText(r) : errText(r)); });
+    }
+  }
+
+  window.HDCommissionerUI = { tag: tag, runAction: runAction, draftBar: draftBar, rigDialog: rigDialog, pickDialog: pickDialog, prospectAction: prospectAction,
+    outcomeTag: outcomeTag, outcomeControl: outcomeControl, applyOutcome: applyOutcome, selectBar: selectBar, markCards: markCards, seriesControl: seriesControl,
     settingsSection: settingsSection, editButton: editButton, createButton: createButton, openEditor: openEditor, indicator: indicator, confirm: confirmDialog, CONFIRM_TEXT: CONFIRM_TEXT };
 })();

@@ -9,6 +9,9 @@
    afterRestore) and undo points in the save manager. PR3: suspensions (store,
    migration, availability, served games, lift, technical fouls), trade
    requests, farewell announcements, deaths, pregnancy and maternity leave.
+   PR5: draft lottery rigging (No. 1, whole order, locks, reset, undo,
+   ownership / protections / swaps afterwards, overrides), class changes,
+   forced and commissioner picks through a whole draft.
    PR4: forced game outcomes (rules, batches, undo, determinism, results held
    by real simulation, box scores, standings, an underdog, mode off).
    Run: node tools/validate-commissioner.js   (~3 min) */
@@ -472,6 +475,92 @@ console.log('K) forced game outcomes (PR4)');
   var lg = Sc.get(s, later.id);
   ok(lg.homeScore > lg.awayScore, 'a forced outcome still applies after the mode is turned off');
   ok(D.validateDynasty(s).valid && C.TYPES.outcome, 'the save validates; the log knows Forced outcome');
+})();
+
+console.log('L) draft lottery and draft (PR5)');
+(function () {
+  var Dr = require(R + '/scripts/draft.js'), T = require(R + '/scripts/trades.js'), Tx = require(R + '/scripts/transactions.js'), W = require(R + '/scripts/watchlist.js');
+  var s = fresh(true), n = 0, U = s.userTeamId;
+  ok(!C.lotteryInfo(s).ok && /isn’t set yet/.test(C.lotteryInfo(s).reason) && !C.rigLottery(s, { 1: U }).ok, 'no rigging before the lottery field is set (' + C.lotteryInfo(s).reason + ')');
+  while (!C.lotteryInfo(s).ok && n < 400) { if (s.gmOffice) s.gmOffice.fired = null; G.advanceDay(s); n++; }
+  var info = C.lotteryInfo(s), L = info.teams.length, D = info.year;
+  ok(info.ok && L >= 2 && info.draws >= 1 && !Dr.yearRec(s).lottery, 'rigging opens once the field is set (' + s.calendar.currentDate + ', ' + L + ' teams, ' + info.draws + ' drawn)');
+  var off = clone(s); C.setEnabled(off, false);
+  ok(!C.rigLottery(off, { 1: info.teams[0] }).ok, 'refused while the mode is off');
+  var e1 = C.rigLottery(clone(s), { 1: info.teams[0], 2: info.teams[0] }), e2 = C.rigLottery(clone(s), { 0: info.teams[0] }), e3 = C.rigLottery(clone(s), { 1: 'fr-nope' }), e4 = C.rigLottery(clone(s), {});
+  ok(!e1.ok && !e2.ok && !e3.ok && !e4.ok, 'no duplicate teams, invalid positions, teams outside the lottery or empty rigs');
+  function held(x) { var k = 0; while (!Dr.yearRec(x).lottery && k < 80) { if (x.gmOffice) x.gmOffice.fired = null; G.advanceDay(x); k++; } return Dr.yearRec(x).lottery; }
+  function perm(o) { return o.length === L && o.slice().sort().join() === info.teams.slice().sort().join(); }
+  var nat = held(clone(s)), resetC = clone(s);
+  C.rigLottery(resetC, { 1: info.teams[L - 1] }); C.resetLottery(resetC);
+  ok(JSON.stringify(held(resetC).order) === JSON.stringify(nat.order) && !nat.rigged, 'a reset lottery is the natural one (same draw as never rigging)');
+  var best = info.teams[L - 1], a = clone(s), ra = C.rigLottery(a, { 1: best });
+  ok(ra.ok && ra.entry.type === 'lottery' && /No\. 1 pick/.test(ra.entry.text), 'one team for No. 1 (“' + ra.entry.text + '”)');
+  var la = held(a);
+  ok(la.order[0] === best && la.rigged && perm(la.order), 'the best lottery team (' + (info.odds[L - 1][0] * 100).toFixed(1) + '% natural odds) got No. 1; a full, valid order');
+  ok(Dr.order(a).rows[0].originalTeamId === best && !C.lotteryInfo(a).ok && !C.rigLottery(a, { 1: info.teams[0] }).ok, 'the draft order follows it; once held, the lottery is final');
+  var rev = info.teams.slice().reverse(), locks = {}; rev.forEach(function (t, i) { locks[i + 1] = t; });
+  var b = clone(s); C.rigLottery(b, locks);
+  ok(JSON.stringify(held(b).order) === JSON.stringify(rev), 'the whole order set by hand');
+  var c3 = clone(s), lp = Math.min(L, info.draws + 2); C.rigLottery(c3, (function () { var o = { 2: info.teams[0] }; o[lp] = info.teams[1]; return o; })());
+  var lc = held(c3);
+  ok(lc.order[1] === info.teams[0] && lc.order[lp - 1] === info.teams[1] && perm(lc.order), 'locked positions hold (No. 2, No. ' + lp + '); the rest drawn / in pre-lottery order');
+  var u = clone(s), r1 = C.rigLottery(u, { 1: best }), r2 = C.rigLottery(u, { 1: info.teams[0] });
+  ok(C.undo(u, r2.entry.id).ok && u.commissioner.lottery.locks[1] === best && C.undo(u, r1.entry.id).ok && !u.commissioner.lottery, 'undo restores the previous rig, then none');
+  // ownership, protections and swaps still resolve afterwards
+  var o = clone(s), pb = T.pickById(o, T.pickId(D, 1, best)), p2 = T.pickById(o, T.pickId(D, 1, info.teams[1])), pf = T.pickById(o, T.pickId(D, 1, info.teams[0]));
+  var other = o.teams.filter(function (t) { return info.teams.indexOf(t.id) === -1; })[0].id, third = o.teams.filter(function (t) { return info.teams.indexOf(t.id) === -1; })[1].id;
+  pb.ownerId = other; pb.protection = { kind: 'top', n: 3, carry: 0, final: 'void' };
+  p2.ownerId = third;
+  o.draftPicks.swaps['sw-test'] = { id: 'sw-test', year: D, round: 1, favored: pf.id, subject: p2.id, created: o.calendar.currentDate, status: 'active' };
+  C.rigLottery(o, { 1: best, 2: info.teams[1] });
+  held(o);
+  var swp = o.draftPicks.swaps['sw-test'];
+  ok(pb.resolution && pb.resolution.result === 'kept' && pb.ownerId === best, 'a top-3 protected pick rigged to No. 1 stays with its original team (protection respected)');
+  ok(swp.status === 'exercised' && p2.ownerId === info.teams[0] && pf.ownerId === third, 'a swap whose subject pick was rigged to No. 2 is exercised as usual');
+  var o2 = clone(s), q = T.pickById(o2, T.pickId(D, 1, best));
+  q.ownerId = other; q.protection = { kind: 'top', n: 3, carry: 0, final: 'void' };
+  o2.draftPicks.swaps['sw-2'] = { id: 'sw-2', year: D, round: 1, favored: T.pickId(D, 1, info.teams[0]), subject: T.pickId(D, 1, info.teams[1]), created: o2.calendar.currentDate, status: 'active' };
+  var rp = C.removeProtection(o2, q.id), vs = C.voidSwap(o2, 'sw-2');
+  ok(rp.ok && vs.ok && !q.protection && o2.draftPicks.swaps['sw-2'].status === 'void' && !C.removeProtection(o2, q.id).ok && !C.voidSwap(o2, 'sw-2').ok, 'explicit overrides: protection removed, swap voided (and refused a second time)');
+  C.rigLottery(o2, { 1: best }); held(o2);
+  ok(q.ownerId === other && q.resolution === undefined, 'without its protection the No. 1 pick conveys to its holder');
+  // the class and forced picks (on the rigged save a, before draft night)
+  var dy = Dr.yearRec(a), firstIds = dy.ids.slice(), wid = firstIds[3];
+  var watched = W.add(a, 'player', wid).ok && W.isWatched(a, 'player', wid);
+  var famBefore = (a.family && a.family.links || []).filter(function (l) { return firstIds.indexOf(l.a) !== -1 || firstIds.indexOf(l.b) !== -1; }).length;
+  var rg = C.regenerateClass(a);
+  var ny = Dr.yearRec(a);
+  ok(rg.ok && ny.ids.length === firstIds.length && ny.ids.every(function (id) { return /^pl-dr\d+g1-/.test(id); }) && !firstIds.some(function (id) { return Dr.prospectById(a, id); }) && ny.lottery && ny.lottery.order[0] === best, 'regenerate: ' + ny.ids.length + ' new prospects (g1 ids), the old ones gone, the lottery kept');
+  ok(!(a.family && a.family.links || []).some(function (l) { return firstIds.indexOf(l.a) !== -1 || firstIds.indexOf(l.b) !== -1; }) && !(a.watchlist && a.watchlist.players && a.watchlist.players[wid]), 'no family links (' + famBefore + ' before) or watch-list entries (watched before: ' + watched + ') point at removed prospects');
+  var gone = ny.ids[0], rm = C.removeProspect(a, gone);
+  ok(rm.ok && !Dr.prospectById(a, gone) && Dr.yearRec(a).ids.indexOf(gone) === -1 && Dr.yearRec(a).size === ny.ids.length && !C.removeProspect(a, gone).ok, 'remove a prospect (refused once gone)');
+  var rows = Dr.order(a).rows, ai = rows.filter(function (r) { return r.ownerId !== U && r.round === 1; }), mine = rows.filter(function (r) { return r.ownerId === U; })[0];
+  var target = Dr.board(a)[25].player, fp = ai[1];
+  var f1 = C.forcePick(a, fp.pickId, target.id);
+  ok(f1.ok && a.commissioner.draftForce[fp.pickId] === target.id && !C.forcePick(a, ai[2].pickId, target.id).ok && (!mine || !C.forcePick(a, mine.pickId, target.id).ok) && !C.forcePick(a, fp.pickId, 'pl-nobody').ok, 'force an AI pick (No. ' + fp.overall + ': board No. 26); not twice, not the user’s pick, not an unknown prospect');
+  var tmp = clone(a); C.reassignPick(tmp, ai[2].pickId, other === ai[2].ownerId ? third : other);
+  var fx = clone(a), fx2 = C.forcePick(fx, ai[3].pickId, Dr.board(fx)[30].player.id); C.reassignPick(fx, ai[3].pickId, U);
+  ok(fx2.ok && !fx.commissioner.draftForce[ai[3].pickId], 'a forced pick reassigned to the user’s team is dropped (the user picks)');
+  ok(!C.draftPick(a, target.id).ok && !Dr.status(a).canStart, 'nothing skips ahead: no pick before the draft, which still waits for draft night');
+  var k2 = 0; while (!Dr.status(a).canStart && k2 < 120) { if (a.gmOffice) a.gmOffice.fired = null; G.advanceDay(a); k2++; }
+  Dr.start(a);
+  var guard = 0;
+  while (Dr.current(a) && Dr.current(a).overall < fp.overall && guard++ < 100) { var cu = Dr.current(a); if (cu.user) Dr.select(a, Dr.autoChoice(a).row.id, { user: true }); else Dr.simNext(a); }
+  Dr.simNext(a);
+  var sels = Dr.yearRec(a).selections, fs = sels.filter(function (x) { return x.pickId === fp.pickId; })[0];
+  ok(fs && fs.playerId === target.id && fs.commissioner, 'the forced selection was made at No. ' + fp.overall + ' (marked)');
+  while (Dr.current(a) && Dr.current(a).user && guard++ < 200) Dr.select(a, Dr.autoChoice(a).row.id, { user: true });
+  var cur = Dr.current(a), pick = Dr.available(a)[40].player, dp = C.draftPick(a, pick.id);
+  var pl = a.players.filter(function (x) { return x.id === pick.id; })[0];
+  var txs = (a.transactions && (a.transactions.items || a.transactions.log || a.transactions.list)) || [];
+  var hasTx = JSON.stringify(a.transactions || {}).indexOf('drafted:' + pick.id) !== -1;
+  ok(dp.ok && pl && pl.teamId === cur.ownerId && pl.draft && pl.draft.overall === cur.overall && dp.selection.commissioner && hasTx, 'a commissioner pick for the team on the clock (No. ' + cur.overall + '): profile draft line, roster, transaction');
+  Dr.simRemaining(a, { includeUser: true });
+  var hist = Dr.history(a, D);
+  var inHist = JSON.stringify(hist).indexOf(pick.id) !== -1 && JSON.stringify(hist).indexOf(target.id) !== -1;
+  ok(Dr.yearRec(a).status === 'complete' && inHist && D_ok(a), 'the draft completes; both picks are in the draft history; the save validates');
+  function D_ok(x) { return require(R + '/scripts/dynasty.js').validateDynasty(x).valid; }
 })();
 
 console.log('G) recovery snapshots (save manager, localStorage backend)');

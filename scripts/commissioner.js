@@ -1052,6 +1052,9 @@
     if (teamId === pk.originalTeamId && pk.protection && !pk.resolution) { pk.protection = null; dropped = true; }
     if (!Array.isArray(pk.history)) pk.history = [];
     pk.history.push({ date: date, from: from, to: teamId, reason: 'commissioner' });
+    // the user makes the user's own picks: a forced selection goes
+    var cf = save.commissioner && save.commissioner.draftForce;
+    if (teamId === save.userTeamId && cf && cf[pickId]) delete cf[pickId];
     // off the user's trading block when it leaves the user
     if (from === save.userTeamId && save.trades && save.trades.block && Array.isArray(save.trades.block.picks)) save.trades.block.picks = save.trades.block.picks.filter(function (x) { return x !== pickId; });
     var entry = record(save, { type: 'picks', text: 'Commissioner reassigned ' + pickName(save, pk) + ' from the ' + teamName(save, from) + ' to the ' + teamName(save, teamId) + (dropped ? ' (its protection ends)' : '') + '.',
@@ -1126,7 +1129,7 @@
     if (!cur) return errs({ _: 'No pick is on the clock.' });
     var p = Dr.prospectById(save, playerId), r = Dr.select(save, playerId, { commissioner: true });
     if (!r.ok) return errs({ _: r.reason === 'unavailable' ? 'That prospect isn’t available.' : 'The pick couldn’t be made (' + r.reason + ').' });
-    var entry = record(save, { type: 'draft', text: 'Commissioner made the ' + teamName(save, cur.ownerId) + '’s pick: ' + prospectName(p) + ', No. ' + cur.overall + ' overall.', playerIds: [playerId], teamIds: [cur.ownerId],
+    var entry = record(save, { type: 'draft', text: 'Commissioner made the No. ' + cur.overall + ' pick for the ' + teamName(save, cur.ownerId) + ': ' + prospectName(p) + '.', playerIds: [playerId], teamIds: [cur.ownerId],
       changes: [{ key: 'pick:' + cur.pickId, label: 'No. ' + cur.overall, before: null, after: playerId, shownBefore: 'on the clock', shownAfter: prospectName(p) }], undo: restoreUndo(opts) });
     return { ok: true, entry: entry, selection: r.selection };
   }
