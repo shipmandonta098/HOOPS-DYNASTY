@@ -13,6 +13,10 @@
    MVP, All-Star Game MVP) with records, team and league history and the same
    announcement rewritten; All-League / All-Rookie team edits and refusals;
    Hall of Fame induction / removal across a ceremony; retired numbers.
+   PR11 (R): All-Star weekend: replace / add / remove / move selected players
+   (career record, news, limits, refusals), contest fields, a forced All-Star
+   Game and contest winner held by real simulation through the weekend, an
+   overridden winner after a contest, and nothing changes once the game is over.
    PR9: several controlled franchises (frozen while you run another: no trades,
    no trade talks, claims kept; switching restores owner approval, direction,
    mandates and designations), AI delegation, the mode-off fallback, a new job
@@ -848,7 +852,7 @@ console.log('O) league administration (PR8)');
   ok(!!e.draft.years[EY + 1].lottery && D.validateDynasty(e).valid, 'the lottery is held after the expansion draft (' + e.draft.years[EY + 1].lottery.date + ')');
 })();
 
-var seasonDone = null;
+var seasonDone = null, asMid = null;
 console.log('P) franchise control: several franchises, AI delegation (PR9)');
 (function () {
   var K = require(R + '/scripts/control.js'), Tr = require(R + '/scripts/trades.js'), FA = require(R + '/scripts/free-agency.js'), GMO = require(R + '/scripts/gm-office.js');
@@ -901,6 +905,8 @@ console.log('P) franchise control: several franchises, AI delegation (PR9)');
   while (e.calendar.phase !== 'offseason' || !(e.draft.years[EY + 1] && e.draft.years[EY + 1].status === 'complete')) {
     if (e.gmOffice) e.gmOffice.fired = null; G.advanceDay(e); if (++n > 420) break;
     if (!seasonDone && e.calendar.phase === 'offseason') seasonDone = clone(e);   // the season just ended, for Q
+    var asr = e.allStar && e.allStar.seasons[EY];
+    if (!asMid && asr && asr.rosters && asr.rosters.version === 2 && !Object.keys(asr.results || {}).length) asMid = clone(e);   // rosters announced, nothing held, for R
   }
   if (e.gmOffice) e.gmOffice.fired = null;
   var st = G.startNextSeason(e);
@@ -994,6 +1000,75 @@ console.log('Q) awards, Hall of Fame and retired numbers (PR10)');
     'refused: the same player twice, a number already retired, 140, a player who never played for the franchise');
   ok(cmText() && D.validateDynasty(s).valid && C.isValid(s.commissioner) && C.log(s, { type: 'awards' }).length === 10, 'valid, 10 award entries logged, and no announcement mentions the commissioner');
   ok(C.log(s, { type: 'awards' }).every(function (e) { return e.undo === null || e.undo.kind === 'restore'; }) && C.log(s, { type: 'awards' }).slice(-1)[0].undo.key === 'k1', 'every override is undone from its recovery point');
+})();
+
+console.log('R) All-Star weekend (PR11)');
+(function () {
+  var AS = require(R + '/scripts/all-star.js');
+  ok(!!asMid, 'the season reached an announced All-Star roster');
+  if (!asMid) return;
+  var s = clone(asMid), Y = s.calendar.seasonYear, rec = s.allStar.seasons[Y], r = rec.rosters, dt = AS.dates(s, Y);
+  var item = function (k) { return s.news.items.filter(function (n) { return n.eventKey === k; })[0] || null; };
+  var mentions = function () { return (JSON.stringify(s.news.items).match(/ommissioner/g) || []).length; }, m0 = mentions();
+  var named = function () { var o = {}; r.selections.forEach(function (x) { o[x.playerId] = 1; }); return o; };
+  var pool = function () { var n = named(); return s.players.filter(function (p) { return p.teamId && !n[p.id]; }).sort(function (a, b) { return b.overall - a.overall; }); };
+  var off = clone(s); off.commissioner.enabled = false;
+  ok(!C.replaceAllStar(off, Y, r.teams[0].reserves[0], pool()[0].id).ok && !C.forceAllStarGame(off, Y, 'game', null).ok, 'refused while the mode is off');
+  var t0 = r.teams[0], t1 = r.teams[1];
+  // replace: the old player is no longer an All-Star, the new one is (career record), worded as the league's own
+  var out = t0.reserves[0], inn = pool()[0].id;
+  var rp = C.replaceAllStar(s, Y, out, inn, { restoreKey: 'r1' });
+  ok(rp.ok && t0.reserves.indexOf(inn) !== -1 && AS.honorsOf(s, inn).selections.indexOf(Y) !== -1 && AS.honorsOf(s, out).selections.indexOf(Y) === -1 && rp.entry.undo.kind === 'restore', 'replace: ' + rp.entry.text);
+  var it = item('all-star-replacement:' + Y + ':' + out);
+  ok(it && it.headline.indexOf('will not play') !== -1 && it.playerIds.indexOf(inn) !== -1, 'replacement announced: ' + (it && it.headline));
+  // add / remove / move with limits
+  var add = pool()[0].id, ad = C.addAllStar(s, Y, add, t1.key, 'reserve');
+  ok(ad.ok && t1.reserves.indexOf(add) !== -1 && item('all-star-addition:' + Y + ':' + add), 'add: ' + ad.entry.text);
+  ok(!C.addAllStar(s, Y, add, t0.key, 'reserve').ok && !C.addAllStar(s, Y, pool()[0].id, t1.key, 'starter').ok && !C.addAllStar(s, Y, s.freeAgents[0] ? s.freeAgents[0].id : 'nope', t1.key, 'reserve').ok,
+    'refused: a player already named, a sixth starter, a player off every roster');
+  var rm = C.removeAllStar(s, Y, add);
+  ok(rm.ok && t1.reserves.indexOf(add) === -1 && AS.honorsOf(s, add).selections.indexOf(Y) === -1, 'remove: ' + rm.entry.text);
+  var st0 = t0.starters[0], mv = C.moveAllStar(s, Y, st0, t0.key, 'reserve');
+  ok(mv.ok && t0.starters.indexOf(st0) === -1 && t0.reserves.indexOf(st0) !== -1 && AS.honorsOf(s, st0).starts.indexOf(Y) === -1, 'move to the bench (no longer a starter): ' + mv.entry.text);
+  ok(!C.moveAllStar(s, Y, t0.reserves[1], t1.key, 'starter').ok, 'refused: a sixth starter');
+  var mv2 = C.moveAllStar(s, Y, st0, t1.key, 'reserve');
+  ok(mv2.ok && t1.reserves.indexOf(st0) !== -1 && r.selections.filter(function (x) { return x.playerId === st0; })[0].team === t1.key, 'move to the other team: ' + mv2.entry.text);
+  var mvBack = C.moveAllStar(s, Y, t1.reserves[0], t0.key, 'starter');
+  ok(mvBack.ok && t0.starters.length === 5, 'a reserve moved into the open starting spot');
+  // contest fields
+  var dk = r.dunk.slice(), nf = dk.slice(0, -1).concat([pool()[0].id]);
+  var sf = C.setContestField(s, Y, 'dunk', nf);
+  ok(sf.ok && r.dunk.join() === nf.join() && item('all-star-field:' + Y + ':dunk:out:' + dk[dk.length - 1]), 'contest field: ' + sf.entry.text);
+  ok(!C.setContestField(s, Y, 'dunk', [nf[0]]).ok && !C.setContestField(s, Y, 'dunk', nf.concat(['nope'])).ok, 'refused: one entrant, a player off every roster');
+  // force the All-Star Game for the side that loses it when played naturally, and a 3-Point winner who doesn't win naturally
+  var ids = AS.identity(s, Y, 'game').map(function (t) { return t.id; }), nat = clone(s);
+  while (Sn.compareDates(nat.calendar.currentDate, dt.sunday) <= 0) { if (nat.gmOffice) nat.gmOffice.fired = null; G.advanceDay(nat); }
+  var natRes = nat.allStar.seasons[Y].results, natWin = AS.identity(s, Y, 'game').filter(function (t) { return t.fullName === natRes.game.winner; })[0].id;
+  var want = ids.filter(function (x) { return x !== natWin; })[0], shooter = r.three.filter(function (x) { return x !== natRes.three.winnerId; }).slice(-1)[0];
+  var fg = C.forceAllStarGame(s, Y, 'game', want), fc = C.forceContestWinner(s, Y, 'three', shooter);
+  ok(fg.ok && fc.ok && rec.forced.game.winner === want && rec.forced.three.winnerId === shooter, 'forced: ' + fg.entry.text + ' / ' + fc.entry.text);
+  ok(!C.forceAllStarGame(s, Y, 'game', 'nope').ok && !C.forceContestWinner(s, Y, 'three', pool()[0].id).ok, 'refused: a team not in the game, a player not in the field');
+  var cl = clone(s); ok(C.forceContestWinner(cl, Y, 'skills', r.skills[0]).ok && C.forceContestWinner(cl, Y, 'skills', null).ok && !cl.allStar.seasons[Y].forced.skills, 'a forced winner can be cleared');
+  while (Sn.compareDates(s.calendar.currentDate, dt.sunday) <= 0) { if (s.gmOffice) s.gmOffice.fired = null; G.advanceDay(s); }
+  var g = rec.results.game, three = rec.results.three;
+  var winId = g && (g.winner === AS.identity(s, Y, 'game').filter(function (t) { return t.id === want; })[0].fullName);
+  ok(g && winId && rec.forced.game.result === 'forced' && rec.forced.game.tries > 1, 'the All-Star Game was won by the forced side, the natural loser, in a real game (' + g.score.join('–') + ', ' + rec.forced.game.tries + ' tries)');
+  ok(three && three.winnerId === shooter && three.field.indexOf(shooter) !== -1 && rec.forced.three.result === 'forced', '3-Point Contest won by the forced shooter, every round from the real contest');
+  var box = AS.gameBox(s, Y);
+  var inBox = function (id) { return box.some(function (t) { return t.lines.some(function (l) { return l.playerId === id; }); }); };
+  var innOut = r.withdrawals.some(function (w) { return w.playerId === inn; });
+  ok(box && box.length === 2 && (inBox(inn) || innOut) && !inBox(out) && !r.selections.some(function (x) { return x.playerId === out; }), 'the box score has the replacement' + (innOut ? ' (withdrew hurt)' : '') + ', never the player replaced (automatic replacements skip them)');
+  // override a contest held: run again, new winner, the record and the same announcement follow
+  var dw = rec.results.dunk, alt = dw.field.filter(function (x) { return x !== dw.winnerId; })[0], it0 = item('all-star-contest:' + Y + ':dunk');
+  var ov = C.forceContestWinner(s, Y, 'dunk', alt);
+  var it1 = item('all-star-contest:' + Y + ':dunk');
+  ok(ov.ok && rec.results.dunk.winnerId === alt && AS.honorsOf(s, alt).contests.dunk.wins.indexOf(Y) !== -1 && AS.honorsOf(s, dw.winnerId).contests.dunk.wins.indexOf(Y) === -1, 'override held contest: ' + ov.entry.text);
+  ok(it1 && it0 && it1.id === it0.id && it1.date === it0.date && it1.playerIds.indexOf(alt) !== -1, 'the same announcement now names the new winner: ' + it1.headline);
+  ok(AS.records(s).most.dunk.some(function (x) { return x.playerId === alt; }), 'all-time records count the new winner');
+  ok(!C.replaceAllStar(s, Y, t0.reserves[0], pool()[0].id).ok && !C.setContestField(s, Y, 'three', r.three).ok && !C.forceAllStarGame(s, Y, 'game', ids[0]).ok, 'after the game: no roster, field or game changes');
+  ok(mentions() <= m0, 'no announcement mentions the commissioner');
+  ok(s.commissioner.log.filter(function (e) { return e.type === 'allstar'; }).length >= 10, 'every change logged under All-Star weekend');
+  ok(D.validateDynasty(s).valid, 'the save is valid');
 })();
 
 console.log('G) recovery snapshots (save manager, localStorage backend)');
