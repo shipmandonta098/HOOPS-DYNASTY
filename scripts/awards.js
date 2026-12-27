@@ -606,7 +606,7 @@
     var a = deps().CS.line(ctx.bucket.c, ss).advanced;
     return a.vorp || 0;
   }
-  function rankExecutives(save, Y, ctx) {
+  function rankExecutives(save, Y, ctx, all) {
     var W = CONFIG.weights.EOTY, sr = seasonRec(save, Y), rec = ctx.records, C = deps().Season, memo = memoFor(save, Y);
     var prevEnd = regularGames(save, Y - 1).reduce(function (m, g) { return !m || C.compareDates(g.date, m) > 0 ? g.date : m; }, null);
     var tx = (save.transactions && save.transactions.items || []).filter(function (t) {
@@ -644,7 +644,7 @@
         (x.net != null ? W.finances * clamp(x.net / 50e6, -1, 1) : 0);
     });
     rows.sort(function (a, b) { return b._s - a._s || (b.r.winPct || 0) - (a.r.winPct || 0) || (a.t.id < b.t.id ? -1 : 1); });
-    return rows.slice(0, 10).map(function (x, i) {
+    return rows.slice(0, all ? rows.length : 10).map(function (x, i) {
       var user = x.t.id === save.userTeamId;
       return { id: user ? 'gm:' + save.id : 'fo:' + x.t.id, rank: i + 1, kind: 'executive', user: user, teamId: x.t.id,
         name: user ? save.gm.name : null, record: x.r.w + '–' + x.r.l,
@@ -723,7 +723,8 @@
 
   var SELECTIONS = {
     ALL: { from: 'MVP', teams: 3, codes: ['ALL1', 'ALL2', 'ALL3'], label: 'All-League' },
-    DEF: { from: 'DPOY', teams: 2, codes: ['DEF1', 'DEF2'], label: 'All-Defensive', positional: true }
+    DEF: { from: 'DPOY', teams: 2, codes: ['DEF1', 'DEF2'], label: 'All-Defensive', positional: true },
+    ROOK: { from: 'ROY', teams: 2, codes: ['ROOK1', 'ROOK2'], label: 'All-Rookie' }
   };
   // Positionless teams of five from a ranking (best first)
   function pickTeams(ranked, n) {
@@ -781,6 +782,33 @@
     if (!champ) return null;
     var sr = seasonRec(save, Y);
     if (sr.finalsMvp) return sr.finalsMvp;
+    var fl = finalsLines(save, Y), w = fl.list[0], last = fl.last;
+    if (!w) return null;
+    var mvp = finalsWinner(save, w, champ, last);
+    sr.finalsMvp = mvp;
+    d.CS.addAward(save, w.id, Y, 'FMVP');
+    var ev = { id: 'award:' + save.id + ':' + Y + ':FMVP', seasonYear: Y, type: 'FMVP', code: 'FMVP', winnerKind: 'player', winnerId: w.id, teamId: champ, date: mvp.date, stats: mvp.v };
+    if (!sr.events.some(function (e) { return e.id === ev.id; })) sr.events.push(ev);
+    if (d.News && d.News.record) d.News.record(save, { type: 'season-award', key: Y + ':FMVP', date: mvp.date, seasonYear: Y, data: finalsNews(save, mvp, champ) });
+    return mvp;
+  }
+  function finalsWinner(save, w, champ, last) {
+    var p = anyPlayer(save, w.id), date = last || save.calendar.currentDate;
+    return { award: 'FMVP', code: 'FMVP', label: 'Finals MVP', kind: 'player', id: w.id, name: nameOf(p), teamId: champ, gender: p ? p.gender || null : null,
+      pos: p ? p.position : null, gp: w.g, mpg: r1(w.mp / w.g), date: date,
+      v: { pts: r1(w.pts / w.g), reb: r1(w.trb / w.g), ast: r1(w.ast / w.g), stl: r1(w.stl / w.g), blk: r1(w.blk / w.g), fgPct: w.fga ? r3(w.fg / w.fga) : null, tpPct: w.tpa ? r3(w.tp / w.tpa) : null } };
+  }
+  function finalsNews(save, mvp, champ) {
+    var tm = teamById(save, champ);
+    return { headline: mvp.name + ' is named Finals MVP.', teamId: champ, playerId: mvp.id, importance: 4,
+      body: mvp.name + (tm ? ' led the ' + tm.fullName : ' led the champions') + ' with ' + mvp.v.pts.toFixed(1) + ' points, ' + mvp.v.reb.toFixed(1) + ' rebounds and ' + mvp.v.ast.toFixed(1) +
+        ' assists per game over ' + mvp.gp + (mvp.gp === 1 ? ' Finals game.' : ' Finals games.') };
+  }
+  /** The champion's players' Finals lines (stored box scores), best Game Score first. -> { champ, list, last } */
+  function finalsLines(save, Y) {
+    var d = deps(), sch = save.schedule && save.schedule.seasons && save.schedule.seasons[Y];
+    var champ = sch && sch.postseason && sch.postseason.champion;
+    if (!champ) return { champ: null, list: [], last: null };
     var games = (sch.games || []).filter(function (g) { return g.phase === 'finals' && g.status === 'final' && (g.homeId === champ || g.awayId === champ); });
     var by = {}, last = null;
     games.forEach(function (g) {
@@ -796,24 +824,102 @@
     });
     var list = Object.keys(by).map(function (k) { return by[k]; })
       .sort(function (a, b) { return b.gs - a.gs || b.pts - a.pts || b.g - a.g || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
-    var w = list[0];
-    if (!w) return null;
-    var p = anyPlayer(save, w.id), date = last || save.calendar.currentDate;
-    var mvp = { award: 'FMVP', code: 'FMVP', label: 'Finals MVP', kind: 'player', id: w.id, name: nameOf(p), teamId: champ, gender: p ? p.gender || null : null,
-      pos: p ? p.position : null, gp: w.g, mpg: r1(w.mp / w.g), date: date,
-      v: { pts: r1(w.pts / w.g), reb: r1(w.trb / w.g), ast: r1(w.ast / w.g), stl: r1(w.stl / w.g), blk: r1(w.blk / w.g), fgPct: w.fga ? r3(w.fg / w.fga) : null, tpPct: w.tpa ? r3(w.tp / w.tpa) : null } };
-    sr.finalsMvp = mvp;
-    d.CS.addAward(save, w.id, Y, 'FMVP');
-    var ev = { id: 'award:' + save.id + ':' + Y + ':FMVP', seasonYear: Y, type: 'FMVP', code: 'FMVP', winnerKind: 'player', winnerId: w.id, teamId: champ, date: date, stats: mvp.v };
-    if (!sr.events.some(function (e) { return e.id === ev.id; })) sr.events.push(ev);
-    if (d.News && d.News.record) {
-      var tm = teamById(save, champ);
-      d.News.record(save, { type: 'season-award', key: Y + ':FMVP', date: date, seasonYear: Y, data: {
-        headline: mvp.name + ' is named Finals MVP.', teamId: champ, playerId: w.id, importance: 4,
-        body: mvp.name + (tm ? ' led the ' + tm.fullName : ' led the champions') + ' with ' + mvp.v.pts.toFixed(1) + ' points, ' + mvp.v.reb.toFixed(1) + ' rebounds and ' + mvp.v.ast.toFixed(1) +
-          ' assists per game over ' + w.g + (w.g === 1 ? ' Finals game.' : ' Finals games.') } });
+    return { champ: champ, list: list, last: last };
+  }
+
+  /* --- Commissioner Mode overrides (HDCommissioner is the only caller) --------------------------- */
+  // An award already decided gets a different winner, a selection team different players: the
+  // records (awards on player / coach / GM lists), the stored winner and event (so team and league
+  // history follow) and the announcement are all rewritten as if it had always been so; nothing is
+  // re-ranked and nothing names the commissioner.
+
+  function rookieRow(save, Y, r) { if (r.rookie === undefined) r.rookie = isRookie(save, r.id, Y); return r.rookie; }
+  function decided(sr, award) { return award === 'FMVP' ? sr && sr.finalsMvp : sr && sr.finalized && sr.winners && sr.winners[award]; }
+  /** Who can be named. -> [{ id, kind, name, teamId, rank (in the final ranking) | null }] */
+  function candidates(save, Y, award) {
+    if (award === 'FMVP') return finalsLines(save, Y).list.map(function (w, i) { var p = anyPlayer(save, w.id); return { id: w.id, kind: 'player', name: nameOf(p), teamId: finalsLines(save, Y).champ, rank: i + 1, gp: w.g }; });
+    if (award === 'COTY') return rankCoaches(save, Y, true).map(function (r) { return { id: r.id, kind: 'coach', name: r.name, teamId: r.teamId, rank: r.rank, row: r }; });
+    var ctx = playerContext(save, Y);
+    if (!ctx) return [];
+    if (award === 'EOTY') return rankExecutives(save, Y, ctx, true).map(function (r) { return { id: r.id, kind: 'executive', name: r.name, teamId: r.teamId, rank: r.rank, row: r }; });
+    var ranked = rankPlayers(save, Y, award, true, ctx), rankOf = {};
+    ranked.forEach(function (r, i) { rankOf[r.id] = i + 1; });
+    return ctx.rows.filter(function (r) { return award !== 'ROY' || rookieRow(save, Y, r); }).map(function (r) { return { id: r.id, kind: 'player', name: nameOf(anyPlayer(save, r.id)), teamId: r.teamId, rank: rankOf[r.id] || null, gp: r.g, ctx: r }; })
+      .sort(function (a, b) { return (a.rank || 1e9) - (b.rank || 1e9) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); });
+  }
+  function takeCode(save, Y, w) {
+    if (w.kind === 'player') deps().CS.removeAward(save, w.id, Y, w.code);
+    if (w.kind === 'coach') coachList(save).forEach(function (c) { if (c.id === w.id && c.awards) c.awards = c.awards.filter(function (a) { return !(a.seasonYear === Y && a.code === w.code); }); });
+    if (w.kind === 'executive' && w.user && save.gm && save.gm.awards) save.gm.awards = save.gm.awards.filter(function (a) { return !(a.seasonYear === Y && a.code === w.code); });
+  }
+  function giveCode(save, Y, w) {
+    if (w.kind === 'player') deps().CS.addAward(save, w.id, Y, w.code);
+    if (w.kind === 'coach') coachList(save).forEach(function (c) { if (c.id === w.id) { c.awards = c.awards || []; if (!c.awards.some(function (a) { return a.seasonYear === Y && a.code === w.code; })) c.awards.push({ seasonYear: Y, code: w.code, teamId: w.teamId }); } });
+    if (w.kind === 'executive' && w.user && save.gm) { save.gm.awards = save.gm.awards || []; if (!save.gm.awards.some(function (a) { return a.seasonYear === Y && a.code === w.code; })) save.gm.awards.push({ seasonYear: Y, code: w.code, teamId: w.teamId }); }
+  }
+  function statLine(v) {
+    if (!v || v.pts == null) return '';
+    return ' averaging ' + v.pts.toFixed(1) + ' points, ' + (v.reb != null ? v.reb.toFixed(1) : '—') + ' rebounds and ' + (v.ast != null ? v.ast.toFixed(1) : '—') + ' assists';
+  }
+  /** Names a different winner for an award already decided (FMVP once the champion is known). -> { ok, reason, before, after } */
+  function setWinner(save, Y, award, id) {
+    ensure(save);
+    var sr = save.awards.seasons[Y], old = decided(sr, award);
+    if (!old) return { ok: false, reason: 'This award hasn’t been decided yet.' };
+    if (old.id === id) return { ok: false, reason: old.name + ' already won it.' };
+    var c = candidates(save, Y, award).filter(function (x) { return x.id === id; })[0];
+    if (!c) return { ok: false, reason: 'That candidate can’t be named for this award.' };
+    var w;
+    if (award === 'FMVP') {
+      var fl = finalsLines(save, Y);
+      w = finalsWinner(save, fl.list.filter(function (x) { return x.id === id; })[0], fl.champ, fl.last);
+      w.date = old.date;
+    } else {
+      var inRace = sr.races[award] && sr.races[award].rows.filter(function (r) { return r.id === id; })[0];
+      var row = inRace || c.row || playerRow(save, Y, award, c.ctx, c.rank, playerContext(save, Y));
+      w = { award: award, code: old.code, label: old.label, kind: row.kind || c.kind, id: id, name: row.name, teamId: row.teamId, gender: row.gender || null,
+        interim: !!row.interim, user: !!row.user, record: row.record, v: row.v, pos: row.pos || null, age: row.age != null ? row.age : null, gp: row.gp != null ? row.gp : null, mpg: row.mpg != null ? row.mpg : null };
     }
-    return mvp;
+    takeCode(save, Y, old); giveCode(save, Y, w);
+    if (award === 'FMVP') sr.finalsMvp = w; else sr.winners[award] = w;
+    sr.events.forEach(function (e) { if (e.type === award && e.seasonYear === Y) { e.winnerKind = w.kind; e.winnerId = w.id; e.teamId = w.teamId; e.stats = w.v; } });
+    var News = deps().News;
+    if (News && News.revise) {
+      var tm = teamById(save, w.teamId);
+      var data = award === 'FMVP' ? finalsNews(save, w, w.teamId) : { headline: headline(save, Y, award, w), teamId: w.teamId, playerId: w.kind === 'player' ? w.id : null, importance: award === 'MVP' ? 4 : 3,
+        body: (w.name ? w.name + (tm ? ' (' + tm.fullName + ')' : '') : 'The ' + (tm ? tm.fullName : '') + ' front office') + ' is the ' + w.label + ' for the ' + deps().Season.label(Y) + ' season' + statLine(w.kind === 'player' ? w.v : null) + '.' };
+      News.revise(save, { type: 'season-award', key: Y + ':' + award, data: data });
+    }
+    return { ok: true, before: old, after: w };
+  }
+  /** Replaces the players of one selection team (ALL / DEF / ROOK, team 1..n): five different players, none on another team of it. */
+  function setTeam(save, Y, key, team, ids) {
+    ensure(save);
+    var sr = save.awards.seasons[Y], def = SELECTIONS[key], sel = sr && sr.selections && sr.selections[key], T = sel && sel[team - 1];
+    if (!def || !T) return { ok: false, reason: 'That team hasn’t been selected.' };
+    ids = (ids || []).filter(function (x, i, a) { return a.indexOf(x) === i; });
+    if (ids.length > 5 || ids.length < Math.min(5, T.players.length) || !ids.length) return { ok: false, reason: 'Choose five different players.' };
+    var others = {}; sel.forEach(function (t, i) { if (i !== team - 1) t.players.forEach(function (r) { others[r.id] = t.code; }); });
+    var dup = ids.filter(function (x) { return others[x]; })[0];
+    if (dup) return { ok: false, reason: nameOf(anyPlayer(save, dup)) + ' is already on another ' + def.label + ' team.' };
+    var ctx = playerContext(save, Y), byId = {};
+    (ctx ? ctx.rows : []).forEach(function (r) { byId[r.id] = r; });
+    var bad = ids.filter(function (x) { return !byId[x] && !T.players.some(function (r) { return r.id === x; }); })[0];
+    if (bad) return { ok: false, reason: 'Only players who played this season can be selected.' };
+    if (key === 'ROOK' && ids.some(function (x) { return byId[x] && !rookieRow(save, Y, byId[x]); })) return { ok: false, reason: 'Only rookies can be named to an All-Rookie team.' };
+    var ranked = ctx ? rankPlayers(save, Y, def.from, true, ctx, def.positional) : [], rankOf = {};
+    ranked.forEach(function (r, i) { rankOf[r.id] = i + 1; });
+    var before = T.players.map(function (r) { return r.id; }), CS = deps().CS;
+    before.filter(function (x) { return ids.indexOf(x) === -1; }).forEach(function (x) { CS.removeAward(save, x, Y, T.code); });
+    T.players = ids.map(function (x) { return T.players.filter(function (r) { return r.id === x; })[0] || playerRow(save, Y, def.from, byId[x], rankOf[x] || null, ctx); });
+    ids.forEach(function (x) { CS.addAward(save, x, Y, T.code); });
+    sr.events.forEach(function (e) { if (e.type === key && e.seasonYear === Y && Array.isArray(e.teams)) e.teams = sel.map(function (t) { return { code: t.code, ids: t.players.map(function (r) { return r.id; }) }; }); });
+    var News = deps().News, ord = ['First', 'Second', 'Third'];
+    if (News && News.revise) News.revise(save, { type: 'season-award', key: Y + ':' + key, data: {
+      headline: 'The ' + deps().Season.label(Y) + ' ' + def.label + ' Teams are announced.', importance: 3,
+      teamId: sel[0].players[0] && sel[0].players[0].teamId, playerIds: sel[0].players.map(function (r) { return r.id; }),
+      body: sel.map(function (t, i) { return ord[i] + ' Team: ' + namesList(t.players.map(function (r) { return r.name; })) + '.'; }).join(' ') } });
+    return { ok: true, before: before, after: ids.slice() };
   }
 
   /* --- settings ------------------------------------------------------------------------------- */
@@ -873,7 +979,8 @@
     ensure: ensure, label: label, code: code, shortLabel: shortLabel, sixthLabel: sixthLabel, required: required, seasonLength: seasonLength,
     isRookie: isRookie, mipStatus: mipStatus, envShift: envShift, playerContext: playerContext, poolStats: poolStats, zScorer: zf, teamRecords: teamRecords, coachTenures: coachTenures, rankPlayers: rankPlayers, rankCoaches: rankCoaches, rankExecutives: rankExecutives,
     projection: projection, snapshotExpectation: snapshotExpectation, update: update, finalize: finalize,
-    SELECTIONS: SELECTIONS, selectTeams: selectTeams, finalsMvp: finalsMvp, gameScore: gameScore,
+    SELECTIONS: SELECTIONS, selectTeams: selectTeams, finalsMvp: finalsMvp, finalsLines: finalsLines, gameScore: gameScore,
+    candidates: candidates, setWinner: setWinner, setTeam: setTeam,
     validateSettings: validateSettings, setSettings: setSettings, years: years, view: view, isValid: isValid
   };
 });

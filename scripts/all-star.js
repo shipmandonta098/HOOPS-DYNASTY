@@ -897,6 +897,39 @@
     }
     return { recorded: true, result: rec.results[key] };
   }
+  /**
+   * Commissioner Mode: names a different All-Star Game MVP from the players who played in it. The
+   * record, the career award (ASMVP) and the announcement change as if it had always been so.
+   * -> { ok, reason, before, after }
+   */
+  function setMvp(save, Y, playerId) {
+    var rec = save.allStar && save.allStar.seasons && save.allStar.seasons[Y], res = rec && rec.results && rec.results.game, box = gameBox(save, Y);
+    if (!res || !box) return { ok: false, reason: 'The All-Star Game hasn’t been played.' };
+    if (rulesOf(save).allStarMvp !== 'on' && !res.mvp) return { ok: false, reason: 'This league names no All-Star Game MVP.' };
+    var line = null;
+    [0, 1].forEach(function (t) { box[t].lines.forEach(function (l) { if (l.played && l.playerId === playerId) line = l; }); });
+    if (!line || !player(save, playerId)) return { ok: false, reason: 'Only a player who played in the game can be named.' };
+    var old = res.mvp;
+    if (old && old.playerId === playerId) return { ok: false, reason: 'That player is already the MVP.' };
+    var N = deps().news, date = null, CS = CareerStats();
+    if (old) {
+      var it = save.news && (save.news.items || []).filter(function (n) { return n.eventKey === 'all-star-mvp:' + Y + ':' + old.playerId; })[0];
+      if (it) date = it.date;
+      if (N && N.remove) N.remove(save, 'all-star-mvp', Y + ':' + old.playerId);
+      if (CS && CS.removeAward) CS.removeAward(save, old.playerId, Y, 'ASMVP');
+    }
+    res.mvp = { playerId: playerId, pts: line.pts, reb: line.reb, ast: line.ast, line: line.pts + ' PTS, ' + line.reb + ' REB, ' + line.ast + ' AST' };
+    if (N) N.record(save, { type: 'all-star-mvp', key: Y + ':' + playerId, date: date || undefined, data: { year: gameYear(save, Y), playerId: playerId, pts: line.pts, reb: line.reb, ast: line.ast } });
+    if (CS && CS.addAward) CS.addAward(save, playerId, Y, 'ASMVP');
+    return { ok: true, before: old, after: res.mvp };
+  }
+  /** The players who played in the All-Star Game. -> [{ playerId, name, team, pts, reb, ast }] */
+  function mvpCandidates(save, Y) {
+    var box = gameBox(save, Y), out = [];
+    if (!box) return out;
+    [0, 1].forEach(function (t) { box[t].lines.forEach(function (l) { if (l.played) out.push({ playerId: l.playerId, name: l.name, team: box[t].name, pts: l.pts, reb: l.reb, ast: l.ast }); }); });
+    return out.sort(function (a, b) { return b.pts - a.pts; });
+  }
   /** Coaching appearances in All-Star Games (save.allStar records) -> [{ seasonYear, year, team }] */
   function coachAppearances(save, coachId) {
     var st = save.allStar && save.allStar.seasons, out = [];
@@ -1273,5 +1306,6 @@
     timeline: timeline, voting: voting, chooseGame: chooseGame, performance: performance, checkWithdrawals: checkWithdrawals, selections: selections, selectedIn: selectedIn,
     careerSelections: careerSelections, upgradeRosters: upgradeRosters, coachAppearances: coachAppearances, gameRules: gameRules,
     inviteAll: inviteAll, CONTEST_NAMES: CONTEST_NAMES, seasonYears: seasonYears, honorsOf: honorsOf, records: records, competed: competed, gameBox: gameBox, contestReady: contestReady,
+    setMvp: setMvp, mvpCandidates: mvpCandidates,
     startGame: startGame, suspendGame: suspendGame, finishGame: finishGame, previewContest: previewContest, runContest: runContest, simulate: simulate, simulateDay: simulateDay, player: player };
 });

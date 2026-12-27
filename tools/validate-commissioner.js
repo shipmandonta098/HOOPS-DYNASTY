@@ -9,6 +9,10 @@
    afterRestore) and undo points in the save manager. PR3: suspensions (store,
    migration, availability, served games, lift, technical fouls), trade
    requests, farewell announcements, deaths, pregnancy and maternity leave.
+   PR10 (Q): award overrides (MVP, ROY rookies only, COTY / EOTY records, Finals
+   MVP, All-Star Game MVP) with records, team and league history and the same
+   announcement rewritten; All-League / All-Rookie team edits and refusals;
+   Hall of Fame induction / removal across a ceremony; retired numbers.
    PR9: several controlled franchises (frozen while you run another: no trades,
    no trade talks, claims kept; switching restores owner approval, direction,
    mandates and designations), AI delegation, the mode-off fallback, a new job
@@ -844,6 +848,7 @@ console.log('O) league administration (PR8)');
   ok(!!e.draft.years[EY + 1].lottery && D.validateDynasty(e).valid, 'the lottery is held after the expansion draft (' + e.draft.years[EY + 1].lottery.date + ')');
 })();
 
+var seasonDone = null;
 console.log('P) franchise control: several franchises, AI delegation (PR9)');
 (function () {
   var K = require(R + '/scripts/control.js'), Tr = require(R + '/scripts/trades.js'), FA = require(R + '/scripts/free-agency.js'), GMO = require(R + '/scripts/gm-office.js');
@@ -893,7 +898,10 @@ console.log('P) franchise control: several franchises, AI delegation (PR9)');
   C.addControlled(e, FZ); C.setDelegated(e, true);
   var exp0 = e.players.filter(function (p) { var c = p.teamId === FZ && require(R + '/scripts/contracts.js').activeContract(e, p.id); return c && c.endSeason === EY; }).map(function (p) { return p.id; });
   var n = 0;
-  while (e.calendar.phase !== 'offseason' || !(e.draft.years[EY + 1] && e.draft.years[EY + 1].status === 'complete')) { if (e.gmOffice) e.gmOffice.fired = null; G.advanceDay(e); if (++n > 420) break; }
+  while (e.calendar.phase !== 'offseason' || !(e.draft.years[EY + 1] && e.draft.years[EY + 1].status === 'complete')) {
+    if (e.gmOffice) e.gmOffice.fired = null; G.advanceDay(e); if (++n > 420) break;
+    if (!seasonDone && e.calendar.phase === 'offseason') seasonDone = clone(e);   // the season just ended, for Q
+  }
   if (e.gmOffice) e.gmOffice.fired = null;
   var st = G.startNextSeason(e);
   var tx = e.transactions.items.filter(function (t) { return !t.preDynasty; });
@@ -912,6 +920,80 @@ console.log('P) franchise control: several franchises, AI delegation (PR9)');
     'its expiring players weren’t re-signed (' + exp0.length + ' reached free agency), and its roster was kept at the floor');
   var moves = (us.trade || 0) + (us['signed-free-agent'] || 0) + (us['re-signed'] || 0) + (us['signed-10-day'] || 0) + (us.buyout || 0);
   ok(moves > 0 && (us.drafted || 0) >= 1 && e.draft.years[EY + 1].selections.filter(function (x) { return x.teamId === U; }).every(function (x) { return !x.user; }), 'the delegated team was run by its GM: ' + JSON.stringify(us));
+})();
+
+console.log('Q) awards, Hall of Fame and retired numbers (PR10)');
+(function () {
+  var A = require(R + '/scripts/awards.js'), AS = require(R + '/scripts/all-star.js'), HOF = require(R + '/scripts/hall-of-fame.js'), FH = require(R + '/scripts/franchise-history.js');
+  var LR = require(R + '/scripts/league-records.js');
+  var s = clone(seasonDone), Y = s.calendar.seasonYear, sr = s.awards.seasons[Y];
+  var codes = function (id) { return ((s.careerStats.awards[id] || []).filter(function (a) { return a.seasonYear === Y; }).map(function (a) { return a.code; })); };
+  var item = function (k) { return s.news.items.filter(function (n) { return n.eventKey === k; })[0] || null; };
+  // the test league is itself called "Commissioner": the overrides must add no mention beyond the league's own name
+  var mentions = function () { return (JSON.stringify(s.news.items).match(/ommissioner/g) || []).length; }, m0 = mentions();
+  var cmText = function () { return mentions() <= m0; };
+  ok(sr && sr.finalized && sr.selections && sr.selections.ROOK && sr.selections.ROOK.length === 2 && sr.finalsMvp, 'the season has its winners, All-League / All-Defensive / All-Rookie teams and a Finals MVP');
+  ok(!C.overrideAward(Object.assign(clone(s), { commissioner: Object.assign(clone(s.commissioner), { enabled: false }) }), Y, 'MVP', 'x').ok, 'refused while the mode is off');
+  // player award: the record, the stored winner, the league's history and the announcement follow
+  var old = sr.winners.MVP, item0 = item('season-award:' + Y + ':MVP'), cand = A.candidates(s, Y, 'MVP').filter(function (c) { return c.id !== old.id; })[2];
+  var r = C.overrideAward(s, Y, 'MVP', cand.id, { restoreKey: 'k1' });
+  var it = item('season-award:' + Y + ':MVP');
+  ok(r.ok && sr.winners.MVP.id === cand.id && codes(cand.id).indexOf('MVP') !== -1 && codes(old.id).indexOf('MVP') === -1, 'MVP: ' + r.entry.text);
+  ok(it && it.id === item0.id && it.date === item0.date && it.headline.indexOf(sr.winners.MVP.name) === 0 && it.playerIds.indexOf(cand.id) !== -1 && it.body.indexOf(old.name) === -1, 'the announcement names the new winner, same story and date: ' + it.headline);
+  var ev = sr.events.filter(function (e) { return e.type === 'MVP'; })[0];
+  var lh = LR.history(s).filter(function (h) { return h.seasonYear === Y; })[0];
+  ok(ev.winnerId === cand.id && lh && lh.awards.MVP && lh.awards.MVP.id === cand.id, 'the award event and the league history follow');
+  var fh = FH.awards(s, sr.winners.MVP.teamId).filter(function (a) { return a.seasonYear === Y && a.award === 'MVP'; });
+  ok(fh.length === 1 && fh[0].id === cand.id && (old.teamId === sr.winners.MVP.teamId || !FH.awards(s, old.teamId).some(function (a) { return a.seasonYear === Y && a.award === 'MVP'; })), 'team history: the new winner’s franchise has the MVP, the old one doesn’t');
+  ok(!C.overrideAward(s, Y, 'MVP', cand.id).ok && !C.overrideAward(s, Y, 'MVP', 'nobody').ok && !C.overrideAward(s, Y, 'NOPE', cand.id).ok, 'refused: the current winner, an unknown player, an unknown award');
+  // ROY: rookies only
+  var vet = A.candidates(s, Y, 'MVP').filter(function (c) { return A.candidates(s, Y, 'ROY').every(function (x) { return x.id !== c.id; }); })[0];
+  var royC = A.candidates(s, Y, 'ROY').filter(function (c) { return c.id !== sr.winners.ROY.id; })[0];
+  ok(!C.overrideAward(s, Y, 'ROY', vet.id).ok && C.overrideAward(s, Y, 'ROY', royC.id).ok && sr.winners.ROY.id === royC.id, 'Rookie of the Year: a veteran is refused, a rookie named');
+  // coach, executive, Finals MVP
+  var coC = A.candidates(s, Y, 'COTY').filter(function (c) { return c.id !== sr.winners.COTY.id; })[0], oldCo = sr.winners.COTY;
+  var rc = C.overrideAward(s, Y, 'COTY', coC.id);
+  var coachRec = function (id) { var it = s.coaches.items, l = Array.isArray(it) ? it : Object.keys(it).map(function (k) { return it[k]; }); var c = l.filter(function (x) { return x.id === id; })[0]; return ((c && c.awards) || []).filter(function (a) { return a.seasonYear === Y && a.code === 'COTY'; }).length; };
+  ok(rc.ok && sr.winners.COTY.id === coC.id && coachRec(coC.id) === 1 && coachRec(oldCo.id) === 0, 'Coach of the Year moves between the coaches’ records');
+  var exC = A.candidates(s, Y, 'EOTY').filter(function (c) { return c.id !== sr.winners.EOTY.id; })[0];
+  ok(C.overrideAward(s, Y, 'EOTY', exC.id).ok && sr.winners.EOTY.id === exC.id && sr.winners.EOTY.teamId === exC.teamId, 'Executive of the Year');
+  var fm0 = sr.finalsMvp, fmC = A.candidates(s, Y, 'FMVP').filter(function (c) { return c.id !== fm0.id; })[0];
+  var rf = C.overrideAward(s, Y, 'FMVP', fmC.id);
+  ok(rf.ok && sr.finalsMvp.id === fmC.id && sr.finalsMvp.teamId === fm0.teamId && codes(fmC.id).indexOf('FMVP') !== -1 && codes(fm0.id).indexOf('FMVP') === -1 &&
+    item('season-award:' + Y + ':FMVP').headline === sr.finalsMvp.name + ' is named Finals MVP.', 'Finals MVP, from the champion’s Finals players: ' + rf.entry.text);
+  // All-Star Game MVP
+  var g = s.allStar.seasons[Y].results.game, am0 = g.mvp && g.mvp.playerId, amC = AS.mvpCandidates(s, Y).filter(function (c) { return c.playerId !== am0; })[0];
+  var ra = C.overrideAward(s, Y, 'ASMVP', amC.playerId);
+  ok(ra.ok && g.mvp.playerId === amC.playerId && codes(amC.playerId).indexOf('ASMVP') !== -1 && (!am0 || codes(am0).indexOf('ASMVP') === -1) && item('all-star-mvp:' + Y + ':' + amC.playerId) && (!am0 || !item('all-star-mvp:' + Y + ':' + am0)) &&
+    AS.honorsOf(s, amC.playerId).asmvp.length >= 1, 'All-Star Game MVP: record, announcement and All-Star honours');
+  // selection teams
+  var T = sr.selections.ALL[0], ids0 = T.players.map(function (r) { return r.id; }), inAll = sr.selections.ALL.reduce(function (a, t) { return a.concat(t.players.map(function (r) { return r.id; })); }, []);
+  var out = A.candidates(s, Y, 'MVP').filter(function (c) { return inAll.indexOf(c.id) === -1; })[0];
+  var other = sr.selections.ALL[1].players[0].id;
+  ok(!C.setAwardTeam(s, Y, 'ALL', 1, ids0.slice(0, 4).concat([other])).ok && !C.setAwardTeam(s, Y, 'ALL', 1, ids0.slice(0, 4)).ok && !C.setAwardTeam(s, Y, 'ALL', 9, ids0).ok, 'refused: a player on another team, four players, a team that doesn’t exist');
+  var rt = C.setAwardTeam(s, Y, 'ALL', 1, ids0.slice(0, 4).concat([out.id]));
+  ok(rt.ok && T.players.length === 5 && T.players[4].id === out.id && codes(out.id).indexOf('ALL1') !== -1 && codes(ids0[4]).indexOf('ALL1') === -1 && item('season-award:' + Y + ':ALL').body.indexOf(T.players[4].name) !== -1 &&
+    sr.events.filter(function (e) { return e.type === 'ALL'; })[0].teams[0].ids.indexOf(out.id) !== -1, 'All-League First Team: records, event and announcement');
+  var rk = sr.selections.ROOK[0].players.map(function (r) { return r.id; });
+  ok(!C.setAwardTeam(s, Y, 'ROOK', 1, rk.slice(0, 4).concat([vet.id])).ok, 'All-Rookie: a veteran is refused');
+  // Hall of Fame
+  var rp = s.retiredPlayers.filter(function (p) { return !HOF.isMember(s, p.id); })[0];
+  var hi = C.inductHallOfFame(s, rp.id), C0 = HOF.commissionerClass(s);
+  ok(hi.ok && HOF.isMember(s, rp.id) && s.hallOfFame.classes[C0].inductees.indexOf(rp.id) !== -1 && item('story:hof:' + C0 + ':' + rp.id) && HOF.isValid(s.hallOfFame), 'Hall of Fame: ' + hi.entry.text);
+  ok(!C.inductHallOfFame(s, rp.id).ok && !C.inductHallOfFame(s, rostered(s, 0).id).ok, 'refused: a member, an active player');
+  // the ceremony that follows keeps the early inductee in its class
+  var cer = HOF.ceremony(clone(s), C0, HOF.ceremonyDate(s, C0)), tmp = clone(s); HOF.ceremony(tmp, C0, HOF.ceremonyDate(tmp, C0));
+  ok(cer.ran && tmp.hallOfFame.classes[C0].inductees.indexOf(rp.id) !== -1 && HOF.isValid(tmp.hallOfFame), 'the class’s ceremony keeps the commissioner’s inductee');
+  var hr = C.removeHallOfFame(s, rp.id), tmp2 = clone(s); HOF.ceremony(tmp2, C0, HOF.ceremonyDate(tmp2, C0));
+  ok(hr.ok && !HOF.isMember(s, rp.id) && !item('story:hof:' + C0 + ':' + rp.id) && s.hallOfFame.barred[rp.id] && !HOF.isMember(tmp2, rp.id) && HOF.isValid(s.hallOfFame), 'removed: the stories go and later ceremonies don’t bring the player back');
+  // retired numbers
+  var U = s.userTeamId, ap = rostered(s, 0);
+  var jr = C.retireJersey(s, U, ap.id, null);
+  ok(jr.ok && J.isRetired(s, U, ap.jerseyNumber) && item('story:jersey:' + U + ':' + ap.id) && J.isValid(s.jerseys), 'retired number: ' + jr.entry.text + ' (the player keeps wearing it)');
+  ok(!C.retireJersey(s, U, ap.id, 12).ok && !C.retireJersey(s, U, rostered(s, 1).id, ap.jerseyNumber).ok && !C.retireJersey(s, U, rostered(s, 1).id, 140).ok && !C.retireJersey(s, U, s.players.filter(function (p) { return p.teamId === s.teams[5].id; })[0].id, 5).ok,
+    'refused: the same player twice, a number already retired, 140, a player who never played for the franchise');
+  ok(cmText() && D.validateDynasty(s).valid && C.isValid(s.commissioner) && C.log(s, { type: 'awards' }).length === 10, 'valid, 10 award entries logged, and no announcement mentions the commissioner');
+  ok(C.log(s, { type: 'awards' }).every(function (e) { return e.undo === null || e.undo.kind === 'restore'; }) && C.log(s, { type: 'awards' }).slice(-1)[0].undo.key === 'k1', 'every override is undone from its recovery point');
 })();
 
 console.log('G) recovery snapshots (save manager, localStorage backend)');

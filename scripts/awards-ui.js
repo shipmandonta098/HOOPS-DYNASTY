@@ -7,6 +7,10 @@
    Weekly & Monthly Honors sub-tab is scripts/honors-ui.js.
    Styles: styles/awards.css.
 
+   Commissioner Mode (on only): a bar under the toolbar (HDCommissionerUI.awardsBar)
+   overrides the season's winners and All-League / All-Defensive / All-Rookie
+   teams, Hall of Fame inductions and retired numbers.
+
    HDAwardsUI.render(container, save, ctx)   ctx: { replaceSave(next), openTeam }
    ========================================================================== */
 (function () {
@@ -170,6 +174,7 @@
   // All-League / All-Defensive teams of a finalized season
   var SEL_COLS = {
     ALL: [['pts', 'PTS', 'Points per game'], ['reb', 'REB', 'Rebounds per game'], ['ast', 'AST', 'Assists per game'], ['ts', 'TS%', 'True shooting percentage', 'pct'], ['ws', 'WS', 'Win Shares'], ['bpm', 'BPM', 'Box Plus/Minus']],
+    ROOK: [['pts', 'PTS', 'Points per game'], ['reb', 'REB', 'Rebounds per game'], ['ast', 'AST', 'Assists per game'], ['ts', 'TS%', 'True shooting percentage', 'pct'], ['ws', 'WS', 'Win Shares'], ['bpm', 'BPM', 'Box Plus/Minus']],
     DEF: [['stl', 'STL', 'Steals per game'], ['blk', 'BLK', 'Blocks per game'], ['drb', 'DRB', 'Defensive rebounds per game'], ['dws', 'DWS', 'Defensive Win Shares'], ['dbpm', 'DBPM', 'Defensive Box Plus/Minus']]
   };
   var TEAM_ORD = ['First Team', 'Second Team', 'Third Team'];
@@ -197,8 +202,9 @@
       ]);
     });
     return el('section', { class: 'hd-panel aw-race is-final', id: 'aw-' + key, 'aria-labelledby': 'aw-h-' + key, tabindex: '-1' }, [
-      el('div', { class: 'aw-race-head' }, [el('h2', { class: 'aw-h2', id: 'aw-h-' + key, text: title }), el('span', { class: 'aw-code', text: key === 'ALL' ? 'ALL-LG' : 'ALL-DEF' })]),
+      el('div', { class: 'aw-race-head' }, [el('h2', { class: 'aw-h2', id: 'aw-h-' + key, text: title }), el('span', { class: 'aw-code', text: key === 'ALL' ? 'ALL-LG' : key === 'ROOK' ? 'ALL-RK' : 'ALL-DEF' })]),
       el('p', { class: 'aw-req', text: (key === 'ALL' ? 'The top 15 of the final Most Valuable Player rankings, five per team, regardless of position.'
+        : key === 'ROOK' ? 'The top 10 of the final Rookie of the Year rankings, five per team, regardless of position.'
         : 'The top 10 of the final Defensive Player of the Year scoring, five per team, with blocks, defensive rebounds and defensive value measured partly against each player’s position group.') +
         ' The same eligibility rules apply.' })
     ].concat(body));
@@ -234,6 +240,12 @@
       draw();
     });
     var honorsCtx = Object.assign({}, ctx, { replaceSave: ctx.replaceSave ? function (next) { save = next; hofSave = next; ctx.replaceSave(next); } : null });
+    var msgHost = null, lastSay = '';
+    function say(text) { lastSay = text || ''; if (msgHost) msgHost.textContent = lastSay; }
+    // a copy changed by a commissioner action: saved like any change, then redrawn
+    function persist(copy) {
+      return window.HDSaves.update(copy).then(function () { save = copy; hofSave = copy; if (ctx.replaceSave) ctx.replaceSave(copy); draw(); });
+    }
     draw();
 
     function draw() {
@@ -250,8 +262,8 @@
       if (settingsBtn) settingsBtn.addEventListener('click', function () { openSettings(); });
       root.appendChild(el('div', { class: 'aw-toolbar' }, [
         el('label', { class: 'aw-year-field' }, [el('span', { class: 'hd-label', text: 'Season' }), sel]),
-        el('nav', { class: 'aw-jump', 'aria-label': 'Awards' }, races.concat(view.finalized ? ['ALL', 'DEF'] : []).map(function (k) {
-          return el('a', { class: 'aw-chip', href: '#aw-' + k, 'data-aw-jump': k, text: k === 'SMOY' ? view.sixthShort : k === 'ALL' ? 'All-League' : k === 'DEF' ? 'All-Defensive' : k });
+        el('nav', { class: 'aw-jump', 'aria-label': 'Awards' }, races.concat(view.finalized ? ['ALL', 'DEF', 'ROOK'] : []).map(function (k) {
+          return el('a', { class: 'aw-chip', href: '#aw-' + k, 'data-aw-jump': k, text: k === 'SMOY' ? view.sixthShort : k === 'ALL' ? 'All-League' : k === 'DEF' ? 'All-Defensive' : k === 'ROOK' ? 'All-Rookie' : k });
         })),
         settingsBtn
       ]));
@@ -266,9 +278,14 @@
         notes.push('Rankings as of ' + S().formatDate(any.date, 'long') + ' (updated after each completed game day; arrows compare with the previous update).');
         if (view.preliminary) notes.push('Early season: award rankings are preliminary and will change as more games are played.');
       }
+      // Commissioner Mode: overrides for this season, the Hall of Fame and retired numbers (commissioner-ui.js)
+      if (ctx.replaceSave && window.HDCommissioner && window.HDCommissioner.enabled(save) && window.HDCommissionerUI) {
+        var cmBar = window.HDCommissionerUI.awardsBar(save, Y, persist, say);
+        if (cmBar) { root.appendChild(cmBar); msgHost = el('p', { class: 'cm-status aw-cm-status', role: 'status', 'aria-live': 'polite', text: lastSay }); root.appendChild(msgHost); }
+      }
       root.appendChild(el('div', { class: 'aw-notes', role: 'status' }, notes.map(function (n, i) { return el('p', { class: 'aw-note' + (i === 1 ? ' is-warn' : ''), text: n }); })));
       if (view.finalized) root.appendChild(winnersPanel(save, view));
-      if (view.finalized) { root.appendChild(selectionsPanel(save, view, 'ALL')); root.appendChild(selectionsPanel(save, view, 'DEF')); }
+      if (view.finalized) { root.appendChild(selectionsPanel(save, view, 'ALL')); root.appendChild(selectionsPanel(save, view, 'DEF')); root.appendChild(selectionsPanel(save, view, 'ROOK')); }
       if (!sr) return;
       races.forEach(function (k) {
         var race = sr.races[k], label = (sr.winners[k] && sr.winners[k].label) || Aw.label(save, k);

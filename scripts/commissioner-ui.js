@@ -1039,6 +1039,161 @@
     return el('div', { class: 'cm-draft-bar', role: 'group', 'aria-label': 'Commissioner draft controls' }, [el('span', { class: 'cm-eyebrow cm-draft-bar-label', text: 'Commissioner' })].concat(btns));
   }
 
+  /* --- Awards tab (PR10) -------------------------------------------------------------------------- */
+  function anyone(save, id) { return [].concat(save.players || [], save.freeAgents || [], save.retiredPlayers || []).filter(function (p) { return p.id === id; })[0] || null; }
+  function pname(save, id) { var p = anyone(save, id), I = window.HDPlayerIdentity; return p ? (I && I.fullName ? I.fullName(p) : p.firstName + ' ' + p.lastName) : '—'; }
+  function sortedTeams(save) { return save.teams.slice().sort(function (a, b) { return a.fullName < b.fullName ? -1 : 1; }); }
+  function field(id, label, control) { return el('div', { class: 'cm-field' }, [el('label', { class: 'hd-label', for: id, text: label }), control.tagName === 'SELECT' ? el('div', { class: 'hd-select-wrap' }, [control]) : control]); }
+  function opt(v, t, sel) { return el('option', { value: v, selected: sel ? 'selected' : null, text: t }); }
+  // the season's decided awards: [{ key, label, winner name }]
+  function decidedAwards(save, Y) {
+    var A = window.HDAwards, sr = save.awards && save.awards.seasons && save.awards.seasons[Y], out = [];
+    if (sr && sr.finalized) A.ALL.forEach(function (k) { var w = sr.winners[k]; if (w) out.push({ key: k, label: w.label, name: w.name || (full(save, w.teamId) + ' front office') }); });
+    if (sr && sr.finalsMvp) out.push({ key: 'FMVP', label: 'Finals MVP', name: sr.finalsMvp.name });
+    var g = save.allStar && save.allStar.seasons && save.allStar.seasons[Y] && save.allStar.seasons[Y].results && save.allStar.seasons[Y].results.game;
+    if (g && (g.mvp || (save.league.rules && save.league.rules.allStarMvp === 'on'))) out.push({ key: 'ASMVP', label: 'All-Star Game MVP', name: g.mvp ? pname(save, g.mvp.playerId) : '—' });
+    return out;
+  }
+  function awardCandidates(save, Y, key) {
+    if (key === 'ASMVP') return window.HDAllStar.mvpCandidates(save, Y).map(function (c) { return { id: c.playerId, text: c.name + ' (' + c.team + ') · ' + c.pts + ' PTS, ' + c.reb + ' REB, ' + c.ast + ' AST' }; });
+    return window.HDAwards.candidates(save, Y, key).map(function (c) {
+      var t = (save.teams || []).filter(function (x) { return x.id === c.teamId; })[0];
+      return { id: c.id, text: (c.name || (t ? t.fullName + ' front office' : '—')) + (c.kind !== 'executive' && t ? ' (' + t.abbreviation + ')' : '') + (c.rank ? ' · ranked ' + c.rank : ' · not ranked') };
+    });
+  }
+  /** Commissioner bar of the Awards tab: overrides for season Y, the Hall of Fame and retired numbers. */
+  function awardsBar(save, Y, persist, say) {
+    if (!C() || !C().enabled(save)) return null;
+    var btns = [], has = decidedAwards(save, Y).length, sr = save.awards && save.awards.seasons && save.awards.seasons[Y];
+    function b(text, data, fn) { var x = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'aria-haspopup': 'dialog', text: text }); x.setAttribute(data, ''); x.addEventListener('click', fn); btns.push(x); }
+    if (has) b('Override Award', 'data-cm-aw-override', function () { awardDialog(save, Y, persist, say); });
+    if (sr && sr.selections && Object.keys(sr.selections).some(function (k) { return sr.selections[k].length; })) b('Edit Award Teams', 'data-cm-aw-teams', function () { teamsDialog(save, Y, persist, say); });
+    b('Hall of Fame', 'data-cm-aw-hof', function () { hofDialog(save, persist, say); });
+    b('Retire Jersey', 'data-cm-aw-jersey', function () { jerseyDialog(save, persist, say); });
+    return el('div', { class: 'cm-draft-bar', role: 'group', 'aria-label': 'Commissioner award controls' }, [el('span', { class: 'cm-eyebrow cm-draft-bar-label', text: 'Commissioner' })].concat(btns));
+  }
+  function dialogGo(sh, save, persist, say) {
+    return function (run, o) {
+      runAction(save, run, persist, o).then(function (r) {
+        if (r.cancelled) return;
+        if (!r.ok) { sh.msg.textContent = errText(r) || (r.errors && r.errors.number) || 'That change isn’t possible.'; return; }
+        sh.d.close(); say(doneText(r));
+      }).catch(function () { sh.msg.textContent = 'The change couldn’t be saved.'; });
+    };
+  }
+  function awardDialog(save, Y, persist, say) {
+    var list = decidedAwards(save, Y), sid = 'cm-aw-' + (++uid), label = Sn().label(Y);
+    var aSel = el('select', { class: 'hd-select', id: sid + '-a' }, list.map(function (a) { return opt(a.key, a.label, false); }));
+    var wSel = el('select', { class: 'hd-select', id: sid + '-w' });
+    var now = el('p', { class: 'cm-hint', role: 'status' });
+    function fill() {
+      var a = list.filter(function (x) { return x.key === aSel.value; })[0];
+      now.textContent = 'Current winner: ' + a.name + '.';
+      wSel.textContent = '';
+      awardCandidates(save, Y, a.key).forEach(function (c) { wSel.appendChild(opt(c.id, c.text, false)); });
+    }
+    aSel.addEventListener('change', fill);
+    var apply = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-aw-apply': '', text: 'Name Winner' });
+    var sh = shell('Override Award · ' + label, [
+      el('p', { class: 'cm-hint', text: 'The new winner replaces the old one on both players’ records, in team and league history, and in the announcement.' }),
+      el('div', { class: 'cm-row cm-row-wrap' }, [field(sid + '-a', 'Award', aSel), field(sid + '-w', 'New winner', wSel)]), now
+    ], [apply]);
+    fill();
+    var go = dialogGo(sh, save, persist, say);
+    apply.addEventListener('click', function () {
+      var k = aSel.value, id = wSel.value, a = list.filter(function (x) { return x.key === k; })[0];
+      if (!id) { sh.msg.textContent = 'Choose a winner.'; return; }
+      go(function (c, o) { return C().overrideAward(c, Y, k, id, o); }, { structural: true, label: 'Override the ' + label + ' ' + a.label,
+        confirm: { title: 'Name a new ' + a.label + '?', confirmLabel: 'Name Winner', message: wSel.options[wSel.selectedIndex].text.split(' · ')[0] + ' replaces ' + a.name + ' as the ' + label + ' ' + a.label + '.' } });
+    });
+  }
+  function teamsDialog(save, Y, persist, say) {
+    var A = window.HDAwards, sr = save.awards.seasons[Y], sid = 'cm-awt-' + (++uid), label = Sn().label(Y), ORD = ['First', 'Second', 'Third'], teams = [];
+    Object.keys(A.SELECTIONS).forEach(function (k) { (sr.selections[k] || []).forEach(function (t, i) { teams.push({ key: k, team: i + 1, label: A.SELECTIONS[k].label + ' ' + ORD[i] + ' Team', players: t.players }); }); });
+    var tSel = el('select', { class: 'hd-select', id: sid + '-t' }, teams.map(function (t, i) { return opt(String(i), t.label, false); }));
+    var slots = [0, 1, 2, 3, 4].map(function (i) { return el('select', { class: 'hd-select', id: sid + '-p' + i }); });
+    var cache = {};
+    function fill() {
+      var t = teams[Number(tSel.value)], from = A.SELECTIONS[t.key].from;
+      var cands = cache[from] || (cache[from] = A.candidates(save, Y, from));
+      slots.forEach(function (sel, i) {
+        sel.textContent = '';
+        var cur = t.players[i] ? t.players[i].id : '';
+        if (!cur || t.players.length < 5) sel.appendChild(opt('', '— none —', !cur));
+        cands.forEach(function (c) { var tm = (save.teams || []).filter(function (x) { return x.id === c.teamId; })[0]; sel.appendChild(opt(c.id, c.name + (tm ? ' (' + tm.abbreviation + ')' : '') + (c.rank ? ' · ranked ' + c.rank : ''), c.id === cur)); });
+      });
+    }
+    tSel.addEventListener('change', fill);
+    var apply = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-awt-apply': '', text: 'Save Team' });
+    var sh = shell('Edit Award Teams · ' + label, [
+      el('p', { class: 'cm-hint', text: 'Five different players, none on another team of the same selection. Records and the announcement change with it.' }),
+      field(sid + '-t', 'Team', tSel),
+      el('div', { class: 'cm-awt-slots' }, slots.map(function (sel, i) { return field(sel.id, 'Player ' + (i + 1), sel); }))
+    ], [apply]);
+    fill();
+    var go = dialogGo(sh, save, persist, say);
+    apply.addEventListener('click', function () {
+      var t = teams[Number(tSel.value)], ids = slots.map(function (x) { return x.value; }).filter(Boolean);
+      go(function (c, o) { return C().setAwardTeam(c, Y, t.key, t.team, ids, o); }, { structural: true, label: 'Edit the ' + label + ' ' + t.label,
+        confirm: { title: 'Save the ' + t.label + '?', confirmLabel: 'Save Team', message: 'The ' + label + ' ' + t.label + ' becomes: ' + ids.map(function (x) { return pname(save, x); }).join(', ') + '.' } });
+    });
+  }
+  function hofDialog(save, persist, say) {
+    var H = window.HDHallOfFame, sid = 'cm-hof-' + (++uid), mem = (save.hallOfFame && save.hallOfFame.members) || {};
+    var retired = (save.retiredPlayers || []).filter(function (p) { return !mem[p.id]; }).sort(function (a, b) { return pname(save, a.id) < pname(save, b.id) ? -1 : 1; });
+    var members = Object.keys(mem).sort(function (a, b) { return pname(save, a) < pname(save, b) ? -1 : 1; });
+    var body = [el('p', { class: 'cm-hint', text: 'Override induction decisions. An inductee joins the Class of ' + H.commissionerClass(save) + '; a removed member stays off future ballots.' })], acts = [];
+    var go;
+    var inSel = el('select', { class: 'hd-select', id: sid + '-in' }, retired.map(function (p) { return opt(p.id, pname(save, p.id) + (p.retirement && p.retirement.seasonYear ? ' · retired ' + Sn().label(p.retirement.seasonYear) : ''), false); }));
+    var inBtn = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-hof-induct': '', text: 'Induct', disabled: retired.length ? null : 'disabled' });
+    body.push(el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: 'Induct a retired player' }),
+      retired.length ? el('div', { class: 'cm-row' }, [el('label', { class: 'hd-visually-hidden', for: sid + '-in', text: 'Retired player' }), el('div', { class: 'hd-select-wrap' }, [inSel]), inBtn]) : el('p', { class: 'cm-hint', text: 'No retired players outside the Hall of Fame.' })]));
+    var outSel = el('select', { class: 'hd-select', id: sid + '-out' }, members.map(function (id) { return opt(id, pname(save, id) + ' · Class of ' + mem[id].classYear, false); }));
+    var outBtn = el('button', { class: 'hd-btn cm-btn-danger', type: 'button', 'data-cm-hof-remove': '', text: 'Remove' });
+    body.push(el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: 'Remove a member' }),
+      members.length ? el('div', { class: 'cm-row' }, [el('label', { class: 'hd-visually-hidden', for: sid + '-out', text: 'Member' }), el('div', { class: 'hd-select-wrap' }, [outSel]), outBtn]) : el('p', { class: 'cm-hint', text: 'The Hall of Fame has no members yet.' })]));
+    var sh = shell('Hall of Fame', body, acts);
+    go = dialogGo(sh, save, persist, say);
+    inBtn.addEventListener('click', function () {
+      var id = inSel.value;
+      go(function (c, o) { return C().inductHallOfFame(c, id, o); }, { structural: true, label: 'Induct ' + pname(save, id), confirm: { title: 'Induct ' + pname(save, id) + '?', confirmLabel: 'Induct', message: pname(save, id) + ' joins the Hall of Fame Class of ' + H.commissionerClass(save) + ', with the usual announcement.' } });
+    });
+    outBtn.addEventListener('click', function () {
+      var id = outSel.value;
+      go(function (c, o) { return C().removeHallOfFame(c, id, o); }, { structural: true, label: 'Remove ' + pname(save, id) + ' from the Hall of Fame', confirm: { title: 'Remove ' + pname(save, id) + '?', danger: true, confirmLabel: 'Remove', message: pname(save, id) + ' leaves the Hall of Fame; the induction stories are withdrawn and later ceremonies won’t consider the player again.' } });
+    });
+  }
+  function jerseyDialog(save, persist, say) {
+    var sid = 'cm-jr-' + (++uid), by = {}, cs = (save.careerStats && save.careerStats.players) || {};
+    Object.keys(cs).forEach(function (pid) { cs[pid].forEach(function (s) { if (s.competition !== 'preseason' && s.g > 0) (by[s.teamId] = by[s.teamId] || {})[pid] = true; }); });
+    (save.players || []).forEach(function (p) { if (p.teamId) (by[p.teamId] = by[p.teamId] || {})[p.id] = true; });
+    var tSel = el('select', { class: 'hd-select', id: sid + '-t' }, sortedTeams(save).map(function (t) { return opt(t.id, t.fullName, t.id === save.userTeamId); }));
+    var pSel = el('select', { class: 'hd-select', id: sid + '-p' });
+    var num = el('input', { class: 'hd-input', id: sid + '-n', type: 'number', min: '0', max: '99', step: '1', inputmode: 'numeric', placeholder: 'Most worn' });
+    var taken = el('p', { class: 'cm-hint', role: 'status' });
+    function fill() {
+      pSel.textContent = '';
+      var ids = Object.keys(by[tSel.value] || {}).filter(function (id) { return anyone(save, id); }).sort(function (a, b) { return pname(save, a) < pname(save, b) ? -1 : 1; });
+      ids.forEach(function (id) { var p = anyone(save, id); pSel.appendChild(opt(id, pname(save, id) + (p.retired || (save.retiredPlayers || []).indexOf(p) !== -1 ? ' · retired' : ' · No. ' + p.jerseyNumber), false)); });
+      var ret = window.HDJerseys.retiredFor(save, tSel.value);
+      taken.textContent = ret.length ? 'Already retired: ' + ret.map(function (r) { return 'No. ' + r.number + ' (' + r.name + ')'; }).join(', ') + '.' : 'No numbers retired yet.';
+    }
+    tSel.addEventListener('change', fill);
+    var apply = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-jr-apply': '', text: 'Retire Number' });
+    var sh = shell('Retire Jersey', [
+      el('p', { class: 'cm-hint', text: 'The franchise retires the number now, with the usual announcement. Leave the number empty for the one the player wore most there. A player wearing it keeps it.' }),
+      el('div', { class: 'cm-row cm-row-wrap' }, [field(sid + '-t', 'Franchise', tSel), field(sid + '-p', 'Player', pSel), field(sid + '-n', 'Number', num)]), taken
+    ], [apply]);
+    fill();
+    var go = dialogGo(sh, save, persist, say);
+    apply.addEventListener('click', function () {
+      var t = tSel.value, id = pSel.value, n = num.value === '' ? null : num.value;
+      if (!id) { sh.msg.textContent = 'Choose a player.'; return; }
+      go(function (c, o) { return C().retireJersey(c, t, id, n, o); }, { structural: true, label: 'Retire ' + pname(save, id) + '’s number',
+        confirm: { title: 'Retire ' + pname(save, id) + '’s number?', confirmLabel: 'Retire Number', message: 'The ' + full(save, t) + ' retire ' + pname(save, id) + '’s ' + (n == null ? 'number' : 'No. ' + n) + '. It won’t be issued again.' } });
+    });
+  }
+
   /** A pick's commissioner dialog (Draft Order): owner, forced selection, protection, swap. */
   function pickDialog(save, pickId, persist, say) {
     var T = window.HDTrades, Dr = window.HDDraft, P = window.HDPickProtections, pk = T.pickById(save, pickId);
@@ -1692,7 +1847,7 @@
   }
 
   window.HDCommissionerUI = { tag: tag, tradesBar: tradesBar, forceTradeDialog: forceTradeDialog, reviewDialog: reviewDialog, financesBar: financesBar, deadMoneyDialog: deadMoneyDialog,
-    hardshipDialog: hardshipDialog, signButton: signButton, saveTeam: saveTeam, teamPanel: teamPanel, runAction: runAction, draftBar: draftBar, rigDialog: rigDialog, pickDialog: pickDialog, prospectAction: prospectAction,
+    hardshipDialog: hardshipDialog, signButton: signButton, saveTeam: saveTeam, teamPanel: teamPanel, runAction: runAction, draftBar: draftBar, awardsBar: awardsBar, rigDialog: rigDialog, pickDialog: pickDialog, prospectAction: prospectAction,
     outcomeTag: outcomeTag, outcomeControl: outcomeControl, applyOutcome: applyOutcome, selectBar: selectBar, markCards: markCards, seriesControl: seriesControl,
     settingsSection: settingsSection, editButton: editButton, createButton: createButton, openEditor: openEditor, indicator: indicator, confirm: confirmDialog, CONFIRM_TEXT: CONFIRM_TEXT };
 })();
