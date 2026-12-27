@@ -23,9 +23,13 @@
    spot (x / y), defender, transition, shot clock, game clock and score — never
    the make, the assist, a block or a foul. A shooting foul on a missed shot
    (the 'foul' event, then 'shotFouled') puts the attempt row before the foul.
-   Nothing is invented: no "wide open" (the engine keeps no openness), "way
-   downtown" only from 28 feet, a fadeaway / step-back / pull-up only when the
-   engine chose that shot, "well defended" only on a contested look, a block
+   Nothing is invented: "wide open" only on a shot the engine left wide open
+   (engine version 23: the shot's contest level q, 0 wide open … 3 heavily
+   contested, decided before the shot; older games have none and never read
+   "wide open"), "heavily contested" only at q 3, "way downtown" only from 28
+   feet, a fadeaway / step-back / pull-up only when the engine chose that shot,
+   "well defended" only on a contested look (q 2+ when the shot has q), a pass
+   "to a wide-open" teammate only when the engine marked it (o: 1), a block
    names the blocker the engine recorded.
 
    Clutch (the final regulation period or an overtime, last 24 seconds, the
@@ -107,6 +111,15 @@
     'half-court heave': ['{a} heaves it from half-court…'],
     'full-court heave': ['{a} lets it go from the other end of the floor…']
   };
+  // engine version 23: by the contest level (q 0 wide open, q 3 heavily contested)
+  var WIDE_OPEN = { three: ['{a}, wide open from {spot}…', '{a} has all day from three…', '{a} wide open for three…'],
+    jumper: ['{a}, wide open from {spot}…', '{a} has room for the jumper…'],
+    close: ['{a} with room in the lane…'], layup: ['{a} with a clear path to the rim…', '{a} all alone at the rim…'],
+    dunk: ['{a} all alone for the dunk…', '{a} with a clear path to the rim…'] };
+  var HEAVY = { three: ['{a} launches a heavily contested three over {d}…', '{a} forces up a three with {d} in the face…'],
+    jumper: ['{a} rises over {d}, heavily contested…', '{a} forces up a jumper over {d}…'],
+    close: ['{a} goes up into traffic…'], layup: ['{a} goes up into a crowd…', '{a} challenges {d} at the rim…'],
+    dunk: ['{a} tries to dunk over {d}…'] };
   var TRANSITION3 = ['{a} pulls up in transition…', '{a} pulls up for three on the break…'];
   var LATE_CLOCK = ['{a} with the shot clock winding down…', '{a} beats the shot clock…'];
   var CLUTCH = { lead: ['{a} for the lead…'], leadLate: ['{a} with the game on the line…', '{a} for the lead…'], tie: ['{a} for the tie…'],
@@ -143,6 +156,7 @@
   var ORD = ['', 'first', 'second', 'third'], NUM = ['', 'one', 'two', 'three'];
   // passes (version 4 kinds) with a few more ways to say each; {a} passer, {b} receiver
   var PASS = {
+    open: ['{a} finds {b} wide open.', '{a} hits a wide-open {b}.'], kickopen: ['{a} kicks it out to a wide-open {b}.', '{a} kicks it out to {b}, wide open.'],
     pass: ['{a} passes to {b}.', '{a} gets it to {b}.', '{a} moves it to {b}.'], back: ['{a} passes back to {b}.', '{a} gives it back to {b}.'],
     swing: ['{a} swings it to {b}.', '{a} swings the ball to {b}.', '{a} moves the ball along to {b}.'], outlet: ['{a} outlets to {b}.', '{a} fires the outlet to {b}.'],
     ahead: ['{a} throws it ahead to {b}.', '{a} hits {b} with the ahead pass.'], kickout: ['{a} kicks it out to {b}.', '{a} kicks to {b} on the perimeter.'],
@@ -182,13 +196,13 @@
   function margin(e, sc) { return e.tm === 0 ? sc[0] - sc[1] : sc[1] - sc[0]; }
   // what happened earlier in this possession (same pos), most recent first
   function possession(events, i) {
-    var e = events[i], out = { transition: /fast-break/.test(e.st || ''), contested: /contested/.test(e.st || ''), lastPass: null };
+    var e = events[i], out = { transition: /fast-break/.test(e.st || ''), contested: e.q != null ? e.q >= 2 : /contested/.test(e.st || ''), lastPass: null };
     for (var j = i - 1; j >= 0 && j > i - 14; j--) {
       var x = events[j];
       if (x.pos !== e.pos || x.t === 'shot' || x.t === 'ft') break;
       if (x.t === 'adv' && x.k === 'push') out.transition = true;
       if (x.t === 'drive' && x.k === 'transition') out.transition = true;
-      if (x.t === 'react' && x.k === 'contest' && x.p2 === e.p1) out.contested = true;
+      if (e.q == null && x.t === 'react' && x.k === 'contest' && x.p2 === e.p1) out.contested = true;
       if (x.t === 'pass' && !out.lastPass) out.lastPass = x;
     }
     return out;
@@ -210,6 +224,10 @@
       if (e.st === 'deep three-pointer' && (e.d || 0) < 28) list = ATTEMPT['three-point jump shot'];
       if (/pull-up three/.test(e.st || '') && ps.transition) list = TRANSITION3;
       if (!list) list = shotValue(e) === 3 ? ['{a} takes the three…', '{a} fires from beyond the arc…'] : ['{a} puts up a shot…', '{a} goes up…'];
+      var fm = family(e);
+      if (e.q === 0 && WIDE_OPEN[fm] && !/putback|tip|fast-break/.test(e.st || '') && hash(e.s, 'q') % 3 !== 0) list = WIDE_OPEN[fm];   // version 23
+      else if (e.q === 3 && HEAVY[fm] && !/putback|tip/.test(e.st || '') && hash(e.s, 'q') % 2 === 0) list = HEAVY[fm];
+      if (!e.df) { var nd = list.filter(function (t) { return t.indexOf('{d}') === -1; }); if (nd.length) list = nd; else list = ['{a} goes up…']; }
       if (!e.df) list = list.filter(function (t) { return t.indexOf('{d}') === -1; });
       if (!list.length) list = ['{a} goes up…'];
       if (e.sc != null && e.sc <= 2 && e.c > 30 && !/putback|tip|heave|fast-break/.test(e.st || '') && hash(e.s, 'sc') % 3 === 0) list = LATE_CLOCK;
@@ -297,6 +315,7 @@
 
   function passLine(events, i, ctx) {
     var e = events[i], list = PASS[e.k] || PASS.pass, n = function (k) { return k ? ctx.name(k) : ''; };
+    if (e.o === 1 && (e.k === 'kickout' || e.k === 'find' || e.k === 'pass' || e.k === 'swing' || e.k === 'back')) list = e.k === 'kickout' ? PASS.kickopen : PASS.open;   // version 23
     for (var j = i - 1; j >= 0 && j > i - 4 && events[j].pos === e.pos; j--) if (events[j].t === 'react' && events[j].k === 'double' && events[j].p1 === e.p1) { list = PASS.double; break; }
     return wpick(list, hash(e.s, e.pos, 'pass')).replace('{a}', n(e.p1)).replace('{b}', n(e.p2));
   }

@@ -44,6 +44,8 @@
           var sys = C().offenseSystem(c), w = sys.weights, pc = function (v) { return Math.round(v * 100) + '%'; };
           return row('Offensive System', sys.name + ' · 3PT ' + pc(w.three) + ' · Rim ' + pc(w.rim) + ' · Post ' + pc(w.post) + ' · Mid ' + pc(w.mid) + ' · Ball movement ' + Math.round(sys.ballMovement * 100));
         })() : null,
+        // how the team defends: shot contests, help and switching (the game engine, version 23)
+        C().defenseSystem ? row('Defensive System', C().defenseSystem(c).name) : null,
         // when he empties his bench in a blowout (the game engine, version 17)
         C().garbageTime ? row('Garbage Time', C().garbageTime(c).label) : null
       ])

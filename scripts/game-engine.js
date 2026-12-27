@@ -32,6 +32,13 @@
      post player), p2 offensive player, k 'contest' | 'recover' | 'walled' | 'separation' | 'beaten' |
      'forced' | 'help' | 'double' }; iso / post / drive gain df (defender) and mm ('elite' | 'tired' |
      'size' | 'speed' | 'skill'); shot / shotFouled gain df (the shot's defender).
+   Version 23 team defense and shot quality (scripts/shot-quality.js): shot / shotFouled gain q (the
+     contest level, decided before the shot: 0 wide open, 1 open, 2 contested, 3 heavily contested;
+     none on heaves); brk { tm offense, p1 the defender at fault (or none), p2 the shooter left wide
+     open, p3 the ball-handler the defense collapsed on (help), k 'screen' | 'switch' | 'help' |
+     'closeout' | 'assign' | 'drive' | 'transition' } before the shot; the pass to the shooter gains
+     o (1: it found the shooter wide open on the catch, 0: not); react follows q (contest / walled at 2+,
+     separation / beaten at 0), never the result.
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
@@ -51,11 +58,12 @@
     function () { return node ? require('./deflections.js') : root.HDDeflections; },
     function () { return node ? require('./timeouts.js') : root.HDTimeouts; },
     function () { return node ? require('./matchups.js') : root.HDMatchups; },
-    function () { return node ? require('./injuries.js') : root.HDInjuries; }
+    function () { return node ? require('./injuries.js') : root.HDInjuries; },
+    function () { return node ? require('./shot-quality.js') : root.HDShotQuality; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -196,6 +204,25 @@
   //    (transition unchanged), so about 101.5 possessions: FGA about 89.5, FTA about 21.3, turnovers
   //    about 13.2, points about 114; shooting percentages unchanged. Checked by tools/validate-pace.js.
   //    Versions 1–21 replay unchanged.
+  // 23: team defense and shot quality (scripts/shot-quality.js). Every shot gets a contest level q (0 wide
+  //    open, 1 open, 2 contested, 3 heavily contested) drawn BEFORE it is resolved, from the offense's
+  //    execution against the five defenders on the floor (shotQuality): the shot's defender and mismatch,
+  //    the unit's perimeter / interior defense, help at the rim, awareness and rotations (Defensive
+  //    Consistency, IQ), fatigue, communication (coach's Defensive Scheme / IQ, morale) and the coach's
+  //    defensive scheme (HDCoaches.defenseSystem: Protect the Paint / Perimeter, Aggressive Help, Stay
+  //    Home, Switch-Heavy, Balanced; switch-heavy defenses also switch more screens); against shot
+  //    creation, the passers and ball movement, spacing, IQ and the look (transition, kick-out after
+  //    help, off a screen, catch-and-shoot, isolation, forced, late clock, putback). A breakdown (missed
+  //    assignment, late closeout, failed switch, screen miscommunication, over-help, uncontested drive,
+  //    no transition defense) leaves the shooter wide open, far likelier against a poor defense; it is
+  //    an event ('brk') before the shot. In the make chance the defense now acts ONLY through q (the
+  //    defender-rating term, the coaches' multiplier, the transition / catch-and-shoot / late-clock /
+  //    star-help adjustments are replaced); blocks and shooting fouls scale by q. The defensive reaction
+  //    before the shot follows q, not the result (until 22 it read the make: a leak). Exhibition
+  //    sides with no coach ratings (All-Star intensity) keep their offense / defense multipliers.
+  //    Shot / shotFouled events carry q; the pass to the
+  //    shooter carries o (1: wide open on the catch, 0: not). Calibrated to version 22's league shooting. Versions 1–22 replay
+  //    unchanged.
   // League Simulation Tendencies (scripts/sim-tendencies.js; not a version: neutral settings draw the same numbers
   //    and leave the snapshot as it was): the snapshot stores the non-neutral settings as tz, and each one scales a
   //    probability the engine already computes, at one place — pace: half-court (and a little transition) possession
@@ -205,7 +232,7 @@
   //    offensive share of each rebound; foul: shooting and non-shooting foul chances; ast: passing the ball on and
   //    whether the pass created the look; dnk: a capable dunker's dunk chance; fb: transition after a live rebound or
   //    steal (fastBreak, also by pace); iso: creators keep the ball and pull up more. Old snapshots have no tz.
-  var VERSION = 22;
+  var VERSION = 23;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -303,7 +330,10 @@
       three: 1.4,                  // the three's weight in the play call and the shot choice
       foul: 1.15,                  // shooting-foul rate
       block: 1.07,                 // block chance (fewer shots inside: keeps the league's blocks a game)
-      attention: { from: 1.2, per: 0.07, zones: { rim: 1, close: 1 } } },  // help defense: inside make − per × (usage share over from)
+      attention: { from: 1.2, per: 0.07, zones: { rim: 1, close: 1 } } },
+    // version 23: shot quality (scripts/shot-quality.js holds the contest model); make-chance base shift per zone
+    // (balances the removed defender / coach / transition terms so the league shoots as at version 22)
+    v23: { make: { rim: -0.005, close: -0.005, mid: 0.005, long: -0.005, corner3: 0.013, three: -0.001, deep3: -0.001, heave: 0 }, lateClock: 0.015, rhythm: 0.01 },  // help defense: inside make − per × (usage share over from)
     // version 22: pace (see the version note above)
     v22: { halfCourt: 0.97 }       // half-court possession length × this
   };
@@ -459,6 +489,9 @@
         if (Coaches() && Coaches().garbageTime) base.gt = Coaches().garbageTime(coach).early;   // 1–100 (version 17)
         if (Coaches() && Coaches().timeoutAggression) base.to = Coaches().timeoutAggression(coach);   // { aggr, clutch } (version 7)
         if (mods && typeof mods.technicalFouls === 'number') base.tech = mods.technicalFouls;          // Discipline: 0.5..1.5 (version 10)
+        if (coach && Coaches().defenseSystem) {                                                      // version 23: scheme and the two tactical ratings
+          base.dsys = Coaches().defenseSystem(coach).key; base.datt = coach.attributes.defense; base.oatt = coach.attributes.offense;
+        }
         return base;
       })(),
       players: order.map(function (p, i) {
@@ -858,8 +891,20 @@
     else if (z === 'heave') skill = 50;
     else skill = attr(sh, 'threePoint');
     var p = base + (st.v >= 21 ? P.v21.make[z] || 0 : 0) + (skill - 62) * (z === 'rim' ? 0.0022 : z === 'heave' ? 0 : 0.0026);
+    var d = 1 - t;
+    if (st.v >= 23) {
+      // version 23: the defense (its five, help, rotations, scheme, the coach) acts only through the contest level
+      p += SQ().makeEdge(z, ctx.q) + P.v23.make[z];
+      // a side with no coach ratings (an exhibition: All-Star intensity, scripts/all-star-rules.js) keeps its
+      // offense / defense multipliers — a game setting, not a defensive rating
+      var cT = st.teams[t].coach || {}, cD = st.teams[d].coach || {};
+      if (cT.datt == null || cD.datt == null) p *= (cT.datt == null ? cT.off || 1 : 1) / (cD.datt == null ? cD.def || 1 : 1);
+      if (ctx.lateClock) p -= P.v23.lateClock;          // rushed (its contest is in q)
+      if (/stepback|fadeaway|running/.test(type)) p -= 0.03;   // harder shots in themselves
+      if (/catch-and-shoot|off-screen/.test(type)) p += P.v23.rhythm;
+    } else {
     // defense: the matching defender and the whole unit
-    var d = 1 - t, defIdx = guard(st, t, shIdx);
+    var defIdx = guard(st, t, shIdx);
     var dp = plr(st, d, defIdx);
     var perim = z === 'rim' || z === 'close' ? attr(dp, 'interiorDefense') : attr(dp, 'perimeterDefense');
     p -= (perim - 60) * 0.0011 + (ment(dp, 'defConsistency') - 50) * 0.0004;
@@ -869,9 +914,10 @@
     if (ctx.lateClock) p -= 0.04;
     if (/stepback|fadeaway|contested|running/.test(type)) p -= 0.03;
     if (/catch-and-shoot|off-screen/.test(type)) p += 0.02;
+    }
     if (/dunk/.test(type)) p += 0.14;
     if (ctx.penalty) p -= ctx.penalty;                 // forced against the system / attacking for contact
-    if (st.v >= 21 && P.v21.attention.zones[z]) {      // version 21: the defense helps on a high-usage scorer inside
+    if (st.v >= 21 && st.v < 23 && P.v21.attention.zones[z]) {      // version 21: the defense helps on a high-usage scorer inside (v23: in the contest)
       var A = P.v21.attention, share = usage(st, t, shIdx);
       if (share > A.from) p -= (share - A.from) * A.per;
     }
@@ -1090,7 +1136,7 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
   // relative time each action takes (scaled to the possession's real length)
-  var NARRATE_TIME = { inbound: 0.6, adv: 4.5, push: 2, pass: 2.2, drive: 2, screen: 1.4, use: 1.4, post: 2.5, iso: 2, reset: 3, switch: 0.5, react: 0.4 };
+  var NARRATE_TIME = { inbound: 0.6, adv: 4.5, push: 2, pass: 2.2, drive: 2, screen: 1.4, use: 1.4, post: 2.5, iso: 2, reset: 3, switch: 0.5, react: 0.4, brk: 0.6 };
   // live-ball entries (the defense may not be set) vs. dead-ball ones (it is)
   var LIVE_ENTRY = { drb: 1, steal: 1 };
 
@@ -1259,6 +1305,30 @@
       total = Math.max(0, z.c0 - st.clock);
       chain.splice(dx.j + 1, 0, deflEvent(st, t, dx)); w.splice(dx.j + 1, 0, 1.5);
     }
+    // HOOK (version 23): shot quality, once the play's actions (and switches) are known and before any of
+    // it shows: the pass that finds a wide-open shooter says so, a breakdown gets its line
+    if (st.v >= 23 && o.end === 'shot' && o.quality) {
+      var sk = key(t, o.shooter), lp = -1, nx2 = st.ctx.nx || { iso: {}, scr: {} };
+      for (var jj = chain.length - 1; jj >= 0; jj--) if (chain[jj].t === 'pass' && chain[jj].p2 === sk) { lp = jj; break; }
+      var lpe = lp >= 0 ? chain[lp] : null, pre = lp > 0 ? chain[lp - 1] : null;
+      var info = { kick: !!lpe && (lpe.k === 'kickout' || (!!pre && (pre.t === 'drive' || pre.t === 'post' || (pre.t === 'react' && (pre.k === 'help' || pre.k === 'double'))))),
+        offScreen: nx2.scr[o.shooter] != null, switched: nx2.scr[o.shooter] === 1, iso: !!nx2.iso[o.shooter] };
+      var sq = o.quality(info);
+      st.ctx.sq = sq;
+      if (lpe) {                                                                 // the pass to the shooter: wide open on the catch or not
+        var moved = chain.slice(lp + 1).some(function (x) { return x.p1 === sk && /^(drive|iso|post|use|reset)$/.test(x.t); });
+        lpe.o = sq.q === 0 && !moved ? 1 : 0;
+      }
+      if (sq.brk) {
+        var be = { t: 'brk', tm: t, p1: sq.brk.df != null ? key(1 - t, sq.brk.df) : null, p2: sk, k: sq.brk.k };
+        var at2 = lpe && /help|closeout|assign|screen|switch/.test(sq.brk.k) ? lp : chain.length;   // before the pass that finds him, else last
+        if (sq.brk.k === 'help' && lpe) {
+          be.p3 = lpe.p1;                                                            // the defense collapsed on the ball-handler
+          if (pre && pre.t === 'react' && (pre.k === 'help' || pre.k === 'double')) { chain.splice(lp - 1, 1); w.splice(lp - 1, 1); at2 = lp - 1; }   // says it instead
+        }
+        chain.splice(at2, 0, be); w.splice(at2, 0, NARRATE_TIME.brk);
+      }
+    }
     var W = w.reduce(function (a, b) { return a + b; }, 0), acc = 0, cl = st.clock, sc = st.shotClock;
     chain.forEach(function (e, j) {
       acc += w[j];
@@ -1330,7 +1400,9 @@
         if (sB === -1 || sS === -1) return;
         var dB = def(B), dS = def(S);
         nx.scr[B] = 0;
-        if (!chance(st, M.switchChance(defM(st, d, dB), defM(st, d, dS)))) return;
+        var swP = M.switchChance(defM(st, d, dB), defM(st, d, dS));
+        if (st.v >= 23 && SQ()) { var sch = SQ().SCHEMES[(st.teams[d].coach || {}).dsys]; if (sch) swP = Math.min(0.95, swP * sch.switchMult); }   // version 23: the scheme
+        if (!chance(st, swP)) return;
         nx.scr[B] = 1;
         var tmp = mx[sB] != null ? mx[sB] : sB;
         mx[sB] = mx[sS] != null ? mx[sS] : sS; mx[sS] = tmp;
@@ -1945,6 +2017,50 @@
   // time passes while the ball moves (never past the shot clock or the period)
   function spend(st, sec) { run(st, Math.max(0, Math.min(sec, st.shotClock - 1, st.clock - 0.5))); }
 
+  /* --- Shot quality (version 23; rules in scripts/shot-quality.js) ----------------------
+     The contest level of the shot about to go up, from the five defenders on the floor and the
+     offense's execution. info (from narrate's chain, when there is one): { kick, offScreen,
+     switched, iso }. Main random stream: one draw for a breakdown, one for the level.
+     -> { q, brk: null | { k, df (defender at fault, slot) } } */
+  var SQ_SELF = /pull-up|stepback|fadeaway|running jumper/;
+  function shotQuality(st, t, shIdx, zone, type, ctx, plan, info) {
+    if (zone === 'heave') return { q: null, brk: null };
+    var M = SQ(), d = 1 - t, defIdx = guard(st, t, shIdx), sh = plr(st, t, shIdx), g = M.group(zone);
+    info = info || {};
+    var drive = /driving|floater|running/.test(type) || (zone === 'rim' && !ctx.transition && !ctx.putback && !/standing|alley/.test(type));
+    var mates = st.on[t].filter(function (i) { return i !== shIdx; }), five = st.on[d];
+    function avg(arr, fn) { return arr.reduce(function (a, i) { return a + fn(i); }, 0) / (arr.length || 1); }
+    var perimLook = g !== 'inside' || drive;
+    var onBall = defIdx == null ? 60 : drive ? 0.7 * eff(st, d, defIdx, 'perimeterDefense') + 0.3 * eff(st, d, defIdx, 'interiorDefense')
+      : eff(st, d, defIdx, perimLook ? 'perimeterDefense' : 'interiorDefense');
+    var note = defIdx != null && Match() ? Match().assess(offM(st, t, shIdx), defM(st, d, defIdx), g === 'inside' && !drive ? 'post' : drive ? 'drive' : 'jumper') : null;
+    var unit = avg(five, function (i) { return drive ? (eff(st, d, i, 'perimeterDefense') + eff(st, d, i, 'interiorDefense')) / 2 : eff(st, d, i, perimLook ? 'perimeterDefense' : 'interiorDefense'); });
+    var rim = five.filter(function (i) { return i !== defIdx; }).reduce(function (m, i) {
+      return Math.max(m, eff(st, d, i, 'interiorDefense') * 0.5 + eff(st, d, i, 'blocks') * 0.3 + ten(plr(st, d, i), 'helpBlock') * 0.2);
+    }, 0);
+    var cd = st.teams[d].coach || {}, co = st.teams[t].coach || {};
+    var def = { onBall: onBall, note: note ? note.kind : null, unit: unit, rim: rim,
+      aware: avg(five, function (i) { var p = plr(st, d, i); return (ment(p, 'defConsistency') + ment(p, 'iq')) / 2; }),
+      energy: avg(five, function (i) { return st.energy[d][i]; }),
+      morale: avg(five, function (i) { var p = plr(st, d, i); return typeof p.mo === 'number' ? p.mo : 60; }),
+      coach: typeof cd.datt === 'number' ? cd.datt : 50, scheme: cd.dsys || 'balanced' };
+    var off = { creation: creation(sh), iq: ment(sh, 'iq'), spacing: avg(mates, function (i) { return eff(st, t, i, 'threePoint'); }),
+      passing: passingFactor(st, t, mates), move: co.move == null ? 0.5 : co.move, coach: typeof co.oatt === 'number' ? co.oatt : 50 };
+    var A = P.v21.attention, share = g === 'inside' ? usage(st, t, shIdx) : 0;
+    var look = { zone: zone, type: type, transition: !!ctx.transition, kick: !!(info.kick || ctx.kick), offScreen: !!info.offScreen || /off-screen/.test(type),
+      switched: !!info.switched, catchShoot: /catch-and-shoot/.test(type), alley: /alley/.test(type), iso: !!info.iso, self: SQ_SELF.test(type),
+      forced: !!(plan && plan.forced), lateClock: !!ctx.lateClock, putback: !!ctx.putback, post: ctx.style === 'post' || (zone === 'close' && /hook|post|turnaround/.test(type)),
+      drive: drive, star: share > A.from ? share - A.from : 0 };
+    var r = M.assess(look, off, def);
+    if (chance(st, r.brk)) {
+      var ks = Object.keys(r.kinds), k = ks[pickWeighted(st, ks.map(function (x, j) { return j; }), function (j) { return r.kinds[ks[j]]; })];
+      return { q: 0, brk: { k: k, df: defIdx } };
+    }
+    var u = rand(st), q = 0, acc = r.p[0];
+    while (q < 3 && u >= acc) { q++; acc += r.p[q]; }
+    return { q: q, brk: null };
+  }
+
   function shoot(st, t, opts, putbackIdx) {
     var d = 1 - t;
     var ctx = { transition: st.ctx.transition, lateClock: opts.lateClock, putback: putbackIdx != null, heave: opts.heave };
@@ -1980,15 +2096,29 @@
     var shown = st.v >= 9 && ctx.putback && ASSIST.fromPass.test(type) ? (value === 3 ? 'three-point jump shot' : 'jump shot') : type;
     // commentary before the shot is resolved (it never reads the outcome); version 6 may
     // end the possession here on a deflection, or make the shot harder if the offense recovered
+    st.ctx.sq = null;
     if (!ctx.putback) {
-      var dfl = narrate(st, { end: 'shot', shooter: shIdx, passer: passer, type: type, zone: zone, heave: opts.heave });
-      if (dfl && 'end' in dfl) return dfl.end;
+      var dfl = narrate(st, { end: 'shot', shooter: shIdx, passer: passer, type: type, zone: zone, heave: opts.heave,
+        quality: st.v >= 23 ? function (info) { return shotQuality(st, t, shIdx, zone, type, ctx, plan, info); } : null });
+      if (dfl && 'end' in dfl) { st.ctx.sq = null; return dfl.end; }
       if (dfl) ctx.penalty = (ctx.penalty || 0) + dfl.penalty;
+    }
+    // version 23: the contest level (from narrate's hook, else here: putbacks, heaves, a play with no narration)
+    var sq = null;
+    if (st.v >= 23) {
+      sq = st.ctx.sq || shotQuality(st, t, shIdx, zone, type, ctx, plan, null);
+      if (!st.ctx.sq && sq.brk) emit(st, { t: 'brk', tm: t, p1: sq.brk.df != null ? key(d, sq.brk.df) : null, p2: key(t, shIdx), k: sq.brk.k });
+      st.ctx.sq = null;
+      ctx.q = sq.q;
+      // what the play-by-play calls it agrees with the contest
+      if (sq.q != null && sq.q <= 1 && /^contested /.test(shown)) shown = value === 3 ? 'three-point jump shot' : 'jump shot';
+      else if (sq.q === 3 && (shown === 'jump shot' || shown === 'three-point jump shot')) shown = value === 3 ? 'contested three-pointer' : 'contested jump shot';
     }
     // block?
     var bk = st.v >= 12 ? blockers(st, t, d, shIdx, zone) : null;
     var blockP = bk ? Math.min(P.v12.cap, P.v12.base[zone] * bk.strength * (/dunk/.test(type) ? P.v12.dunk : 1) * (st.v >= 21 ? P.v21.block : 1))
       : P.block[zone] * avgBlock(st, d) * (/dunk/.test(type) ? 0.45 : 1);
+    if (sq) blockP = Math.min(P.v12.cap * 1.5, blockP * SQ().blockFactor(sq.q));        // version 23: by the contest
     if (tzOn(st, 'blk')) blockP = clamp(blockP * tz(st, 'blk'), 0, 0.6);              // league block tendency
     var blocked = chance(st, blockP);
     var mc = makeChance(st, t, sh, shIdx, loc, type, ctx) * (bk && P.v12.make[zone] ? P.v12.make[zone] : 1);
@@ -1997,10 +2127,15 @@
     var make = !blocked && chance(st, mc);
     // shooting foul (draw: strength, attacking style; fouler: discipline)
     var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1) * (st.v >= 21 ? P.v21.foul : 1) * tz(st, 'foul');
+    if (sq) foulP *= SQ().foulFactor(sq.q);                                             // version 23: contact comes with the contest
     var fouled = !blocked && chance(st, foulP);
     var defIdx = guard(st, t, shIdx);
     // version 8: one defensive reaction that follows from what actually happened (before the shot line)
-    if (st.v >= 8 && Match() && !fouled && !ctx.putback && !opts.heave && !ctx.transition) {
+    if (sq) {
+      // version 23: the defensive reaction follows the contest (decided before the shot), never the result
+      var rq = quality23Reaction(st, t, shIdx, zone, type, sq, passer);
+      if (rq) emit(st, { t: 'react', tm: t, p1: key(d, defIdx), p2: key(t, shIdx), k: rq });
+    } else if (st.v >= 8 && Match() && !fouled && !ctx.putback && !opts.heave && !ctx.transition) {
       var nx = st.ctx.nx || { iso: {}, scr: {} }, jump = /mid|long|three|corner3|deep3/.test(zone), om = offM(st, t, shIdx), dm = defM(st, d, defIdx);
       var drv = /driving|floater|running/.test(type) || (zone === 'rim' && !!nx.iso[shIdx] && !/alley|putback|tip/.test(type));
       var note = Match().assess(om, dm, jump ? 'jumper' : drv ? 'drive' : 'post');
@@ -2016,7 +2151,7 @@
       personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
       st.ctx.deferTech = false;
       substitutions(st, d, 'foul');
-      emit(st, { t: 'shotFouled', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, df: st.v >= 8 ? key(d, defIdx) : undefined });
+      emit(st, { t: 'shotFouled', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined });
       if (st.ctx.pendTech) { var ptq = st.ctx.pendTech; st.ctx.pendTech = null; technical(st, ptq); }
       var lastMiss = freeThrows(st, t, shIdx, value);
       return afterFreeThrows(st, t, lastMiss);
@@ -2027,7 +2162,7 @@
       var assistKey = null, astVal = null;
       if (passer != null) { st.stats[t][passer].ast++; assistKey = key(t, passer); astVal = st.stats[t][passer].ast; }
       addPoints(st, t, value, shIdx, { paint: loc.d <= 8 });
-      emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), p2: assistKey, st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 1, pts: value, v: s.pts, v2: astVal, k: fouled ? 'and-one' : '', df: st.v >= 8 ? key(d, defIdx) : undefined });
+      emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), p2: assistKey, st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 1, pts: value, v: s.pts, v2: astVal, k: fouled ? 'and-one' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined });
       if (fouled) {
         personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
         substitutions(st, d, 'foul');
@@ -2036,7 +2171,7 @@
       }
       return changePossession(st, t, { made: true });
     }
-    emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 0, pts: 0, v: s.pts, k: blocked ? 'blocked' : '', df: st.v >= 8 ? key(d, defIdx) : undefined });
+    emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 0, pts: 0, v: s.pts, k: blocked ? 'blocked' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined });
     if (blocked) {
       var blk = bk ? st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { return bk.c[sl]; })]
         : st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { var p = plr(st, d, st.on[d][sl]); return Math.pow(attr(p, 'blocks') / 50, 2.4) * (0.4 + ten(p, 'helpBlock') / 70); })];
@@ -2044,6 +2179,16 @@
       emit(st, { t: 'block', tm: d, p1: key(d, blk), v: st.stats[d][blk].blk });
     }
     return afterMiss(st, t);
+  }
+
+  // version 23: a defensive reaction that follows the contest level (commentary stream: it never changes the game)
+  function quality23Reaction(st, t, shIdx, zone, type, sq, passer) {
+    if (sq.q == null || sq.brk || st.ctx.transition || /putback|tip|heave|alley/.test(type)) return null;
+    var jump = /mid|long|three|corner3|deep3/.test(zone), drive = /driving|floater|running/.test(type), r = nrand(st);
+    if (sq.q === 3) return jump ? 'contest' : drive ? 'walled' : 'contest';
+    if (sq.q === 2) return r < 0.35 ? (jump || !drive ? 'contest' : 'walled') : null;
+    if (sq.q === 0 && passer == null) return jump && SQ_SELF.test(type) ? (r < 0.6 ? 'separation' : null) : drive ? (r < 0.6 ? 'beaten' : null) : null;
+    return null;
   }
 
   // version 12: each defender's share of a block on this shot -> { c: [per on-floor slot], strength }.

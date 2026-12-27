@@ -25,6 +25,8 @@
    anyone (scripts/coaching-staff.js balances the inflow at each rollover).
 
    Effects (single place): gameModifiers() for the game engine,
+   offenseSystem() / defenseSystem() for the engine's play calling and shot
+   contests (defenseSystem: engine version 23, scripts/shot-quality.js),
    progressionMultiplier() for development, scoutingError() for scouting,
    moraleFactor() / rotationSize() / rotationOrder() used by morale today,
    lobbying() for front-office requests.
@@ -401,6 +403,34 @@
     return { key: key, name: NAMES[key], weights: w, ballMovement: Math.round(move * 100) / 100 };
   }
 
+  /**
+   * Defensive scheme (engine version 23): how his team defends, from who he is, like
+   * offenseSystem(). The effects on contests and switching live in scripts/shot-quality.js
+   * (SCHEMES); this only picks one. Strong defensive minds lean to an identity (switching,
+   * walling off the paint, staying home); a Perimeter Defense specialty to switching or
+   * running shooters off the line, a Bigs specialty to protecting the paint; fast-paced
+   * coaches help aggressively and gamble on the kick-out, slow ones pack the paint; plus a
+   * personal lean (stable per coach, a different hash from the offense's).
+   * -> { key: 'balanced' | 'paint' | 'perimeter' | 'help' | 'home' | 'switch', name }
+   */
+  var DEF_NAMES = { balanced: 'Balanced', paint: 'Protect the Paint', perimeter: 'Protect the Perimeter', help: 'Aggressive Help', home: 'Stay Home on Shooters', switch: 'Switch-Heavy' };
+  function defenseSystem(c) {
+    if (!c || !c.attributes) return { key: 'balanced', name: DEF_NAMES.balanced };
+    var a = c.attributes, sp = c.specialty, w = { balanced: 1, paint: 0.6, perimeter: 0.6, help: 0.6, home: 0.6, switch: 0.6 };
+    var dq = (a.defense - 50) / 50, pace = (a.pace - 50) / 50;
+    w.balanced -= Math.max(0, dq) * 0.6;                 // a defensive mind has an identity
+    w.switch += dq * 0.35; w.home += dq * 0.2;
+    if (sp === 'defense') { w.switch += 0.5; w.perimeter += 0.4; }
+    if (sp === 'post') w.paint += 0.6;
+    if (sp === 'shooting') w.perimeter += 0.25;
+    w.help += pace * 0.35; w.paint -= pace * 0.3;
+    var h = 11; for (var i = 0; i < c.id.length; i++) h = (h * 131 + c.id.charCodeAt(i)) >>> 0;
+    var keys = ['paint', 'perimeter', 'help', 'home', 'switch', 'balanced'];
+    w[keys[h % 6]] += 0.45 + (h % 5) / 20;
+    var best = keys.slice().sort(function (x, y) { return w[y] - w[x] || keys.indexOf(x) - keys.indexOf(y); })[0];
+    return { key: best, name: DEF_NAMES[best] };
+  }
+
   function rotationSize(c) {
     if (!c) return 9;
     var r = c.attributes.rotation;
@@ -529,7 +559,7 @@
     VERSION: VERSION, ATTRIBUTES: ATTRIBUTES, KEYS: KEYS, GROUPS: GROUPS, SPECIALTIES: SPECIALTIES,
     ensure: ensure, newCoachRecord: newCoach, get: get, forTeam: forTeam, available: available, overall: overall, fullName: fullName,
     coachingInterest: coachingInterest, considerCoaching: considerCoaching, hire: hire,
-    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, lateGame: lateGame, garbageTime: garbageTime, timeoutAggression: timeoutAggression, progressionMultiplier: progressionMultiplier,
+    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, defenseSystem: defenseSystem, lateGame: lateGame, garbageTime: garbageTime, timeoutAggression: timeoutAggression, progressionMultiplier: progressionMultiplier,
     scoutingError: scoutingError, minutesScore: minutesScore, moraleFactor: moraleFactor, streakBuffer: streakBuffer,
     lobbying: lobbying, styleLabel: styleLabel, summary: summary, isValid: isValid
   };

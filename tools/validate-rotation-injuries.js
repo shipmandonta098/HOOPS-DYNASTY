@@ -113,11 +113,13 @@ G.advanceTo(sv3, game.date);                               // opening night (the
 injure(sv3, starterOut, 16);
 var from = sv3.calendar.currentDate, until = byId(sv3, starterOut).injury.returnDate;
 G.advanceTo(sv3, until);
-// judge only games where the injured starter is the only rotation player missing (more injuries change the cover)
+// judge only games where the injured starter is the only rotation player missing (more injuries, before or
+// during the game, change the cover)
 var otherOut = {};
 mine(sv3).forEach(function (p) {
   if (p.id === starterOut || !(Rsaved.minutes[p.id] > 0)) return;
-  (p.condition.log || []).forEach(function (x) { if (x.why === 'injury' && !x.m) otherOut[x.g] = 1; });
+  // out before the game or hurt during it: the bench covers more minutes that night
+  (p.condition.log || []).forEach(function (x) { if (x.why === 'injury') otherOut[x.g] = 1; });
 });
 var played = function (x) { return !otherOut[x.g] && !(x.why === 'injury' && !x.m); };
 var log = (byId(sv3, benched).condition.log || []).filter(function (x) { return x.d >= from && x.d < until && played(x); });

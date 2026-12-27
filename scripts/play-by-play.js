@@ -16,7 +16,11 @@
    deflections (defl, loose) read from DEFL / LOOSE the same way, version 8
    matchups (iso / post / drive with a defender, switch, react) from VERSUS /
    SWITCH / REACT. Every timeout reads "{team} calls timeout (N remaining)."
-   whatever the reason the event records.
+   whatever the reason the event records. Version 23 (team defense and shot
+   quality): a defensive breakdown (brk: {d} the defender at fault, {o} the
+   shooter left open, {a} the ball-handler the defense collapsed on, p3) reads from BREAKDOWN; the pass to the
+   shooter carries o (1: wide open on the catch, 0: not), so a pass line says
+   "open" only when the shooter was — older events have no o and read as before.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -145,14 +149,39 @@
   var SWITCH = { '': ['{team} switches the screen: {d} picks up {o}.', 'The defense switches — {d} now guards {o}.'],
     mm: ['{team} switches the screen, leaving {d} on {o} — a mismatch.', '{team} switches: {d} is stuck on {o}.'] };
 
+  // engine version 23: defensive breakdowns. {d} = the defender at fault (may be absent), {o} = the shooter left open
+  var BREAKDOWN = {
+    screen: ['{o} loses the defender following a defensive miscommunication on the screen.', 'Miscommunication on the screen — {o} slips free.'],
+    switch: ['The switch breaks down and {o} is left alone.', 'Nobody takes {o} on the switch.'],
+    help: ['The defense collapses on {a}.', 'Everybody helps on {a} — the defense sucks into the lane.'],
+    closeout: ['{d} is late on the closeout.', '{d} can’t close out in time on {o}.'],
+    assign: ['A missed assignment leaves {o} uncovered.', 'Nobody picks up {o}.'],
+    drive: ['No help comes — {o} has a clear lane.', '{o} blows by {d} and the lane is wide open.'],
+    transition: ['Nobody gets back on defense — {o} is all alone.', 'The defense doesn’t get back, and {o} is all alone.']
+  };
+  var OPEN_PASS = ['{a} finds {b} wide open.', '{a} hits {b}, wide open.'];
+  var KICK_OPEN = ['{a} kicks it out to a wide-open {b}.', '{a} kicks it out to {b}, wide open.'];
+  function breakdown(e, n) {
+    var list = BREAKDOWN[e.k] || BREAKDOWN.assign;
+    if (!e.p1) list = list.filter(function (x) { return x.indexOf('{d}') === -1; });          // nobody at fault named
+    if (!e.p3) list = list.filter(function (x) { return x.indexOf('{a}') === -1; });
+    if (!list.length) list = BREAKDOWN.assign;
+    return pick(list, e).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)).replace('{a}', n(e.p3));
+  }
+
   function commentary(e, n) {
     var p = PHRASES[e.t];
+    if (e.t === 'pass' && e.o === 1) {                                     // version 23: wide open on the catch
+      var ol = e.k === 'kickout' ? KICK_OPEN : e.k === 'lob' || e.k === 'roll' || e.k === 'cut' || e.k === 'entry' || e.k === 'outlet' || e.k === 'ahead' ? null : OPEN_PASS;
+      if (ol) return ol[((e.s || 0) * 7 + (e.pos || 0)) % ol.length].replace('{a}', n(e.p1)).replace('{b}', n(e.p2));
+    }
     if (e.df && VERSUS[e.t]) {
       var vs = VERSUS[e.t], kind = e.mm || (e.t === 'drive' && e.k === 'baseline' ? 'baseline' : '');
       return pick(vs[kind] || vs[''], e).replace('{a}', n(e.p1)).replace('{d}', n(e.df));
     }
     if (!p) return null;
     var list = Array.isArray(p) ? p : p[e.k] || p[''] || p[Object.keys(p)[0]];
+    if (e.t === 'pass' && e.o === 0) list = list.filter(function (x) { return !/\bopen\b/.test(x); });   // version 23: not open
     return list[((e.s || 0) * 7 + (e.pos || 0)) % list.length].replace('{a}', n(e.p1)).replace('{b}', n(e.p2));
   }
 
@@ -232,6 +261,7 @@
       case 'steal': text = n(e.p1) + ' steal (' + e.v + ' STL).'; break;
       case 'block': text = n(e.p1) + ' block (' + e.v + ' BLK).'; break;
       case 'defl': text = deflection(e, n); break;
+      case 'brk': text = breakdown(e, n); break;
       case 'react': text = pick(REACT[e.k] || REACT.contest, e).replace('{a}', n(e.p1)).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)); break;
       case 'switch': text = pick(SWITCH[e.mm ? 'mm' : ''], e).replace('{team}', team(1 - e.tm)).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)); break;
       case 'loose': text = pick(LOOSE[e.k] || LOOSE.offense, e).replace('{p}', n(e.p1)); break;
