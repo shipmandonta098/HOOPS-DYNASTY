@@ -21,6 +21,11 @@
    shooter left open, {a} the ball-handler the defense collapsed on, p3) reads from BREAKDOWN; the pass to the
    shooter carries o (1: wide open on the catch, 0: not), so a pass line says
    "open" only when the shooter was — older events have no o and read as before.
+   Version 24 (defensive actions): cover / duel / help / rot / deny / tdef read from COVER / DUEL /
+   HELP / ROT / DENY / TDEF ({d} the defender acting, {o} the offensive player, {p} the second
+   defender); they are the defense's lines (side). A steal with a kind (k) reads from STEAL and
+   names the player who lost it (p2); a chase-down block (k 'chase') says so; a charge (foul ch 1)
+   names who drew it; a missed rotation after help is BREAKDOWN.rotate.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -159,6 +164,72 @@
     drive: ['No help comes — {o} has a clear lane.', '{o} blows by {d} and the lane is wide open.'],
     transition: ['Nobody gets back on defense — {o} is all alone.', 'The defense doesn’t get back, and {o} is all alone.']
   };
+  BREAKDOWN.rotate = ['Nobody rotates to {o}.', '{d} is slow to rotate — {o} is wide open.', 'The defense is slow to rotate, and {o} is left alone.'];   // version 24
+
+  // engine version 24: defensive actions. {d} = the defender acting, {o} = the offensive player, {p} = the second defender (p3)
+  var COVER = {
+    over: { 1: ['{d} fights over the screen and stays with {o}.', '{d} gets over the top of the screen.', '{d} fights through the screen.'],
+      0: ['{d} gets caught on the screen — {o} turns the corner.', 'The screen catches {d}, and {o} has a step.'] },
+    under: { 1: ['{d} goes under the screen.', '{d} ducks under the screen, daring {o} to shoot.'],
+      0: ['{d} goes under and gets hung up — {o} has room.', '{d} ducks under, but the screener holds and {o} has space.'] },
+    drop: { 1: ['{d} drops back to protect the paint.', '{d} sits back in drop coverage.'],
+      0: ['{d} is caught between in drop coverage, and {o} gets downhill.', '{d} drops too deep, and {o} has an angle.'] },
+    hedge: { 1: ['{d} hedges hard and pushes {o} out.', '{d} shows hard on {o} and recovers.'],
+      0: ['{d} hedges on {o} but is slow to recover to the roll man.', '{d} shows on {o} and can’t get back.'] },
+    trap: { 1: ['{d} and {p} trap {o} off the screen.', 'The defense traps {o} — {d} and {p} jump the ball handler.'],
+      0: ['{o} is trapped by {d} and {p}!', '{d} and {p} trap {o}, who is in trouble.'] },
+    chase: { 1: ['{d} chases {o} over the screen.', '{d} stays attached to {o} through the screen.', '{d} navigates the screen and stays with {o}.'],
+      0: ['{d} gets lost on the screen.', '{d} trails {o} around the screen.', 'The screen frees {o} from {d}.'] }
+  };
+  var DUEL = {
+    beaten: ['{o} blows past {d}.', '{o} gets a step on {d}.', '{d} can’t stay in front of {o}.', '{o} beats {d} off the dribble.'],
+    separation: ['{o} creates separation from {d}.', '{o} shakes {d}.', '{o} gets {d} off balance.'],
+    contain: ['{d} stays in front of {o}.', '{d} guards {o} tightly.', '{d} denies the driving lane.', '{d} keeps {o} in front.', '{d} forces {o} away from the basket.'],
+    cutoff: ['{d} cuts off the baseline.', '{d} beats {o} to the spot on the baseline.'],
+    pressure: ['{d} pressures {o}.', '{d} forces {o} to pick up the dribble.', '{d} turns {o} back with the pressure.', '{o} struggles to create separation from {d}.']
+  };
+  var HELP = {
+    help: ['{d} comes over to help on {o}.', '{d} steps into the driving lane.', '{d} rotates over to protect the rim.', 'The defense collapses on {o}.', '{o} draws help from {d}.'],
+    double: ['{d} comes over with the double-team on {o}.', '{o} draws a double-team in the post from {d}.', 'The defense sends {d} to double {o}.']
+  };
+  var ROT = { closeout: ['{d} closes out on {o}.', '{d} rotates over to contest {o}.', '{d} flies out at {o}.'], rotate: ['{d} rotates over to {o}.', '{d} recovers to {o}.'] };
+  var DENY = {
+    deny: ['{d} denies the pass to {o}.', '{d} stays attached to {o}.', '{d} anticipates the pass to {o}.', '{d} closes off the passing lane to {o}.'],
+    backdoor: ['{d} loses {o} on the backdoor cut.', '{o} beats {d} backdoor.', '{d} overplays, and {o} goes backdoor.']
+  };
+  var TDEF = {
+    back: ['{d} hustles back on defense.', '{d} gets back to protect the basket.', '{d} sprints back to slow the break.', '{d} races back in transition.'],
+    late: ['The defense fails to get back in time.', 'The defense is slow getting back.', 'Nobody is back for the defense.',
+      'The defense is caught behind the play.', 'The break catches the defense outnumbered.']
+  };
+  // steals by kind (version 24): {d} = the player credited with the steal, {o} = the player charged with the turnover
+  var STEAL = {
+    strip: ['{d} strips {o}!', '{d} rips it away from {o}!', '{d} knocks the ball loose from {o} and takes it.'],
+    pickpocket: ['{d} pokes the ball away from {o}!', '{d} sneaks in and picks {o}’s pocket!'],
+    lane: ['{d} jumps the passing lane!', '{d} reads the pass and picks it off!', '{d} intercepts the pass!'],
+    lob: ['{d} intercepts the lob!', '{d} picks off the lob pass!'],
+    entry: ['{d} picks off the entry pass!', '{d} anticipates the entry pass and steals it!'],
+    outlet: ['{d} intercepts the outlet pass!', '{d} steals the outlet!'],
+    inbound: ['{d} steals the inbound pass!', '{d} picks off the inbound!'],
+    drive: ['{d} strips {o} on the drive!', '{d} knocks it away from {o} on the way to the basket!'],
+    post: ['{d} strips {o} in the post!', '{d} swipes it from {o} down low!'],
+    trap: ['The trap works — {d} comes up with the steal!', '{d} steals it out of the double-team!'],
+    loose: ['{d} comes up with the steal.', '{d} gets the steal.']
+  };
+  // a mixed hash of the event's sequence number: nearby events (two screens in one possession) land on unrelated lines
+  function mix(e) { var h = ((e.s || 0) + 0x9e37 * ((e.pos || 0) + 1)) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; return (h ^ (h >>> 16)) >>> 0; }
+  function defLine(table, e, n) {
+    var list = Array.isArray(table) ? table : table[e.k] || null;
+    if (list && !Array.isArray(list)) list = list[e.r ? 1 : 0];
+    if (!list) return null;
+    if (!e.p1) list = list.filter(function (x) { return x.indexOf('{d}') === -1; });
+    if (!e.p2) list = list.filter(function (x) { return x.indexOf('{o}') === -1; });
+    if (!e.p3) list = list.filter(function (x) { return x.indexOf('{p}') === -1; });
+    if (!list.length) return null;
+    return list[mix(e) % list.length].replace('{d}', n(e.p1)).replace('{o}', n(e.p2)).replace('{p}', n(e.p3));
+  }
+  function withCount(x, v, tag) { return /[.!]$/.test(x) ? x.slice(0, -1) + (x.slice(-1) === '!' ? '! (' : ' (') + v + ' ' + tag + ').' : x + ' (' + v + ' ' + tag + ').'; }
+
   var OPEN_PASS = ['{a} finds {b} wide open.', '{a} hits {b}, wide open.'];
   var KICK_OPEN = ['{a} kicks it out to a wide-open {b}.', '{a} kicks it out to {b}, wide open.'];
   function breakdown(e, n) {
@@ -258,8 +329,14 @@
         if (!e.p1) text = team(e.tm) + ': ' + e.k + ' (team turnover).';
         else text = n(e.p1) + ' ' + e.k + ' turnover (' + e.v + ' TO).';
         break;
-      case 'steal': text = n(e.p1) + ' steal (' + e.v + ' STL).'; break;
-      case 'block': text = n(e.p1) + ' block (' + e.v + ' BLK).'; break;
+      case 'steal': { var sl = e.k && STEAL[e.k] ? defLine(STEAL, e, n) : null; text = sl ? withCount(sl, e.v, 'STL') : n(e.p1) + ' steal (' + e.v + ' STL).'; break; }
+      case 'block': text = e.k === 'chase' ? 'Chase-down block by ' + n(e.p1) + '! (' + e.v + ' BLK)' : n(e.p1) + ' block (' + e.v + ' BLK).'; break;
+      case 'cover': text = defLine(COVER, e, n) || n(e.p1) + ' defends the screen.'; break;
+      case 'duel': text = defLine(DUEL, e, n) || n(e.p1) + ' guards ' + n(e.p2) + '.'; break;
+      case 'help': text = defLine(HELP, e, n) || n(e.p1) + ' helps.'; break;
+      case 'rot': text = defLine(ROT, e, n) || n(e.p1) + ' rotates.'; break;
+      case 'deny': text = defLine(DENY, e, n) || n(e.p1) + ' denies the pass.'; break;
+      case 'tdef': text = defLine(TDEF, e, n) || 'The defense gets back.'; break;
       case 'defl': text = deflection(e, n); break;
       case 'brk': text = breakdown(e, n); break;
       case 'react': text = pick(REACT[e.k] || REACT.contest, e).replace('{a}', n(e.p1)).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)); break;
@@ -268,7 +345,7 @@
       case 'foul':
         if ((text = takeFoul(e, n, team))) break;
         if (e.k === 'excessive timeout') { text = n(e.p1) + ' calls timeout with none left: technical foul on ' + team(e.tm) + ' (excessive timeout).'; break; }
-        text = n(e.p1) + ' ' + (e.k === 'loose ball' ? 'loose ball' : e.k) + ' foul' + (e.p2 && e.k !== 'offensive' ? ' on ' + n(e.p2) : '') +
+        text = n(e.p1) + ' ' + (e.k === 'loose ball' ? 'loose ball' : e.k) + ' foul' + (e.p2 && e.k !== 'offensive' ? ' on ' + n(e.p2) : '') + (e.ch && e.p2 ? ', charge drawn by ' + n(e.p2) : '') +
           ' (' + e.v + ' PF' + (e.k !== 'offensive' && e.k !== 'technical' ? ', team fouls ' + e.v2 : '') + ').';
         break;
       case 'foulOut': text = n(e.p1) + ' has fouled out (' + e.v + ' PF).'; break;
@@ -294,10 +371,12 @@
     return { text: text, scoring: isScoring(e), team: side(e) };
   }
 
+  var DEF_TYPES = { cover: 1, duel: 1, help: 1, rot: 1, deny: 1, tdef: 1 };
   /** The team a line is about (its badge and team filter): the possession team, except a
       switch or a defensive reaction (version 8), which is the defender's team. */
   function side(e) {
     if ((e.t === 'switch' || e.t === 'react') && e.p1) return +String(e.p1).split(':')[0];
+    if (DEF_TYPES[e.t]) return 1 - e.tm;                                   // version 24: defensive actions are the defense's lines
     return e.tm;
   }
 

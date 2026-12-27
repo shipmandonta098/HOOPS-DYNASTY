@@ -30,7 +30,10 @@
    feet, a fadeaway / step-back / pull-up only when the engine chose that shot,
    "well defended" only on a contested look (q 2+ when the shot has q), a pass
    "to a wide-open" teammate only when the engine marked it (o: 1), a block
-   names the blocker the engine recorded.
+   names the blocker the engine recorded. Engine version 24: a pass out of a real double-team or trap (help /
+   cover events) says so; an inside shot a help defender came over to contest (hd) can name that helper on
+   the attempt and as the one who altered a miss; a make at q 3 may read as through the contest; a
+   chase-down block (block k 'chase') reads as one.
 
    Clutch (the final regulation period or an overtime, last 24 seconds, the
    shooting team tied or behind and the shot able to tie or lead): "for the
@@ -162,14 +165,25 @@
     ahead: ['{a} throws it ahead to {b}.', '{a} hits {b} with the ahead pass.'], kickout: ['{a} kicks it out to {b}.', '{a} kicks to {b} on the perimeter.'],
     entry: ['{a} feeds {b} in the post.', '{a} dumps it inside to {b}.'], find: ['{a} finds {b}.', '{a} spots {b}.'],
     roll: ['{a} finds {b} rolling to the basket.', '{a} hits the roll man, {b}.'], cut: ['{a} finds {b} cutting to the basket.', '{a} hits {b} on the cut.'],
-    lob: ['{a} throws the lob to {b}.', '{a} lobs it up for {b}.'], double: ['{a} passes out of the double-team to {b}.', '{a} beats the double-team with a pass to {b}.']
+    lob: ['{a} throws the lob to {b}.', '{a} lobs it up for {b}.'], double: ['{a} passes out of the double-team to {b}.', '{a} beats the double-team with a pass to {b}.'],
+    trapClean: ['{a} splits the trap with a pass to {b}.', '{a} passes out of the trap to {b}.', '{a} stays calm and finds {b} out of the trap.'],
+    trap: ['{a} just gets it out of the trap to {b}.', '{a} throws it out of the trap to {b}.']
   };
+  // engine version 24: a help defender came over to contest (shot hd); {h} = the helper
+  var HELP_ATT = { layup: ['{a} goes up — {h} comes over to challenge…', '{a} attacks the rim as {h} rotates over…'],
+    dunk: ['{a} rises — {h} meets the dunk at the rim…', '{a} goes up as {h} comes from the weak side…'],
+    close: ['{a} puts it up over the help from {h}…', '{a} goes up with {h} coming over…'] };
+  var ALTERED = [['Altered by {h}!', 2], ['{h} alters it!', 1.5], ['{h} forces a tough finish — no good!', 1]];
+  var THROUGH = { three: [['Over the outstretched hand — it’s good!', 1.5], ['Tough shot — it goes!', 1.5]],
+    jumper: [['Over the contest — it’s good!', 1.5], ['Tough shot — it goes!', 1.5]], close: [['Through the contest!', 1.5]],
+    layup: [['Finishes through the contact!', 1.2], ['Tough finish — count it!', 1.5]], dunk: [['Throws it down over the help!', 1]] };
+  var CHASE = [['Chase-down block!', 3], ['Erased from behind!', 1.5], ['Hunted down from behind!', 1]];
 
   /* --- helpers ---------------------------------------------------------------------------------- */
   function fill(text, ctx, e) {
     var n = function (k) { return k ? ctx.name(k) : ''; };
     var person = ctx.person ? ctx.person(e.p1) : null, P = Personnel();
-    var out = text.replace('{a}', n(e.p1)).replace('{d}', e.df ? n(e.df) : 'the defense').replace('{spot}', spot(e));
+    var out = text.replace('{a}', n(e.p1)).replace('{d}', e.df ? n(e.df) : 'the defense').replace(/\{h\}/g, e.hd ? n(e.hd) : 'the help').replace('{spot}', spot(e));
     return P && P.fill ? P.fill(out, person) : out.replace(/\{He\}/g, 'They').replace(/\{s\}/g, '');
   }
   // where on the floor (shot x / y, feet from the rim; x across, y toward half court)
@@ -227,6 +241,7 @@
       var fm = family(e);
       if (e.q === 0 && WIDE_OPEN[fm] && !/putback|tip|fast-break/.test(e.st || '') && hash(e.s, 'q') % 3 !== 0) list = WIDE_OPEN[fm];   // version 23
       else if (e.q === 3 && HEAVY[fm] && !/putback|tip/.test(e.st || '') && hash(e.s, 'q') % 2 === 0) list = HEAVY[fm];
+      if (e.hd && HELP_ATT[fm] && hash(e.s, 'hd') % 3 !== 0) list = HELP_ATT[fm];                                     // version 24
       if (!e.df) { var nd = list.filter(function (t) { return t.indexOf('{d}') === -1; }); if (nd.length) list = nd; else list = ['{a} goes up…']; }
       if (!e.df) list = list.filter(function (t) { return t.indexOf('{d}') === -1; });
       if (!list.length) list = ['{a} goes up…'];
@@ -258,14 +273,16 @@
       if (e.c === 0) return { text: wpick(BUZZER, seed), buzzer: true };
       if (e.k === 'and-one') return { text: wpick(AND_ONE, seed, avoid) };
       if (cl) return { text: wpick(fam === 'three' ? CLUTCH_MAKE.three : CLUTCH_MAKE.other, seed, avoid) };
+      if (e.q === 3 && THROUGH[fam] && hash(e.s, 'thr') % 2 === 0) return { text: wpick(THROUGH[fam], seed, avoid) };   // version 24: made through a heavy contest
       return { text: wpick(MAKE[fam], seed, avoid) };
     }
-    if (e.k === 'blocked') return { text: wpick(BLOCKED, seed, avoid) };
+    if (e.k === 'blocked') { var bx = events[i + 1]; return { text: wpick(bx && bx.t === 'block' && bx.k === 'chase' ? CHASE : BLOCKED, seed, avoid) }; }
     if (e.c === 0 && e.p >= reg && m < 0 && m + shotValue(e) >= 0) return { text: 'No good! The game is over!' };   // only a shot that could have tied or won
     if (e.c === 0 && e.p >= reg && m === 0) return { text: 'No good! We’re headed to overtime!' };
     if (cl) return { text: wpick(CLUTCH_MISS, seed, avoid) };
     var list = MISS[fam].slice();
     if (ps.contested && (fam === 'three' || fam === 'jumper' || fam === 'close')) list.push(WELL_DEFENDED);
+    if (e.hd && (fam === 'layup' || fam === 'dunk' || fam === 'close') && hash(e.s, 'alt') % 2 === 0) list = ALTERED;   // version 24: the helper altered it
     return { text: wpick(list, seed, avoid) };
   }
   function blockerOf(events, i) {
@@ -316,7 +333,11 @@
   function passLine(events, i, ctx) {
     var e = events[i], list = PASS[e.k] || PASS.pass, n = function (k) { return k ? ctx.name(k) : ''; };
     if (e.o === 1 && (e.k === 'kickout' || e.k === 'find' || e.k === 'pass' || e.k === 'swing' || e.k === 'back')) list = e.k === 'kickout' ? PASS.kickopen : PASS.open;   // version 23
-    for (var j = i - 1; j >= 0 && j > i - 4 && events[j].pos === e.pos; j--) if (events[j].t === 'react' && events[j].k === 'double' && events[j].p1 === e.p1) { list = PASS.double; break; }
+    for (var j = i - 1; j >= 0 && j > i - 4 && events[j].pos === e.pos; j--) {
+      var x = events[j];
+      if ((x.t === 'react' && x.k === 'double' && x.p1 === e.p1) || (x.t === 'help' && x.k === 'double' && x.p2 === e.p1)) { list = PASS.double; break; }   // version 24: a real double-team
+      if (x.t === 'cover' && x.k === 'trap' && x.p2 === e.p1) { list = x.r ? PASS.trapClean : PASS.trap; break; }                                   // version 24: out of the trap
+    }
     return wpick(list, hash(e.s, e.pos, 'pass')).replace('{a}', n(e.p1)).replace('{b}', n(e.p2));
   }
 

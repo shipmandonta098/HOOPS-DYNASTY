@@ -39,6 +39,21 @@
      'closeout' | 'assign' | 'drive' | 'transition' } before the shot; the pass to the shooter gains
      o (1: it found the shooter wide open on the catch, 0: not); react follows q (contest / walled at 2+,
      separation / beaten at 0), never the result.
+   Version 24 defensive actions (scripts/defense-actions.js), all tm = offense like switch / react:
+     cover { p1 the defender who plays the ball screen (drop / hedge: the screener's defender), p2 the
+       player screened for, p3 the other defender (drop / hedge: the ball handler's man; trap: the second
+       trapper), k 'over' | 'under' | 'drop' | 'hedge' | 'trap' | 'chase' (off-ball screen), r 1 got through /
+       escaped cleanly (trap), 0 beaten by the screen / a messy escape }
+     duel { p1 defender, p2 ball handler, k 'beaten' | 'separation' | 'contain' | 'cutoff' | 'pressure' }
+     help { p1 helper (or the doubler), p2 the driver / post player, p3 the driver's own defender, k 'help' | 'double' }
+     rot { p1 the defender who rotates in time, p2 the shooter, k 'closeout' | 'rotate' }
+     deny { p1 defender, p2 receiver, k 'deny' (before the pass) | 'backdoor' (beaten on the cut) }
+     tdef { p1 the first defender back (none when late), k 'back' | 'late' }
+     brk k 'rotate' (after help, nobody rotates: p1 the defender who should have);
+     steal gains k (its kind: strip, pickpocket, lane, lob, entry, outlet, inbound, drive, post, trap, loose) and p2
+       (the player who lost it, charged with the turnover);
+     shot / shotFouled gain hd (the help defender who came over to contest); block gains k 'chase' (a
+     chase-down in transition); an offensive foul that is a charge gains ch 1 (p2 drew it).
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
@@ -59,11 +74,12 @@
     function () { return node ? require('./timeouts.js') : root.HDTimeouts; },
     function () { return node ? require('./matchups.js') : root.HDMatchups; },
     function () { return node ? require('./injuries.js') : root.HDInjuries; },
-    function () { return node ? require('./shot-quality.js') : root.HDShotQuality; }
+    function () { return node ? require('./shot-quality.js') : root.HDShotQuality; },
+    function () { return node ? require('./defense-actions.js') : root.HDDefense; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -232,7 +248,21 @@
   //    offensive share of each rebound; foul: shooting and non-shooting foul chances; ast: passing the ball on and
   //    whether the pass created the look; dnk: a capable dunker's dunk chance; fb: transition after a live rebound or
   //    steal (fastBreak, also by pace); iso: creators keep the ball and pull up more. Old snapshots have no tz.
-  var VERSION = 23;
+  // 24: defensive actions (scripts/defense-actions.js; defensePass). The defense now makes decisions
+  //    through the possession, in order, and each one changes it: ball screens are fought over, gone
+  //    under, dropped, hedged or trapped (switches as at 23) by the scheme and the personnel, and the
+  //    defender gets through or is beaten; a trapped handler escapes cleanly (an open 4-on-3) or not
+  //    (the pass out is far likelier to be deflected); on an isolation or drive the defender is beaten,
+  //    contains or pressures the handler; drives draw help and post-ups double-teams by the scheme, the
+  //    duel and the scorer's threat tonight (usage, points); a kick-out is open only after real help, and
+  //    then the next defender rotates in time or not; off the ball a defender denies a pass (deflection
+  //    likelier) or is beaten backdoor; in transition the defense gets back or doesn't. The results feed
+  //    the contest level (latent shifts and bounds), the deflection chance of the actions that follow,
+  //    the block credit (the helper, the defender back in transition) and the offensive-rebound chance
+  //    (help leaves a man unboxed). The ball handler's own defender adds to the pre-shot turnover chance,
+  //    charges are drawn by the charge-taking defenders, and every steal records its kind. Calibrated to
+  //    version 23's league totals (P.v24). Versions 1–23 replay unchanged.
+  var VERSION = 24;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -335,7 +365,11 @@
     // (balances the removed defender / coach / transition terms so the league shoots as at version 22)
     v23: { make: { rim: -0.005, close: -0.005, mid: 0.005, long: -0.005, corner3: 0.013, three: -0.001, deep3: -0.001, heave: 0 }, lateClock: 0.015, rhythm: 0.01 },  // help defense: inside make − per × (usage share over from)
     // version 22: pace (see the version note above)
-    v22: { halfCourt: 0.97 }       // half-court possession length × this
+    v22: { halfCourt: 0.97 },      // half-court possession length × this
+    // version 24: defensive actions (see the version note above). base: latent contest shift per shot group (keeps the
+    // league's contest mix at version 23's); tov: the pre-shot turnover chance × this (with the man's pressure term);
+    // defl: deflection-chance multipliers apply, normed by this; charge: share of offensive fouls that are charges
+    v24: { base: { inside: 0.04, mid: 0.08, three: -0.14 }, tov: 0.95, defl: 0.93, charge: 0.7 }
   };
 
   /* League Simulation Tendencies tuning (see tz()): pace scales a half-court possession's length by
@@ -988,6 +1022,7 @@
     }
     var o = strength(t, true), dd = strength(1 - t, false);
     var orbP = clamp(P.orb * Math.pow(o / dd, 1.4), 0.12, 0.4);
+    if (st.v >= 24 && st.ctx.helpOrb) { orbP *= DefA().CONFIG.helpOrb; st.ctx.helpOrb = false; }   // version 24: the helper left a man unboxed
     if (tzOn(st, 'orb')) orbP = clamp(orbP * tz(st, 'orb'), 0, 0.9);                // league offensive rebounding (the rest are defensive)
     var side = chance(st, orbP) ? t : 1 - t;
     var off = side === t;
@@ -1136,7 +1171,8 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
   // relative time each action takes (scaled to the possession's real length)
-  var NARRATE_TIME = { inbound: 0.6, adv: 4.5, push: 2, pass: 2.2, drive: 2, screen: 1.4, use: 1.4, post: 2.5, iso: 2, reset: 3, switch: 0.5, react: 0.4, brk: 0.6 };
+  var NARRATE_TIME = { inbound: 0.6, adv: 4.5, push: 2, pass: 2.2, drive: 2, screen: 1.4, use: 1.4, post: 2.5, iso: 2, reset: 3, switch: 0.5, react: 0.4, brk: 0.6,
+    cover: 0.8, duel: 0.5, help: 0.5, rot: 0.4, deny: 0.5, tdef: 0.5 };   // version 24: defensive actions share the possession's time
   // live-ball entries (the defense may not be set) vs. dead-ball ones (it is)
   var LIVE_ENTRY = { drb: 1, steal: 1 };
 
@@ -1288,6 +1324,11 @@
     var mxAt = st.v >= 8 && Match() ? matchupPass(st, z, chain, o) : null;
     if (mxAt) chain = mxAt.chain, mxAt = mxAt.mx;
     else chain = chain.filter(function (e) { return e.t !== '_clash'; });
+    // HOOK (version 24): defensive actions — screen coverage, on-ball duels, help and double-teams, rotations,
+    // denial, transition defense — decided in order on the main stream; they shape the contest level below
+    var dfs = st.v >= 24 && DefA() && mxAt && o.end === 'shot' && !o.heave ? defensePass(st, z, chain, mxAt, o, brk) : null;
+    if (dfs) { chain = dfs.chain; mxAt = dfs.mx; }
+    if (st.v >= 24) st.ctx.dv = dfs ? dfs.info : null;
 
     // 4) clocks: spread the actions over the possession's real time (the end event keeps the current clocks)
     if (!chain.length) return;
@@ -1295,7 +1336,7 @@
     var w = chain.map(function (e) { return NARRATE_TIME[e.t === 'adv' && e.k === 'push' ? 'push' : e.t] || 2; });
     // HOOK (version 6): deflections. Every pass, inbound, drive and dribble move above is
     // checked in order before the shot (or the foul) stands; the first one deflected decides.
-    var dx = st.v >= 6 && z.save && Defl() && ((o.end === 'shot' && !o.heave) || (o.end === 'foul' && !o.late)) ? findDeflection(st, t, chain, mxAt) : null;
+    var dx = st.v >= 6 && z.save && Defl() && ((o.end === 'shot' && !o.heave) || (o.end === 'foul' && !o.late)) ? findDeflection(st, t, chain, mxAt, dfs) : null;
     if (dx && mxAt && dx.outcome !== 'recover') st.ctx.mx = mxAt[dx.j];   // switches after the deflected action never happened (a recovered pass plays on)
     if (dx && dx.outcome !== 'recover') return deflected(st, z, chain, w, total - tail, dx);
     if (dx) {
@@ -1313,6 +1354,7 @@
       var lpe = lp >= 0 ? chain[lp] : null, pre = lp > 0 ? chain[lp - 1] : null;
       var info = { kick: !!lpe && (lpe.k === 'kickout' || (!!pre && (pre.t === 'drive' || pre.t === 'post' || (pre.t === 'react' && (pre.k === 'help' || pre.k === 'double'))))),
         offScreen: nx2.scr[o.shooter] != null, switched: nx2.scr[o.shooter] === 1, iso: !!nx2.iso[o.shooter] };
+      if (dfs) { info.kick = dfs.info.kick; info.dv = dfs.info; }               // version 24: open off a kick-out only after real help
       var sq = o.quality(info);
       st.ctx.sq = sq;
       if (lpe) {                                                                 // the pass to the shooter: wide open on the catch or not
@@ -1321,7 +1363,7 @@
       }
       if (sq.brk) {
         var be = { t: 'brk', tm: t, p1: sq.brk.df != null ? key(1 - t, sq.brk.df) : null, p2: sk, k: sq.brk.k };
-        var at2 = lpe && /help|closeout|assign|screen|switch/.test(sq.brk.k) ? lp : chain.length;   // before the pass that finds him, else last
+        var at2 = lpe && /help|closeout|assign|screen|switch|rotate/.test(sq.brk.k) ? lp : chain.length;   // before the pass that finds the shooter, else last
         if (sq.brk.k === 'help' && lpe) {
           be.p3 = lpe.p1;                                                            // the defense collapsed on the ball-handler
           if (pre && pre.t === 'react' && (pre.k === 'help' || pre.k === 'double')) { chain.splice(lp - 1, 1); w.splice(lp - 1, 1); at2 = lp - 1; }   // says it instead
@@ -1379,7 +1421,8 @@
       }
       if (e.t === 'pass' && e.k === 'kickout' && live && out.length) {
         var pv = out[out.length - 1];
-        if ((pv.t === 'drive' || pv.t === 'post') && pv.p1 === e.p1 && nrand(st) < M.CONFIG.react.help) push({ t: 'react', tm: t, p1: e.p1, p2: null, k: pv.t === 'post' ? 'double' : 'help' });
+        // version 24: help is a real decision (defensePass), not a line
+        if (st.v < 24 && (pv.t === 'drive' || pv.t === 'post') && pv.p1 === e.p1 && nrand(st) < M.CONFIG.react.help) push({ t: 'react', tm: t, p1: e.p1, p2: null, k: pv.t === 'post' ? 'double' : 'help' });
       }
       push(e);
       if (!live) return;
@@ -1420,6 +1463,160 @@
     return { chain: out, mx: at };
   }
 
+  /* --- Defensive actions (version 24; rules in scripts/defense-actions.js) -------------------
+     Runs over narrate()'s chain after matchupPass (who guards whom before each action) and before
+     the deflection checks and the shot's contest level, in the order the actions happen. Each
+     decision is a main-stream draw and changes the possession; its event goes into the chain
+     right after the action it answers. -> { chain, mx (matchups per action), dm (deflection
+     multiplier per action), dt (1: the pass out of a trap), info } where info, for the shot:
+     { dx (latent contest shift, + tighter), minQ, maxQ, kick (open off real help), rot (after help
+     the rotation: 1 in time, 0 not), rotBy, help (help came this possession), hd (the helper who
+     contests the shooter), tback (transition: 1 back, 0 late), back (the first defender back), duelS } */
+  function dView(st, d, i) {
+    var p = plr(st, d, i);
+    return { pd: eff(st, d, i, 'perimeterDefense'), id: eff(st, d, i, 'interiorDefense'), speed: eff(st, d, i, 'speed'), agility: eff(st, d, i, 'agility'),
+      strength: eff(st, d, i, 'strength'), steal: eff(st, d, i, 'steal'), blocks: eff(st, d, i, 'blocks'), aware: (ment(p, 'defConsistency') + ment(p, 'iq')) / 2,
+      energy: st.energy[d][i], pressure: ten(p, 'onBallPressure'), gamble: ten(p, 'gamble'), helpBlock: ten(p, 'helpBlock'), height: p.h };
+  }
+  function oView(st, t, i) {
+    var p = plr(st, t, i);
+    return { bh: eff(st, t, i, 'ballHandling'), speed: eff(st, t, i, 'speed'), agility: eff(st, t, i, 'agility'), strength: eff(st, t, i, 'strength'),
+      three: eff(st, t, i, 'threePoint'), mid: eff(st, t, i, 'midRange'), lowPost: eff(st, t, i, 'lowPost'), pass: eff(st, t, i, 'pass'), iq: ment(p, 'iq'),
+      creation: creation(p), energy: st.energy[t][i], height: p.h };
+  }
+  // how much the defense has to worry about this scorer: usage against the floor (≈1) and tonight's points
+  function threat(st, t, i) { return usage(st, t, i) + Math.max(0, st.stats[t][i].pts - 15) / 30; }
+  function defensePass(st, z, chain, mxAt, o, brk) {
+    var DA = DefA(), C = DA.CONFIG, t = z.t, d = 1 - t, S = o.shooter, sk = key(t, S), five = st.on[d];
+    var sys = (st.teams[d].coach || {}).dsys, scheme = SQ() && SQ().SCHEMES[sys] ? sys : 'balanced';
+    var T = o.type || '', sDrive = o.zone === 'rim' || o.zone === 'close' || /driving|floater|running/.test(T);
+    var out = [], at = [], dm = [], dt = [], hold = null, pend = {}, pendTrap = {}, denied = false, dueled = {}, lastAct = {}, lastBig = -1, pendCover = null;
+    var info = { dx: 0, minQ: 0, maxQ: 3, kick: false, rot: undefined, rotBy: null, help: false, hd: null, tback: undefined, back: null, duelS: false };
+    function push(e, mx, m, tr) { out.push(e); at.push(mx); dm.push(m || 1); dt.push(tr ? 1 : 0); }
+    function def(i, mx) { return matchup(st, t, i, mx); }
+    function shift(i, v) { if (i === S) info.dx += v; }
+    function lat(v) { return (v.speed + v.agility) / 2; }
+    function nextBy(j, k) { for (var x = j + 1; x < chain.length; x++) if (chain[x].p1 === k && /^(pass|drive|iso|post|reset)$/.test(chain[x].t)) return chain[x]; return null; }
+    function manOf(i, mx) { for (var s = 0; s < 5; s++) if (def(st.on[t][s], mx) === i) return st.on[t][s]; return null; }
+    function avg(fn) { return five.reduce(function (a, i) { return a + fn(i); }, 0) / five.length; }
+    chain.forEach(function (e, j) {
+      if ((e.t === 'iso' || e.t === 'drive') && e.k !== 'transition') lastAct[e.p1] = j;
+      if ((e.t === 'drive' && e.k !== 'transition') || e.t === 'post') lastBig = j;
+    });
+    chain.forEach(function (e, j) {
+      var mx = mxAt[j], m = 1, tr = false;
+      // the ball handler's pending pressure / trap rides on the handler's next action
+      if (e.p1 && pend[e.p1] && /^(pass|drive|iso|post|reset)$/.test(e.t)) { m = pend[e.p1]; tr = !!pendTrap[e.p1]; delete pend[e.p1]; delete pendTrap[e.p1]; }
+      // off the ball: beaten backdoor on a cut, or the pass denied (one denial a possession)
+      if (e.t === 'pass' && !brk && hold != null && e.tm === t) {
+        var R = slotIdx(e.p2), dR = def(R, mx);
+        if (dR != null && e.k === 'cut') {
+          if (chance(st, DA.backdoor(dView(st, d, dR)))) { push({ t: 'deny', tm: t, p1: key(d, dR), p2: e.p2, k: 'backdoor' }, mx); shift(R, C.deny.backdoorShift); }
+        } else if (dR != null && !denied && /^(pass|find|swing|back|entry)$/.test(e.k) && chance(st, DA.denial(dView(st, d, dR), scheme))) {
+          denied = true; m *= C.deny.defl; shift(R, C.deny.shift);
+          push({ t: 'deny', tm: t, p1: key(d, dR), p2: e.p2, k: 'deny' }, mx);
+        }
+      }
+      push(e, mx, m, tr);
+      if (e.t === 'inbound' || e.t === 'pass') hold = e.p2;
+      else if (/^(adv|drive|iso|post|reset|use)$/.test(e.t)) hold = e.p1;
+      if (pendCover && e.t === 'use') { push(pendCover, mx); pendCover = null; }
+      // transition: does the defense get back?
+      if (e.t === 'adv' && e.k === 'push' && brk) {
+        var sp = five.map(function (i) { return eff(st, d, i, 'speed'); }).sort(function (a, b) { return b - a; });
+        var back = chance(st, DA.getBack({ speed: (sp[0] + sp[1]) / 2, aware: avg(function (i) { return dView(st, d, i).aware; }), energy: avg(function (i) { return st.energy[d][i]; }),
+          steal: z.entry && z.entry.k === 'steal', pusher: eff(st, t, slotIdx(e.p1), 'speed') }));
+        info.tback = back ? 1 : 0; shift(S, C.back.shift[info.tback]);
+        if (back) {
+          var bd = five.reduce(function (b, i) { var v = eff(st, d, i, 'speed') + dView(st, d, i).aware / 2; return b == null || v > b.v ? { i: i, v: v } : b; }, null).i;
+          info.back = bd;
+          push({ t: 'tdef', tm: t, p1: key(d, bd), p2: null, k: 'back' }, mx);
+        } else push({ t: 'tdef', tm: t, p1: null, p2: null, k: 'late' }, mx);
+      }
+      if (brk) return;
+      // a screen: switched (matchupPass) or covered
+      if (e.t === 'screen') {
+        var B = slotIdx(e.p2), Sc = slotIdx(e.p1), sw = (chain[j + 1] && chain[j + 1].t === 'switch' && chain[j + 1].p2 === e.p2) || (chain[j + 2] && chain[j + 2].t === 'switch' && chain[j + 2].p2 === e.p2);
+        var dB = def(B, mx), dS = def(Sc, mx);
+        if (sw || dB == null || dS == null) return;
+        var ov = oView(st, t, B), ev;
+        if (e.p2 === hold) {                                         // on the ball: pick-and-roll
+          var nb = nextBy(chain[j + 1] && chain[j + 1].t === 'use' ? j + 1 : j, e.p2);
+          var w = DA.coverage({ scheme: scheme, three: ov.three, threat: threat(st, t, B), mobility: lat(dView(st, d, dS)), lateClock: st.shotClock <= 4, canTrap: !!nb && nb.t === 'pass' });
+          var ks = Object.keys(w).filter(function (k) { return w[k] > 0; }), kind = ks[pickWeighted(st, ks.map(function (x, n) { return n; }), function (n) { return w[ks[n]]; })];
+          if (kind === 'trap') {
+            var esc = chance(st, DA.escape(ov, dView(st, d, dB), dView(st, d, dS))) ? 1 : 0, X = esc ? C.trap.clean : C.trap.messy;
+            pend[e.p2] = X.defl; pendTrap[e.p2] = 1;
+            if (S !== B) shift(S, X.shooter + (S === Sc ? X.roller : 0));
+            ev = { t: 'cover', tm: t, p1: key(d, dB), p2: e.p2, p3: key(d, dS), k: 'trap', r: esc };
+          } else {
+            var actor = kind === 'drop' || kind === 'hedge' ? dS : dB;
+            var r = chance(st, DA.navigate(kind, dView(st, d, actor), oView(st, t, Sc), ov)) ? 1 : 0, ef = C.effect[kind][r];
+            if (S === B) shift(S, sDrive ? ef.drive : ef.jump);
+            if (S === Sc) shift(S, ef.roll);
+            ev = { t: 'cover', tm: t, p1: key(d, actor), p2: e.p2, p3: key(d, actor === dB ? dS : dB), k: kind, r: r };
+          }
+        } else if (B === S) {                                        // off the ball: chasing the shooter over the screen
+          var rc = chance(st, DA.navigate('chase', dView(st, d, dB), oView(st, t, Sc), ov)) ? 1 : 0;
+          shift(S, C.effect.chase[rc][sDrive ? 'drive' : 'jump']);
+          ev = { t: 'cover', tm: t, p1: key(d, dB), p2: e.p2, p3: null, k: 'chase', r: rc };
+        }
+        if (ev) { if (chain[j + 1] && chain[j + 1].t === 'use' && chain[j + 1].p1 === e.p2) pendCover = ev; else push(ev, mx); }
+        return;
+      }
+      // on the ball: the duel on the player's last isolation / drive
+      if ((e.t === 'iso' || e.t === 'drive') && e.k !== 'transition' && lastAct[e.p1] === j) {
+        var P_ = slotIdx(e.p1), dP = def(P_, mx);
+        if (dP != null) {
+          var dvw = dView(st, d, dP), pr = DA.duel(oView(st, t, P_), dvw), u = rand(st), res = u < pr.beaten ? 'beaten' : u < pr.beaten + pr.contain ? 'contain' : null;
+          if (res) {
+            var nx = nextBy(j, e.p1);
+            if (res === 'beaten' && e.t === 'iso' && P_ === S && !sDrive && (!nx || nx.t !== 'drive')) res = 'separation';
+            else if (res === 'contain' && e.k === 'baseline') res = 'cutoff';
+            else if (res === 'contain' && nx && nx.t === 'pass' && dvw.pressure >= C.duel.pressureFrom) { res = 'pressure'; pend[e.p1] = (pend[e.p1] || 1) * C.duel.pressureDefl; }
+            dueled[e.p1] = res;
+            if (P_ === S) {
+              info.duelS = true; shift(S, C.duel.effect[res]);
+              if (res === 'beaten' || res === 'separation') info.maxQ = 2; else info.minQ = 1;
+            }
+            push({ t: 'duel', tm: t, p1: key(d, dP), p2: e.p1, k: res }, mx);
+          }
+        }
+      }
+      // help on the possession's last drive / double-team on its last post-up
+      if (j === lastBig) {
+        var Pb = slotIdx(e.p1), dPb = def(Pb, mx), post = e.t === 'post';
+        if (dPb == null) return;
+        var cands = five.filter(function (i) { return i !== dPb; }), mans = cands.map(function (i) { return manOf(i, mx); });
+        var hk = pickWeighted(st, cands.map(function (x, n) { return n; }), function (n) { return mans[n] == null ? 0.01 : DA.helperWeight(dView(st, d, cands[n]), oView(st, t, mans[n]), post); });
+        var h = cands[hk], hv = dView(st, d, h), obv = oView(st, t, Pb);
+        var hp = post ? DA.doubleChance({ scheme: scheme, post: (obv.lowPost + obv.strength) / 2, size: e.mm === 'size', threat: threat(st, t, Pb) })
+          : DA.helpChance({ scheme: scheme, duel: dueled[e.p1] || null, threat: threat(st, t, Pb), helper: hv });
+        if (chance(st, hp)) {
+          info.help = true;
+          push({ t: 'help', tm: t, p1: key(d, h), p2: e.p1, p3: key(d, dPb), k: post ? 'double' : 'help' }, mx);
+          if (Pb === S) {
+            shift(S, post ? C.double.onShot : C.help.onShot + C.help.rimQ * ((0.5 * hv.id + 0.3 * hv.blocks + 0.2 * hv.helpBlock) - 64) / 12);
+            if (sDrive) info.hd = h;
+          } else if (mans[hk] === S) {
+            // the ball goes to the man the helper left: the next defender rotates in time, or nobody does
+            info.kick = true;
+            var rotC = five.filter(function (i) { return i !== h && i !== dPb; });
+            var rot = rotC.reduce(function (b, i) { var v = dView(st, d, i), s2 = v.aware + lat(v) / 2; return b == null || s2 > b.s ? { i: i, s: s2 } : b; }, null).i;
+            var mates = st.on[t].filter(function (i) { return i !== S; });
+            var ok = chance(st, DA.rotation(dView(st, d, rot), { aware: avg(function (i) { return dView(st, d, i).aware; }), energy: avg(function (i) { return st.energy[d][i]; }),
+              comm: typeof (st.teams[d].coach || {}).datt === 'number' ? st.teams[d].coach.datt : 50 },
+              { passing: passingFactor(st, t, mates), spacing: mates.reduce(function (a, i) { return a + eff(st, t, i, 'threePoint'); }, 0) / mates.length }));
+            info.rot = ok ? 1 : 0; info.rotBy = rot;
+          } else shift(S, C.help.other);
+        } else if (Pb === S && sDrive && !post) shift(S, C.help.noHelp);
+      }
+    });
+    if (pendCover) push(pendCover, mxAt[mxAt.length - 1]);
+    if (info.rot === 1) push({ t: 'rot', tm: t, p1: key(d, info.rotBy), p2: sk, k: sDrive ? 'rotate' : 'closeout' }, at[at.length - 1]);
+    return { chain: out, mx: at, dm: dm, dt: dt, info: info };
+  }
+
   /* --- Deflections (version 6) -------------------------------------------------------
      The rules (odds, who gets a hand on it, outcome weights, the scramble) live in
      scripts/deflections.js; this runs them on the game state. narrate() has the
@@ -1448,7 +1645,7 @@
       rebound: attr(p, off ? 'offensiveRebounding' : 'defensiveRebounding'), height: p.h };
   }
   // -> null | { j (chain index), i (deflector), prim, pdef, from (passer / handler), ball (receiver / handler), pass, outcome }
-  function findDeflection(st, t, chain, mxAt) {
+  function findDeflection(st, t, chain, mxAt, dfs) {
     var D = Defl(), d = 1 - t;
     var scheme = { gamble: avgTen(st, d, 'gamble'), onBallPressure: avgTen(st, d, 'onBallPressure') };
     for (var j = 0; j < chain.length; j++) {
@@ -1459,9 +1656,12 @@
       var mxj = mxAt ? mxAt[j] : null;                                              // version 8: the matchups at that moment
       var prim = matchup(st, t, ball, mxj), pdef = pass ? matchup(st, t, a, mxj) : null;     // the receiver's / ball handler's man; the passer's man
       if (prim == null) continue;
-      if (!chance(st, D.probability(rule, defView(st, d, prim), offView(st, t, a, ball), scheme) * tz(st, 'tov'))) continue;   // league turnover tendency
+      var pr = D.probability(rule, defView(st, d, prim), offView(st, t, a, ball), scheme) * tz(st, 'tov');   // league turnover tendency
+      if (dfs) pr = Math.min(0.5, pr * dfs.dm[j] * P.v24.defl);                     // version 24: pressure, a trap, a denied pass
+      if (!chance(st, pr)) continue;
       var thief = pickWeighted(st, st.on[d], function (i) { return D.defenderWeight(defView(st, d, i), i === prim ? 'receiver' : i === pdef ? 'passer' : 'help', rule); });
-      return { j: j, i: thief, prim: prim, pdef: pdef, from: a, ball: ball, pass: pass, outcome: D.pickOutcome(function () { return rand(st); }) };
+      return { j: j, i: thief, prim: prim, pdef: pdef, from: a, ball: ball, pass: pass, outcome: D.pickOutcome(function () { return rand(st); }),
+        act: e.t === 'inbound' || e.t === 'iso' || e.t === 'post' ? e.t : e.t + ':' + (e.k || ''), trap: !!(dfs && dfs.dt[j]) };
     }
     return null;
   }
@@ -1533,7 +1733,8 @@
     st.stats[t][who].tov++;
     emit(st, { t: 'tov', tm: t, p1: key(t, who), k: dx.pass ? 'bad pass' : 'lost ball', v: st.stats[t][who].tov });
     st.stats[d][dx.i].stl++;
-    emit(st, { t: 'steal', tm: d, p1: key(d, dx.i), v: st.stats[d][dx.i].stl });
+    var se = emit(st, { t: 'steal', tm: d, p1: key(d, dx.i), v: st.stats[d][dx.i].stl });
+    if (st.v >= 24) { se.k = DefA().stealKind(dx.act, { strip: !dx.pass && dx.i === dx.prim, trap: dx.trap, scramble: kind === 'scramble' }); se.p2 = key(t, who); }   // version 24: what kind, from whom
     var rp = plr(st, d, recoverer), speed = rp.a && typeof rp.a.speed === 'number' ? rp.a.speed : 50;
     return changePossession(st, t, { live: true, offTO: true, transition: chance(st, fastBreak(st, D.transitionChance(kind, speed))), entry: { k: 'steal', i: recoverer } });
   }
@@ -1664,6 +1865,10 @@
     var hp = plr(st, t, handler);
     var tovP = (st.v >= 6 ? P.v6.turnover : P.turnover) * offTeam.coach.tov * (1 + (60 - (attr(hp, 'ballHandling') + attr(hp, 'pass')) / 2) / 160) * (1 + (55 - ment(hp, 'iq')) / 300) *
       (1 + (avgTen(st, d, 'gamble') - 40) / 300 + (avgTen(st, d, 'onBallPressure') - 50) / 400);
+    if (st.v >= 24) {                                                                  // version 24: the ball handler's own defender
+      var mn = guard(st, t, handler);
+      if (mn != null) tovP *= clamp(1 + 0.14 * ((eff(st, d, mn, 'perimeterDefense') + eff(st, d, mn, 'steal')) / 2 - 62) / 14 + 0.07 * (ten(plr(st, d, mn), 'onBallPressure') - 50) / 25, 0.7, 1.35) * P.v24.tov;
+    }
     if (tzOn(st, 'tov')) tovP *= tz(st, 'tov');                                       // league turnover tendency
     if (!heave && chance(st, tovP)) {
       run(st, Math.min(dur * between(st, 0.3, 0.9), st.clock));
@@ -1684,9 +1889,20 @@
       var defP = plr(st, d, df);
       if (chance(st, 0.18 + (50 - ment(defP, 'discipline')) / 400)) {
         // offensive foul (charge) instead
-        var offIdx = st.on[t][Math.floor(rand(st) * 5)];
+        var offIdx = st.on[t][Math.floor(rand(st) * 5)], drew = df, chg = null;
+        if (st.v >= 24) {
+          // version 24: a charge (the handler runs into a defender who takes it: the charge-takers) or an illegal screen (a screener, on the handler's man)
+          if (chance(st, P.v24.charge)) {
+            offIdx = handler; chg = { ch: 1 };
+            drew = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { var p = plr(st, d, st.on[d][sl]); return Math.pow(Math.max(5, ten(p, 'chargeDraw')) / 50, 2) * (0.6 + ment(p, 'iq') / 125); })];
+          } else {
+            var scr = st.on[t].filter(function (i) { return i !== handler; });
+            offIdx = scr[pickWeighted(st, [0, 1, 2, 3], function (k2) { return bigWeight(st, t, scr[k2]); })];
+            drew = guard(st, t, handler) != null ? guard(st, t, handler) : df;
+          }
+        }
         narrate(st, { end: 'offFoul', who: offIdx });
-        personalFoul(st, t, offIdx, 'offensive', key(d, df));
+        personalFoul(st, t, offIdx, 'offensive', key(d, drew), chg);
         st.stats[t][offIdx].tov++;
         emit(st, { t: 'tov', tm: t, p1: key(t, offIdx), k: 'offensive foul', v: st.stats[t][offIdx].tov });
         substitutions(st, t, 'foul');
@@ -1803,7 +2019,8 @@
           return Math.pow(attr(p, 'steal') / 50, 2) * (0.5 + ten(p, lost ? 'onBallPressure' : 'gamble') / 80) * (st.on[d][s] === man ? (lost ? SV.strip : 1.5) : 1);
         })];
         st.stats[d][thief16].stl++; st.stats[d][thief16].defl++;
-        emit(st, { t: 'steal', tm: d, p1: key(d, thief16), v: st.stats[d][thief16].stl });
+        var se16 = emit(st, { t: 'steal', tm: d, p1: key(d, thief16), v: st.stats[d][thief16].stl });
+        if (st.v >= 24) { se16.k = lost ? (thief16 === man ? 'strip' : 'pickpocket') : 'lane'; se16.p2 = key(t, who); }   // version 24: what kind, from whom
         return changePossession(st, t, { live: true, offTO: true, transition: chance(st, fastBreak(st, 0.55)), entry: { k: 'steal', i: thief16 } });
       }
     } else if (stealable && chance(st, st.v >= 7 ? P.v7.stealShare : st.v >= 6 ? P.v6.stealShare : P.stealShare)) {
@@ -2051,18 +2268,36 @@
       switched: !!info.switched, catchShoot: /catch-and-shoot/.test(type), alley: /alley/.test(type), iso: !!info.iso, self: SQ_SELF.test(type),
       forced: !!(plan && plan.forced), lateClock: !!ctx.lateClock, putback: !!ctx.putback, post: ctx.style === 'post' || (zone === 'close' && /hook|post|turnaround/.test(type)),
       drive: drive, star: share > A.from ? share - A.from : 0 };
-    var r = M.assess(look, off, def);
-    if (chance(st, r.brk)) {
+    // version 24: the defensive actions of the possession (defensePass) — after help, a missed rotation leaves
+    // the shooter wide open; otherwise they shift the contest and bound it (contained: at least a contest and no
+    // breakdown; beaten: never a heavy contest; a closeout in time: at least a contest), and rule out the breakdowns
+    // they contradict
+    var dv = st.v >= 24 ? info.dv || null : null;
+    if (dv && dv.rot === 0) return { q: 0, brk: { k: 'rotate', df: dv.rotBy } };
+    if (st.v >= 24) look.dx = (dv ? dv.dx : 0) + (P.v24.base[g] || 0);
+    var r = M.assess(look, off, def), brkP = r.brk;
+    if (dv) {
+      var k0 = Object.keys(r.kinds).reduce(function (a, k) { return a + r.kinds[k]; }, 0);
+      if (dv.rot === 1) { delete r.kinds.help; delete r.kinds.closeout; }
+      if (dv.tback === 1) delete r.kinds.transition;
+      var k1 = Object.keys(r.kinds).reduce(function (a, k) { return a + r.kinds[k]; }, 0);
+      brkP = k0 ? brkP * k1 / k0 : 0;
+      if (dv.tback === 0) brkP = Math.min(0.5, brkP * DefA().CONFIG.back.brk[0]);
+      if (dv.minQ >= 1 || dv.rot === 1) brkP = 0;                  // the shooter's own defender stayed in front, or the rotation got there: no breakdown
+    }
+    if (chance(st, brkP)) {
       var ks = Object.keys(r.kinds), k = ks[pickWeighted(st, ks.map(function (x, j) { return j; }), function (j) { return r.kinds[ks[j]]; })];
       return { q: 0, brk: { k: k, df: defIdx } };
     }
     var u = rand(st), q = 0, acc = r.p[0];
     while (q < 3 && u >= acc) { q++; acc += r.p[q]; }
+    if (dv) q = Math.max(dv.rot === 1 ? Math.max(1, dv.minQ) : dv.minQ, Math.min(dv.maxQ, q));   // a closeout in time: never wide open
     return { q: q, brk: null };
   }
 
   function shoot(st, t, opts, putbackIdx) {
     var d = 1 - t;
+    if (st.v >= 24) st.ctx.dv = null;                    // version 24: set by narrate's defensive actions for this shot only
     var ctx = { transition: st.ctx.transition, lateClock: opts.lateClock, putback: putbackIdx != null, heave: opts.heave };
     // version 2: the two-stage pipeline picks the shooter and the look (putbacks and heaves skip it)
     var plan = st.v >= 2 && putbackIdx == null && !opts.heave ? runPlay(st, t, ctx) : null;
@@ -2110,12 +2345,18 @@
       if (!st.ctx.sq && sq.brk) emit(st, { t: 'brk', tm: t, p1: sq.brk.df != null ? key(d, sq.brk.df) : null, p2: key(t, shIdx), k: sq.brk.k });
       st.ctx.sq = null;
       ctx.q = sq.q;
+      var dv = st.v >= 24 ? st.ctx.dv : null;
+      if (st.v >= 24) st.ctx.helpOrb = !!(dv && dv.help);
       // what the play-by-play calls it agrees with the contest
       if (sq.q != null && sq.q <= 1 && /^contested /.test(shown)) shown = value === 3 ? 'three-point jump shot' : 'jump shot';
       else if (sq.q === 3 && (shown === 'jump shot' || shown === 'three-point jump shot')) shown = value === 3 ? 'contested three-pointer' : 'contested jump shot';
     }
     // block?
     var bk = st.v >= 12 ? blockers(st, t, d, shIdx, zone) : null;
+    if (bk && dv && (zone === 'rim' || zone === 'close')) {
+      // version 24: the help defender who came over, the defender back in transition: the likelier blockers (the chance is the group's)
+      bk.c = bk.c.map(function (w, sl) { var i = st.on[d][sl]; return w * (i === dv.hd ? DefA().CONFIG.helpBlock : 1) * (ctx.transition && i === dv.back ? DefA().CONFIG.back.block : 1); });
+    }
     var blockP = bk ? Math.min(P.v12.cap, P.v12.base[zone] * bk.strength * (/dunk/.test(type) ? P.v12.dunk : 1) * (st.v >= 21 ? P.v21.block : 1))
       : P.block[zone] * avgBlock(st, d) * (/dunk/.test(type) ? 0.45 : 1);
     if (sq) blockP = Math.min(P.v12.cap * 1.5, blockP * SQ().blockFactor(sq.q));        // version 23: by the contest
@@ -2133,7 +2374,8 @@
     // version 8: one defensive reaction that follows from what actually happened (before the shot line)
     if (sq) {
       // version 23: the defensive reaction follows the contest (decided before the shot), never the result
-      var rq = quality23Reaction(st, t, shIdx, zone, type, sq, passer);
+      // (version 24: not after the shooter's own duel or a helper's contest, which already said it)
+      var rq = dv && (dv.duelS || dv.hd != null) ? null : quality23Reaction(st, t, shIdx, zone, type, sq, passer);
       if (rq) emit(st, { t: 'react', tm: t, p1: key(d, defIdx), p2: key(t, shIdx), k: rq });
     } else if (st.v >= 8 && Match() && !fouled && !ctx.putback && !opts.heave && !ctx.transition) {
       var nx = st.ctx.nx || { iso: {}, scr: {} }, jump = /mid|long|three|corner3|deep3/.test(zone), om = offM(st, t, shIdx), dm = defM(st, d, defIdx);
@@ -2151,7 +2393,8 @@
       personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
       st.ctx.deferTech = false;
       substitutions(st, d, 'foul');
-      emit(st, { t: 'shotFouled', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined });
+      emit(st, { t: 'shotFouled', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined,
+        hd: dv && dv.hd != null ? key(d, dv.hd) : undefined });
       if (st.ctx.pendTech) { var ptq = st.ctx.pendTech; st.ctx.pendTech = null; technical(st, ptq); }
       var lastMiss = freeThrows(st, t, shIdx, value);
       return afterFreeThrows(st, t, lastMiss);
@@ -2162,7 +2405,7 @@
       var assistKey = null, astVal = null;
       if (passer != null) { st.stats[t][passer].ast++; assistKey = key(t, passer); astVal = st.stats[t][passer].ast; }
       addPoints(st, t, value, shIdx, { paint: loc.d <= 8 });
-      emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), p2: assistKey, st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 1, pts: value, v: s.pts, v2: astVal, k: fouled ? 'and-one' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined });
+      emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), p2: assistKey, st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 1, pts: value, v: s.pts, v2: astVal, k: fouled ? 'and-one' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined, hd: dv && dv.hd != null ? key(d, dv.hd) : undefined });
       if (fouled) {
         personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
         substitutions(st, d, 'foul');
@@ -2171,12 +2414,13 @@
       }
       return changePossession(st, t, { made: true });
     }
-    emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 0, pts: 0, v: s.pts, k: blocked ? 'blocked' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined });
+    emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 0, pts: 0, v: s.pts, k: blocked ? 'blocked' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined, hd: dv && dv.hd != null ? key(d, dv.hd) : undefined });
     if (blocked) {
       var blk = bk ? st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { return bk.c[sl]; })]
         : st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { var p = plr(st, d, st.on[d][sl]); return Math.pow(attr(p, 'blocks') / 50, 2.4) * (0.4 + ten(p, 'helpBlock') / 70); })];
       st.stats[d][blk].blk++;
-      emit(st, { t: 'block', tm: d, p1: key(d, blk), v: st.stats[d][blk].blk });
+      var be2 = emit(st, { t: 'block', tm: d, p1: key(d, blk), v: st.stats[d][blk].blk });
+      if (dv && ctx.transition && blk === dv.back && dv.tback === 1) be2.k = 'chase';     // version 24: the defender who got back
     }
     return afterMiss(st, t);
   }
