@@ -85,6 +85,7 @@
 
   /**
    * look: { zone, type, transition, kick, offScreen, switched, catchShoot, alley, iso, self, forced, lateClock, putback, post, drive, star }
+   *   (dx: engine version 24, the latent shift from the possession's defensive actions, + tighter; absent before)
    *   (star: usage share over 1.2 × the floor's average, inside only; 0 otherwise)
    * off:  { creation 0..1, iq, spacing (avg Three-Point of the other four), passing (≈0.6..1.5), move (0.1..0.95), coach (1–100) }
    * def:  { onBall (the matched defender's rating for this look), note (mismatch kind | null), unit (the five's avg for this look),
@@ -118,6 +119,7 @@
     if (look.putback) c += L.putback;
     if (look.post) c += L.post;
     if (look.star) c += L.star * look.star;
+    if (look.dx) c += look.dx;                       // engine version 24: the possession's defensive actions (scripts/defense-actions.js)
     // the scheme
     var sc = S[g] || 0;
     if (look.drive) sc += S.drive;

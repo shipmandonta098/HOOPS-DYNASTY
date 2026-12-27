@@ -49,7 +49,8 @@
   function speedLabel(s) { return SPEED_LABEL[s] || s + '×'; }
   function parseSpeed(v) { if (v === 'real') return 'real'; var n = Number(v); return SPEEDS.indexOf(n) !== -1 ? n : 1; }
   // play-by-play commentary between the statistical events (engine version 4)
-  var COMMENTARY = { inbound: 1, adv: 1, pass: 1, drive: 1, screen: 1, use: 1, post: 1, iso: 1, reset: 1, switch: 1, react: 1 };   // switch / react: version 8
+  var COMMENTARY = { inbound: 1, adv: 1, pass: 1, drive: 1, screen: 1, use: 1, post: 1, iso: 1, reset: 1, switch: 1, react: 1,   // switch / react: version 8
+    cover: 1, duel: 1, help: 1, rot: 1, deny: 1, tdef: 1 };   // version 24: defensive actions (quick beats; possession stays with the offense)
   var TABS = [['pregame', 'Pregame'], ['summary', 'Summary'], ['pbp', 'Play-by-Play'], ['box', 'Box Score'], ['team', 'Team Stats']];
   var prefs = { speed: 1 };
   try { prefs.speed = parseSpeed(localStorage.getItem('hoopsDynasty.liveSpeed')); } catch (e) { /* storage blocked */ }

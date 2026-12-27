@@ -311,7 +311,7 @@ var s22b = E.create(L0.save, firstGame); s22b.v = 22; E.run(s22b, 'end');
 ok(JSON.stringify(s22a.events) === JSON.stringify(s22b.events) && s22a.events.every(function (e) { return e.q === undefined && e.t !== 'brk' && e.o === undefined; }), 'I a version 22 game replays identically, with no contest levels, breakdowns or open passes');
 var s23a = E.create(L0.save, firstGame); E.run(s23a, 'end');
 var s23b = E.restore(JSON.parse(JSON.stringify(E.snapshot(L0.save, firstGame)))); E.run(s23b, 'end');
-ok(E.VERSION === V && JSON.stringify(s23a.events) === JSON.stringify(s23b.events) && JSON.stringify(s23a.events) !== JSON.stringify(s22a.events), 'I a version 23 game is deterministic, restores identically from its stored snapshot, and differs from 22');
+ok(E.VERSION >= V && JSON.stringify(s23a.events) === JSON.stringify(s23b.events) && JSON.stringify(s23a.events) !== JSON.stringify(s22a.events), 'I a version 23 game is deterministic, restores identically from its stored snapshot, and differs from 22');
 var keys = {}, all = true;
 L0.save.teams.forEach(function (t) {
   var c = C.forTeam(L0.save, t.id), sys = C.defenseSystem(c);
