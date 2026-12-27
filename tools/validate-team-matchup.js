@@ -115,7 +115,7 @@ console.log('B) stats against the box scores');
   });
   ok(!allBad.length, 'ranks: 1 = most points / lowest defensive rating / fewest turnovers; style stats high → low ' + allBad.join(','));
   var style = st.rows.filter(function (r) { return r.better === 0; });
-  ok(style.map(function (r) { return r.id; }).join() === 'tpa,bench,pace,tpar,astRate,sqFgWo,sqFgOp,sqFgCt,sqFgHc' && style.every(function (r) { return r.edge === null; }), 'style stats (3PA, bench, pace, 3PA rate, assisted FG%, opponent FG% by contest level) never get an edge');
+  ok(style.map(function (r) { return r.id; }).join() === 'tpa,bench,pace,tpar,astRate,sqFgWo,sqFgOp,sqFgCt,sqFgHc,dtHelp,dtClo' && style.every(function (r) { return r.edge === null; }), 'style stats (3PA, bench, pace, 3PA rate, assisted FG%, opponent FG% by contest level, help rotations, closeouts) never get an edge');
   // edge threshold
   var edgeBad = 0, edges = 0;
   s.teams.forEach(function (t) {

@@ -221,7 +221,7 @@
       ]);
     });
     return el('div', { class: 'st-scroll tc-scroll' }, [el('table', { class: 'tc-table tm-table tm-stats' }, [
-      el('caption', { class: 'tc-caption', text: group === 'advanced' ? 'Advanced' : group === 'defense' ? 'Shot defense (per game)' : 'Traditional (per game)' }),
+      el('caption', { class: 'tc-caption', text: group === 'advanced' ? 'Advanced' : group === 'defense' ? 'Shot defense (per game)' : group === 'tracking' ? 'Defensive tracking (per game)' : 'Traditional (per game)' }),
       el('thead', null, [el('tr', null, [sortTh(group, 'label', 'Stat', sort),
         sortTh(group, 'rankA', names.aShort, sort, 'is-a tm-num', names.a + '’s league rank'),
         sortTh(group, 'rankB', names.bShort, sort, 'is-b tm-num', names.b + '’s league rank'),
@@ -261,6 +261,14 @@
       'Opponent FG% by level is a style stat: how open a shot is depends on the defense, whether it falls on the shooter.' });
   }
 
+  // defensive tracking coverage: games with the defensive actions (engine version 24+) out of the view's games
+  function dtNote(s) {
+    var full = s.a.dtGames === s.a.g && s.b.dtGames === s.b.g;
+    return el('p', { class: 'tc-note', text: 'Defensive tracking counts what the defenders did on every possession. ' +
+      (full ? '' : 'It covers the games played since the defensive actions were added: ' + s.a.dtGames + ' of ' + s.a.g + ' and ' + s.b.dtGames + ' of ' + s.b.g + ' games here. ') +
+      'Help rotations and closeouts are style stats: they follow the scheme as much as the defense.' });
+  }
+
   function statsTab(save, a, b, f, names) {
     var res = M().stats(save, a, b, f), sorts = f && f.sort || {};
     if (!res) return [el('p', { class: 'tc-empty', text: 'No statistics available.' })];
@@ -270,7 +278,7 @@
     var small = s.a.g < 5 || s.b.g < 5;
     var body = !s.a.g && !s.b.g ? [el('p', { class: 'tc-empty', text: 'No completed games in this view yet.' })]
       : [statsTable(res, 'traditional', names, sorts.traditional), statsTable(res, 'advanced', names, sorts.advanced),
-        statsTable(res, 'defense', names, sorts.defense), sqNote(s)];
+        statsTable(res, 'defense', names, sorts.defense), sqNote(s), statsTable(res, 'tracking', names, sorts.tracking), dtNote(s)];
     return [
       block('Statistical comparison', 'From completed games only. Rank is among all ' + res.teams + ' teams in the same view (1st = best; ↓ = lower is better). Style stats such as pace and 3PA rate are ranked high to low and never called better or worse. An edge needs a gap of at least ' + M().CONFIG.edgeSD + ' league standard deviations.', [
         filterBar(save, f),

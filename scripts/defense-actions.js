@@ -20,6 +20,7 @@
      denial() / backdoor()   off-ball: denying a pass, getting beaten backdoor
      getBack()    transition defense: getting back to stop the break
      stealKind()  what kind of steal it was (from the action the defense took it on)
+     tally(events, v)   one finished game's defensive tracking statistics (below)
 
    Effects are shifts of the shot-quality latent score (scripts/shot-quality.js;
    positive = tighter) for the player who ends up shooting, deflection-chance
@@ -188,6 +189,62 @@
     help: ['help', 'double'], rot: ['closeout', 'rotate'], deny: ['deny', 'backdoor'], tdef: ['back', 'late'],
     steal: ['strip', 'pickpocket', 'lane', 'lob', 'entry', 'outlet', 'inbound', 'drive', 'post', 'trap', 'loose'] };
 
-  return { VERSION: 1, CONFIG: CONFIG, KINDS: KINDS, coverage: coverage, navigate: navigate, escape: escape, duel: duel, helpChance: helpChance,
+  /* --- defensive tracking statistics (from the engine's events; version 24+) ----------------------
+     Counts per player, in STAT_KEYS order, each credited only to the player the event names:
+       defl  deflections: every deflection (defl p1) plus every steal that didn't come from one
+             (the box score's DEFL, by construction)
+       con   contests: field-goal attempts the player defended (shot df) at a contested or heavily
+             contested level, plus the shots the player came over to contest as the help (shot hd)
+       sd    shots defended: field-goal attempts with the player as the defender of record (heaves,
+             which carry no contest level, aren't counted); sdm: those made
+       stl   steals (the box score's); chg: charges drawn (foul ch, p2); blk: blocks (the box score's)
+       help  help rotations: came over on a drive or sent the double-team on a post-up (help p1)
+       clo   closeouts: rotated to the shooter in time after the help (rot p1)
+       brk   breakdowns charged: the defender a breakdown names (brk p1)
+     Forced turnovers = steals + charges drawn (a turnover names no defender, so nothing else can be
+     credited). A field-goal attempt is a 'shot' event (made and-ones included); a shot missed while
+     fouled isn't one. -> { p: [[counts | null per box slot], [...]], t: [team counts, team counts] }
+     (team = its players' sums, plus breakdowns that name no defender), or null before version 24. */
+  var STAT_KEYS = ['defl', 'con', 'sd', 'sdm', 'stl', 'chg', 'blk', 'help', 'clo', 'brk'];
+  function zeros() { return STAT_KEYS.map(function () { return 0; }); }
+  function tally(events, v) {
+    if (!(v >= 24) || !Array.isArray(events)) return null;
+    var K = {}; STAT_KEYS.forEach(function (k, i) { K[k] = i; });
+    var p = [[], []], t = [zeros(), zeros()], lastDefl = {};
+    function add(key, k, n) {
+      if (key == null) return;
+      var x = String(key).split(':'), side = +x[0], slot = +x[1];
+      if (side !== 0 && side !== 1 || !(slot >= 0)) return;
+      var row = p[side][slot] || (p[side][slot] = zeros());
+      row[K[k]] += n || 1; t[side][K[k]] += n || 1;
+    }
+    events.forEach(function (e) {
+      switch (e.t) {
+        case 'defl': add(e.p1, 'defl'); lastDefl[e.p1] = e.pos; break;
+        case 'steal':
+          add(e.p1, 'stl');
+          if (lastDefl[e.p1] === e.pos && e.pos != null) delete lastDefl[e.p1]; else add(e.p1, 'defl');   // a steal off its own deflection counts once
+          break;
+        case 'block': add(e.p1, 'blk'); break;
+        case 'help': add(e.p1, 'help'); break;
+        case 'rot': add(e.p1, 'clo'); break;
+        case 'brk': if (e.p1) add(e.p1, 'brk'); else if (e.tm === 0 || e.tm === 1) t[1 - e.tm][K.brk]++; break;
+        case 'foul': if (e.ch && e.p2) add(e.p2, 'chg'); break;
+        case 'shot':
+          if (e.z === 'heave' || e.q == null) break;
+          if (e.df) { add(e.df, 'sd'); if (e.r) add(e.df, 'sdm'); if (e.q >= 2) add(e.df, 'con'); }
+          if (e.hd && e.hd !== e.df) add(e.hd, 'con');
+          break;
+      }
+    });
+    return { p: p.map(function (side) { var out = []; for (var i = 0; i < side.length; i++) out.push(side[i] || null); return out; }), t: t };
+  }
+  /** Derived values of summed counts (an object by STAT_KEYS): forced turnovers and opponent FG% when defending. */
+  function derive(c) {
+    return { fto: c.stl + c.chg, dfgPct: c.sd > 0 ? c.sdm / c.sd : null };
+  }
+  function toObject(arr, from) { var o = {}; STAT_KEYS.forEach(function (k, i) { o[k] = arr ? arr[(from || 0) + i] || 0 : 0; }); return o; }
+
+  return { VERSION: 1, CONFIG: CONFIG, KINDS: KINDS, STAT_KEYS: STAT_KEYS, tally: tally, derive: derive, toObject: toObject, coverage: coverage, navigate: navigate, escape: escape, duel: duel, helpChance: helpChance,
     doubleChance: doubleChance, helperWeight: helperWeight, rotation: rotation, denial: denial, backdoor: backdoor, getBack: getBack, stealKind: stealKind };
 });
