@@ -160,7 +160,9 @@ ok(fb2.fb > B0.fb * 1.6 && fb0.fb === 0, 'Fast Break Tendency (' + f(fb0.fb) + '
 
 var is2 = run('iso2', { tendIso: 2 }), is0 = run('iso0', { tendIso: 0 });
 ok(is2.pull > B0.pull * 1.5 && is2.ast < B0.ast && is0.pull < B0.pull * 0.5, 'Isolation Tendency: pull-ups and stepbacks ' + f(is0.pull) + ' / ' + f(B0.pull) + ' / ' + f(is2.pull) + ', assists ' + f(is2.ast) + ' at 2.00');
-ok(is2.ortg <= B0.ortg + 1.5, 'more isolation isn’t more efficient (offensive rating ' + f(B0.ortg) + ' → ' + f(is2.ortg) + ')');
+// efficiency on 3× the sample: a 150-game offensive rating moves ±1 on noise alone
+var bigS = games.slice(0, 3 * N), isB0 = measure({}, bigS), isB2 = measure({ tendIso: 2 }, bigS);
+ok(isB2.ortg <= isB0.ortg + 1.5, 'more isolation isn’t more efficient (offensive rating ' + f(isB0.ortg) + ' → ' + f(isB2.ortg) + ' over ' + bigS.length + ' games)');
 
 console.log('D. Game length, teams and players');
 var q10 = clone(save); q10.league.rules.quarterMinutes = 10;
