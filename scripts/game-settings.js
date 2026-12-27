@@ -403,6 +403,25 @@
       el('button', { class: 'hd-btn', type: 'button', 'data-app-settings': '', text: 'Theme & text size' })
     ]));
 
+    /* --- Play-by-Play Style (this dynasty; saved right away; scripts/pbp-broadcast.js) --- */
+    if (window.HDBroadcast) {
+      var Bc = window.HDBroadcast, cur = Bc.style(save), styleSel = el('select', { class: 'hd-select', id: id + '-pbp-style', 'data-pbp-style': '', 'aria-labelledby': id + '-h-pbp', 'aria-describedby': id + '-pbp-style-detail' },
+        Object.keys(Bc.STYLES).map(function (k) { return el('option', { value: k, text: Bc.STYLES[k].label, selected: k === cur }); }));
+      container.appendChild(el('section', { class: 'hd-panel gs-panel gss-display gss-pbp', 'aria-labelledby': id + '-h-pbp' }, [
+        el('div', null, [
+          el('h2', { class: 'hd-eyebrow', id: id + '-h-pbp', text: 'Play-by-Play Style' }),
+          el('p', { class: 'gss-display-text', id: id + '-pbp-style-detail', text: Bc.STYLES[cur].detail + ' Both styles show the same plays and stats.' })
+        ]),
+        el('div', { class: 'hd-select-wrap' }, [styleSel])
+      ]));
+      styleSel.addEventListener('change', function () {
+        if (busy) { styleSel.value = cur; return; }
+        var copy = window.HDDynasty.editableCopy(save);
+        copy.display = Object.assign({}, copy.display, { pbpStyle: styleSel.value });
+        persist(copy, 'Play-by-Play Style: ' + Bc.STYLES[styleSel.value].label + '.');
+      });
+    }
+
     /* --- Commissioner Mode (saved right away; scripts/commissioner-ui.js) --- */
     if (window.HDCommissionerUI) {
       container.appendChild(window.HDCommissionerUI.settingsSection(save, {
