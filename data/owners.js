@@ -106,7 +106,8 @@
     owner('own-040', 'fr-040', 'Nicole Tran-Hayes',     'Managing Partner',         'balanced',             60, 70, 56, [1, 4, 0, 3], 'F'),
     owner('own-041', 'fr-041', 'Frank Wozniak',         'Principal Owner',          'business-oriented',    42, 72, 30, [0, 2, 5, 0], 'M'),
     owner('own-042', 'fr-042', 'Monique Abernathy',     'Founding Owner',           'patient-builder',      54, 80, 52, [5, 4, 0, 4], 'F'),
-    owner('own-043', 'fr-043', 'Harold Vance III',      'Chairman',                 'balanced',             66, 62, 64, [0, 3, 5, 0], 'M')
+    owner('own-043', 'fr-043', 'Harold Vance III',      'Chairman',                 'balanced',             66, 62, 64, [0, 3, 5, 0], 'M'),
+    owner('own-044', 'fr-044', 'Celeste Marrero-Quinn', 'Founding Owner',           'championship-driven',  78, 52, 74, [2, 4, 0, 2], 'F')
   ];
 
   OWNERS.forEach(function (o) { Object.freeze(o.traits); Object.freeze(o.portrait); Object.freeze(o); });
