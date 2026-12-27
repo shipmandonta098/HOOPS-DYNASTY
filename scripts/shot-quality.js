@@ -10,6 +10,10 @@
      blockFactor(q) / foulFactor(q)   contest level × block / shooting-foul chance
      SCHEMES                the coaches' defensive schemes (HDCoaches.defenseSystem picks one)
      LEVELS                 ['wide open', 'open', 'contested', 'heavily contested']
+     tally(events)          one finished game's defensive tallies (opponent attempts / makes by shot
+                            group and level, per team); summary(tally) the numbers the Stats section,
+                            Team Comparisons and View Matchup show (game records keep the tally in
+                            extra.sq; see scripts/game-log.js)
 
    Contest level q: 0 wide open, 1 open, 2 contested, 3 heavily contested. It comes
    from the interaction of the offense's execution with the defense on the floor,
@@ -147,5 +151,44 @@
   function blockFactor(q) { return q == null ? 1 : CONFIG.block[q]; }
   function foulFactor(q) { return q == null ? 1 : CONFIG.foul[q]; }
 
-  return { VERSION: 1, CONFIG: CONFIG, LEVELS: LEVELS, SCHEMES: SCHEMES, assess: assess, group: group, makeEdge: makeEdge, blockFactor: blockFactor, foulFactor: foulFactor };
+  /* --- shot defense statistics (from the engine's events) -----------------------------------------
+     A team's defensive tally is 24 counts: for each shot group (inside, mid, three) and contest level
+     (0–3), the opponent's field-goal attempts and makes: index (g × 4 + q) × 2 (+1 for makes).
+     Attempts are the box score's: every 'shot' event (made and-ones included); a shot missed while
+     fouled isn't a field-goal attempt, and heaves carry no contest level, so neither is counted. */
+  var GROUPS = ['inside', 'mid', 'three'];
+  function slot(g, q) { return (GROUPS.indexOf(g) * 4 + q) * 2; }
+  /** One finished game's tallies -> [allowed by team 0, allowed by team 1], or null when no shot had a level (before version 23). */
+  function tally(events) {
+    var out = [blank(), blank()], any = false;
+    (events || []).forEach(function (e) {
+      if (e.t !== 'shot' || e.q == null || (e.tm !== 0 && e.tm !== 1)) return;
+      var i = slot(group(e.z), e.q), d = out[1 - e.tm];
+      d[i]++; if (e.r) d[i + 1]++;
+      any = true;
+    });
+    return any ? out : null;
+  }
+  function blank() { var a = []; for (var i = 0; i < 24; i++) a.push(0); return a; }
+  function addTally(into, a) { for (var i = 0; i < 24; i++) into[i] += a[i] || 0; return into; }
+  /**
+   * A defensive tally summed over games -> { att[q], made[q] (all groups), fga, open3 (wide-open + open
+   * threes), uncInside (wide-open rim / close attempts), byGroup{ inside|mid|three: { att[q], made[q] } } }.
+   */
+  function summary(a) {
+    var r = { att: [0, 0, 0, 0], made: [0, 0, 0, 0], fga: 0, open3: 0, uncInside: 0, byGroup: {} };
+    GROUPS.forEach(function (g) {
+      var x = r.byGroup[g] = { att: [0, 0, 0, 0], made: [0, 0, 0, 0] };
+      for (var q = 0; q < 4; q++) {
+        var i = slot(g, q), n = a[i] || 0, m = a[i + 1] || 0;
+        x.att[q] = n; x.made[q] = m; r.att[q] += n; r.made[q] += m; r.fga += n;
+      }
+    });
+    r.open3 = r.byGroup.three.att[0] + r.byGroup.three.att[1];
+    r.uncInside = r.byGroup.inside.att[0];
+    return r;
+  }
+
+  return { VERSION: 1, CONFIG: CONFIG, LEVELS: LEVELS, SCHEMES: SCHEMES, assess: assess, group: group, makeEdge: makeEdge, blockFactor: blockFactor, foulFactor: foulFactor,
+    GROUPS: GROUPS, tally: tally, blankTally: blank, addTally: addTally, summary: summary };
 });
