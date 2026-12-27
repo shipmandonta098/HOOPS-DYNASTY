@@ -22,10 +22,11 @@
   'use strict';
   var node = typeof module === 'object' && module.exports;
   var api = factory(function () { return node ? require('./game-engine.js') : root.HDEngine; },
-    function () { return node ? require('./shot-quality.js') : root.HDShotQuality; });
+    function () { return node ? require('./shot-quality.js') : root.HDShotQuality; },
+    function () { return node ? require('./defense-actions.js') : root.HDDefense; });
   if (node) module.exports = api;
   else root.HDGameLog = api;
-})(typeof self !== 'undefined' ? self : this, function (Engine, ShotQuality) {
+})(typeof self !== 'undefined' ? self : this, function (Engine, ShotQuality, Defense) {
   'use strict';
 
   var VERSION = 1;
@@ -86,7 +87,7 @@
   /** Permanent record from a finished engine state. */
   function pack(st, opts) {
     opts = opts || {};
-    var x = st.extra, SQ = ShotQuality(), sq = SQ && SQ.tally ? SQ.tally(st.events) : null;
+    var x = st.extra, SQ = ShotQuality(), sq = SQ && SQ.tally ? SQ.tally(st.events) : null, DF = Defense(), dt = DF && DF.tally ? DF.tally(st.events, st.v) : null;
     return {
       id: st.gameId, v: st.v, seasonYear: st.seasonYear, phase: st.phase, date: st.date,
       score: st.score.slice(), periods: st.periodScores.map(function (l) { return l.map(function (v) { return v || 0; }); }),
@@ -103,7 +104,8 @@
       }),
       extra: Object.assign({ paint: x.paint, fastBreak: x.fastBreak, second: x.second, bench: x.bench, offTO: x.offTO, largest: x.largest, leadChanges: x.leadChanges, ties: x.ties, teamReb: x.teamReb },
         st.coachTech ? { coachTech: st.coachTech.slice() } : {},         // coach technicals: engine version 10+
-        sq ? { sq: sq } : {}),                                           // shot defense tallies: engine version 23+ (scripts/shot-quality.js)
+        sq ? { sq: sq } : {},                                            // shot defense tallies: engine version 23+ (scripts/shot-quality.js)
+        dt ? { dt: dt } : {}),                                           // defensive tracking: engine version 24+ (scripts/defense-actions.js tally)
       manual: !!opts.manual,
       seed: st.snapshot || null
     };
@@ -154,6 +156,7 @@
       tot.bench = x.bench[t]; tot.offTO = x.offTO[t]; tot.largestLead = x.largest[t];
       tot.coachTech = x.coachTech ? x.coachTech[t] : null;
       tot.sqAllowed = x.sq ? x.sq[t] : null;                       // the opponent's attempts / makes by contest level (version 23+)
+      tot.dt = x.dt ? x.dt.t[t] : null;                            // defensive tracking counts (HDDefense.STAT_KEYS; version 24+)
     }
     return tot;
   }

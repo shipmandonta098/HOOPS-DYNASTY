@@ -3,6 +3,9 @@
    Four season-by-season tables (Per Game, Totals, Per 36, Advanced) in the
    Basketball-Reference organisation, styled as Hoops Dynasty. All numbers
    come from scripts/career-stats.js. Styles: styles/career-stats.css.
+   A fifth, Defense (per game), comes from the defensive tracking of
+   scripts/league-stats.js (playerDefense / defenseLine; engine version 24+):
+   shown once the player has a tracked game, "—" for seasons without one.
    ========================================================================== */
 (function () {
   'use strict';
@@ -97,6 +100,50 @@
     } }
   ];
 
+  // defensive tracking, per tracked game (row.line.dt from league-stats.js; null = no tracked game → "—").
+  // [.., noHigh]: lower is better or volume, never marked as a career high
+  function dtc(k, lbl, title, get, fmt, noHigh) { return [k, lbl, title, function (L) { return L.dt ? get(L.dt) : null; }, fmt, null, !!noHigh]; }
+  var DEF_TABLE = { id: 'defense', title: 'Defense', cols: function () {
+    return [
+      dtc('dtG', 'G', 'Games with defensive tracking (played since the defensive actions were added)', function (d) { return d.g; }, int, true),
+      dtc('dtMp', 'MP', 'Minutes per tracked game', function (d) { return d.min / d.g; }, dec1, true),
+      dtc('defl', 'DEFL', 'Deflections per game: passes and dribbles tipped, steals included', function (d) { return d.perGame.defl; }, dec1),
+      dtc('con', 'CONT', 'Contests per game: shots defended at a contested or heavily contested level, plus shots contested as the help', function (d) { return d.perGame.con; }, dec1),
+      dtc('sd', 'SD', 'Shots defended per game: field-goal attempts with this player as the defender of record', function (d) { return d.perGame.sd; }, dec1, true),
+      dtc('dfgPct', 'DFG%', 'Opponent field goal percentage on the shots defended', function (d) { return d.dfgPct; }, pct3, true),
+      dtc('fto', 'FTO', 'Forced turnovers per game: steals + charges drawn', function (d) { return d.ftoPg; }, dec1),
+      dtc('stl', 'STL', 'Steals per game', function (d) { return d.perGame.stl; }, dec1),
+      dtc('blk', 'BLK', 'Blocks per game', function (d) { return d.perGame.blk; }, dec1),
+      dtc('chg', 'CHG', 'Charges drawn per game', function (d) { return d.perGame.chg; }, dec1),
+      dtc('help', 'HELP', 'Help rotations per game: came over on a drive or sent the double-team on a post-up', function (d) { return d.perGame.help; }, dec1),
+      dtc('clo', 'CLO', 'Closeouts per game: rotated to the shooter in time after the help', function (d) { return d.perGame.clo; }, dec1),
+      dtc('brk', 'BRK', 'Breakdowns charged per game: missed rotation or assignment, late closeout, lost on a screen', function (d) { return d.perGame.brk; }, dec1, true)
+    ];
+  } };
+  // each row's tracking: its season and team (split / season), every team that season (combined), the whole
+  // career, or every season with one franchise
+  function withDefense(save, pid, mode, rows) {
+    var LS = window.HDLeagueStats;
+    if (!LS || !LS.playerDefense) return { rows: rows, any: false };
+    var pd = LS.playerDefense(save, pid, mode), any = false;
+    function recs(year, teamId) {
+      var out = [];
+      Object.keys(pd).forEach(function (y) {
+        if (year != null && Number(y) !== year) return;
+        Object.keys(pd[y]).forEach(function (t) { if (teamId == null || t === teamId) out.push(pd[y][t]); });
+      });
+      return out;
+    }
+    var out = rows.map(function (r) {
+      var list = r.kind === 'career' ? recs(null, null) : r.kind === 'franchise' ? recs(null, r.teamId)
+        : r.kind === 'combined' ? recs(r.seasonYear, null) : recs(r.seasonYear, r.teamId);
+      var dt = LS.defenseLine(list);
+      if (dt) any = true;
+      return Object.assign({}, r, { line: Object.assign({}, r.line, { dt: dt }) });
+    });
+    return { rows: out, any: any };
+  }
+
   var LEAD_COLS = [
     ['season', 'Season', 'Season'], ['age', 'Age', 'Age on February 1 of the season'], ['team', 'Team', 'Team'],
     ['lg', 'Lg', 'League'], ['pos', 'Pos', 'Position']
@@ -142,6 +189,7 @@
     var highs = {};
     if (ctx.highlightHighs) {
       cols.forEach(function (c) {
+        if (c[6]) return;
         var best = null;
         groups.forEach(function (g) { var v = c[3](g.rows[0].line); if (ok(v) && (best == null || v > best)) best = v; });
         highs[c[0]] = best;
@@ -175,7 +223,7 @@
       cols.forEach(function (c) {
         var v = c[3](r.line);
         var isLead = c[5] && leaders[c[5]] && leaders[c[5]].indexOf(ctx.playerId) !== -1;
-        var isHigh = ctx.highlightHighs && (r.kind === 'season' || r.kind === 'combined') && ok(v) && highs[c[0]] != null && v === highs[c[0]] && groups.length > 1;
+        var isHigh = ctx.highlightHighs && !c[6] && (r.kind === 'season' || r.kind === 'combined') && ok(v) && highs[c[0]] != null && v === highs[c[0]] && groups.length > 1;
         cells.push(el('td', { class: (isLead ? 'cs-lead' : '') + (isHigh ? ' cs-high' : '') || null,
           title: isLead ? 'Led the league' : isHigh ? 'Career high' : null, text: c[4](v) }));
       });
@@ -223,6 +271,8 @@
       var ctx = { save: save, playerId: player.id, mode: state.mode, sort: state.sort, uid: uid, leaders: leaders,
         highlightHighs: state.highlightHighs, lgAbbr: leagueAbbr(save) };
 
+      var dfx = withDefense(save, player.id, state.mode, data.rows);
+      var tables = TABLES.concat(dfx.any ? [DEF_TABLE] : []);
       var modes = ['regular', 'playoffs'].concat(preseasonExists() ? ['preseason'] : []);
       root.appendChild(el('div', { class: 'cs-head' }, [
         el('h3', { class: 'hd-eyebrow pp-section-title', id: uid + '-title', text: 'Career Statistics' }),
@@ -234,7 +284,7 @@
         }))
       ]));
       root.appendChild(el('div', { class: 'cs-tools' }, [
-        el('nav', { class: 'cs-nav', 'aria-label': 'Jump to table' }, TABLES.map(function (t) {
+        el('nav', { class: 'cs-nav', 'aria-label': 'Jump to table' }, tables.map(function (t) {
           return el('a', { href: '#' + uid + '-' + t.id, 'data-jump': uid + '-' + t.id, text: t.title });
         })),
         el('label', { class: 'cs-toggle' }, [
@@ -252,6 +302,10 @@
       }
       root.appendChild(el('p', { class: 'cs-legend', text: 'Bold: led the league (qualified). Career rows total every team stint; combined season rows (2TM, 3TM…) are recalculated from all stints.' }));
       TABLES.forEach(function (t) { root.appendChild(renderTable(t, data, ctx)); });
+      if (dfx.any) {
+        root.appendChild(renderTable(DEF_TABLE, { rows: dfx.rows, hasData: true }, ctx));
+        root.appendChild(el('p', { class: 'cs-note', role: 'note', text: 'Defense: per game over the games with defensive tracking (played since the defensive actions were added); seasons without any show —. Forced turnovers = steals + charges drawn. DFG% is the opponent’s field goal percentage on the shots this player defended.' }));
+      }
     }
 
     root.addEventListener('change', function (e) {

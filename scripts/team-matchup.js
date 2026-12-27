@@ -23,6 +23,9 @@
                     uncontested inside attempts allowed, opponent FG% by contest level (a style stat),
                     per game over the games that have contest levels (extra.sq in the game records;
                     sample.*.sqGames); "—" without any
+                    Defensive tracking (group 'tracking', engine version 24+): deflections, contests, forced
+                    turnovers (steals + charges), charges drawn, help rotations and closeouts (style stats),
+                    breakdowns, per game over the games that have it (extra.dt; sample.*.dtGames)
    form(save, teamId, opts)       the last 10 results, last 5 / 10 records, streak, points for and
                     against and average margin over the last 10, last-10 net rating vs the season's
    headToHead(save, aId, bId)     this season's meetings (played and to come), the season series and
@@ -70,7 +73,7 @@
       S: g('HDSchedule', 'schedule.js'), Sn: g('HDSeason', 'season.js'), Log: g('HDGameLog', 'game-log.js'), CS: g('HDCareerStats', 'career-stats.js'),
       LS: g('HDLeagueStats', 'league-stats.js'), St: g('HDStandings', 'standings.js'), Inj: g('HDInjuries', 'injuries.js'), Energy: g('HDEnergy', 'energy.js'),
       TC: g('HDTeamCompare', 'team-compare.js'), Identity: g('HDPlayerIdentity', 'player-identity.js'), Rot: g('HDRotations', 'rotations.js'),
-      H: g('HDHeadToHead', 'head-to-head.js'), SQ: g('HDShotQuality', 'shot-quality.js')
+      H: g('HDHeadToHead', 'head-to-head.js'), SQ: g('HDShotQuality', 'shot-quality.js'), DF: g('HDDefense', 'defense-actions.js')
     };
   });
   if (node) module.exports = api;
@@ -172,6 +175,7 @@
         var o = {}; KEYS.forEach(function (k) { o[k] = side.totals[k] || 0; });
         EXTRA.forEach(function (k) { o[k] = typeof side.totals[k] === 'number' ? side.totals[k] : null; });
         o.sq = Array.isArray(side.totals.sqAllowed) ? side.totals.sqAllowed : null;   // shot defense (engine version 23+)
+        o.dt = Array.isArray(side.totals.dt) ? side.totals.dt : null;                  // defensive tracking (engine version 24+)
         return o;
       }) };
     }
@@ -192,7 +196,7 @@
   }
 
   function aggregate(save, list, teamId) {
-    var T = {}, O = {}, n = 0, missing = 0, w = 0, poss = 0, ex = { n: 0 }, SQ = deps().SQ, sq = SQ ? SQ.blankTally() : null, sqG = 0, sqPoss = 0;
+    var T = {}, O = {}, n = 0, missing = 0, w = 0, poss = 0, ex = { n: 0 }, SQ = deps().SQ, sq = SQ ? SQ.blankTally() : null, sqG = 0, sqPoss = 0, dt = null, dtG = 0;
     KEYS.forEach(function (k) { T[k] = 0; O[k] = 0; });
     EXTRA.forEach(function (k) { T[k] = 0; O[k] = 0; });
     list.forEach(function (g) {
@@ -202,12 +206,15 @@
       if (a.paint != null) { ex.n++; EXTRA.forEach(function (k) { T[k] += a[k] || 0; O[k] += b[k] || 0; }); }
       poss += deps().CS.possessions(a, b);
       if (sq && a.sq) { SQ.addTally(sq, a.sq); sqG++; sqPoss += deps().CS.possessions(b, a); }
+      if (a.dt) { if (!dt) dt = a.dt.map(function () { return 0; }); a.dt.forEach(function (x, j) { dt[j] += x || 0; }); dtG++; }
       if (a.pts > b.pts) w++;
       n++;
     });
     return { T: T, O: O, g: n, w: w, l: n - w, poss: poss, missing: missing, extraGames: ex.n,
-      sqGames: sqG, sq: sqG ? SQ.summary(sq) : null };
+      sqGames: sqG, sq: sqG ? SQ.summary(sq) : null, dtGames: dtG, dt: dtG && deps().DF ? deps().DF.toObject(dt) : null };
   }
+  // defensive tracking per tracked game (engine version 24+); null when no game in the view has it
+  function dtPer(A, f) { return A.dt && A.dtGames ? f(A.dt) / A.dtGames : null; }
   // shot defense per tracked game (engine version 23+); null when no game in the view has contest levels
   function sqPer(A, f) { return A.sq && A.sqGames ? f(A.sq) / A.sqGames : null; }
   function sqPct(A, made, att) { return A.sq ? dv(made(A.sq), att(A.sq)) : null;
@@ -261,7 +268,16 @@
     ['sqFgWo', 'Opponent FG%, wide open', 'defense', 0, 'pct', function (A) { return sqPct(A, function (S) { return S.made[0]; }, function (S) { return S.att[0]; }); }],
     ['sqFgOp', 'Opponent FG%, open', 'defense', 0, 'pct', function (A) { return sqPct(A, function (S) { return S.made[1]; }, function (S) { return S.att[1]; }); }],
     ['sqFgCt', 'Opponent FG%, contested', 'defense', 0, 'pct', function (A) { return sqPct(A, function (S) { return S.made[2]; }, function (S) { return S.att[2]; }); }],
-    ['sqFgHc', 'Opponent FG%, heavily contested', 'defense', 0, 'pct', function (A) { return sqPct(A, function (S) { return S.made[3]; }, function (S) { return S.att[3]; }); }]
+    ['sqFgHc', 'Opponent FG%, heavily contested', 'defense', 0, 'pct', function (A) { return sqPct(A, function (S) { return S.made[3]; }, function (S) { return S.att[3]; }); }],
+    // defensive tracking (engine version 24+): what the defenders did. Help rotations and closeouts follow the scheme
+    // (Aggressive Help helps more, Stay Home less) as much as the defenders: style stats.
+    ['dtDefl', 'Deflections', 'tracking', 1, 'n1', function (A) { return dtPer(A, function (c) { return c.defl; }); }],
+    ['dtCon', 'Contests', 'tracking', 1, 'n1', function (A) { return dtPer(A, function (c) { return c.con; }); }],
+    ['dtFto', 'Forced turnovers (steals + charges)', 'tracking', 1, 'n1', function (A) { return dtPer(A, function (c) { return c.stl + c.chg; }); }],
+    ['dtChg', 'Charges drawn', 'tracking', 1, 'n1', function (A) { return dtPer(A, function (c) { return c.chg; }); }],
+    ['dtHelp', 'Help rotations', 'tracking', 0, 'n1', function (A) { return dtPer(A, function (c) { return c.help; }); }],
+    ['dtClo', 'Closeouts after help', 'tracking', 0, 'n1', function (A) { return dtPer(A, function (c) { return c.clo; }); }],
+    ['dtBrk', 'Defensive breakdowns', 'tracking', -1, 'n1', function (A) { return dtPer(A, function (c) { return c.brk; }); }]
   ].map(function (x) { return { id: x[0], label: x[1], group: x[2], better: x[3], fmt: x[4], f: x[5] }; });
 
   function finalsCount(save, Y) { return deps().S.games(save, Y).filter(function (g) { return g.status === 'final'; }).length; }
@@ -312,7 +328,7 @@
       return { id: s.id, label: s.label, group: s.group, better: s.better, fmt: s.fmt, a: a, b: b, league: d.mean, rankA: d.ranks[aId], rankB: d.ranks[bId], edge: edge };
     });
     return { filters: f, teams: L.teams, rows: rows,
-      sample: { a: { g: A.g, w: A.w, l: A.l, missing: A.missing, sqGames: A.sqGames }, b: { g: B.g, w: B.w, l: B.l, missing: B.missing, sqGames: B.sqGames } } };
+      sample: { a: { g: A.g, w: A.w, l: A.l, missing: A.missing, sqGames: A.sqGames, dtGames: A.dtGames }, b: { g: B.g, w: B.w, l: B.l, missing: B.missing, sqGames: B.sqGames, dtGames: B.dtGames } } };
   }
 
   var SNAP_STATS = ['pts', 'oppPts', 'ortg', 'drtg', 'net', 'pace', 'efg', 'tpPct', 'tovPct', 'drbPct'];
@@ -523,6 +539,12 @@
         if (rk <= sixth) out.push({ kind: 'shotDefense', teamId: x[0], text: names[x[0]] + '’s defense takes away open looks: ' + ord(rk) + ' in the share of opponent shots that are open or wide open.' });
         else if (rk > N - sixth) out.push({ kind: 'shotDefense', teamId: other(x[0]), text: names[x[0]] + ' give up open looks: ' + ord(rk) + ' in the share of opponent shots that are open or wide open.' });
       });
+      // defensive tracking: a defense that lives in passing lanes (deflections, version 24+)
+      var dfl = row('dtDefl');
+      if (dfl && dfl.edge) [[aId, 'rankA', 'a'], [bId, 'rankB', 'b']].forEach(function (x) {
+        if (dfl.edge !== x[2] || st.sample[x[2]].dtGames < 5 || dfl[x[1]] > Math.ceil(N / 6)) return;
+        out.push({ kind: 'deflections', teamId: x[0], text: names[x[0]] + ' get their hands on the ball: ' + ord(dfl[x[1]]) + ' in deflections per game.' });
+      });
       // turnover production against the other side's ball security
       var force = row('oppTovPct'), give = row('tovPct'), third = Math.ceil(N / 3);
       [[aId, 'rankA', 'rankB'], [bId, 'rankB', 'rankA']].forEach(function (x) {
@@ -649,6 +671,13 @@
     sqFgOp: 'Opponent FG% on open attempts (a style stat, see wide open).',
     sqFgCt: 'Opponent FG% on contested attempts (a style stat, see wide open).',
     sqFgHc: 'Opponent FG% on heavily contested attempts (a style stat, see wide open).',
+    dtDefl: 'Deflections per game: passes and dribbles tipped, steals included (the box score’s DEFL).',
+    dtCon: 'Contests per game: field-goal attempts the defender of record contested or heavily contested, plus shots contested by a helper.',
+    dtFto: 'Forced turnovers per game: steals plus charges drawn (a turnover names no other defender).',
+    dtChg: 'Charges drawn per game: offensive fouls drawn by a defender planted in front of the ball.',
+    dtHelp: 'Help rotations per game: a defender coming over on a drive or sending the double-team on a post-up. A style stat: it follows the scheme (Aggressive Help, Stay Home) as much as the defense.',
+    dtClo: 'Closeouts per game: the next defender rotating to the open shooter in time after the help. A style stat, as help rotations.',
+    dtBrk: 'Defensive breakdowns per game: a missed rotation or assignment, a late closeout, a defender lost on a screen. Lower is better.',
     mp: 'Minutes played per game.',
     per: 'Player Efficiency Rating: per-minute production adjusted for pace, league average 15.',
     ws48: 'Win shares per 48 minutes: the wins a player produced, per 48 minutes played. League average is about .100.',

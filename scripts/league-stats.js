@@ -24,6 +24,11 @@
             attempts / makes by shot group and contest level (HDShotQuality.tally layout), from
             the game records' extra.sq (engine version 23+); games before it have none, so
             games here can be fewer than the team's games
+       dt:  { p: { 'playerId|teamId': [games, seconds, ...counts] }, t: { teamId: [games, ...counts] } }
+            defensive tracking (schema 76; counts in HDDefense.STAT_KEYS order: deflections, contests,
+            shots defended and made, steals, charges drawn, blocks, help rotations, closeouts,
+            breakdowns), from the game records' extra.dt (engine version 24+); a player's games and
+            seconds are the tracked games' only
      }
      OnRec = [games, seconds, poss, oppPoss, ...team ON_COUNT, ...opponent ON_COUNT]
      ON_COUNT = fg fga tp tpa ft fta orb drb ast stl blk tov pf pts
@@ -50,8 +55,8 @@
   var node = typeof module === 'object' && module.exports;
   var api = factory(function () {
     return node ? { cs: require('./career-stats.js'), log: require('./game-log.js'), season: require('./season.js'),
-      schedule: require('./schedule.js'), identity: require('./player-identity.js'), sq: require('./shot-quality.js') }
-      : { cs: root.HDCareerStats, log: root.HDGameLog, season: root.HDSeason, schedule: root.HDSchedule, identity: root.HDPlayerIdentity, sq: root.HDShotQuality };
+      schedule: require('./schedule.js'), identity: require('./player-identity.js'), sq: require('./shot-quality.js'), df: require('./defense-actions.js') }
+      : { cs: root.HDCareerStats, log: root.HDGameLog, season: root.HDSeason, schedule: root.HDSchedule, identity: root.HDPlayerIdentity, sq: root.HDShotQuality, df: root.HDDefense };
   });
   if (node) module.exports = api;
   else root.HDLeagueStats = api;
@@ -272,6 +277,7 @@
     if (!recordBox(save, b, rec, type, { lead: st ? CSmod().leadFromState(st) : null })) return { recorded: false, reason: 'invalid box score' };
     addExtra(b, rec);
     addShotDefense(b, rec);
+    addDefense(b, rec);
     var tr = st ? trackEvents(st) : { ok: false, reason: 'no events' };
     var bad = tr.ok ? reconcile(st, tr) : tr.reason;
     if (!bad) recordOnCourt(b, st, tr);
@@ -316,6 +322,88 @@
       if (b && b.c.games[id] && addShotDefense(b, rec)) n++;
     });
     return n;
+  }
+  // defensive tracking of one stored game (engine version 24+; none on older records): per player
+  // (games, seconds from the box score, counts) and per team
+  function addDefense(b, rec) {
+    var x = rec && rec.extra, DF = deps().df;
+    if (!x || !x.dt || !Array.isArray(x.dt.t) || !DF) return false;
+    var K = DF.STAT_KEYS.length, m = b.dt || (b.dt = { p: {}, t: {} });
+    rec.teams.forEach(function (t, i) {
+      var tr = m.t[t.id] || (m.t[t.id] = [0].concat(DF.STAT_KEYS.map(function () { return 0; })));
+      tr[0] += 1;
+      for (var k = 0; k < K; k++) tr[k + 1] += x.dt.t[i][k] || 0;
+      t.players.forEach(function (pl, slot) {
+        var box = rec.box[i] && rec.box[i][slot];
+        if (!box) return;                                                      // did not play
+        var key = pl[0] + '|' + t.id, pr = m.p[key] || (m.p[key] = [0, 0].concat(DF.STAT_KEYS.map(function () { return 0; })));
+        var c = x.dt.p[i] && x.dt.p[i][slot];
+        pr[0] += 1; pr[1] = Math.round((pr[1] + (box[0] || 0)) * 10) / 10;
+        if (c) for (var j = 0; j < K; j++) pr[j + 2] += c[j] || 0;
+      });
+    });
+    return true;
+  }
+  /**
+   * Once (schema 76): defensive tracking for version 24+ games recorded before it was stored. A game
+   * whose replay snapshot is still kept is replayed (verified against its box score) and its record
+   * gains extra.dt; games without a snapshot stay untracked. -> games added
+   */
+  function backfillDefense(save) {
+    var games = save.gameLog && save.gameLog.games || {}, DF = deps().df, L = deps().log, n = 0;
+    if (!DF || !L) return 0;
+    Object.keys(games).forEach(function (id) {
+      var rec = games[id];
+      if (!rec || !(rec.v >= 24) || !rec.extra || rec.extra.dt || !rec.seed) return;
+      var ev = L.events(rec), dt = ev ? DF.tally(ev, rec.v) : null;
+      if (!dt) return;
+      rec.extra.dt = dt;
+      var type = PHASE_TYPE[rec.phase], b = type && bucket(save, rec.seasonYear, type, false);
+      if (b && b.c.games[id] && addDefense(b, rec)) n++;
+    });
+    return n;
+  }
+  /** Defensive tracking in a season type: { games (team games / 2), tracked (games with tracking) }. */
+  function defenseCoverage(save, year, type) {
+    var b = bucket(save, year, type, false);
+    if (!b) return { games: 0, tracked: 0 };
+    var g = 0, t = 0;
+    Object.keys(b.c.teams).forEach(function (k) { g += b.c.teams[k].g; });
+    Object.keys(b.dt && b.dt.t || {}).forEach(function (k) { t += b.dt.t[k][0]; });
+    return { games: g / 2, tracked: t / 2 };
+  }
+  /**
+   * A player's defensive tracking by season and team for a competition of the profile ('regular', 'playoffs'
+   * = the Play-In and the playoffs, 'preseason') -> { [seasonYear]: { [teamId]: [games, seconds, ...counts] } }
+   */
+  function playerDefense(save, pid, comp) {
+    var L = save.leagueStats, out = {}, types = comp === 'playoffs' ? ['play-in', 'playoffs'] : [comp || 'regular'];
+    if (!L || !L.seasons) return out;
+    Object.keys(L.seasons).forEach(function (y) {
+      types.forEach(function (ty) {
+        var b = L.seasons[y][ty], m = b && b.dt && b.dt.p;
+        if (!m) return;
+        Object.keys(m).forEach(function (key) {
+          var i = key.indexOf('|'); if (key.slice(0, i) !== pid) return;
+          var tid = key.slice(i + 1), dst = (out[y] = out[y] || {})[tid];
+          if (!dst) { out[y][tid] = m[key].slice(); return; }
+          for (var j = 0; j < dst.length; j++) dst[j] += m[key][j];
+        });
+      });
+    });
+    return out;
+  }
+  /**
+   * Summed tracking rows ([games, seconds, ...counts]) -> { g, min, totals{ key: n }, perGame{ key: n }, fto, ftoPg,
+   * dfgPct } (per game over the tracked games), or null without a tracked game.
+   */
+  function defenseLine(recs) {
+    var DF = deps().df, sum = null;
+    (recs || []).forEach(function (r) { if (!r) return; if (!sum) sum = r.slice(); else for (var j = 0; j < sum.length; j++) sum[j] += r[j]; });
+    if (!sum || !(sum[0] > 0) || !DF) return null;
+    var tot = DF.toObject(sum, 2), pg = {}, d = DF.derive(tot);
+    DF.STAT_KEYS.forEach(function (k) { pg[k] = tot[k] / sum[0]; });
+    return { g: sum[0], min: sum[1] / 60, totals: tot, perGame: pg, fto: d.fto, ftoPg: d.fto / sum[0], dfgPct: d.dfgPct };
   }
   /** Once (schema 40): paint / fast-break sums from the box scores the game log still keeps, for games already recorded. */
   function backfillExtra(save) {
@@ -469,7 +557,7 @@
 
   /* --- tables (Stats section) -------------------------------------------------------
      table(save, query) -> { rows, columns, sort, qualifiedNote, coverage, empty }
-     query = { view: 'players'|'teams'|'lineups', category: 'traditional'|'advanced'|'opponent'|'shotDefense' (teams only),
+     query = { view: 'players'|'teams'|'lineups', category: 'traditional'|'advanced'|'opponent'|'shotDefense' (teams only)|'defense' (players, teams),
                year, type, mode, sort: { key, dir }, team, conference, division, position,
                minGp, minMin, minPoss, search }
      Every value keeps full precision (null when it can't be calculated); the UI
@@ -510,6 +598,17 @@
     C('netRtg', 'NETRTG', 'Net rating: offensive rating − defensive rating', 'signed1', 'high')];
   // W and L are counts (teams can have played different numbers of games): WIN% carries the highlight
   var WL = [GP, C('w', 'W', 'Wins', 'int'), C('l', 'L', 'Losses', 'int'), C('winPct', 'WIN%', 'Winning percentage', 'pct', 'high')];
+  // defensive tracking (engine version 24+). Help rotations and closeouts follow the scheme as much as the
+  // defenders (Stay Home helps less), and shots defended follow minutes: volume, not ranked better or worse.
+  var DEF_COLS = [C('defl', 'DEFL', 'Deflections: passes and dribbles tipped, steals included (the box score’s DEFL)', 'n', 'high'),
+    C('con', 'CONT', 'Contests: shots defended at a contested or heavily contested level, plus shots contested as the help defender', 'n', 'high'),
+    C('sd', 'SD', 'Shots defended: field-goal attempts with this defender as the defender of record (heaves excluded)', 'n'),
+    C('dfgPct', 'DFG%', 'Opponent field goal percentage on the shots defended', 'pct', 'low'),
+    C('fto', 'FTO', 'Forced turnovers: steals + charges drawn (a turnover names no other defender)', 'n', 'high'),
+    C('stl', 'STL', 'Steals', 'n', 'high'), C('blk', 'BLK', 'Blocks', 'n', 'high'), C('chg', 'CHG', 'Charges drawn', 'n', 'high'),
+    C('help', 'HELP', 'Help rotations: came over on a drive or sent the double-team on a post-up', 'n'),
+    C('clo', 'CLO', 'Closeouts: rotated to the shooter in time after the help', 'n'),
+    C('brk', 'BRK', 'Breakdowns: defensive breakdowns charged (missed rotation or assignment, late closeout, lost on a screen…)', 'n', 'low')];
   var COLUMNS = {
     players: {
       traditional: [C('pos', 'POS', 'Position', 'text'), C('age', 'AGE', 'Age on February 1 of the season', 'int'), GP, C('gs', 'GS', 'Games started', 'int'), MIN,
@@ -525,7 +624,9 @@
           C('ows', 'OWS', 'Offensive Win Shares', 'd1', 'high'), C('dws', 'DWS', 'Defensive Win Shares', 'd1', 'high'), C('ws', 'WS', 'Win Shares', 'd1', 'high'),
           C('ws48', 'WS/48', 'Win Shares per 48 minutes', 'd3', 'high'), C('obpm', 'OBPM', 'Offensive Box Plus/Minus', 'signed1', 'high'), C('dbpm', 'DBPM', 'Defensive Box Plus/Minus', 'signed1', 'high'),
           C('bpm', 'BPM', 'Box Plus/Minus', 'signed1', 'high'), C('vorp', 'VORP', 'Value Over Replacement Player', 'd1', 'high')]),
-      opponent: [C('gp', 'GP', 'Games with on-court tracking', 'int'), C('min', 'MIN', 'Minutes on the court (tracked games)', 'min')].concat(oppCols(false))
+      opponent: [C('gp', 'GP', 'Games with on-court tracking', 'int'), C('min', 'MIN', 'Minutes on the court (tracked games)', 'min')].concat(oppCols(false)),
+      defense: [C('pos', 'POS', 'Position', 'text'), C('dtGp', 'TRK', 'Games with defensive tracking (played since the defensive actions were added)', 'int'),
+        C('min', 'MIN', 'Minutes played in the tracked games', 'min')].concat(DEF_COLS)
     },
     teams: {
       traditional: WL.concat([C('age', 'AGE', 'Average age, weighted by minutes played', 'd1'), MIN, C('pts', 'PTS', 'Points', 'n', 'high')], T_SHOOT, tBoard('low')),
@@ -545,7 +646,8 @@
         C('sqFgWo', 'WO FG%', 'Opponent FG% on wide-open attempts', 'pct'), C('sqFgOp', 'OPEN FG%', 'Opponent FG% on open attempts', 'pct'),
         C('sqFgCt', 'CONT FG%', 'Opponent FG% on contested attempts', 'pct'), C('sqFgHc', 'HVY FG%', 'Opponent FG% on heavily contested attempts', 'pct'),
         C('sqOpen3', 'OPEN 3PA', 'Wide-open and open three-point attempts allowed', 'n', 'low'),
-        C('sqUncIn', 'UNC INSIDE', 'Uncontested (wide-open) attempts at the rim and in close allowed', 'n', 'low')])
+        C('sqUncIn', 'UNC INSIDE', 'Uncontested (wide-open) attempts at the rim and in close allowed', 'n', 'low')]),
+      defense: WL.concat([C('dtGp', 'TRK', 'Games with defensive tracking (played since the defensive actions were added)', 'int')], DEF_COLS)
     },
     lineups: {
       traditional: [GP, C('min', 'MIN', 'Minutes the five played together', 'min'), C('pts', 'PTS', 'Points', 'n', 'high'),
@@ -643,6 +745,13 @@
         var pmFull = pmG === t.g;
         v.pm = mode === 'per100' ? (onFull && on.poss > 0 ? 100 * (on.tm.pts - on.op.pts) / on.poss : null)   // (a few seconds, no full possession: —)
           : !pmFull ? null : mode === 'perGame' ? pmV / t.g : mode === 'totals' ? pmV : dv(pmV * 36, t.mp);
+      } else if (q.category === 'defense') {
+        var dr = sumDt(ss.map(function (s) { return b.dt && b.dt.p[pid + '|' + s.teamId]; }));
+        var dg = dr ? dr[0] : 0, dmin = dr ? dr[1] / 60 : 0;
+        row.q = { g: dg, mp: dmin, sd: dr ? dr[4] : 0 };
+        v.dtGp = dg; v.min = !dg ? null : mode === 'perGame' ? dmin / dg : dmin;
+        // per 100: the opponent's possessions while on the court, when every tracked game has on-court data
+        defenseValues(v, dr, !dg ? 0 : mode === 'perGame' ? dg : mode === 'totals' ? 1 : mode === 'per36' ? dmin / 36 : on.g === dg && on.oppPoss > 0 ? on.oppPoss / 100 : 0, 2);
       } else if (q.category === 'advanced') {
         v.min = mode === 'perGame' ? dv(t.mp, t.g) : t.mp;
         v.per = a.per; ratings(v, on.tm.pts, on.poss, on.op.pts, on.oppPoss);
@@ -687,6 +796,10 @@
         v.ftr = dv(T.fta, T.fga); v.tpar = dv(T.tpa, T.fga);
       } else if (q.category === 'shotDefense') {
         shotDefenseRow(v, row, b.sq && b.sq[tid], ts.g, oppPoss, mode);
+      } else if (q.category === 'defense') {
+        var tr = b.dt && b.dt.t[tid] || null, tg = tr ? tr[0] : 0;
+        v.dtGp = tg; row.q.g = tg;
+        defenseValues(v, tr, !tg ? 0 : mode === 'perGame' ? tg : mode === 'totals' ? 1 : ts.g > 0 ? oppPoss * (tg / ts.g) / 100 : 0, 1);
       } else {
         counts(v, O, scaler(mode === 'perGame' ? ts.g : mode === 'totals' ? 1 : oppPoss / 100), 'opp');
       }
@@ -708,6 +821,14 @@
     v.sqFgWo = S ? dv(S.made[0], S.att[0]) : null; v.sqFgOp = S ? dv(S.made[1], S.att[1]) : null;
     v.sqFgCt = S ? dv(S.made[2], S.att[2]) : null; v.sqFgHc = S ? dv(S.made[3], S.att[3]) : null;
     v.sqOpen3 = S ? c(S.open3) : null; v.sqUncIn = S ? c(S.uncInside) : null;
+  }
+  function sumDt(recs) { var s = null; recs.forEach(function (r) { if (!r) return; if (!s) s = r.slice(); else for (var j = 0; j < s.length; j++) s[j] += r[j]; }); return s; }
+  // the defense columns from a tracking row (counts from index `from`), scaled by den; null without tracking
+  function defenseValues(v, rec, den, from) {
+    var DF = deps().df, c = rec && DF ? DF.toObject(rec, from) : null, d = c ? DF.derive(c) : null;
+    function sc(n) { return c && den > 0 ? n / den : null; }
+    ['defl', 'con', 'sd', 'stl', 'blk', 'chg', 'help', 'clo', 'brk'].forEach(function (k) { v[k] = c ? sc(c[k]) : null; });
+    v.fto = d ? sc(d.fto) : null; v.dfgPct = d ? d.dfgPct : null;
   }
   /** Shot-quality tracking in a season type: { games (team games / 2), tracked (games with contest levels) }. */
   function shotDefenseCoverage(save, year, type) {
@@ -759,16 +880,17 @@
     if (col === 'ftPct') return q.fta >= 1.5 * q.g;
     if (col === 'twoPct') return q.twoPa >= 2 * q.g;
     if (col === 'offRtg' || col === 'defRtg' || col === 'netRtg') return q.poss >= 200;
+    if (col === 'dfgPct') return q.sd >= 5 * q.g;
     return true;
   }
 
   function table(save, query) {
     var q = Object.assign({ view: 'players', category: 'traditional', mode: 'perGame' }, query || {});
     if (MODES[q.view].indexOf(q.mode) === -1) q.mode = 'perGame';
-    if (!COLUMNS[q.view][q.category]) q.category = 'traditional';         // shot defense: teams only
+    if (!COLUMNS[q.view][q.category]) q.category = 'traditional';         // shot defense: teams only; defense: players and teams
     var cols = COLUMNS[q.view][q.category];
     var sort = q.sort && cols.concat([C('name', '', '', 'text')]).some(function (c) { return c.id === q.sort.key; }) ? q.sort : DEFAULT_SORT[q.view];
-    if (!cols.some(function (c) { return c.id === sort.key; })) sort = { key: q.view === 'teams' ? 'winPct' : 'gp', dir: 'desc' };
+    if (!cols.some(function (c) { return c.id === sort.key; })) sort = { key: q.view === 'teams' ? 'winPct' : q.category === 'defense' ? 'defl' : 'gp', dir: 'desc' };
     var b = bucket(save, q.year, q.type, false);
     var out = { rows: [], columns: cols, sort: sort, coverage: coverage(save, q.year, q.type), mode: q.mode, total: 0 };
     if (!b) return out;
@@ -802,7 +924,8 @@
       r.rank = val(r) == null ? null : prev && prev.rank != null && val(prev) === val(r) ? prev.rank : i + 1;
     });
     // highlighting: percentile among qualified rows, by which direction is better
-    var maxG = q.category === 'shotDefense' ? Object.keys(b.sq || {}).reduce(function (m, k) { return Math.max(m, b.sq[k][0]); }, 0) : maxTeamGames(b);
+    var maxG = q.category === 'shotDefense' ? Object.keys(b.sq || {}).reduce(function (m, k) { return Math.max(m, b.sq[k][0]); }, 0)
+      : q.category === 'defense' ? Object.keys(b.dt && b.dt.t || {}).reduce(function (m, k) { return Math.max(m, b.dt.t[k][0]); }, 0) : maxTeamGames(b);
     cols.forEach(function (c) {
       if (!c.better) return;
       var pool = rows.filter(function (r) { return r.v[c.id] != null && qualifies(q.view, q.category, r, c.id, maxG); });
@@ -824,7 +947,8 @@
   return {
     VERSION: VERSION, TYPES: TYPES, TYPE_LABELS: TYPE_LABELS, PHASE_TYPE: PHASE_TYPE, ON_COUNT: ON_COUNT,
     ensure: ensure, bucket: bucket, trackEvents: trackEvents, reconcile: reconcile,
-    recordGame: recordGame, backfill: backfill, backfillExtra: backfillExtra, backfillShotDefense: backfillShotDefense, shotDefenseCoverage: shotDefenseCoverage, types: types, years: years, coverage: coverage, csType: csType,
+    recordGame: recordGame, backfill: backfill, backfillExtra: backfillExtra, backfillShotDefense: backfillShotDefense, shotDefenseCoverage: shotDefenseCoverage,
+    backfillDefense: backfillDefense, defenseCoverage: defenseCoverage, playerDefense: playerDefense, defenseLine: defenseLine, types: types, years: years, coverage: coverage, csType: csType,
     COLUMNS: COLUMNS, MODES: MODES, MODE_LABELS: MODE_LABELS, DEFAULT_SORT: DEFAULT_SORT, UNAVAILABLE: UNAVAILABLE,
     table: table, teamAge: teamAge
   };

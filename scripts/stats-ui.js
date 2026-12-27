@@ -25,7 +25,7 @@
   function LS() { return window.HDLeagueStats; }
 
   var VIEWS = [['players', 'Players'], ['teams', 'Teams'], ['lineups', 'Lineups']];
-  var CATEGORIES = [['traditional', 'Traditional'], ['advanced', 'Advanced'], ['opponent', 'Opponent'], ['shotDefense', 'Shot Defense']];
+  var CATEGORIES = [['traditional', 'Traditional'], ['advanced', 'Advanced'], ['opponent', 'Opponent'], ['shotDefense', 'Shot Defense'], ['defense', 'Defense']];
   // the categories a view has (Shot Defense is a team stat: HDLeagueStats.COLUMNS)
   function categoriesOf(view) { return CATEGORIES.filter(function (c) { return !!LS().COLUMNS[view][c[0]]; }); }
   var POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C'];
@@ -208,6 +208,12 @@
         notes.push('How open the opponent’s field-goal attempts were, from the game engine’s contest level on every shot (heaves and shots missed while fouled aren’t field-goal attempts). Ranks follow the sorted column.' +
           (sc.tracked < sc.games ? ' Covers ' + Math.round(sc.tracked) + ' of ' + Math.round(sc.games) + ' games: games played before contest levels were added have none.' : '') +
           ' FG% by level isn’t highlighted: how open a shot is depends on the defense, whether it falls on the shooter.');
+      }
+      if (state.category === 'defense') {
+        var dc = LS().defenseCoverage(save, state.year, state.type);
+        notes.push('Defensive tracking from the game engine’s defensive actions: deflections (steals included), contests (shots defended at a contested level, plus shots contested as the help), shots defended and the opponent’s FG% on them, forced turnovers (steals + charges drawn), help rotations, closeouts after the help, and breakdowns charged. TRK counts the tracked games; per-game values are over those games.' +
+          (dc.tracked < dc.games ? ' Covers ' + Math.round(dc.tracked) + ' of ' + Math.round(dc.games) + ' games: games played before the defensive actions were added have none.' : '') +
+          ' Shots defended, help rotations and closeouts aren’t highlighted: they follow minutes and the scheme.');
       }
       if (state.view === 'players' && state.category === 'opponent') notes.push('Opponent production while the player was on the court, not individual matchups.');
       if (state.view === 'players' && !state.team) notes.push('A player who played for more than one team shows one combined row (e.g. 2TM). Pick a team to see the player’s stats with that team.');
