@@ -18,6 +18,11 @@
                     edge when the gap is at least 0.3 league SD. Filters f: season, window
                     (season | last5 | last10 | last20 | home | away), competition (regular |
                     postseason | combined). Sample sizes are returned with every result.
+                    Shot defense (group 'defense', engine version 23+): wide-open / open attempts
+                    allowed, contested / heavily contested forced, the open-look share, open 3PA and
+                    uncontested inside attempts allowed, opponent FG% by contest level (a style stat),
+                    per game over the games that have contest levels (extra.sq in the game records;
+                    sample.*.sqGames); "—" without any
    form(save, teamId, opts)       the last 10 results, last 5 / 10 records, streak, points for and
                     against and average margin over the last 10, last-10 net rating vs the season's
    headToHead(save, aId, bId)     this season's meetings (played and to come), the season series and
@@ -65,7 +70,7 @@
       S: g('HDSchedule', 'schedule.js'), Sn: g('HDSeason', 'season.js'), Log: g('HDGameLog', 'game-log.js'), CS: g('HDCareerStats', 'career-stats.js'),
       LS: g('HDLeagueStats', 'league-stats.js'), St: g('HDStandings', 'standings.js'), Inj: g('HDInjuries', 'injuries.js'), Energy: g('HDEnergy', 'energy.js'),
       TC: g('HDTeamCompare', 'team-compare.js'), Identity: g('HDPlayerIdentity', 'player-identity.js'), Rot: g('HDRotations', 'rotations.js'),
-      H: g('HDHeadToHead', 'head-to-head.js')
+      H: g('HDHeadToHead', 'head-to-head.js'), SQ: g('HDShotQuality', 'shot-quality.js')
     };
   });
   if (node) module.exports = api;
@@ -166,6 +171,7 @@
       out = { ids: [bx[0].teamId, bx[1].teamId], tot: bx.map(function (side) {
         var o = {}; KEYS.forEach(function (k) { o[k] = side.totals[k] || 0; });
         EXTRA.forEach(function (k) { o[k] = typeof side.totals[k] === 'number' ? side.totals[k] : null; });
+        o.sq = Array.isArray(side.totals.sqAllowed) ? side.totals.sqAllowed : null;   // shot defense (engine version 23+)
         return o;
       }) };
     }
@@ -186,7 +192,7 @@
   }
 
   function aggregate(save, list, teamId) {
-    var T = {}, O = {}, n = 0, missing = 0, w = 0, poss = 0, ex = { n: 0 };
+    var T = {}, O = {}, n = 0, missing = 0, w = 0, poss = 0, ex = { n: 0 }, SQ = deps().SQ, sq = SQ ? SQ.blankTally() : null, sqG = 0, sqPoss = 0;
     KEYS.forEach(function (k) { T[k] = 0; O[k] = 0; });
     EXTRA.forEach(function (k) { T[k] = 0; O[k] = 0; });
     list.forEach(function (g) {
@@ -195,10 +201,16 @@
       KEYS.forEach(function (k) { T[k] += a[k]; O[k] += b[k]; });
       if (a.paint != null) { ex.n++; EXTRA.forEach(function (k) { T[k] += a[k] || 0; O[k] += b[k] || 0; }); }
       poss += deps().CS.possessions(a, b);
+      if (sq && a.sq) { SQ.addTally(sq, a.sq); sqG++; sqPoss += deps().CS.possessions(b, a); }
       if (a.pts > b.pts) w++;
       n++;
     });
-    return { T: T, O: O, g: n, w: w, l: n - w, poss: poss, missing: missing, extraGames: ex.n };
+    return { T: T, O: O, g: n, w: w, l: n - w, poss: poss, missing: missing, extraGames: ex.n,
+      sqGames: sqG, sq: sqG ? SQ.summary(sq) : null };
+  }
+  // shot defense per tracked game (engine version 23+); null when no game in the view has contest levels
+  function sqPer(A, f) { return A.sq && A.sqGames ? f(A.sq) / A.sqGames : null; }
+  function sqPct(A, made, att) { return A.sq ? dv(made(A.sq), att(A.sq)) : null;
   }
 
   // [id, label, group, better (1 higher, -1 lower, 0 style), format, compute(A)]
@@ -236,7 +248,20 @@
     ['tpar', '3PA rate', 'advanced', 0, 'n3', function (A) { return dv(A.T.tpa, A.T.fga); }],
     ['astRate', 'Assisted FG%', 'advanced', 0, 'pct', function (A) { return dv(A.T.ast, A.T.fg); }],
     ['oppEfg', 'Opponent eFG%', 'advanced', -1, 'pct', function (A) { return dv(A.O.fg + 0.5 * A.O.tp, A.O.fga); }],
-    ['oppTovPct', 'Opponent turnover %', 'advanced', 1, 'pct', function (A) { return dv(A.O.tov, A.O.fga + 0.44 * A.O.fta + A.O.tov); }]
+    ['oppTovPct', 'Opponent turnover %', 'advanced', 1, 'pct', function (A) { return dv(A.O.tov, A.O.fga + 0.44 * A.O.fta + A.O.tov); }],
+    // shot defense: how open the opponent's attempts were (engine version 23+). FG% by level is a style stat: at a
+    // given level the defense doesn't change the make chance, only how often each level happens.
+    ['sqWo', 'Wide-open attempts allowed', 'defense', -1, 'n1', function (A) { return sqPer(A, function (S) { return S.att[0]; }); }],
+    ['sqOp', 'Open attempts allowed', 'defense', -1, 'n1', function (A) { return sqPer(A, function (S) { return S.att[1]; }); }],
+    ['sqCt', 'Contested attempts forced', 'defense', 1, 'n1', function (A) { return sqPer(A, function (S) { return S.att[2]; }); }],
+    ['sqHc', 'Heavily contested attempts forced', 'defense', 1, 'n1', function (A) { return sqPer(A, function (S) { return S.att[3]; }); }],
+    ['sqOpenPct', 'Open-look share allowed', 'defense', -1, 'pct', function (A) { return sqPct(A, function (S) { return S.att[0] + S.att[1]; }, function (S) { return S.fga; }); }],
+    ['sqOpen3', 'Open 3PA allowed', 'defense', -1, 'n1', function (A) { return sqPer(A, function (S) { return S.open3; }); }],
+    ['sqUncIn', 'Uncontested inside attempts allowed', 'defense', -1, 'n1', function (A) { return sqPer(A, function (S) { return S.uncInside; }); }],
+    ['sqFgWo', 'Opponent FG%, wide open', 'defense', 0, 'pct', function (A) { return sqPct(A, function (S) { return S.made[0]; }, function (S) { return S.att[0]; }); }],
+    ['sqFgOp', 'Opponent FG%, open', 'defense', 0, 'pct', function (A) { return sqPct(A, function (S) { return S.made[1]; }, function (S) { return S.att[1]; }); }],
+    ['sqFgCt', 'Opponent FG%, contested', 'defense', 0, 'pct', function (A) { return sqPct(A, function (S) { return S.made[2]; }, function (S) { return S.att[2]; }); }],
+    ['sqFgHc', 'Opponent FG%, heavily contested', 'defense', 0, 'pct', function (A) { return sqPct(A, function (S) { return S.made[3]; }, function (S) { return S.att[3]; }); }]
   ].map(function (x) { return { id: x[0], label: x[1], group: x[2], better: x[3], fmt: x[4], f: x[5] }; });
 
   function finalsCount(save, Y) { return deps().S.games(save, Y).filter(function (g) { return g.status === 'final'; }).length; }
@@ -287,7 +312,7 @@
       return { id: s.id, label: s.label, group: s.group, better: s.better, fmt: s.fmt, a: a, b: b, league: d.mean, rankA: d.ranks[aId], rankB: d.ranks[bId], edge: edge };
     });
     return { filters: f, teams: L.teams, rows: rows,
-      sample: { a: { g: A.g, w: A.w, l: A.l, missing: A.missing }, b: { g: B.g, w: B.w, l: B.l, missing: B.missing } } };
+      sample: { a: { g: A.g, w: A.w, l: A.l, missing: A.missing, sqGames: A.sqGames }, b: { g: B.g, w: B.w, l: B.l, missing: B.missing, sqGames: B.sqGames } } };
   }
 
   var SNAP_STATS = ['pts', 'oppPts', 'ortg', 'drtg', 'net', 'pace', 'efg', 'tpPct', 'tovPct', 'drbPct'];
@@ -490,6 +515,14 @@
       if (tp.edge) { var sh = tp.edge === 'a' ? aId : bId; out.push({ kind: 'shooting', teamId: sh, text: names[sh] + ' shoot it better from three (' + ord(tp.edge === 'a' ? tp.rankA : tp.rankB) + ' in 3P%).' }); }
       var rb = row('drbPct');
       if (rb.edge) { var rr = rb.edge === 'a' ? aId : bId; out.push({ kind: 'glass', teamId: rr, text: names[rr] + ' finish defensive possessions better (' + ord(rb.edge === 'a' ? rb.rankA : rb.rankB) + ' in defensive rebound %).' }); }
+      // shot defense: a defense that takes away open looks (or gives them up), from the contest levels (version 23+)
+      var ol = row('sqOpenPct');
+      if (ol) [[aId, 'rankA'], [bId, 'rankB']].forEach(function (x) {
+        var rk = ol[x[1]], sixth = Math.ceil(N / 6);
+        if (rk == null || st.sample[x[1] === 'rankA' ? 'a' : 'b'].g < 5) return;
+        if (rk <= sixth) out.push({ kind: 'shotDefense', teamId: x[0], text: names[x[0]] + '’s defense takes away open looks: ' + ord(rk) + ' in the share of opponent shots that are open or wide open.' });
+        else if (rk > N - sixth) out.push({ kind: 'shotDefense', teamId: other(x[0]), text: names[x[0]] + ' give up open looks: ' + ord(rk) + ' in the share of opponent shots that are open or wide open.' });
+      });
       // turnover production against the other side's ball security
       var force = row('oppTovPct'), give = row('tovPct'), third = Math.ceil(N / 3);
       [[aId, 'rankA', 'rankB'], [bId, 'rankB', 'rankA']].forEach(function (x) {
@@ -605,6 +638,17 @@
     astRate: 'Assisted FG%: assists ÷ field goals made, the share of baskets that came off a pass. A style stat.',
     oppEfg: 'Opponent effective field-goal percentage allowed. Lower is better.',
     oppTovPct: 'Opponent turnover percentage: the share of the opponent’s possessions that end in a turnover.',
+    sqWo: 'Wide-open field-goal attempts the opponent got per game: no defender close, often after a defensive breakdown. Lower is better.',
+    sqOp: 'Open field-goal attempts allowed per game: a defender near but not bothering the shot. Lower is better.',
+    sqCt: 'Contested field-goal attempts forced per game: a hand up, the shot altered.',
+    sqHc: 'Heavily contested field-goal attempts forced per game: smothered, in the shooter’s face.',
+    sqOpenPct: 'The share of the opponent’s field-goal attempts that were wide open or open. Lower is better.',
+    sqOpen3: 'Wide-open and open three-point attempts allowed per game. Lower is better.',
+    sqUncIn: 'Uncontested (wide-open) attempts at the rim and in close allowed per game. Lower is better.',
+    sqFgWo: 'Opponent FG% on wide-open attempts. A style stat: how open a shot is depends on the defense; whether it goes in depends on the shooter.',
+    sqFgOp: 'Opponent FG% on open attempts (a style stat, see wide open).',
+    sqFgCt: 'Opponent FG% on contested attempts (a style stat, see wide open).',
+    sqFgHc: 'Opponent FG% on heavily contested attempts (a style stat, see wide open).',
     mp: 'Minutes played per game.',
     per: 'Player Efficiency Rating: per-minute production adjusted for pace, league average 15.',
     ws48: 'Win shares per 48 minutes: the wins a player produced, per 48 minutes played. League average is about .100.',

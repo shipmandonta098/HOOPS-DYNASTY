@@ -25,7 +25,9 @@
   function LS() { return window.HDLeagueStats; }
 
   var VIEWS = [['players', 'Players'], ['teams', 'Teams'], ['lineups', 'Lineups']];
-  var CATEGORIES = [['traditional', 'Traditional'], ['advanced', 'Advanced'], ['opponent', 'Opponent']];
+  var CATEGORIES = [['traditional', 'Traditional'], ['advanced', 'Advanced'], ['opponent', 'Opponent'], ['shotDefense', 'Shot Defense']];
+  // the categories a view has (Shot Defense is a team stat: HDLeagueStats.COLUMNS)
+  function categoriesOf(view) { return CATEGORIES.filter(function (c) { return !!LS().COLUMNS[view][c[0]]; }); }
   var POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C'];
   var PAGE = 200;                       // rows drawn at a time (lineup tables can be long)
   var LINEUP_MIN_DEFAULT = 10;          // shared minutes: keeps tiny samples out by default
@@ -133,7 +135,7 @@
         el('div', { class: 'sc-tabs st-views', role: 'tablist', 'aria-label': 'Statistics' }, VIEWS.map(function (v) {
           return el('button', { class: 'sc-tab', type: 'button', role: 'tab', 'aria-selected': String(state.view === v[0]), 'data-st-view': v[0], text: v[1] });
         })),
-        el('div', { class: 'st-cats', role: 'group', 'aria-label': 'Category' }, CATEGORIES.map(function (c) {
+        el('div', { class: 'st-cats', role: 'group', 'aria-label': 'Category' }, categoriesOf(state.view).map(function (c) {
           return el('button', { class: 'st-cat', type: 'button', 'aria-pressed': String(state.category === c[0]), 'data-st-cat': c[0], text: c[1] });
         }))
       ]));
@@ -201,6 +203,12 @@
           ' games. Games played before lineup tracking was added aren’t included.');
       }
       if (state.view === 'players' && state.category === 'advanced') notes.push('Win Shares and Box Plus/Minus follow Basketball-Reference’s methods (BPM 2.0); VORP = (BPM + 2.0) × share of team minutes × team games / 82.');
+      if (state.category === 'shotDefense') {
+        var sc = LS().shotDefenseCoverage(save, state.year, state.type);
+        notes.push('How open the opponent’s field-goal attempts were, from the game engine’s contest level on every shot (heaves and shots missed while fouled aren’t field-goal attempts). Ranks follow the sorted column.' +
+          (sc.tracked < sc.games ? ' Covers ' + Math.round(sc.tracked) + ' of ' + Math.round(sc.games) + ' games: games played before contest levels were added have none.' : '') +
+          ' FG% by level isn’t highlighted: how open a shot is depends on the defense, whether it falls on the shooter.');
+      }
       if (state.view === 'players' && state.category === 'opponent') notes.push('Opponent production while the player was on the court, not individual matchups.');
       if (state.view === 'players' && !state.team) notes.push('A player who played for more than one team shows one combined row (e.g. 2TM). Pick a team to see the player’s stats with that team.');
 
@@ -305,7 +313,8 @@
     // --- events ---
     root.addEventListener('click', function (e) {
       var b;
-      if ((b = e.target.closest('[data-st-view]'))) { state.view = b.getAttribute('data-st-view'); state.shown = PAGE; draw(); focusSel('[data-st-view="' + state.view + '"]'); return; }
+      if ((b = e.target.closest('[data-st-view]'))) { state.view = b.getAttribute('data-st-view'); state.shown = PAGE;
+        if (!LS().COLUMNS[state.view][state.category]) state.category = 'traditional'; draw(); focusSel('[data-st-view="' + state.view + '"]'); return; }
       if ((b = e.target.closest('[data-st-cat]'))) { state.category = b.getAttribute('data-st-cat'); state.shown = PAGE; draw(); focusSel('[data-st-cat="' + state.category + '"]'); return; }
       if ((b = e.target.closest('[data-st-sort]'))) {
         var key = b.getAttribute('data-st-sort'), cur = lastSort || LS().DEFAULT_SORT[state.view];

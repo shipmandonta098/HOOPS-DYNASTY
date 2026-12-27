@@ -114,8 +114,10 @@ button.st-team:hover .st-name, button.st-team:hover .st-abbr { text-decoration: 
 @media (max-width: 640px) {
   .st-search { grid-column: 1 / -1; }
   .st-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .st-cats { width: 100%; }
-  .st-cat { flex: 1 1 0; }
+  /* the categories wrap in two columns instead of clipping (four with Shot Defense; large text) */
+  .st-cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; width: 100%; background: var(--border-strong); }
+  .st-cat { border-left: 0; }
+  .st-cat:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .st-col-rk { width: 2rem; min-width: 2rem; }
   .st-col-id { left: 2rem; }
   .st-player { max-width: 8.5rem; }

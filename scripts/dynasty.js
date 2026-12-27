@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 74;
+  var SCHEMA_VERSION = 75;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -2581,6 +2581,13 @@
       var h = r && s.calendar && s.league.financeHistory && s.league.financeHistory[s.calendar.seasonYear];
       if (h && h.rules) FIN.KEYS_62.forEach(function (k) { if (h.rules[k] === undefined) h.rules[k] = r[k]; });
       s.schemaVersion = 62;
+      return s;
+    },
+    // 74 -> 75: team shot defense (scripts/shot-quality.js, league-stats.js): version 23 games already played
+    // gain their contest-level tallies from their replay snapshots where the game log still keeps one
+    74: function (s) {
+      if (s.leagueStats && s.leagueStats.seasons && s.gameLog && s.gameLog.games) deps().leagueStats.backfillShotDefense(s);
+      s.schemaVersion = 75;
       return s;
     },
     // 73 -> 74: Play-by-Play Style (scripts/pbp-broadcast.js): Broadcast, switchable in Settings

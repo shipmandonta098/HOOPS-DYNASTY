@@ -21,10 +21,11 @@
 (function (root, factory) {
   'use strict';
   var node = typeof module === 'object' && module.exports;
-  var api = factory(function () { return node ? require('./game-engine.js') : root.HDEngine; });
+  var api = factory(function () { return node ? require('./game-engine.js') : root.HDEngine; },
+    function () { return node ? require('./shot-quality.js') : root.HDShotQuality; });
   if (node) module.exports = api;
   else root.HDGameLog = api;
-})(typeof self !== 'undefined' ? self : this, function (Engine) {
+})(typeof self !== 'undefined' ? self : this, function (Engine, ShotQuality) {
   'use strict';
 
   var VERSION = 1;
@@ -85,7 +86,7 @@
   /** Permanent record from a finished engine state. */
   function pack(st, opts) {
     opts = opts || {};
-    var x = st.extra;
+    var x = st.extra, SQ = ShotQuality(), sq = SQ && SQ.tally ? SQ.tally(st.events) : null;
     return {
       id: st.gameId, v: st.v, seasonYear: st.seasonYear, phase: st.phase, date: st.date,
       score: st.score.slice(), periods: st.periodScores.map(function (l) { return l.map(function (v) { return v || 0; }); }),
@@ -101,7 +102,8 @@
         // [BOX.length + 1]: deflections (engine version 6+), [BOX.length + 2]: technicals (version 10+), [BOX.length + 3]: injury code or 0 (version 14+)
       }),
       extra: Object.assign({ paint: x.paint, fastBreak: x.fastBreak, second: x.second, bench: x.bench, offTO: x.offTO, largest: x.largest, leadChanges: x.leadChanges, ties: x.ties, teamReb: x.teamReb },
-        st.coachTech ? { coachTech: st.coachTech.slice() } : {}),        // coach technicals: engine version 10+
+        st.coachTech ? { coachTech: st.coachTech.slice() } : {},         // coach technicals: engine version 10+
+        sq ? { sq: sq } : {}),                                           // shot defense tallies: engine version 23+ (scripts/shot-quality.js)
       manual: !!opts.manual,
       seed: st.snapshot || null
     };
@@ -151,6 +153,7 @@
       tot.teamReb = x.teamReb[t]; tot.paint = x.paint[t]; tot.fastBreak = x.fastBreak[t]; tot.second = x.second[t];
       tot.bench = x.bench[t]; tot.offTO = x.offTO[t]; tot.largestLead = x.largest[t];
       tot.coachTech = x.coachTech ? x.coachTech[t] : null;
+      tot.sqAllowed = x.sq ? x.sq[t] : null;                       // the opponent's attempts / makes by contest level (version 23+)
     }
     return tot;
   }
