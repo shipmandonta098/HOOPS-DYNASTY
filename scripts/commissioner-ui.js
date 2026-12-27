@@ -1194,6 +1194,137 @@
     });
   }
 
+  /* --- All-Star weekend (League › All-Star, the current season) --------------------------- */
+  function rostered(save) { return (save.players || []).filter(function (p) { return p.teamId; }).sort(function (a, b) { return (b.overall || 0) - (a.overall || 0) || (a.id < b.id ? -1 : 1); }); }
+  function plabel(save, p) { return pname(save, p.id) + ' (' + abbr(save, p.teamId) + ') · ' + p.position + ' · ' + p.overall + ' OVR'; }
+  /** Commissioner bar of the All-Star screen (season Y: the current one, once the rosters are announced). */
+  function allStarBar(save, Y, persist, say) {
+    if (!C() || !C().enabled(save) || !window.HDAllStar) return null;
+    var st = window.HDAllStar.commissionerState(save, Y);
+    if (!st.rosters && !st.games.length && !st.contests.length) return null;
+    var btns = [];
+    function b(text, data, fn) { var x = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'aria-haspopup': 'dialog', text: text }); x.setAttribute(data, ''); x.addEventListener('click', fn); btns.push(x); }
+    if (st.rosters) b('Edit All-Stars', 'data-cm-as-rosters', function () { asRosterDialog(save, Y, persist, say); });
+    if (st.contests.some(function (c) { return !c.done; })) b('Contest Fields', 'data-cm-as-fields', function () { asFieldDialog(save, Y, persist, say); });
+    if (st.games.some(function (g) { return !g.done && !g.live; }) || st.contests.some(function (c) { return !c.cancelled && c.field.length >= 2; })) b('Results', 'data-cm-as-results', function () { asResultDialog(save, Y, persist, say); });
+    if (!btns.length) return null;
+    var kids = [el('span', { class: 'cm-eyebrow cm-draft-bar-label', text: 'Commissioner' })].concat(btns);
+    if (!st.rosters && st.reason) kids.push(el('span', { class: 'cm-hint', text: st.reason }));
+    return el('div', { class: 'cm-draft-bar', role: 'group', 'aria-label': 'Commissioner All-Star controls' }, kids);
+  }
+  function asRosterDialog(save, Y, persist, say) {
+    var AS = window.HDAllStar, r = AS.rosters(save, Y), sid = 'cm-asr-' + (++uid), label = Sn().label(Y);
+    var on = {}, chosen = [];
+    r.teams.forEach(function (t) {
+      t.starters.forEach(function (id) { on[id] = 1; chosen.push({ id: id, team: t, role: 'starter' }); });
+      t.reserves.forEach(function (id) { on[id] = 1; chosen.push({ id: id, team: t, role: 'reserve' }); });
+    });
+    var named = {}; r.selections.forEach(function (x) { named[x.playerId] = 1; });
+    var pool = rostered(save).filter(function (p) { return !named[p.id]; });
+    function teamOpts() { return r.teams.map(function (t) { return opt(t.key, t.name, false); }); }
+    function roleOpts() { return [opt('reserve', 'Reserve', true), opt('starter', 'Starter', false)]; }
+    var who = el('select', { class: 'hd-select', id: sid + '-who' }, chosen.map(function (c) { return opt(c.id, pname(save, c.id) + ' · ' + c.team.name + ' · ' + (c.role === 'starter' ? 'starter' : 'reserve'), false); }));
+    var repSel = el('select', { class: 'hd-select', id: sid + '-rep' }, pool.map(function (p) { return opt(p.id, plabel(save, p), false); }));
+    var mvTeam = el('select', { class: 'hd-select', id: sid + '-mt' }, teamOpts()), mvRole = el('select', { class: 'hd-select', id: sid + '-mr' }, roleOpts());
+    var addSel = el('select', { class: 'hd-select', id: sid + '-add' }, pool.map(function (p) { return opt(p.id, plabel(save, p), false); }));
+    var addTeam = el('select', { class: 'hd-select', id: sid + '-at' }, teamOpts()), addRole = el('select', { class: 'hd-select', id: sid + '-ar' }, roleOpts());
+    function btn(text, data, cls) { var x = el('button', { class: 'hd-btn ' + (cls || 'cm-btn-gold'), type: 'button', text: text }); x.setAttribute(data, ''); return x; }
+    var bRep = btn('Replace', 'data-cm-asr-replace'), bMove = btn('Move', 'data-cm-asr-move'), bRem = btn('Remove', 'data-cm-asr-remove', 'cm-btn-danger'), bAdd = btn('Add', 'data-cm-asr-add');
+    function sync() { var c = chosen.filter(function (x) { return x.id === who.value; })[0]; if (c) { mvTeam.value = c.team.key; mvRole.value = c.role === 'starter' ? 'reserve' : 'starter'; } }
+    who.addEventListener('change', sync);
+    var L = AS.ROSTER_LIMITS;
+    var sh = shell('All-Star Rosters · ' + label, [
+      el('p', { class: 'cm-hint', text: 'Until the All-Star Game. A player taken off the rosters is no longer an All-Star that season; a player named here is, on the career record and in the news. Teams keep ' + L.min + '–' + L.max + ' players and at most five starters.' }),
+      field(sid + '-who', 'Selected player', who),
+      el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: 'Replace with' }), el('div', { class: 'cm-row' }, [el('label', { class: 'hd-visually-hidden', for: sid + '-rep', text: 'Replacement' }), el('div', { class: 'hd-select-wrap' }, [repSel]), bRep])]),
+      el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: 'Move to' }), el('div', { class: 'cm-row cm-row-wrap' }, [field(sid + '-mt', 'Team', mvTeam), field(sid + '-mr', 'Role', mvRole), bMove, bRem])]),
+      el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: 'Add an All-Star' }), field(sid + '-add', 'Player', addSel), el('div', { class: 'cm-row cm-row-wrap' }, [field(sid + '-at', 'Team', addTeam), field(sid + '-ar', 'Role', addRole), bAdd])])
+    ], []);
+    sync();
+    var go = dialogGo(sh, save, persist, say);
+    bRep.addEventListener('click', function () {
+      var a = who.value, b2 = repSel.value; if (!a || !b2) return;
+      go(function (c, o) { return C().replaceAllStar(c, Y, a, b2, o); }, { structural: true, label: 'Replace ' + pname(save, a) + ' as an All-Star',
+        confirm: { title: 'Replace ' + pname(save, a) + '?', confirmLabel: 'Replace', message: pname(save, b2) + ' takes ' + pname(save, a) + '’s place. ' + pname(save, a) + ' is no longer a ' + label + ' All-Star.' } });
+    });
+    bMove.addEventListener('click', function () {
+      var a = who.value, tk = mvTeam.value, ro = mvRole.value; if (!a) return;
+      go(function (c, o) { return C().moveAllStar(c, Y, a, tk, ro, o); }, { structural: true, label: 'Move ' + pname(save, a),
+        confirm: { title: 'Move ' + pname(save, a) + '?', confirmLabel: 'Move', message: pname(save, a) + ' plays for the ' + mvTeam.options[mvTeam.selectedIndex].text + ' as a ' + ro + '.' } });
+    });
+    bRem.addEventListener('click', function () {
+      var a = who.value; if (!a) return;
+      go(function (c, o) { return C().removeAllStar(c, Y, a, o); }, { structural: true, label: 'Remove ' + pname(save, a) + ' as an All-Star',
+        confirm: { title: 'Remove ' + pname(save, a) + '?', danger: true, confirmLabel: 'Remove', message: pname(save, a) + ' is taken off the rosters with no replacement and is no longer a ' + label + ' All-Star.' } });
+    });
+    bAdd.addEventListener('click', function () {
+      var a = addSel.value, tk = addTeam.value, ro = addRole.value; if (!a) return;
+      go(function (c, o) { return C().addAllStar(c, Y, a, tk, ro, o); }, { structural: true, label: 'Name ' + pname(save, a) + ' an All-Star',
+        confirm: { title: 'Name ' + pname(save, a) + ' an All-Star?', confirmLabel: 'Add', message: pname(save, a) + ' joins the ' + addTeam.options[addTeam.selectedIndex].text + ' as a ' + ro + '.' } });
+    });
+  }
+  function asFieldDialog(save, Y, persist, say) {
+    var AS = window.HDAllStar, st = AS.commissionerState(save, Y), list = st.contests.filter(function (c) { return !c.done; }), sid = 'cm-asf-' + (++uid);
+    var pool = rostered(save), N = AS.CONFIG.fieldMax;
+    var cSel = el('select', { class: 'hd-select', id: sid + '-c' }, list.map(function (c) { return opt(c.key, c.name, false); }));
+    var slots = [];
+    for (var i = 0; i < N; i++) slots.push(el('select', { class: 'hd-select', id: sid + '-p' + i }));
+    var grid = el('div', { class: 'cm-awt-slots' });
+    function fill() {
+      var c = list.filter(function (x) { return x.key === cSel.value; })[0], n = Math.min(N, Math.max(c.field.length + 2, 4));
+      grid.textContent = '';
+      slots.forEach(function (sel, i) {
+        sel.textContent = '';
+        if (i >= n) return;
+        var cur = c.field[i] || '';
+        sel.appendChild(opt('', '— none —', !cur));
+        pool.forEach(function (p) { sel.appendChild(opt(p.id, plabel(save, p), p.id === cur)); });
+        grid.appendChild(field(sel.id, 'Entrant ' + (i + 1), sel));
+      });
+    }
+    cSel.addEventListener('change', fill);
+    var apply = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-asf-apply': '', text: 'Save Field' });
+    var sh = shell('Contest Fields · ' + Sn().label(Y), [
+      el('p', { class: 'cm-hint', text: 'Until the competition is held: 2–' + N + ' players on a roster. Anyone dropped is announced as unable to compete.' }),
+      field(sid + '-c', 'Competition', cSel), grid
+    ], [apply]);
+    fill();
+    var go = dialogGo(sh, save, persist, say);
+    apply.addEventListener('click', function () {
+      var k = cSel.value, ids = slots.map(function (x) { return x.value; }).filter(Boolean), nm = AS.CONTEST_NAMES[k];
+      go(function (c, o) { return C().setContestField(c, Y, k, ids, o); }, { structural: true, label: 'Set the ' + nm + ' field',
+        confirm: { title: 'Save the ' + nm + ' field?', confirmLabel: 'Save Field', message: ids.map(function (x) { return pname(save, x); }).join(', ') + '.' } });
+    });
+  }
+  function asResultDialog(save, Y, persist, say) {
+    var AS = window.HDAllStar, st = AS.commissionerState(save, Y), sid = 'cm-asx-' + (++uid), body = [], go;
+    body.push(el('p', { class: 'cm-hint', text: 'A forced result is played for real: seeded variations of the event until the chosen side wins, so every score and stat is genuine. A competition already held is run again with the new winner, and its announcement changes with it.' }));
+    st.games.filter(function (g) { return !g.done && !g.live; }).forEach(function (g) {
+      var sel = el('select', { class: 'hd-select', id: sid + '-' + g.key }, [opt('', 'Not forced', !g.forced)].concat(g.teams.map(function (t) { return opt(t.id, t.fullName, t.id === g.forced); })));
+      var bt = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-asx-game': g.key, text: 'Set' });
+      bt.addEventListener('click', function () {
+        var v = sel.value || null, tn = v ? sel.options[sel.selectedIndex].text : null;
+        go(function (c, o) { return C().forceAllStarGame(c, Y, g.key, v, o); }, { structural: true, label: (v ? 'Force ' : 'Clear ') + 'the ' + g.name + ' result',
+          confirm: { title: v ? 'Force the ' + g.name + '?' : 'Clear the forced result?', confirmLabel: 'Set', message: v ? 'The ' + tn + ' win the ' + g.name + ' when it is played.' : 'The ' + g.name + ' is played naturally.' } });
+      });
+      body.push(el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: g.name + ' winner' }), el('div', { class: 'cm-row' }, [el('label', { class: 'hd-visually-hidden', for: sel.id, text: g.name + ' winner' }), el('div', { class: 'hd-select-wrap' }, [sel]), bt])]));
+    });
+    st.contests.filter(function (c) { return !c.cancelled && c.field.length >= 2; }).forEach(function (c) {
+      var cur = c.done ? c.winnerId : c.forced;
+      var sel = el('select', { class: 'hd-select', id: sid + '-' + c.key }, (c.done ? [] : [opt('', 'Not forced', !c.forced)]).concat(c.field.map(function (id) { return opt(id, pname(save, id) + (c.done && id === c.winnerId ? ' (winner)' : ''), id === cur); })));
+      var bt = el('button', { class: 'hd-btn cm-btn-gold', type: 'button', 'data-cm-asx-contest': c.key, text: c.done ? 'Override' : 'Set' });
+      bt.addEventListener('click', function () {
+        var v = sel.value || null;
+        go(function (x, o) { return C().forceContestWinner(x, Y, c.key, v, o); }, { structural: true, label: (c.done ? 'Override ' : 'Force ') + 'the ' + c.name + ' winner',
+          confirm: { title: c.done ? 'Name a new ' + c.name + ' winner?' : v ? 'Force the ' + c.name + ' winner?' : 'Clear the forced winner?', confirmLabel: c.done ? 'Override' : 'Set',
+            message: !v ? 'The ' + c.name + ' is decided naturally.' : c.done ? 'The contest is run again with ' + pname(save, v) + ' winning it, replacing ' + pname(save, c.winnerId) + ' in the results, the records and the announcement.' : pname(save, v) + ' wins the ' + c.name + ' when it is held.' } });
+      });
+      body.push(el('fieldset', { class: 'cm-group' }, [el('legend', { class: 'cm-legend', text: c.name + (c.done ? ' winner (held)' : ' winner') }), el('div', { class: 'cm-row' }, [el('label', { class: 'hd-visually-hidden', for: sel.id, text: c.name + ' winner' }), el('div', { class: 'hd-select-wrap' }, [sel]), bt])]));
+    });
+    var sh = shell('All-Star Results · ' + Sn().label(Y), body, []);
+    go = dialogGo(sh, save, persist, say);
+  }
+
   /** A pick's commissioner dialog (Draft Order): owner, forced selection, protection, swap. */
   function pickDialog(save, pickId, persist, say) {
     var T = window.HDTrades, Dr = window.HDDraft, P = window.HDPickProtections, pk = T.pickById(save, pickId);
@@ -1847,7 +1978,7 @@
   }
 
   window.HDCommissionerUI = { tag: tag, tradesBar: tradesBar, forceTradeDialog: forceTradeDialog, reviewDialog: reviewDialog, financesBar: financesBar, deadMoneyDialog: deadMoneyDialog,
-    hardshipDialog: hardshipDialog, signButton: signButton, saveTeam: saveTeam, teamPanel: teamPanel, runAction: runAction, draftBar: draftBar, awardsBar: awardsBar, rigDialog: rigDialog, pickDialog: pickDialog, prospectAction: prospectAction,
+    hardshipDialog: hardshipDialog, signButton: signButton, saveTeam: saveTeam, teamPanel: teamPanel, runAction: runAction, draftBar: draftBar, awardsBar: awardsBar, allStarBar: allStarBar, rigDialog: rigDialog, pickDialog: pickDialog, prospectAction: prospectAction,
     outcomeTag: outcomeTag, outcomeControl: outcomeControl, applyOutcome: applyOutcome, selectBar: selectBar, markCards: markCards, seriesControl: seriesControl,
     settingsSection: settingsSection, editButton: editButton, createButton: createButton, openEditor: openEditor, indicator: indicator, confirm: confirmDialog, CONFIRM_TEXT: CONFIRM_TEXT };
 })();

@@ -339,9 +339,16 @@
       var P = typeof HDPersonnel !== 'undefined' ? HDPersonnel : require('./personnel.js');   // eslint-disable-line no-undef
       var p = player(save, d.playerId), r = d.replacementId ? player(save, d.replacementId) : null;
       var why = d.reason === 'injury' ? 'due to injury' : 'and has withdrawn';
+      if (d.removed) return { category: 'league', importance: 2, teamIds: [p && p.teamId, r && r.teamId].filter(Boolean), playerIds: [d.playerId].concat(d.replacementId ? [d.replacementId] : []),
+        headline: pname(p) + ' will not play in the ' + d.year + ' All-Star Game.' + (r ? ' ' + pname(r) + ' has been named to the ' + d.team + ' in ' + P.fill('{his}', p) + ' place.' : ''), body: '' };
       return { category: 'injury', importance: 2, teamIds: [p && p.teamId, r && r.teamId].filter(Boolean), playerIds: [d.playerId].concat(d.replacementId ? [d.replacementId] : []),
         headline: pname(p) + ' will miss the All-Star Game ' + why + '.' + (r ? ' ' + pname(r) + ' has been named as ' + P.fill('{his}', p) + ' replacement.' : ''),
         body: P.fill('{He} remain{s} a ' + d.year + ' All-Star.', p) + (d.promotedId ? ' ' + pname(player(save, d.promotedId)) + ' moves into the starting lineup for the ' + d.team + '.' : '') };
+    },
+    'all-star-addition': function (save, d) {
+      var p = player(save, d.playerId);
+      return { category: 'league', importance: 2, teamIds: p && p.teamId ? [p.teamId] : [], playerIds: [d.playerId],
+        headline: pname(p) + ' has been added to the ' + d.team + ' for the ' + d.year + ' All-Star Game.', body: '' };
     },
     'all-star-game': function (save, d) {
       var single = /^Team /.test(d.winner);

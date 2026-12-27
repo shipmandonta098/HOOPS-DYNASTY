@@ -9,6 +9,8 @@
    portraits; voting results; Skills, 3-Point and Dunk (fields, round-by-round
    results); the All-Star Game (score, MVP, top scorers); event results
    (winners in gold); all-time All-Star records (HDAllStar.records).
+   Commissioner Mode (on only, the current season): a bar under the overview
+   (HDCommissionerUI.allStarBar: rosters, contest fields, forced results).
    Styles: styles/watch-live.css (wl-*, as-*).
    ========================================================================== */
 (function () {
@@ -434,7 +436,10 @@
     return asPanel('records', 'All-Time All-Star Records', [el('div', { class: 'asv-recs' }, kids)]);
   }
   /** League › All-Star: one season's weekend (seasons to choose), every event and the all-time records. */
+  var msgHost = null, lastSay = '';
+  function say(text) { lastSay = text || ''; if (msgHost) msgHost.textContent = lastSay; }
   function leagueView(save, ctx, adopt) {
+    msgHost = null;
     if (!AS()) return [];
     var cur = save.calendar.seasonYear, years = AS().seasonYears(save);
     if (years.indexOf(cur) === -1 && AS().dates(save, cur)) years.unshift(cur);
@@ -473,10 +478,14 @@
     var nodes = [overview, rosterPanel(save, Y, ro), asPanel('voting', 'Voting Results', [vb || note('No votes were recorded.')]),
       contestPanel(save, Y, 'skills', isCur), contestPanel(save, Y, 'three', isCur), contestPanel(save, Y, 'dunk', isCur),
       gamePanel(save, Y, isCur), resultsPanel(save, Y), recordsPanel(save)];
-    var wrap = el('div', { class: 'asv-root' }, nodes);
     function persist(copy) {
       return window.HDSaves.update(copy).then(function () { if (ctx && ctx.replaceSave) ctx.replaceSave(copy); if (adopt) adopt(copy); });
     }
+    if (isCur && ro && ctx && ctx.replaceSave && window.HDCommissionerUI && window.HDCommissionerUI.allStarBar) {
+      var cmBar = window.HDCommissionerUI.allStarBar(save, Y, persist, say);
+      if (cmBar) { msgHost = el('p', { class: 'cm-status aw-cm-status', role: 'status', 'aria-live': 'polite', text: lastSay }); nodes.splice(1, 0, cmBar, msgHost); }
+    }
+    var wrap = el('div', { class: 'asv-root' }, nodes);
     wrap.addEventListener('change', function (e) {
       if (e.target.hasAttribute('data-asv-season')) { viewYear = Number(e.target.value); if (adopt) adopt(save, '[data-asv-season]'); }
     });

@@ -54,7 +54,7 @@
      teams: [{ key, name, abbr, color, conference, captainId, coach: { coachId, teamId, name, record }, starters, reserves }],
      selections: [{ playerId, team, role: 'starter' | 'reserve' | 'replacement', for?, teamId, first }],
      withdrawals: [{ playerId, team, date, reason, injury, replacementId, promotedId }],
-     rising, three, dunk, skills, fieldNotes?, fieldChanges? }
+     rising, three, dunk, skills, fieldNotes?, fieldChanges?, excluded?, fieldExcluded? }
    three / dunk / skills are the competition fields (null: that competition was off that season).
    Older records (east / west id lists, starters first) are upgraded by
    upgradeRosters (dynasty migration 64 -> 65).
@@ -107,7 +107,9 @@
    honorsOf(save, pid): selections / starts / appearances (from the box score) / ASMVP / competition titles
    and entries, each with its seasons. records(save): all-time All-Star records.
 
-   save.allStar = { version, seasons: { Y: { host, rosters, results: { key: result } } } }
+   save.allStar = { version, seasons: { Y: { host, rosters, results: { key: result }, forced? } } } }
+   forced (Commissioner Mode only): { game|rising: { winner, salt, tries, result }, dunk|three|skills: { winnerId, salt, field, result } };
+   rosters, fields and results the commissioner changes stay ordinary records (see the Commissioner Mode section).
 
    Host city (scripts/all-star-rules.js chooseHost): chosen when the season's
    schedule is generated (assignHost, called by HDSchedule.generateSeason),
@@ -253,7 +255,8 @@
     dunk: { miss: 20 },                                     // a dunk not completed in three attempts
     three: { seconds: 60, move: 2.2, open: 0.05, minAttempts: 2.5, prior: 60 },   // round clock, walk between racks, no-defender lift, 3PA per team game to qualify, 3P% shrinkage
     skills: { tries: 3 },                                   // attempts at a stage before the time penalty
-    energy: { dunk: 4, three: 2, skills: 3 }                // energy a competition costs (a game costs far more)
+    energy: { dunk: 4, three: 2, skills: 3 },               // energy a competition costs (a game costs far more)
+    forceTries: 600, fieldMax: 12                           // Commissioner Mode: variations tried for a forced result; largest field
   };
 
   /** Regular-season performance of every active player (null before any game). */
@@ -745,6 +748,7 @@
     tm.reserves = tm.reserves.filter(function (x) { return x !== id; });
     var w = { playerId: id, team: tm.key, date: save.calendar.currentDate, reason: why, injury: why === 'injury' && p && p.injury ? (p.injury.code || null) : null, replacementId: null, promotedId: null };
     var taken = {}; r.selections.forEach(function (s) { taken[s.playerId] = 1; });
+    (r.excluded || []).forEach(function (x) { taken[x] = 1; });   // taken off the rosters by the commissioner: never brought back automatically
     var ok = healthyOn(save, dt.sunday);
     var pool = candidatesIn(save, performance(save, Y), { conference: tm.conference }, 40)
       .filter(function (c) { var q = player(save, c.id); return !taken[c.id] && q && q.teamId && ok(q); })
@@ -844,8 +848,21 @@
     var live = deps().log.live(save, gameId(Y, key));
     if (live) return live;
     if (key === 'game') checkWithdrawals(save, Y);
-    var E = deps().engine;
-    return E.restore(E.snapshotCustom(spec(save, Y, key)));
+    var E = deps().engine, sp = spec(save, Y, key), f = forcedOf(save, Y, key);
+    if (f && f.winner) {
+      // a forced result: seeded variations of the same game until one ends with that winner (as forced league games)
+      var base = sp.seed, pick = null;
+      for (var i = 0; i < CONFIG.forceTries && !pick; i++) {
+        var salt = i ? 'cm' + i : '';
+        sp.seed = base + (salt ? ':' + salt : '');
+        var trial = E.restore(E.snapshotCustom(sp));
+        E.run(trial, 'end');
+        if (trial.teams[trial.score[0] > trial.score[1] ? 0 : 1].id === f.winner) pick = { salt: salt, tries: i + 1 };
+      }
+      f.salt = pick ? pick.salt : ''; f.tries = pick ? pick.tries : CONFIG.forceTries; f.result = pick ? 'forced' : 'natural';
+      sp.seed = base + (f.salt ? ':' + f.salt : '');
+    }
+    return E.restore(E.snapshotCustom(sp));
   }
   function suspendGame(save, st) { deps().log.saveLive(save, st); }
   // Game Score (HDAwards.gameScore: scoring, efficiency, rebounds, assists, steals, blocks, turnovers, fouls) + a winning-team share
@@ -923,6 +940,181 @@
     if (CS && CS.addAward) CS.addAward(save, playerId, Y, 'ASMVP');
     return { ok: true, before: old, after: res.mvp };
   }
+  /* --- Commissioner Mode (HDCommissioner is the only caller) ------------------------------------------
+     From the announcement until the game: replace, add, remove and move players (team and starter / reserve).
+     Selections drive the career record (honorsOf: selections, starts), so history follows. Until a
+     competition is held: its field. Before a game: the winner (forced[key] = { winner: team id, salt, tries,
+     result }); a contest's winner, before it is held or after (forced[key] = { winnerId, salt, field }): the
+     contest is simulated again with seeded variations until that player wins, so every round and score is a
+     genuine result. Announcements read as the league's own. */
+  function forcedOf(save, Y, key) { var rec = store(save).seasons[Y]; return rec && rec.forced ? rec.forced[key] || null : null; }
+  function playContest(save, Y, key, field) {
+    var f = forcedOf(save, Y, key);
+    if (!f || !f.winnerId || field.indexOf(f.winnerId) === -1) return CONTESTS[key](save, Y, field);
+    var tries = f.salt != null && f.field === field.join() ? [f.salt] : null, natural = null;
+    for (var i = 0; i < (tries ? 1 : CONFIG.forceTries); i++) {
+      var salt = tries ? tries[0] : i ? 'cm' + i : '';
+      TRIAL = {}; TRIAL[key] = salt;
+      var res;
+      try { res = CONTESTS[key](save, Y, field); } finally { TRIAL = null; }
+      if (!natural) natural = res;
+      if (res.winnerId === f.winnerId) { f.salt = salt; f.field = field.join(); f.result = 'forced'; return res; }
+    }
+    f.result = 'natural';
+    return natural;
+  }
+  function editable(save, Y) {
+    var rec = store(save).seasons[Y], r = rec && rec.rosters;
+    if (!r || r.version !== 2) return { ok: false, reason: 'The All-Star rosters haven’t been announced.' };
+    if (rec.results && rec.results.game) return { ok: false, reason: 'The All-Star Game has been played.' };
+    if (deps().log.live(save, gameId(Y, 'game'))) return { ok: false, reason: 'The All-Star Game is under way.' };
+    return { ok: true, rec: rec, r: r };
+  }
+  function teamOfSel(r, id) { return r.teams.filter(function (t) { return t.starters.indexOf(id) !== -1 || t.reserves.indexOf(id) !== -1; })[0] || null; }
+  function eligibleStar(save, r, id) {
+    var p = (save.players || []).filter(function (x) { return x.id === id; })[0];
+    if (!p || !p.teamId) return 'Only a player on a roster can be named.';
+    if (teamOfSel(r, id) || r.selections.some(function (x) { return x.playerId === id; })) return name(p) + ' has already been named an All-Star.';
+    return null;
+  }
+  var ROSTER_LIMITS = { min: 8, max: 15, starters: 5 };
+  // players the commissioner took off (rosters.excluded / fieldExcluded[key]): automatic replacements skip them
+  function exclude(r, id, on) {
+    var l = (r.excluded || []).filter(function (x) { return x !== id; });
+    if (on) l.push(id);
+    if (l.length) r.excluded = l; else delete r.excluded;
+  }
+  /** Replace a selected player with another (same team, same role). The player replaced is no longer an All-Star. */
+  function replaceStar(save, Y, outId, inId) {
+    var e = editable(save, Y); if (!e.ok) return e;
+    var r = e.r, tm = teamOfSel(r, outId);
+    if (!tm) return { ok: false, reason: 'That player isn’t on an All-Star team.' };
+    var bad = eligibleStar(save, r, inId); if (bad) return { ok: false, reason: bad };
+    var starter = tm.starters.indexOf(outId) !== -1, list = starter ? tm.starters : tm.reserves;
+    list[list.indexOf(outId)] = inId;
+    exclude(r, outId, true); exclude(r, inId, false);
+    var old = r.selections.filter(function (x) { return x.playerId === outId; })[0];
+    r.selections = r.selections.filter(function (x) { return x.playerId !== outId; });
+    var ip = player(save, inId), first = firstSelection(save, inId, Y);
+    r.selections.push({ playerId: inId, team: tm.key, role: starter ? 'starter' : 'reserve', teamId: ip.teamId, first: first });
+    news(save, 'all-star-replacement', Y + ':' + outId, { year: gameYear(save, Y), playerId: outId, reason: 'withdrawn', replacementId: inId, team: tm.name, removed: true });
+    if (first) news(save, 'all-star-selection', Y + ':first:' + inId, { kind: 'first', year: gameYear(save, Y), playerId: inId, replacement: true });
+    return { ok: true, team: tm.name, before: old, starter: starter };
+  }
+  /** Name another All-Star (role 'starter' | 'reserve'). */
+  function addStar(save, Y, id, teamKey, role) {
+    var e = editable(save, Y); if (!e.ok) return e;
+    var r = e.r, tm = r.teams.filter(function (t) { return t.key === teamKey; })[0];
+    if (!tm) return { ok: false, reason: 'Choose an All-Star team.' };
+    var bad = eligibleStar(save, r, id); if (bad) return { ok: false, reason: bad };
+    if (tm.starters.length + tm.reserves.length >= ROSTER_LIMITS.max) return { ok: false, reason: 'The ' + tm.name + ' already have ' + ROSTER_LIMITS.max + ' players.' };
+    if (role === 'starter' && tm.starters.length >= ROSTER_LIMITS.starters) return { ok: false, reason: 'The ' + tm.name + ' already have five starters: move one to the bench first.' };
+    (role === 'starter' ? tm.starters : tm.reserves).push(id);
+    exclude(r, id, false);
+    var p = player(save, id), first = firstSelection(save, id, Y);
+    r.selections.push({ playerId: id, team: tm.key, role: role === 'starter' ? 'starter' : 'reserve', teamId: p.teamId, first: first });
+    news(save, 'all-star-addition', Y + ':' + id, { year: gameYear(save, Y), playerId: id, team: tm.name });
+    if (first) news(save, 'all-star-selection', Y + ':first:' + id, { kind: 'first', year: gameYear(save, Y), playerId: id, replacement: true });
+    return { ok: true, team: tm.name };
+  }
+  /** Take a player off the rosters without a replacement (no longer an All-Star). */
+  function removeStar(save, Y, id) {
+    var e = editable(save, Y); if (!e.ok) return e;
+    var r = e.r, tm = teamOfSel(r, id);
+    if (!tm) return { ok: false, reason: 'That player isn’t on an All-Star team.' };
+    if (tm.starters.length + tm.reserves.length <= ROSTER_LIMITS.min) return { ok: false, reason: 'The ' + tm.name + ' need at least ' + ROSTER_LIMITS.min + ' players: replace this player instead.' };
+    var starter = tm.starters.indexOf(id) !== -1;
+    tm.starters = tm.starters.filter(function (x) { return x !== id; });
+    tm.reserves = tm.reserves.filter(function (x) { return x !== id; });
+    var old = r.selections.filter(function (x) { return x.playerId === id; })[0];
+    r.selections = r.selections.filter(function (x) { return x.playerId !== id; });
+    exclude(r, id, true);
+    news(save, 'all-star-replacement', Y + ':' + id, { year: gameYear(save, Y), playerId: id, reason: 'withdrawn', replacementId: null, team: tm.name, removed: true });
+    return { ok: true, team: tm.name, before: old, starter: starter };
+  }
+  /** Move a selected player to a team and role (starters at most five). */
+  function moveStar(save, Y, id, teamKey, role) {
+    var e = editable(save, Y); if (!e.ok) return e;
+    var r = e.r, from = teamOfSel(r, id), to = r.teams.filter(function (t) { return t.key === teamKey; })[0];
+    if (!from || !to) return { ok: false, reason: 'Choose a selected player and an All-Star team.' };
+    var wasStarter = from.starters.indexOf(id) !== -1, starter = role === 'starter';
+    if (from === to && wasStarter === starter) return { ok: false, reason: 'Nothing to change.' };
+    if (starter && to.starters.filter(function (x) { return x !== id; }).length >= ROSTER_LIMITS.starters) return { ok: false, reason: 'The ' + to.name + ' already have five starters: move one to the bench first.' };
+    if (from !== to && (to.starters.length + to.reserves.length >= ROSTER_LIMITS.max || from.starters.length + from.reserves.length <= ROSTER_LIMITS.min)) return { ok: false, reason: 'Each team keeps ' + ROSTER_LIMITS.min + '–' + ROSTER_LIMITS.max + ' players.' };
+    from.starters = from.starters.filter(function (x) { return x !== id; });
+    from.reserves = from.reserves.filter(function (x) { return x !== id; });
+    (starter ? to.starters : to.reserves).push(id);
+    r.selections.forEach(function (x) { if (x.playerId === id) { x.team = to.key; if (x.role !== 'replacement' || starter) x.role = starter ? 'starter' : 'reserve'; } });
+    if (from.captainId === id && from !== to) from.captainId = null;
+    return { ok: true, from: from.name, to: to.name, wasStarter: wasStarter, starter: starter };
+  }
+  /** A competition's field (until it is held): 2 to the field-size maximum, players on a roster. */
+  function setField(save, Y, key, ids) {
+    var rec = store(save).seasons[Y], ro = rec && rec.rosters;
+    if (!CONTESTS[key]) return { ok: false, reason: 'Unknown competition.' };
+    if (!ro || !Array.isArray(ro[key])) return { ok: false, reason: 'The ' + CONTEST_NAMES[key] + ' isn’t being held.' };
+    if (rec.results && rec.results[key]) return { ok: false, reason: 'The ' + CONTEST_NAMES[key] + ' has been held.' };
+    ids = (ids || []).filter(function (x, i, l) { return x && l.indexOf(x) === i; });
+    if (ids.length < 2 || ids.length > CONFIG.fieldMax) return { ok: false, reason: 'Choose 2–' + CONFIG.fieldMax + ' players.' };
+    var bad = ids.filter(function (x) { var p = (save.players || []).filter(function (q) { return q.id === x; })[0]; return !p || !p.teamId; })[0];
+    if (bad) return { ok: false, reason: 'Only players on a roster can compete.' };
+    var before = ro[key].slice(), outs = before.filter(function (x) { return ids.indexOf(x) === -1; }), ins = ids.filter(function (x) { return before.indexOf(x) === -1; });
+    ro[key] = ids.slice();
+    var fx = ro.fieldExcluded || (ro.fieldExcluded = {});
+    fx[key] = (fx[key] || []).filter(function (x) { return ids.indexOf(x) === -1; }).concat(outs);
+    outs.forEach(function (x, i) { news(save, 'all-star-field', Y + ':' + key + ':out:' + x, { kind: 'withdraw', key: key, name: CONTEST_NAMES[key], playerId: x, replacementId: ins[i] || null }); });
+    return { ok: true, before: before, after: ids.slice() };
+  }
+  /** Force a game's winner (key game | rising; teamId as in identity(), or null to clear) before it is played. */
+  function forceGame(save, Y, key, teamId) {
+    var rec = store(save).seasons[Y], ev = events(save, Y).filter(function (x) { return x.key === key && x.kind === 'game'; })[0];
+    if (!ev || !rec || !rec.rosters) return { ok: false, reason: 'That game isn’t scheduled yet.' };
+    if (rec.results && rec.results[key]) return { ok: false, reason: ev.name + ' has been played.' };
+    if (deps().log.live(save, gameId(Y, key))) return { ok: false, reason: ev.name + ' is under way.' };
+    var ids = identity(save, Y, key).map(function (t) { return t.id; });
+    if (teamId != null && ids.indexOf(teamId) === -1) return { ok: false, reason: 'Choose one of the two teams.' };
+    var before = forcedOf(save, Y, key);
+    rec.forced = rec.forced || {};
+    if (teamId == null) delete rec.forced[key]; else rec.forced[key] = { winner: teamId };
+    return { ok: true, name: ev.name, before: before ? before.winner : null };
+  }
+  /** Force (before it is held) or override (after) a competition's winner; null clears a pending force. */
+  function forceContest(save, Y, key, playerId) {
+    var rec = store(save).seasons[Y], ro = rec && rec.rosters, res = rec && rec.results && rec.results[key];
+    if (!CONTESTS[key] || !ro) return { ok: false, reason: 'The ' + (CONTEST_NAMES[key] || 'competition') + ' isn’t being held.' };
+    rec.forced = rec.forced || {};
+    var prev = rec.forced[key] || null;
+    if (!res) {
+      if (playerId == null) { delete rec.forced[key]; return { ok: true, before: prev && prev.winnerId, after: null }; }
+      if (!Array.isArray(ro[key]) || ro[key].indexOf(playerId) === -1) return { ok: false, reason: 'Choose a player in the field.' };
+      rec.forced[key] = { winnerId: playerId };
+      return { ok: true, before: prev && prev.winnerId, after: playerId, held: false };
+    }
+    if (res.cancelled) return { ok: false, reason: 'The ' + CONTEST_NAMES[key] + ' was cancelled.' };
+    if (playerId === res.winnerId) return { ok: false, reason: 'That player already won it.' };
+    if (res.field.indexOf(playerId) === -1) return { ok: false, reason: 'Choose a player who competed.' };
+    rec.forced[key] = { winnerId: playerId };
+    var again = playContest(save, Y, key, res.field.slice());
+    if (again.winnerId !== playerId) { if (prev) rec.forced[key] = prev; else delete rec.forced[key]; return { ok: false, reason: 'No version of the contest could be found with that winner.' }; }
+    var oldWinner = res.winnerId;
+    rec.results[key] = again;
+    var fin = again.rounds.filter(function (x) { return x.name === 'Final'; })[0], wr = fin && fin.rows.filter(function (x) { return x.playerId === playerId; })[0];
+    var N = deps().news;
+    if (N && N.revise) N.revise(save, { type: 'all-star-contest', key: Y + ':' + key, data: { key: key, name: CONTEST_NAMES[key], year: gameYear(save, Y), playerId: playerId, value: wr ? wr.value : null, max: again.max || null } });
+    return { ok: true, before: oldWinner, after: playerId, held: true };
+  }
+  /** What the commissioner can change now (for the UI). */
+  function commissionerState(save, Y) {
+    var rec = store(save).seasons[Y], e = editable(save, Y), out = { rosters: e.ok, reason: e.ok ? null : e.reason, games: [], contests: [] };
+    if (!rec || !rec.rosters) return out;
+    var evs = events(save, Y);
+    evs.forEach(function (ev) {
+      var f = forcedOf(save, Y, ev.key), res = rec.results && rec.results[ev.key];
+      if (ev.kind === 'game') out.games.push({ key: ev.key, name: ev.name, done: !!res, live: !!deps().log.live(save, gameId(Y, ev.key)), teams: res ? [] : identity(save, Y, ev.key), forced: f ? f.winner : null });
+      else out.contests.push({ key: ev.key, name: ev.name, done: !!res, cancelled: !!(res && res.cancelled), field: res ? competed(res) : (Array.isArray(rec.rosters[ev.key]) ? rec.rosters[ev.key].slice() : []), winnerId: res ? res.winnerId : null, forced: f ? f.winnerId : null });
+    });
+    return out;
+  }
   /** The players who played in the All-Star Game. -> [{ playerId, name, team, pts, reb, ast }] */
   function mvpCandidates(save, Y) {
     var box = gameBox(save, Y), out = [];
@@ -947,7 +1139,8 @@
   function short(p) { return p ? p.firstName.charAt(0) + '. ' + p.lastName : '—'; }
   var ORD = ['first', 'second', 'third', 'fourth', 'fifth'];
   var NUM = ['zero', 'one', 'two', 'three', 'four', 'five'];
-  function rand(save, Y, key) { return rng('allstar:' + seedOf(save) + ':' + Y + ':' + key); }
+  var TRIAL = null;   // a forced contest's salt while it is being searched / replayed (Commissioner Mode); null = the natural stream
+  function rand(save, Y, key) { return rng('allstar:' + seedOf(save) + ':' + Y + ':' + key + (TRIAL && TRIAL[key] ? ':' + TRIAL[key] : '')); }
   function sortRows(rows, low) { return rows.sort(function (x, y) { return (low ? x.value - y.value : y.value - x.value) || x.order - y.order; }); }
   // break ties on the line: the tied players go again (tiebreak(list) -> rows) until it's settled
   function cutWithTies(rows, k, low, tiebreak) {
@@ -1165,6 +1358,7 @@
       var p = player(save, id);
       if (p && p.teamId && ok(p)) return id;
       var taken = {}; field.forEach(function (x) { taken[x] = 1; });
+      ((ro.fieldExcluded && ro.fieldExcluded[key]) || []).forEach(function (x) { taken[x] = 1; });
       var alt = invite(save, Y, key, field.length + 6).ids.filter(function (x) { return !taken[x]; })[0] || null;
       (ro.fieldChanges || (ro.fieldChanges = [])).push({ key: key, playerId: id, replacementId: alt, date: save.calendar.currentDate });
       news(save, 'all-star-field', Y + ':' + key + ':out:' + id, { kind: 'withdraw', key: key, name: CONTEST_NAMES[key], playerId: id, replacementId: alt });
@@ -1201,7 +1395,7 @@
       var ro = store(save).seasons[Y] && store(save).seasons[Y].rosters;
       return { kind: 'contest', cancelled: true, reason: (ro && ro.fieldNotes && ro.fieldNotes[key]) || 'Cancelled: fewer than two healthy players could take part.', field: field || [], rounds: [], feed: [], winnerId: null };
     }
-    return CONTESTS[key](save, Y, field);
+    return playContest(save, Y, key, field);
   }
   function Season() { return deps().season; }
 
@@ -1306,6 +1500,7 @@
     timeline: timeline, voting: voting, chooseGame: chooseGame, performance: performance, checkWithdrawals: checkWithdrawals, selections: selections, selectedIn: selectedIn,
     careerSelections: careerSelections, upgradeRosters: upgradeRosters, coachAppearances: coachAppearances, gameRules: gameRules,
     inviteAll: inviteAll, CONTEST_NAMES: CONTEST_NAMES, seasonYears: seasonYears, honorsOf: honorsOf, records: records, competed: competed, gameBox: gameBox, contestReady: contestReady,
-    setMvp: setMvp, mvpCandidates: mvpCandidates,
+    setMvp: setMvp, mvpCandidates: mvpCandidates, ROSTER_LIMITS: ROSTER_LIMITS, replaceStar: replaceStar, addStar: addStar, removeStar: removeStar, moveStar: moveStar,
+    setField: setField, forceGame: forceGame, forceContest: forceContest, forcedOf: forcedOf, commissionerState: commissionerState,
     startGame: startGame, suspendGame: suspendGame, finishGame: finishGame, previewContest: previewContest, runContest: runContest, simulate: simulate, simulateDay: simulateDay, player: player };
 });

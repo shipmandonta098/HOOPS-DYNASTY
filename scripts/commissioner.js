@@ -183,6 +183,8 @@
         pendingActions, cancelPending,
         controlState, addControlled, removeControlled, switchControlled, setDelegated,
         overrideAward, setAwardTeam, inductHallOfFame, removeHallOfFame, retireJersey
+        replaceAllStar, addAllStar, removeAllStar, moveAllStar, setContestField,
+        forceAllStarGame, forceContestWinner
 
    Awards (PR10; structural, same recovery-point undo). overrideAward names a
    different winner for a decided award (HDAwards.setWinner: MVP, DPOY, Sixth
@@ -193,6 +195,16 @@
    league's own. inductHallOfFame / removeHallOfFame override induction decisions
    (HDHallOfFame.induct / remove), retireJersey retires a number for any franchise
    (HDJerseys.retire). Each refuses while the mode is off.
+
+   All-Star weekend (PR11; structural, same recovery-point undo; HDAllStar does the
+   work). From the announcement until the game: replaceAllStar / addAllStar /
+   removeAllStar / moveAllStar (team and starter / reserve); the selections are the
+   career record (selections and starts), so profiles, records and the Hall of Fame
+   follow. setContestField picks a Dunk / 3-Point / Skills field until it is held.
+   forceAllStarGame forces the All-Star Game or Rising Stars winner (seeded
+   variations of the real game, as forced league games). forceContestWinner forces a
+   competition's winner before it is held or overrides it after (the contest is run
+   again until that player wins; the result announcement is rewritten).
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -242,6 +254,7 @@
     staff: 'Staff',
     admin: 'League administration',
     awards: 'Awards',
+    allstar: 'All-Star weekend',
     undo: 'Undo'
   });
   var LIMITS = Object.freeze({ heightIn: [60, 96], weightLb: [120, 350], rating: [0, 100], experience: [0, 30], jersey: [0, 99], age: [15, 50] });
@@ -1878,6 +1891,67 @@
     return { ok: true, entry: entry };
   }
 
+  /* --- All-Star weekend (PR11) ----------------------------------------------------- */
+  function pn(save, id) { var p = id && find(save, id); return p ? fullName(p) : '—'; }
+  function asTeamName(save, Y, key) { var r = mod('all-star').rosters(save, Y), t = r && r.teams && r.teams.filter(function (x) { return x.key === key; })[0]; return t ? t.name : key; }
+  function asRecord(save, opts, text, ids, changes) {
+    return record(save, { type: 'allstar', text: text, playerIds: ids.filter(function (x, i, a) { return x && a.indexOf(x) === i; }), changes: changes, undo: restoreUndo(opts) });
+  }
+  function asLabel(save, Y) { return String(mod('season').label(Y)); }
+  function replaceAllStar(save, Y, outId, inId, opts) {
+    if (!enabled(save)) return refuse();
+    var r = mod('all-star').replaceStar(save, Y, outId, inId);
+    if (!r.ok) return errs({ _: r.reason });
+    return { ok: true, entry: asRecord(save, opts, 'Commissioner replaced ' + pn(save, outId) + ' with ' + pn(save, inId) + ' on the ' + r.team + ' (' + asLabel(save, Y) + ').', [outId, inId],
+      [{ key: 'allstar:' + outId, label: 'All-Star', before: pn(save, outId), after: pn(save, inId) }]) };
+  }
+  function addAllStar(save, Y, id, teamKey, role, opts) {
+    if (!enabled(save)) return refuse();
+    var r = mod('all-star').addStar(save, Y, id, teamKey, role);
+    if (!r.ok) return errs({ _: r.reason });
+    return { ok: true, entry: asRecord(save, opts, 'Commissioner named ' + pn(save, id) + ' an All-Star ' + (role === 'starter' ? 'starter' : 'reserve') + ' for the ' + r.team + ' (' + asLabel(save, Y) + ').', [id],
+      [{ key: 'allstar:' + id, label: 'All-Star', before: false, after: true, shownBefore: 'not selected', shownAfter: r.team }]) };
+  }
+  function removeAllStar(save, Y, id, opts) {
+    if (!enabled(save)) return refuse();
+    var r = mod('all-star').removeStar(save, Y, id);
+    if (!r.ok) return errs({ _: r.reason });
+    return { ok: true, entry: asRecord(save, opts, 'Commissioner removed ' + pn(save, id) + ' from the ' + r.team + ' (' + asLabel(save, Y) + ').', [id],
+      [{ key: 'allstar:' + id, label: 'All-Star', before: true, after: false, shownBefore: r.team, shownAfter: 'not selected' }]) };
+  }
+  function moveAllStar(save, Y, id, teamKey, role, opts) {
+    if (!enabled(save)) return refuse();
+    var r = mod('all-star').moveStar(save, Y, id, teamKey, role);
+    if (!r.ok) return errs({ _: r.reason });
+    var was = r.from + (r.wasStarter ? ' (starter)' : ' (reserve)'), now = r.to + (r.starter ? ' (starter)' : ' (reserve)');
+    return { ok: true, entry: asRecord(save, opts, 'Commissioner moved ' + pn(save, id) + ' to the ' + now + '.', [id], [{ key: 'allstar-team:' + id, label: 'All-Star team', before: was, after: now }]) };
+  }
+  function setContestField(save, Y, key, ids, opts) {
+    if (!enabled(save)) return refuse();
+    var AS = mod('all-star'), r = AS.setField(save, Y, key, ids);
+    if (!r.ok) return errs({ _: r.reason });
+    var names = function (l) { return l.map(function (x) { return pn(save, x); }).join(', '); };
+    return { ok: true, entry: asRecord(save, opts, 'Commissioner set the ' + AS.CONTEST_NAMES[key] + ' field (' + asLabel(save, Y) + ').', r.before.concat(r.after),
+      [{ key: 'field:' + key, label: AS.CONTEST_NAMES[key], before: names(r.before), after: names(r.after) }]) };
+  }
+  function forceAllStarGame(save, Y, key, teamId, opts) {
+    if (!enabled(save)) return refuse();
+    var AS = mod('all-star'), r = AS.forceGame(save, Y, key, teamId);
+    if (!r.ok) return errs({ _: r.reason });
+    var tn = function (id) { var t = id && AS.identity(save, Y, key).filter(function (x) { return x.id === id; })[0]; return t ? t.fullName : 'not forced'; };
+    return { ok: true, entry: asRecord(save, opts, teamId ? 'Commissioner forced the ' + tn(teamId) + ' to win the ' + r.name + ' (' + asLabel(save, Y) + ').' : 'Commissioner cleared the forced ' + r.name + ' result.', [],
+      [{ key: 'force:' + key, label: r.name + ' winner', before: tn(r.before), after: tn(teamId) }]) };
+  }
+  function forceContestWinner(save, Y, key, playerId, opts) {
+    if (!enabled(save)) return refuse();
+    var AS = mod('all-star'), r = AS.forceContest(save, Y, key, playerId);
+    if (!r.ok) return errs({ _: r.reason });
+    var nm = AS.CONTEST_NAMES[key], yr = ' (' + asLabel(save, Y) + ')', text = !playerId ? 'Commissioner cleared the forced ' + nm + ' winner' + yr + '.'
+      : r.held ? 'Commissioner named ' + pn(save, playerId) + ' the ' + nm + ' winner' + yr + ' (was ' + pn(save, r.before) + ').'
+      : 'Commissioner forced ' + pn(save, playerId) + ' to win the ' + nm + yr + '.';
+    return { ok: true, entry: asRecord(save, opts, text, [r.before, r.after], [{ key: 'contest:' + key, label: nm + ' winner', before: r.before ? pn(save, r.before) : '—', after: r.after ? pn(save, r.after) : '—' }]) };
+  }
+
   /* --- awards (PR10) ------------------------------------------------------------ */
   function awardWords(save, award) { return award === 'ASMVP' ? 'All-Star Game MVP' : award === 'FMVP' ? 'Finals MVP' : mod('awards').label(save, award); }
   /** A different winner for a decided award (award: an HDAwards key, 'FMVP' or 'ASMVP'). */
@@ -2120,6 +2194,7 @@
     setCaptain: setCaptain, MOOD: MOOD, teamMood: teamMood, ownerOf: ownerOf, editOwner: editOwner, replaceOwner: replaceOwner, editCoach: editCoach, changeCoach: changeCoach,
     GM_RANGES: GM_RANGES, gmOf: gmOf, editGM: editGM,
     switchFranchise: switchFranchise, controlState: controlState, addControlled: addControlled, removeControlled: removeControlled, switchControlled: switchControlled, setDelegated: setDelegated,
+    replaceAllStar: replaceAllStar, addAllStar: addAllStar, removeAllStar: removeAllStar, moveAllStar: moveAllStar, setContestField: setContestField, forceAllStarGame: forceAllStarGame, forceContestWinner: forceContestWinner,
     overrideAward: overrideAward, setAwardTeam: setAwardTeam, inductHallOfFame: inductHallOfFame, removeHallOfFame: removeHallOfFame, retireJersey: retireJersey, GENERATE: GENERATE, generateFreeAgents: generateFreeAgents, expansionAdmin: expansionAdmin, cancelExpansion: cancelExpansion,
     setExpansionProtection: setExpansionProtection, ruleGroups: ruleGroups, applyRulesNow: applyRulesNow, pendingActions: pendingActions, cancelPending: cancelPending,
     OVERRIDE_WORDS: OVERRIDE_WORDS, ROSTER_CAP: ROSTER_CAP, rosterLimit: rosterLimit, tradeCheck: tradeCheck, forceTrade: forceTrade, dealText: dealText,
