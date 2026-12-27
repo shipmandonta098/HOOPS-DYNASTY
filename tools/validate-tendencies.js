@@ -9,7 +9,7 @@
    E. extreme and zero settings play complete, valid games
    F. simulation presets: valid, tendencies only, presetOf round trip, saved tendency presets (HDPresets
       'tendencies'), and each era preset moves the game the way it describes
-   node tools/validate-tendencies.js [games=100] */
+   node tools/validate-tendencies.js [games=150] */
 'use strict';
 var path = require('path');
 var R = path.resolve(__dirname, '..');
@@ -17,7 +17,7 @@ var F = require(R + '/data/franchises.js');
 var D = require(R + '/scripts/dynasty.js');
 var E = require(R + '/scripts/game-engine.js');
 var T = require(R + '/scripts/sim-tendencies.js');
-var N = Number(process.argv[2]) || 100;
+var N = Number(process.argv[2]) || 150;   // 100 games left the controlled comparisons within sampling noise of their bars
 var t0 = Date.now(), fails = 0, checks = 0;
 function ok(c, msg) { checks++; console.log((c ? '  PASS ' : '  FAIL ') + msg); if (!c) fails++; }
 function f(x, d) { return x.toFixed(d == null ? 1 : d); }

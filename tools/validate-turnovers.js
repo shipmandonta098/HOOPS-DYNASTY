@@ -8,7 +8,8 @@
    - each version 13 type shows up; 3-second violations, offensive goaltending and lane
      violations fall mostly on centers and power forwards;
    - only bad passes and lost balls are ever followed by a steal;
-   - total turnovers per team game unchanged against version 12, and version 12 games
+   - the turnover rate (per 100 possessions: later versions changed the pace, version 22 adds
+     possessions) unchanged against version 12, and version 12 games
      have none of the new types.
    node tools/validate-turnovers.js [games=600] */
 'use strict';
@@ -30,7 +31,7 @@ var fails = 0, checks = 0, shown = 0;
 function ok(c, msg) { checks++; if (!c) { fails++; if (shown++ < 15) console.log('  FAIL: ' + msg); } }
 
 function play(version) {
-  var c = { g: 0, tov: 0, kinds: {}, big: {} };
+  var c = { g: 0, tov: 0, poss: 0, kinds: {}, big: {} };
   games.forEach(function (g) {
     var snap = E.snapshot(save, g); snap.v = version;
     var st = E.restore(snap); E.run(st, 'end'); c.g++;
@@ -51,6 +52,7 @@ function play(version) {
     var teamTov = [0, 0];
     ev.forEach(function (e) { if (e.t === 'tov' && !e.p1) teamTov[e.tm]++; });
     st.stats.forEach(function (side, t) {
+      side.forEach(function (s) { c.poss += s.fga + 0.44 * s.fta - s.orb + s.tov; });
       var extra = 0;
       side.forEach(function (s, i) { var d = s.tov - (count[t][t + ':' + i] || 0); ok(d >= 0, 'box TOV below the events for ' + t + ':' + i); extra += d; });
       ok(extra === teamTov[t], 'team turnovers not charged in the box: ' + extra + ' vs ' + teamTov[t]);
@@ -65,9 +67,11 @@ Object.keys(neu.kinds).sort(function (a, b) { return neu.kinds[b] - neu.kinds[a]
   console.log('  ' + (k + '                                    ').slice(0, 36) + (neu.kinds[k] / neu.g / 2).toFixed(3) + ' per team game' + (old.kinds[k] ? '   (v12 ' + (old.kinds[k] / old.g / 2).toFixed(3) + ')' : ''));
 });
 var tn = neu.tov / neu.g / 2, to = old.tov / old.g / 2;
-console.log('  total ' + tn.toFixed(2) + ' per team game (v12 ' + to.toFixed(2) + ')');
+var pn = 100 * neu.tov / neu.poss, po = 100 * old.tov / old.poss;
+console.log('  total ' + tn.toFixed(2) + ' per team game (v12 ' + to.toFixed(2) + '), ' + pn.toFixed(2) + ' per 100 possessions (v12 ' + po.toFixed(2) + ')');
 NEW.forEach(function (k) { ok(neu.kinds[k] > 0, 'no ' + k + ' turnovers'); ok(!old.kinds[k], 'v12 game has a ' + k); });
 Object.keys(BIG).forEach(function (k) { var b = neu.big[k]; ok(b && b.big / b.all >= 0.6, k + ' not mostly on bigs: ' + (b ? (b.big / b.all).toFixed(2) : 'none')); });
-ok(Math.abs(tn - to) <= 0.3, 'total turnovers moved: ' + tn.toFixed(2) + ' vs ' + to.toFixed(2));
+// per 100 possessions: later versions changed the pace (version 22: more possessions a game), not the turnover rate
+ok(Math.abs(pn - po) <= 0.3, 'turnover rate moved: ' + pn.toFixed(2) + ' vs ' + po.toFixed(2) + ' per 100 possessions');
 console.log('\n' + checks + ' checks, ' + fails + ' failures');
 process.exit(fails ? 1 : 0);

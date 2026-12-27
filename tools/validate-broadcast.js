@@ -11,7 +11,10 @@
        a blocked shot names the blocker the engine recorded
      · context: "way downtown" only from 28 feet; pull-up / fade / step-back / catch
        and shoot / corner only when the engine chose that shot; "well defended" only
-       on a contested look; clutch lines only in the last 24 seconds of the final
+       on a contested look (version 23: contest level q 2+); "wide open" / "has all
+       day" / "clear path" only at q 0 and "heavily contested" only at q 3 (never in
+       an older game, which has no q), a pass to a "wide-open" teammate only when the
+       engine marked it (o 1); clutch lines only in the last 24 seconds of the final
        period or overtime with the shot able to tie or lead; a game-winner only when
        that shot won the game, "the game is over" only when the shooter's team lost
      · pronouns: she / he only for players recorded F / M, never for anyone else
@@ -83,7 +86,11 @@ function check(st, tag) {
         if (/catch(es)? and (shoot|fire)|gets the catch/.test(a) && !/catch-and-shoot/.test(v)) prob(tag, e, 'catch-and-shoot on a ' + v);
         if (/corner/.test(a) && e.z !== 'corner3') prob(tag, e, 'corner on zone ' + e.z);
         if (/dunk|slam|throw it down/.test(a) && !/dunk/.test(v)) prob(tag, e, 'dunk words on a ' + v);
-        if (/Well defended/.test(r)) { var con = /contested/.test(v) || ev.slice(Math.max(0, i - 14), i).some(function (x) { return x.pos === e.pos && x.t === 'react' && x.k === 'contest'; }); if (!con) prob(tag, e, 'well defended without a contest'); }
+        // engine version 23: openness is the shot's contest level q (0 wide open … 3 heavily contested)
+        if (/wide open|has all day|has room|clear path|all alone/i.test(a) && e.q !== 0) prob(tag, e, 'wide-open attempt on q ' + e.q);
+        if (/heavily contested|in the face|into traffic|into a crowd/.test(a) && e.q !== 3) prob(tag, e, 'heavily contested attempt on q ' + e.q);
+        if (/Well defended/.test(r) && e.q != null && e.q < 2) prob(tag, e, 'well defended on q ' + e.q);
+        if (/Well defended/.test(r) && e.q == null) { var con = /contested/.test(v) || ev.slice(Math.max(0, i - 14), i).some(function (x) { return x.pos === e.pos && x.t === 'react' && x.k === 'contest'; }); if (!con) prob(tag, e, 'well defended without a contest'); }
         if (/dunk|Throws it down|Slams|Flushes/.test(r) && !/dunk/.test(v)) prob(tag, e, 'dunk reaction on ' + v);
         if (/three|Splash/.test(r) && !(e.pts === 3 || /three/.test(v))) prob(tag, e, 'three reaction on ' + v);
         if (e.r && /Assist:/.test(re.text) !== !!e.p2) prob(tag, e, 'assist mismatch');
@@ -134,7 +141,12 @@ function check(st, tag) {
       if (rows[0].team !== ev[j].tm) prob(tag, e, 'fouled attempt team');
     } else {
       if (rows.length !== 1) prob(tag, e, rows.length + ' rows');
-      else if (e.t === 'pass' && !e.df) { if (rows[0].text.indexOf(ctx.name(e.p1)) === -1 || rows[0].text.indexOf(ctx.name(e.p2)) === -1) prob(tag, e, 'pass line lost a player'); }
+      else if (e.t === 'pass' && !e.df) {
+        if (rows[0].text.indexOf(ctx.name(e.p1)) === -1 || rows[0].text.indexOf(ctx.name(e.p2)) === -1) prob(tag, e, 'pass line lost a player');
+        if (/\bopen\b/.test(rows[0].text) && e.o !== 1) prob(tag, e, 'open pass without the engine marking it: ' + rows[0].text);
+        if (/\bopen\b/.test(d.text) && e.o === 0) prob(tag, e, 'standard pass line says open on a contested look: ' + d.text);
+        if (e.o === 1) { n.openPasses = (n.openPasses || 0) + 1; var nxs = ev.slice(i + 1).find(function (x) { return x.t === 'shot' || x.t === 'shotFouled' || x.t === 'tov'; }); if (!nxs || nxs.p1 !== e.p2 || nxs.q !== 0) prob(tag, e, 'wide-open pass not followed by that player\'s wide-open shot'); }
+      }
       else if (e.t === 'shotFouled') { if (rows[0].text.slice(rows[0].lead.length + 1) !== d.text) prob(tag, e, 'fouled shot line'); }
       else if (rows[0].text !== d.text || rows[0].scoring !== d.scoring) prob(tag, e, 'line differs from Standard');
     }

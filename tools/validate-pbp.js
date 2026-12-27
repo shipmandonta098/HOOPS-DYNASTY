@@ -16,7 +16,9 @@
        period) and every named defender (iso / post / drive / switch) and the shot's
        defender must match it; a reaction must fit the shot that follows (a contest,
        a cut-off drive or a recovery before a miss; separation or a beaten defender
-       before a make) and name that shot's defender
+       before a make; from version 23 it follows the shot's contest level instead: a
+       contest / cut-off drive on a contested shot, q 2+, separation / a beaten
+       defender on a wide-open one, q 0) and name that shot's defender
      · version 4 plays exactly the version-3 game (same stats events and box)
        (games are played at the current version; the v4/v3 pair from the same snapshot)
      node tools/validate-pbp.js [games=200] */
@@ -71,8 +73,13 @@ games.forEach(function (g) {
         var rx = pendingReact; pendingReact = null; c.reacts = (c.reacts || 0) + 1;
         var miss = e.t === 'shot' && !e.r, made = e.t === 'shot' && e.r;
         if (e.p1 !== rx.p2 || e.df !== rx.p1) prob(g.id, e, 'reaction ' + rx.k + ' names ' + rx.p1 + ' on ' + rx.p2 + ' but the shot is ' + e.p1 + ' guarded by ' + e.df);
+        if (e.q != null) {                                  // version 23: the reaction follows the contest level, not the result
+          if (/^(contest|recover|walled)$/.test(rx.k) && e.q < 2) prob(g.id, e, rx.k + ' before a shot that was not contested (q ' + e.q + ')');
+          if (/^(beaten|separation)$/.test(rx.k) && e.q !== 0) prob(g.id, e, rx.k + ' before a shot that was not wide open (q ' + e.q + ')');
+        } else {
         if (/^(contest|recover|walled)$/.test(rx.k) && !miss) prob(g.id, e, rx.k + ' before a make');
         if (/^(beaten|separation)$/.test(rx.k) && !made) prob(g.id, e, rx.k + ' before a miss');
+        }
       }
       if (e.t === 'tov' || e.t === 'defl') pendingReact = null;
     }
