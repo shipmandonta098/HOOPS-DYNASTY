@@ -51,7 +51,10 @@
      News: the class (or that nobody reached the standard) and every inductee (a player who passed away is inducted "posthumously": scripts/deaths.js; death itself never qualifies anyone);
      no story when nobody was on the ballot (a young league).
 
-   STORE save.hallOfFame = { version, done{C: date}, classes{C}, members{id}, ballot{id} }
+   COMMISSIONER MODE: induct(save, id) / remove(save, id) override the decisions (see the section);
+     barred{id} keeps a removed member off later ballots.
+
+   STORE save.hallOfFame = { version, done{C: date}, classes{C}, members{id}, ballot{id}, barred?{id} }
      (optional; ensure() defaults it; validateDynasty checks it with isValid).
 
    API: CONFIG, ensure, isValid, settings, isMember, member, classYearOf,
@@ -295,7 +298,7 @@
   function candidates(save, C) {
     var out = [];
     (save.retiredPlayers || []).forEach(function (p) {
-      if (!isEligible(save, p, C)) return;
+      if (!isEligible(save, p, C) || (save.hallOfFame && save.hallOfFame.barred && save.hallOfFame.barred[p.id])) return;
       var ev = evaluate(save, p);
       if (ev.score < CONFIG.consider) return;
       var stored = save.hallOfFame && save.hallOfFame.ballot && save.hallOfFame.ballot[p.id];
@@ -318,7 +321,8 @@
       var support = ev.score + years * CONFIG.growth + (rng() * 2 - 1) * CONFIG.noise;
       if (support >= need) inducted.push(ev);
     });
-    h.classes[C] = { year: C, date: date, inductees: inducted.map(function (ev) { return ev.id; }), considered: list.length, seen: false };
+    var prior = h.classes[C] ? h.classes[C].inductees.filter(function (id) { return h.members[id]; }) : [];   // inducted early by the commissioner
+    h.classes[C] = { year: C, date: date, inductees: prior.concat(inducted.map(function (ev) { return ev.id; })), considered: list.length, seen: false };
     inducted.forEach(function (ev) { h.members[ev.id] = { classYear: C, date: date, tier: ev.tier, firstEligible: h.ballot[ev.id] }; });
     h.done[C] = date;
     if (list.length) news(save, C, date, inducted);           // nobody on the ballot: no story
@@ -406,6 +410,60 @@
     });
   }
 
+  /* --- Commissioner Mode (HDCommissioner is the only caller) ------------------------ */
+  // Induction decisions overridden: a retired player is inducted now (into the class of the coming
+  // ceremony, or the one just held) with the same announcement a ceremony makes, or a member is
+  // removed: the stories about the induction go, the class story is rewritten, and the player is
+  // kept off later ballots (barred[id]) so a ceremony doesn't undo the decision. Nothing names the commissioner.
+
+  function commissionerClass(save) { return classYearOf(save.calendar.seasonYear); }
+  /** -> { ok, reason, classYear } */
+  function induct(save, id, date) {
+    var h = ensure(save), p = retiredById(save, id);
+    if (!p) return { ok: false, reason: 'Only retired players can be inducted.' };
+    if (h.members[id]) return { ok: false, reason: fullName(p) + ' is already a member.' };
+    date = date || save.calendar.currentDate;
+    var C = commissionerClass(save), ev = evaluate(save, p);
+    var c = h.classes[C] || (h.classes[C] = { year: C, date: date, inductees: [], considered: 0, seen: true });
+    c.inductees.push(id);
+    if (!h.ballot[id]) h.ballot[id] = C;
+    h.members[id] = { classYear: C, date: date, tier: ev.tier, firstEligible: h.ballot[id] };
+    if (h.barred) delete h.barred[id];
+    var N = deps().News;
+    if (N && N.record) {
+      var lastTeam = p.retirement && p.retirement.teamId;
+      N.record(save, { type: 'story', key: 'hof:' + C + ':' + id, date: date, seasonYear: save.calendar.seasonYear, data: {
+        category: 'award', importance: ev.tier === 'exceptional' ? 3 : 2, teamIds: lastTeam ? [lastTeam] : [], playerIds: [id],
+        headline: fullName(p) + (p.deceased ? ' inducted into the Hall of Fame posthumously.' : ' inducted into the Hall of Fame.'), body: summary(save, p, ev) } });
+      reviseClass(save, C);
+    }
+    var Fam = typeof module === 'object' && module.exports ? require('./family.js') : (typeof self !== 'undefined' ? self.HDFamily : null);
+    if (Fam && Fam.hallOfFame) Fam.hallOfFame(save, C, [id], date);
+    return { ok: true, classYear: C };
+  }
+  /** -> { ok, reason, before: member } */
+  function remove(save, id) {
+    var h = ensure(save), m = h.members[id], p = retiredById(save, id);
+    if (!m) return { ok: false, reason: 'That player isn’t a member.' };
+    delete h.members[id];
+    var c = h.classes[m.classYear];
+    if (c) c.inductees = c.inductees.filter(function (x) { return x !== id; });
+    (h.barred = h.barred || {})[id] = true;
+    var N = deps().News;
+    if (N && N.remove) { N.remove(save, 'story', 'hof:' + m.classYear + ':' + id); reviseClass(save, m.classYear); }
+    return { ok: true, before: m, name: p ? fullName(p) : null };
+  }
+  function reviseClass(save, C) {
+    var N = deps().News, c = save.hallOfFame.classes[C];
+    if (!N || !N.revise || !c) return;
+    var names = c.inductees.map(function (id) { var p = retiredById(save, id); return p ? fullName(p) : null; }).filter(Boolean);
+    N.revise(save, { type: 'story', key: 'hof-class:' + C, data: {
+      category: 'award', importance: names.length ? 3 : 2, teamIds: [], playerIds: c.inductees.slice(),
+      headline: names.length ? 'League announces Hall of Fame Class of ' + C + '.' : 'No players inducted into the Hall of Fame in ' + C + '.',
+      body: names.length ? 'The Hall of Fame Class of ' + C + ': ' + (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]) + '.'
+        : 'No eligible candidate reached the Hall of Fame standard this year. Candidates remain under consideration.' } });
+  }
+
   /* --- franchises ------------------------------------------------------------------ */
 
   // Members who played for a franchise, with only what they did there
@@ -446,6 +504,7 @@
     ensure: ensure, isValid: isValid, settings: settings, isMember: isMember, member: member,
     classYearOf: classYearOf, ceremonyDate: ceremonyDate, firstEligibleClass: firstEligibleClass, isEligible: isEligible,
     evaluate: evaluate, candidates: candidates, ceremony: ceremony, process: process, completeForRollover: completeForRollover,
-    nextCeremony: nextCeremony, pendingClass: pendingClass, markSeen: markSeen, summary: summary, franchiseMembers: franchiseMembers
+    nextCeremony: nextCeremony, pendingClass: pendingClass, markSeen: markSeen, summary: summary, franchiseMembers: franchiseMembers,
+    induct: induct, remove: remove, commissionerClass: commissionerClass
   };
 });

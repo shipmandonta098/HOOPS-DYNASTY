@@ -46,7 +46,7 @@
 
    ACCOLADES (accolades(save, playerId)) for any player, active or retired:
      counts of championships, MVP, Finals MVP, DPOY, All-Star, All-League
-     (by team), All-Defensive (by team), ROY, MIP, Sixth Man / Woman of the Year,
+     (by team), All-Defensive (by team), All-Rookie (by team), ROY, MIP, Sixth Man / Woman of the Year,
      and statistical titles: completed regular seasons in which he led the
      league (HDCareerStats.leagueLeaders, so the same qualification rules as
      the Stats tab) in points, rebounds, assists, steals or blocks per game.
@@ -333,6 +333,7 @@
       champ: aw.CHAMP || 0, mvp: aw.MVP || 0, fmvp: aw.FMVP || 0, dpoy: aw.DPOY || 0, as: aw.AS || 0,
       allLeague: (aw.ALL1 || 0) + (aw.ALL2 || 0) + (aw.ALL3 || 0), all1: aw.ALL1 || 0, all2: aw.ALL2 || 0, all3: aw.ALL3 || 0,
       allDef: (aw.DEF1 || 0) + (aw.DEF2 || 0), def1: aw.DEF1 || 0, def2: aw.DEF2 || 0,
+      allRookie: (aw.ROOK1 || 0) + (aw.ROOK2 || 0), rook1: aw.ROOK1 || 0, rook2: aw.ROOK2 || 0,
       roy: aw.ROY || 0, mip: aw.MIP || 0, sixthMan: (aw.SMOY || 0) + (aw['6MOY'] || 0), sixthWoman: aw['6WOY'] || 0, sixthPlayer: aw['6POY'] || 0
     };
     // weekly and monthly honors (scripts/honors.js; every one counts, several a season)

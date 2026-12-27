@@ -51,7 +51,10 @@
    NEWS: 'jersey:<team>:<player>' (category 'retirement'): "The Dallas Mavericks have
    announced that they will retire Marcus Johnson's No. 23 jersey."
 
-   API: CONFIG, ensure, isValid, enabled, evaluate, completeForRollover, retiredFor,
+   COMMISSIONER MODE: retire(save, teamId, playerId, number?) retires a number now (any franchise,
+   the user's included), with the same announcement.
+
+   API: CONFIG, ensure, isValid, enabled, evaluate, completeForRollover, retire, retiredFor,
         isRetired, takenFor, pick, protect, numberFor
    ========================================================================== */
 (function (root, factory) {
@@ -262,12 +265,39 @@
     return out;
   }
 
+  /* --- Commissioner Mode (HDCommissioner is the only caller) ------------------------ */
+
+  /**
+   * A franchise retires a player's number now, announced as the franchise's own decision. Any player
+   * on record with the franchise (retired or still playing: a player wearing it keeps it, as always).
+   * number: 0–99, or null for the number worn most there (refused when it isn't on record). -> { ok, reason, row }
+   */
+  function retire(save, teamId, playerId, number, date) {
+    var j = ensure(save), t = teamOf(save, teamId);
+    var p = [].concat(save.retiredPlayers || [], save.players || [], save.freeAgents || []).filter(function (x) { return x.id === playerId; })[0];
+    if (!t || !p) return { ok: false, reason: 'Choose a franchise and a player.' };
+    var f = franchisesOf(save, playerId).filter(function (x) { return x.teamId === teamId; })[0];
+    if (!f && p.teamId !== teamId) return { ok: false, reason: fullName(p) + ' never played for the ' + t.fullName + '.' };
+    if (number == null) number = numberFor(save, p, teamId);
+    if (number == null && p.teamId === teamId && isNum(p.jerseyNumber)) number = p.jerseyNumber;
+    if (!isNum(number)) return { ok: false, reason: 'No number is on record: choose one (0–99).' };
+    if (isRetired(save, teamId, number)) return { ok: false, reason: 'The ' + t.fullName + ' have already retired No. ' + number + '.' };
+    if (j.retired.some(function (r) { return r.teamId === teamId && r.playerId === playerId; })) return { ok: false, reason: 'The ' + t.fullName + ' have already retired ' + fullName(p) + '’s number.' };
+    var Y = save.calendar.seasonYear, ev = p.retired || save.retiredPlayers && save.retiredPlayers.indexOf(p) !== -1 ? evaluate(save, p, teamId) : null;
+    var row = { teamId: teamId, number: number, playerId: playerId, name: fullName(p), seasonYear: Y, date: date || save.calendar.currentDate,
+      seasons: f ? f.seasons : 0, reasons: ev ? ev.reasons.slice(0, 4) : [] };
+    j.retired.push(row);
+    j.considered[teamId + '|' + playerId] = { year: Y, ok: true };
+    news(save, row, p);
+    return { ok: true, row: row };
+  }
+
   function news(save, row, p) {
     var NE = D().NE(), t = teamOf(save, row.teamId);
     if (!NE || !NE.story || !save.news || !t) return;
     var lead = p.deceased ? 'the late ' : '';
     var more = row.reasons.filter(function (x) { return !/ with the franchise$/.test(x) || /award|championship/.test(x); }).filter(function (x) { return !/^\d+ seasons? with the franchise$/.test(x); });
-    var body = row.name + ' played ' + plural(row.seasons, 'season', 'seasons') + ' for the franchise in this league.' + (more.length ? ' ' + more.join('. ') + '.' : '') +
+    var body = (row.seasons ? row.name + ' played ' + plural(row.seasons, 'season', 'seasons') + ' for the franchise in this league.' : '') + (more.length ? ' ' + more.join('. ') + '.' : '') +
       ' The number will not be issued again.';
     NE.story(save, 'jersey:' + row.teamId + ':' + row.playerId, {
       category: 'retirement', importance: row.teamId === save.userTeamId ? 3 : 2, teamIds: [row.teamId], playerIds: [row.playerId],
@@ -305,6 +335,6 @@
 
   return {
     VERSION: VERSION, CONFIG: CONFIG, ensure: ensure, isValid: isValid, enabled: enabled, evaluate: evaluate, numberFor: numberFor,
-    completeForRollover: completeForRollover, retiredFor: retiredFor, isRetired: isRetired, takenFor: takenFor, pick: pick, protect: protect
+    completeForRollover: completeForRollover, retire: retire, retiredFor: retiredFor, isRetired: isRetired, takenFor: takenFor, pick: pick, protect: protect
   };
 });

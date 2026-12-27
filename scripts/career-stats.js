@@ -39,7 +39,7 @@
     MVP: 'Most Valuable Player', DPOY: 'Defensive Player of the Year', ROY: 'Rookie of the Year',
     SMOY: 'Sixth Man of the Year', '6MOY': 'Sixth Man of the Year', '6WOY': 'Sixth Woman of the Year', '6POY': 'Sixth Player of the Year', MIP: 'Most Improved Player', AS: 'All-Star',
     ALL1: 'All-League First Team', ALL2: 'All-League Second Team', ALL3: 'All-League Third Team',
-    DEF1: 'All-Defensive First Team', DEF2: 'All-Defensive Second Team', FMVP: 'Finals Most Valuable Player', ASMVP: 'All-Star Game MVP',
+    DEF1: 'All-Defensive First Team', DEF2: 'All-Defensive Second Team', ROOK1: 'All-Rookie First Team', ROOK2: 'All-Rookie Second Team', FMVP: 'Finals Most Valuable Player', ASMVP: 'All-Star Game MVP',
     CHAMP: 'League Champion'
   };
 
@@ -157,6 +157,15 @@
     if (list.some(function (a) { return a.seasonYear === seasonYear && a.code === code; })) return false;
     list.push({ seasonYear: seasonYear, code: code });
     return true;
+  }
+
+  /** Takes an award off a record (Commissioner Mode overrides). -> true when one was removed */
+  function removeAward(save, playerId, seasonYear, code) {
+    var c = ensure(save), list = c.awards[playerId];
+    if (!list) return false;
+    var n = list.length;
+    c.awards[playerId] = list.filter(function (a) { return !(a.seasonYear === seasonYear && a.code === code); });
+    return c.awards[playerId].length !== n;
   }
 
   /* --- formulas (full precision; rounding happens only on display) ----------- */
@@ -710,7 +719,7 @@
     offensiveWinShares: offensiveWinShares, defensiveWinShares: defensiveWinShares, rawBPM: rawBPM, bpmPosConst: bpmPosConst,
     bpmRoleConst: bpmRoleConst, vorpOf: vorpOf, bpmTeam: bpmTeam, stintWS: stintWS, leadFromState: leadFromState, BPM_COEF: BPM_COEF,
     COUNT: COUNT, COMPETITIONS: COMPETITIONS, COMP_LABELS: COMP_LABELS, AWARDS: AWARDS, UNAVAILABLE: UNAVAILABLE, QUALIFY: QUALIFY,
-    ensure: ensure, recordGame: recordGame, addAward: addAward, seasonAge: seasonAge,
+    ensure: ensure, recordGame: recordGame, addAward: addAward, removeAward: removeAward, seasonAge: seasonAge,
     derive: derive, possessions: possessions, contextRates: contextRates, uPER: uPER,
     line: line, playerRows: playerRows, qualifiedValues: qualifiedValues, leagueLeaders: leagueLeaders, leaderboard: leaderboard, isValid: isValid
   };

@@ -234,6 +234,7 @@
     add(c.asmvp, 'All-Star Game MVP', 'All-Star Game MVP awards', asr ? yrs(asr.asmvp) : null);
     add(c.allLeague, 'All-League selection', 'All-League selections', teams([[c.all1, 'First Team'], [c.all2, 'Second Team'], [c.all3, 'Third Team']]));
     add(c.allDef, 'All-Defensive selection', 'All-Defensive selections', teams([[c.def1, 'First Team'], [c.def2, 'Second Team']]));
+    add(c.allRookie, 'All-Rookie selection', 'All-Rookie selections', teams([[c.rook1, 'First Team'], [c.rook2, 'Second Team']]));
     add(c.roy, 'Rookie of the Year', 'Rookie of the Year awards');
     add(c.mip, 'Most Improved Player', 'Most Improved Player awards');
     add(c.sixthMan, 'Sixth Man of the Year', 'Sixth Man of the Year awards');

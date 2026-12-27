@@ -487,6 +487,30 @@
     return item;
   }
 
+  /**
+   * Rewrites a published item from its template with new data (Commissioner Mode corrects an
+   * announcement: the story reads as the league's own, its id, date and place in the feed stay).
+   * -> the item, or null when it was never published (or has been pruned)
+   */
+  function revise(save, event) {
+    var store = ensure(save), key = event.type + ':' + event.key;
+    var item = store.items.filter(function (n) { return n.eventKey === key; })[0];
+    var tpl = TEMPLATES[event.type], out = item && tpl ? tpl(save, event.data || {}) : null;
+    if (!out || !out.headline) return null;
+    item.headline = out.headline; item.body = out.body || '';
+    item.teamIds = out.teamIds || []; item.playerIds = out.playerIds || [];
+    var lead = item.teamIds[0] ? team(save, item.teamIds[0]) : null;
+    if (lead) { item.teamName = lead.fullName; if (lead.logo) item.teamLogo = lead.logo; else delete item.teamLogo; } else { delete item.teamName; delete item.teamLogo; }
+    return item;
+  }
+
+  /** Takes a published item out of the feed (a Commissioner Mode correction). -> true when one was removed */
+  function remove(save, type, key) {
+    var store = ensure(save), k = type + ':' + key, n = store.items.length;
+    store.items = store.items.filter(function (x) { return x.eventKey !== k; });
+    return store.items.length !== n;
+  }
+
   // Oldest seasons' minor updates first, then their standard news; never major or breaking
   function prune(store) {
     [1, 2].some(function (level) {
@@ -623,7 +647,7 @@
     tickerItems: tickerItems,
     AMBIENT: AMBIENT,
     MAX_ITEMS: MAX_ITEMS,
-    record: record,
+    record: record, revise: revise, remove: remove,
     addFoundingNews: addFoundingNews,
     latest: latest,
     rebind: rebind,

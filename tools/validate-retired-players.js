@@ -131,7 +131,7 @@ winners.forEach(function (pid) {
   var recN = function (code) { return (allAwards[pid] || []).filter(function (x) { return x.code === code; }).length; };
   if (recN('MVP') !== n('MVP') || recN('DPOY') !== n('DPOY') || recN('ROY') !== n('ROY')) mism.push('rec ' + pid);
   if (c.mvp !== n('MVP') || c.champ !== n('CHAMP') || c.dpoy !== n('DPOY') || c.as !== n('AS') || c.fmvp !== n('FMVP') ||
-    c.allLeague !== n('ALL1') + n('ALL2') + n('ALL3') || c.allDef !== n('DEF1') + n('DEF2') || c.roy !== n('ROY') || c.mip !== n('MIP') ||
+    c.allLeague !== n('ALL1') + n('ALL2') + n('ALL3') || c.allDef !== n('DEF1') + n('DEF2') || c.allRookie !== n('ROOK1') + n('ROOK2') || c.roy !== n('ROY') || c.mip !== n('MIP') ||
     c.sixthMan !== n('SMOY') + n('6MOY') || c.sixthWoman !== n('6WOY') || !a.any) mism.push(pid);
 });
 ok(!mism.length, 'accolade counts = the honors, honors keep every recorded award (' + winners.length + ' honorees)' + (mism.length ? ': ' + mism.slice(0, 3).join(', ') : ''));

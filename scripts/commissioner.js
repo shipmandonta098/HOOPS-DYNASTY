@@ -181,7 +181,18 @@
         switchFranchise, GENERATE, generateFreeAgents, expansionAdmin,
         cancelExpansion, setExpansionProtection, ruleGroups, applyRulesNow,
         pendingActions, cancelPending,
-        controlState, addControlled, removeControlled, switchControlled, setDelegated
+        controlState, addControlled, removeControlled, switchControlled, setDelegated,
+        overrideAward, setAwardTeam, inductHallOfFame, removeHallOfFame, retireJersey
+
+   Awards (PR10; structural, same recovery-point undo). overrideAward names a
+   different winner for a decided award (HDAwards.setWinner: MVP, DPOY, Sixth
+   Player, MIP, ROY, COTY, EOTY, FMVP; HDAllStar.setMvp: the All-Star Game MVP),
+   setAwardTeam replaces one All-League / All-Defensive / All-Rookie team
+   (HDAwards.setTeam); the career award lists, the stored winners (team and league
+   history read them) and the announcements change with them, worded as the
+   league's own. inductHallOfFame / removeHallOfFame override induction decisions
+   (HDHallOfFame.induct / remove), retireJersey retires a number for any franchise
+   (HDJerseys.retire). Each refuses while the mode is off.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -200,7 +211,7 @@
     suspensions: 'HDSuspensions', maternity: 'HDMaternity', deaths: 'HDDeaths', news: 'HDNews', schedule: 'HDSchedule',
     trades: 'HDTrades', watchlist: 'HDWatchList', 'draft-rules': 'HDDraftRules', 'pick-protections': 'HDPickProtections',
     dynasty: 'HDDynasty', coaches: 'HDCoaches', 'coaching-staff': 'HDStaff', 'franchise-finance': 'HDFranchiseFinance', ownership: 'HDOwnership',
-    'gm-office': 'HDGMOffice', expansion: 'HDExpansion', teams: 'HDTeams' };
+    'gm-office': 'HDGMOffice', expansion: 'HDExpansion', teams: 'HDTeams', awards: 'HDAwards', 'all-star': 'HDAllStar', 'hall-of-fame': 'HDHallOfFame' };
   var cache = {};
   function mod(n) {
     if (cache[n]) return cache[n];
@@ -230,6 +241,7 @@
     teams: 'Teams',
     staff: 'Staff',
     admin: 'League administration',
+    awards: 'Awards',
     undo: 'Undo'
   });
   var LIMITS = Object.freeze({ heightIn: [60, 96], weightLb: [120, 350], rating: [0, 100], experience: [0, 30], jersey: [0, 99], age: [15, 50] });
@@ -1866,6 +1878,61 @@
     return { ok: true, entry: entry };
   }
 
+  /* --- awards (PR10) ------------------------------------------------------------ */
+  function awardWords(save, award) { return award === 'ASMVP' ? 'All-Star Game MVP' : award === 'FMVP' ? 'Finals MVP' : mod('awards').label(save, award); }
+  /** A different winner for a decided award (award: an HDAwards key, 'FMVP' or 'ASMVP'). */
+  function overrideAward(save, Y, award, id, opts) {
+    if (!enabled(save)) return refuse();
+    var r = award === 'ASMVP' ? mod('all-star').setMvp(save, Y, id) : (mod('awards').ALL.indexOf(award) !== -1 || award === 'FMVP') ? mod('awards').setWinner(save, Y, award, id) : { ok: false, reason: 'Unknown award.' };
+    if (!r.ok) return errs({ _: r.reason });
+    var S = mod('season'), words = awardWords(save, award);
+    var nm = function (w) { if (!w) return '—'; if (award === 'ASMVP') { var p = find(save, w.playerId); return p ? fullName(p) : '—'; } return w.name || teamName(save, w.teamId) || '—'; };
+    var ids = award === 'ASMVP' ? [r.before && r.before.playerId, r.after.playerId] : [r.before.kind === 'player' ? r.before.id : null, r.after.kind === 'player' ? r.after.id : null];
+    var tms = award === 'ASMVP' ? [] : [r.before.teamId, r.after.teamId];
+    var entry = record(save, { type: 'awards', text: 'Commissioner named ' + nm(r.after) + ' the ' + S.label(Y) + ' ' + words + ' (was ' + nm(r.before) + ').',
+      playerIds: ids.filter(Boolean), teamIds: tms, changes: [{ key: 'award:' + award, label: words, before: nm(r.before), after: nm(r.after) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+  /** One All-League / All-Defensive / All-Rookie team (key ALL | DEF | ROOK, team 1..n): five player ids. */
+  function setAwardTeam(save, Y, key, team, ids, opts) {
+    if (!enabled(save)) return refuse();
+    var A = mod('awards'), r = A.setTeam(save, Y, key, team, ids);
+    if (!r.ok) return errs({ _: r.reason });
+    var names = function (l) { return l.map(function (x) { var p = find(save, x); return p ? fullName(p) : '—'; }).join(', '); };
+    var label = A.SELECTIONS[key].label + ' ' + ['First', 'Second', 'Third'][team - 1] + ' Team';
+    var entry = record(save, { type: 'awards', text: 'Commissioner set the ' + mod('season').label(Y) + ' ' + label + '.',
+      playerIds: r.before.concat(r.after).filter(function (x, i, a) { return a.indexOf(x) === i; }),
+      changes: [{ key: 'team:' + key + team, label: label, before: names(r.before), after: names(r.after) }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+  function inductHallOfFame(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var r = mod('hall-of-fame').induct(save, id);
+    if (!r.ok) return errs({ _: r.reason });
+    var p = find(save, id), nm = p ? fullName(p) : '—';
+    var entry = record(save, { type: 'awards', text: 'Commissioner inducted ' + nm + ' into the Hall of Fame (Class of ' + r.classYear + ').', playerIds: [id],
+      changes: [{ key: 'hof', label: 'Hall of Fame', before: false, after: true, shownBefore: 'not a member', shownAfter: 'Class of ' + r.classYear }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+  function removeHallOfFame(save, id, opts) {
+    if (!enabled(save)) return refuse();
+    var r = mod('hall-of-fame').remove(save, id);
+    if (!r.ok) return errs({ _: r.reason });
+    var entry = record(save, { type: 'awards', text: 'Commissioner removed ' + (r.name || '—') + ' from the Hall of Fame.', playerIds: [id],
+      changes: [{ key: 'hof', label: 'Hall of Fame', before: true, after: false, shownBefore: 'Class of ' + r.before.classYear, shownAfter: 'not a member' }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry };
+  }
+  /** number: 0–99, or null for the number worn most for the franchise. */
+  function retireJersey(save, teamId, id, number, opts) {
+    if (!enabled(save)) return refuse();
+    if (number != null && number !== '' && !(isInt(Number(number)) && Number(number) >= 0 && Number(number) <= 99)) return errs({ number: 'Enter 0–99.' });
+    var r = mod('jerseys').retire(save, teamId, id, number == null || number === '' ? null : Number(number));
+    if (!r.ok) return errs({ _: r.reason });
+    var entry = record(save, { type: 'awards', text: 'Commissioner retired ' + r.row.name + '’s No. ' + r.row.number + ' for the ' + teamName(save, teamId) + '.', playerIds: [id], teamIds: [teamId],
+      changes: [{ key: 'jersey', label: 'retired number', before: null, after: r.row.number, shownBefore: '—', shownAfter: 'No. ' + r.row.number }], undo: restoreUndo(opts) });
+    return { ok: true, entry: entry, row: r.row };
+  }
+
   var GENERATE = Object.freeze({ min: 1, max: 30 });
   /** `count` random free agents (as randomPlayer), in one entry. */
   function generateFreeAgents(save, count, opts) {
@@ -2052,7 +2119,8 @@
     saveTeam: saveTeam, teamPlans: teamPlans, cancelTeamPlan: cancelTeamPlan, applyTeamPlans: applyTeamPlans, planWords: planWords, setCash: setCash, setHype: setHype,
     setCaptain: setCaptain, MOOD: MOOD, teamMood: teamMood, ownerOf: ownerOf, editOwner: editOwner, replaceOwner: replaceOwner, editCoach: editCoach, changeCoach: changeCoach,
     GM_RANGES: GM_RANGES, gmOf: gmOf, editGM: editGM,
-    switchFranchise: switchFranchise, controlState: controlState, addControlled: addControlled, removeControlled: removeControlled, switchControlled: switchControlled, setDelegated: setDelegated, GENERATE: GENERATE, generateFreeAgents: generateFreeAgents, expansionAdmin: expansionAdmin, cancelExpansion: cancelExpansion,
+    switchFranchise: switchFranchise, controlState: controlState, addControlled: addControlled, removeControlled: removeControlled, switchControlled: switchControlled, setDelegated: setDelegated,
+    overrideAward: overrideAward, setAwardTeam: setAwardTeam, inductHallOfFame: inductHallOfFame, removeHallOfFame: removeHallOfFame, retireJersey: retireJersey, GENERATE: GENERATE, generateFreeAgents: generateFreeAgents, expansionAdmin: expansionAdmin, cancelExpansion: cancelExpansion,
     setExpansionProtection: setExpansionProtection, ruleGroups: ruleGroups, applyRulesNow: applyRulesNow, pendingActions: pendingActions, cancelPending: cancelPending,
     OVERRIDE_WORDS: OVERRIDE_WORDS, ROSTER_CAP: ROSTER_CAP, rosterLimit: rosterLimit, tradeCheck: tradeCheck, forceTrade: forceTrade, dealText: dealText,
     setTradeApproval: setTradeApproval, tradeQueue: tradeQueue, reviewTrade: reviewTrade, setProtection: setProtection,

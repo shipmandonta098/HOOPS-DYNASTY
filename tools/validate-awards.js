@@ -16,6 +16,7 @@
           player / coach / GM records, events, news; idempotent; playoffs change nothing
         · history kept into the next season; save / load; the 32 → 33 migration
         · All-Defensive Teams from the position-adjusted DPOY ranking; the DPOY race stays league-wide
+        · All-Rookie Teams: the final ROY top 10, two teams of five
      B) A 29-game women's league: requirements scale, "Sixth Woman of the Year" / 6WOY;
         a mixed league: "Sixth Player of the Year" / 6POY.
      node tools/validate-awards.js */
@@ -141,6 +142,12 @@ ok(allIds.length === 15 && allIds.filter(function (x, i) { return allIds.indexOf
 ok(sel.ALL.concat(sel.DEF).every(function (t) { return t.players.every(function (r) { return r.gp >= A.required(save, Y, t.code.indexOf('DEF') === 0 ? 'DPOY' : 'MVP') && r.mpg >= 20; }); }), 'every selection met the eligibility rules');
 ok(sel.ALL.concat(sel.DEF).every(function (t) { return t.players.every(function (r) { return (save.careerStats.awards[r.id] || []).filter(function (a) { return a.seasonYear === Y && a.code === t.code; }).length === 1; }); }), 'ALL1–3 / DEF1–2 on the players’ records, once');
 ok(['ALL', 'DEF'].every(function (k) { return save.news.items.some(function (n) { return n.eventKey === 'season-award:' + Y + ':' + k && /Teams are announced/.test(n.headline) && /First Team: /.test(n.body); }); }), 'news: the team announcements');
+// All-Rookie: the top 10 of the final ROY ranking (rookies only), two teams of five, on the records and in the news
+var royRank = A.rankPlayers(save, Y, 'ROY', true, A.playerContext(save, Y)), rk = sel.ROOK || [];
+var rookIds = rk.reduce(function (a, t) { return a.concat(t.players.map(function (r) { return r.id; })); }, []);
+ok(rk.length === Math.min(2, Math.ceil(royRank.length / 5)) && json(rookIds) === json(royRank.slice(0, 10).map(function (r) { return r.id; })), 'All-Rookie Teams = the final ROY top 10, in order (' + rookIds.length + ' players)');
+ok(rk.every(function (t, i) { return t.code === ['ROOK1', 'ROOK2'][i] && t.players.every(function (r) { return (save.careerStats.awards[r.id] || []).filter(function (a) { return a.seasonYear === Y && a.code === t.code; }).length === 1; }); }), 'ROOK1 / ROOK2 on every record');
+ok(!rk.length || save.news.items.some(function (n) { return n.eventKey === 'season-award:' + Y + ':ROOK' && /All-Rookie Teams are announced/.test(n.headline); }), 'news: All-Rookie Teams');
 var champ = save.schedule.seasons[Y].postseason.champion;
 var finalsGames = save.schedule.seasons[Y].games.filter(function (g) { return g.phase === 'finals' && g.status === 'final'; });
 var Log = require('../scripts/game-log.js'), tot = {};
