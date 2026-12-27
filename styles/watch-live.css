@@ -104,6 +104,11 @@
 }
 .wl-ev.is-scoring { background: color-mix(in srgb, var(--rating-elite) 9%, transparent); }
 .wl-ev.is-admin { color: var(--text-muted); font-style: italic; }
+/* Broadcast play-by-play: the shot going up, then the reaction */
+.wl-ev.is-attempt { border-bottom-style: dashed; }
+.wl-ev.is-attempt .wl-text { color: var(--text-soft); font-style: italic; }
+.wl-react { font-weight: 800; color: var(--text); }
+.wl-ev.is-miss .wl-react { color: var(--accent-text); }
 .wl-seq { font-size: 0.6875rem; color: var(--text-muted); font-variant-numeric: tabular-nums; text-align: right; }
 .wl-time { font-variant-numeric: tabular-nums; color: var(--text-soft); }
 .wl-ev-team { display: inline-flex; align-items: center; gap: 4px; font-size: 0.6875rem; font-weight: 800; color: var(--text-muted); align-self: center; }

@@ -24,6 +24,12 @@
    rec.rivalry, or HDRivalries.gameContext for a game being played).
    The Pregame tab of a league game adds the pregame snapshot recorded at tip-off (or "unavailable"),
    rendered by HDTeamMatchupUI.snapshot from scripts/matchup-snapshots.js.
+   Play-by-Play Style (save.display.pbpStyle, Settings): Standard is one line per event
+   (HDPlayByPlay.describe). Broadcast (HDBroadcast.rows) shows a field goal or free throw as an
+   attempt row, then a result row (reaction + official line), both from the same event. Live, the
+   attempt row appears first with the score unchanged, then after attemptDelay (scaled by the
+   playback speed; none at 8×) the event is revealed: the result row, scoreboard, box score. The
+   engine and the game clock are untouched (the attempt shares the shot's clock).
    Styles: styles/watch-live.css
    ========================================================================== */
 (function () {
@@ -97,7 +103,8 @@
       boxSnap = { box: Log().box(rec), leadChanges: rec.extra.leadChanges, ties: rec.extra.ties };
     }
     var ui = { tab: opts.tab || (mode === 'live' ? (revealed ? 'pbp' : 'pregame') : 'box'), playing: false, speed: prefs.speed, follow: true,
-      filter: { cat: 'all', period: 'all', team: 'all', player: 'all' }, leaderCat: 'pts', timer: null, finished: mode === 'history', busy: false };
+      filter: { cat: 'all', period: 'all', team: 'all', player: 'all' }, leaderCat: 'pts', timer: null, finished: mode === 'history', busy: false,
+      pending: null };   // Broadcast, live: the event whose attempt row is showing, result not yet revealed
 
     function snapshot() {
       var b = E().box(st);
@@ -125,7 +132,14 @@
       var r = rec.teams[t].players[i];
       return r ? fullName({ playerId: r[0], short: r[1] }) : '';
     }
-    var ctx = { name: shortName, full: fullByKey, team: teamsMeta, regPeriods: 4 };
+    var personCache = {};   // player key -> the player (pronouns in Broadcast rows)
+    function personByKey(key) {
+      if (key in personCache) return personCache[key];
+      var p = String(key).split(':'), t = Number(p[0]), i = Number(p[1]), id = st ? (st.teams[t].players[i] || {}).id : (rec.teams[t].players[i] || [])[0];
+      return (personCache[key] = id ? (work.players || []).concat(work.retiredPlayers || []).filter(function (x) { return x.id === id; })[0] || null : null);
+    }
+    var ctx = { name: shortName, full: fullByKey, team: teamsMeta, regPeriods: 4, person: personByKey };
+    var BC = window.HDBroadcast && window.HDBroadcast.style(work) === 'broadcast' ? window.HDBroadcast : null;   // Play-by-Play Style
     ctx.regPeriods = regPeriods();
     // the rivalry as it stood at tip-off: kept with a finished game, read now for a live one (league games only)
     ctx.rivalry = (function () {
@@ -293,7 +307,7 @@
     }
 
     // Feed
-    var feedList = null, feedBox = null, jumpBtn = null, shownTo = 0, lastPeriod = 0;
+    var feedList = null, feedBox = null, jumpBtn = null, shownTo = 0, lastPeriod = 0, attemptShown = -1;
     function players() {
       var out = [];
       var src = st ? st.teams.map(function (t) { return t.players.map(function (p) { return p.short; }); }) : rec.teams.map(function (t) { return t.players.map(function (p) { return p[1]; }); });
@@ -337,7 +351,7 @@
       jumpBtn = el('button', { class: 'hd-btn is-primary wl-jump', type: 'button', 'data-wl': 'jump', hidden: true, text: 'Jump to Live ↓' });
       wrap.appendChild(feedBox);
       if (mode === 'live') wrap.appendChild(jumpBtn);
-      shownTo = 0; lastPeriod = 0;
+      shownTo = 0; lastPeriod = 0; attemptShown = -1;
       appendFeed();
       feedBox.addEventListener('scroll', function () {
         var atEnd = feedBox.scrollHeight - feedBox.scrollTop - feedBox.clientHeight < 40;
@@ -348,25 +362,44 @@
       return wrap;
     }
     function scrollEnd() { if (!feedBox) return; feedBox.scrollTop = feedBox.scrollHeight; }
+    // one feed row: r = { text, kind, scoring, score: [a, h], miss? } (Standard: kind 'line', the event's own score)
+    function feedRow(e, team, r) {
+      if (r.team != null) team = r.team;
+      return el('li', { class: 'wl-ev' + (r.scoring ? ' is-scoring' : '') + (e.tm < 0 ? ' is-admin' : '') + (r.kind === 'attempt' ? ' is-attempt' : '') + (r.kind === 'result' && r.miss ? ' is-miss' : '') }, [
+        el('span', { class: 'wl-seq', text: String(e.s) }),
+        el('span', { class: 'wl-time', text: T().clock(e.c) }),
+        team >= 0 ? el('span', { class: 'wl-ev-team' }, [el('img', { src: badge(team), alt: '', width: 20, height: 20 }), el('span', { text: ident[team].abbreviation })]) : el('span', { class: 'wl-ev-team' }),
+        r.lead && r.text.indexOf(r.lead) === 0
+          ? el('span', { class: 'wl-text' }, [el('span', { class: 'wl-react', text: r.lead }), document.createTextNode(r.text.slice(r.lead.length))])
+          : el('span', { class: 'wl-text', text: r.text }),
+        el('span', { class: 'wl-run' }, [el('span', { class: r.scoring && e.tm === 0 ? 'is-up' : null, text: String(r.score[0]) }), document.createTextNode('–'), el('span', { class: r.scoring && e.tm === 1 ? 'is-up' : null, text: String(r.score[1]) })])
+      ]);
+    }
+    function periodHead(frag, e) {
+      if (e.p !== lastPeriod && e.p > 0 && (ui.filter.period === 'all' || String(e.p) === ui.filter.period)) {
+        lastPeriod = e.p;
+        frag.appendChild(el('li', { class: 'wl-period' }, [el('h3', { text: T().periodName(e.p, regPeriods()) })]));
+      }
+    }
     function appendFeed() {
       if (!feedList || !events) return;
       var frag = document.createDocumentFragment(), added = 0;
       for (; shownTo < revealed; shownTo++) {
         var e = events[shownTo];
-        if (e.p !== lastPeriod && e.p > 0 && (ui.filter.period === 'all' || String(e.p) === ui.filter.period)) {
-          lastPeriod = e.p;
-          frag.appendChild(el('li', { class: 'wl-period' }, [el('h3', { text: T().periodName(e.p, regPeriods()) })]));
-        }
+        periodHead(frag, e);
         if (!matches(e)) continue;
         var dsc = T().describe(e, ctx), note = T().rivalryNote ? T().rivalryNote(events, shownTo, ctx) : '';
-        var row = el('li', { class: 'wl-ev' + (dsc.scoring ? ' is-scoring' : '') + (e.tm < 0 ? ' is-admin' : '') }, [
-          el('span', { class: 'wl-seq', text: String(e.s) }),
-          el('span', { class: 'wl-time', text: T().clock(e.c) }),
-          dsc.team >= 0 ? el('span', { class: 'wl-ev-team' }, [el('img', { src: badge(dsc.team), alt: '', width: 20, height: 20 }), el('span', { text: ident[dsc.team].abbreviation })]) : el('span', { class: 'wl-ev-team' }),
-          el('span', { class: 'wl-text', text: note ? dsc.text + ' ' + note : dsc.text }),
-          el('span', { class: 'wl-run' }, [el('span', { class: dsc.scoring && e.tm === 0 ? 'is-up' : null, text: String(e.a) }), document.createTextNode('–'), el('span', { class: dsc.scoring && e.tm === 1 ? 'is-up' : null, text: String(e.h) })])
-        ]);
-        frag.appendChild(row); added++;
+        var list = BC ? BC.rows(events, shownTo, ctx) : [{ text: dsc.text, kind: 'line', scoring: dsc.scoring, score: [e.a, e.h] }];
+        if (attemptShown === shownTo && list[0].kind === 'attempt') list = list.slice(1);     // its attempt row is already on screen
+        if (note) list[list.length - 1] = Object.assign({}, list[list.length - 1], { text: list[list.length - 1].text + ' ' + note });
+        list.forEach(function (r) { frag.appendChild(feedRow(e, dsc.team, r)); added++; });
+      }
+      // Broadcast, live: the next shot is in the air — its attempt row only, the score as it stands
+      if (BC && ui.pending === revealed && revealed < events.length && attemptShown !== revealed) {
+        var pe = events[revealed];
+        periodHead(frag, pe);
+        if (matches(pe)) { frag.appendChild(feedRow(pe, T().describe(pe, ctx).team, BC.rows(events, revealed, ctx)[0])); added++; }
+        attemptShown = revealed;
       }
       if (!feedList.childNodes.length && !frag.childNodes.length) feedList.appendChild(el('li', { class: 'wl-empty-li', text: revealed ? 'No plays match these filters.' : 'The game hasn’t started yet.' }));
       else if (frag.childNodes.length) { var empty = feedList.querySelector('.wl-empty-li'); if (empty) empty.remove(); }
@@ -605,6 +638,12 @@
       else if (prev && prev.p === e.p) s = Math.max(0.45, Math.min(2.2, (prev.c - e.c) / 10 * 0.12));
       return s * 1000 / ui.speed;
     }
+    // Broadcast: the pause between a shot going up and its result (wall time only; the game clock doesn't move)
+    function attemptDelay() {
+      if (ui.speed === 'real') return 1200;
+      if (ui.speed >= SPEEDS[SPEEDS.length - 1]) return 0;                        // the fastest speed: both rows at once, in order
+      return Math.min(1800, 800 / ui.speed);
+    }
     function breakDelay() { return ui.speed === 'real' ? 6000 : 2400 / ui.speed; }
     // Slow speeds: run the scoreboard clocks down between plays instead of jumping
     function stopClock() { if (ui.clockTimer) { clearInterval(ui.clockTimer); ui.clockTimer = null; } }
@@ -624,6 +663,15 @@
       ui.timer = null;
       if (!ui.playing || ui.finished) return;
       if (revealed < events.length) {
+        // Broadcast: the shot goes up first (attempt row, score unchanged), the result after a beat
+        var ad = attemptDelay();
+        if (BC && ad > 0 && ui.pending !== revealed && BC.attemptAt(events, revealed)) {
+          ui.pending = revealed;
+          if (ui.tab === 'pbp') appendFeed();
+          ui.timer = setTimeout(tick, ad);
+          return;
+        }
+        ui.pending = null;
         revealed++;
         var e = events[revealed - 1];
         if (revealed === events.length) boxSnap = snapshot();
@@ -657,6 +705,7 @@
       if (until === 'period' && st.between) E().step(st);       // the next period starts
       stopClock();
       E().run(st, until);
+      ui.pending = null;
       revealed = events.length;
       boxSnap = snapshot();
       if (st.done) { complete(); return; }
@@ -682,6 +731,7 @@
       if (ui.finished) return saving;
       stopClock();
       ui.playing = false;
+      ui.pending = null;
       revealed = events.length;
       var res = src.finish(st);
       ui.finished = true;

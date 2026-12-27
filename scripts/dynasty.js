@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 73;
+  var SCHEMA_VERSION = 74;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -1961,6 +1961,7 @@
     if (!save.onboarding) save.onboarding = { ownerIntroCompleted: false, completedAt: null };
     if (!save.commissioner) save.commissioner = { version: 1, enabled: false, log: [], seq: 0 };   // Commissioner Mode: off
     if (!save.suspensions) save.suspensions = { version: 1, items: [] };                              // league suspensions: none
+    if (!save.display) save.display = { pbpStyle: 'broadcast' };                                       // Play-by-Play Style (scripts/pbp-broadcast.js)
     return save;
   }
 
@@ -2582,6 +2583,12 @@
       s.schemaVersion = 62;
       return s;
     },
+    // 73 -> 74: Play-by-Play Style (scripts/pbp-broadcast.js): Broadcast, switchable in Settings
+    73: function (s) {
+      if (!s.display) s.display = { pbpStyle: 'broadcast' };
+      s.schemaVersion = 74;
+      return s;
+    },
     // 72 -> 73: league suspensions (scripts/suspensions.js): none yet
     72: function (s) {
       if (!s.suspensions) s.suspensions = { version: 1, items: [] };
@@ -2965,6 +2972,7 @@
     req(!deps().jerseys || deps().jerseys.isValid(d.jerseys), 'Invalid retired jersey data.');
     req(!deps().commissioner || deps().commissioner.isValid(d.commissioner), 'Invalid Commissioner Mode data.');
     req(!deps().suspensions || deps().suspensions.isValid(d.suspensions), 'Invalid suspension data.');
+    req(d.display === undefined || (d.display && (d.display.pbpStyle === 'broadcast' || d.display.pbpStyle === 'standard')), 'Invalid display settings.');
     req(d.expansion === undefined || deps().expansion.isValid(d.expansion), 'Invalid expansion data.');
     req(d.watchlist === undefined || deps().watchlist.isValid(d.watchlist), 'Invalid watch list.');
     req(d.pregameSnapshots === undefined || deps().snapshots.isValid(d.pregameSnapshots), 'Invalid pregame snapshots.');
