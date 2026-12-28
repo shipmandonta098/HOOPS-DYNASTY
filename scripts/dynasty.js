@@ -57,7 +57,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 76;
+  var SCHEMA_VERSION = 77;
 
   // Sibling modules (globals in the browser, require() in Node).
   var isNode = typeof module === 'object' && module.exports;
@@ -285,6 +285,16 @@
     overtimeMinutes: [1, 2, 3, 4, 5],
     shotClock: [20, 24, 30],
     foulLimit: [5, 6],
+    // Scheduling Method (HDSchedule.methodOf): how the regular-season opponents are chosen
+    schedulingMethod: {
+      'conference': { label: 'Conference-Based', detail: 'Division and conference games first (NBA-style), with the division and conference quotas met exactly.' },
+      'balanced':   { label: 'Balanced League', detail: 'Distributes regular-season games as evenly as possible across all franchises, regardless of conference or division alignment. Recommended for leagues with uneven conferences or unconventional league structures.' },
+      'custom':     { label: 'Custom', detail: 'Your division and conference quotas, adjusted where this league’s structure needs it (with automatic adjustment on).' }
+    },
+    autoAdjustQuotas: {
+      'on':  { label: 'On', detail: 'Quotas that can’t be met for every team are changed as little as possible; the season length never changes.' },
+      'off': { label: 'Off', detail: 'Quotas are met exactly, or the schedule is refused with the reason.' }
+    },
     scheduleFormat: {
       'nba':      { label: 'NBA-style', detail: 'Division rivals 4 times, conference opponents 3–4 times (rotating each year), the other conference twice.' },
       'balanced': { label: 'Balanced', detail: 'Every opponent about equally often, regardless of division or conference.' }
@@ -308,7 +318,7 @@
     }
   });
   // Schedule rules that are a choice from a list (validated generically)
-  var SCHEDULE_CHOICES = ['calendarFormat', 'enablePreseason', 'scheduleFormat', 'backToBacks', 'seasonCalendar', 'allStarBreak', 'holidayGames', 'travelOptimization', 'densityRules'];
+  var SCHEDULE_CHOICES = ['calendarFormat', 'enablePreseason', 'schedulingMethod', 'autoAdjustQuotas', 'scheduleFormat', 'backToBacks', 'seasonCalendar', 'allStarBreak', 'holidayGames', 'travelOptimization', 'densityRules'];
 
   // Financial Rules defaults for a new dynasty (scripts/financial-rules.js; existing saves keep theirs: migration 58)
   var FIN = (isNode ? require('./financial-rules.js') : (typeof self !== 'undefined' ? self : this).HDFinancialRules);
@@ -389,6 +399,8 @@
     overtimeMinutes: 5,
     shotClock: 24,
     foulLimit: 6,
+    schedulingMethod: 'conference',
+    autoAdjustQuotas: 'on',
     scheduleFormat: 'nba',
     backToBacks: 'standard',
     seasonCalendar: 'standard',
@@ -494,7 +506,7 @@
     // 0 is accepted while the preseason is off (older callers and presets used it for "no preseason")
     if (!Number.isInteger(v.preseasonGames) || (v.preseasonGames < o.preseasonGamesRange.min && !(v.preseasonGames === 0 && v.enablePreseason !== 'on')) || v.preseasonGames > o.preseasonGamesRange.max) errors.preseasonGames = 'Preseason games must be a whole number, ' + o.preseasonGamesRange.min + '–' + o.preseasonGamesRange.max + '.';
     if (!Number.isInteger(v.seasonGames) || v.seasonGames < o.seasonGamesRange.min || v.seasonGames > o.seasonGamesRange.max) errors.seasonGames = 'Games per season must be a whole number, ' + o.seasonGamesRange.min + '–' + o.seasonGamesRange.max + '.';
-    if (!errors.seasonGames && !errors.divisionGames && !errors.conferenceGames) {
+    if (!errors.seasonGames && !errors.divisionGames && !errors.conferenceGames && v.schedulingMethod !== 'balanced') {
       var dq = v.divisionGames === 'auto' ? 0 : v.divisionGames, cq = v.conferenceGames === 'auto' ? 0 : v.conferenceGames;
       if (dq > v.seasonGames) errors.divisionGames = dq + ' division games is more than the ' + v.seasonGames + '-game season.';
       else if (dq + cq > v.seasonGames) errors.conferenceGames = 'Division and conference games (' + (dq + cq) + ') add up to more than the ' + v.seasonGames + '-game season.';
@@ -595,11 +607,11 @@
   // immediately only while the current season's schedule can be rebuilt (preseason, nothing
   // played yet: the schedule is regenerated) or in the offseason (the next schedule isn't made
   // yet); otherwise they take effect next season. See changeRules.
-  var SCHEDULE_RULES = ['seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat'].concat(ASR.KEYS);
+  var SCHEDULE_RULES = ['seasonGames', 'schedulingMethod', 'autoAdjustQuotas', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'calendarFormat'].concat(ASR.KEYS);
   // Draft & Lottery rules (scripts/draft-rules.js)
   var DRAFT_RULES = ['draftEnabled', 'draftRounds', 'lotteryEnabled', 'lotteryFormat', 'lotteryEligibility', 'lotteryBottom', 'lotteryDraws', 'lotteryOdds',
     'draftMinAge', 'draftMaxAge', 'draftClassSize', 'draftClassCustom', 'draftQuality', 'pickTrading', 'pickProtections', 'pickSwaps', 'stepienRule', 'rookieScale', 'rookieYears', 'rookieOptionYears', 'laterRoundYears'];
-  var RULE_KEYS = ['calendarFormat', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'seasonGames', 'playoffRounds', 'playoffSeries', 'playoffByes', 'playoffPlayIn', 'playoffSplit', 'playoffReseed', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
+  var RULE_KEYS = ['calendarFormat', 'schedulingMethod', 'autoAdjustQuotas', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'enablePreseason', 'preseasonGames', 'openingDate', 'endDate', 'seasonCalendar', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate', 'seasonGames', 'playoffRounds', 'playoffSeries', 'playoffByes', 'playoffPlayIn', 'playoffSplit', 'playoffReseed', 'difficulty', 'rosterSize', 'salaryCap', 'luxuryTax', 'quarterMinutes', 'overtimeMinutes', 'hardshipPlayers', 'hardshipGames', 'hardshipDays', 'tradePickYears',
     'expansionProtect', 'expansionMaxLoss', 'expansionPicks', 'expansionPerYear', 'expansionOrder', 'expansionRookie',
     'hofEnabled', 'hofWait', 'hofStandard', 'hofTiming'].concat(RIVALRY_RULES)
     .concat(['playerGender', 'playerFemalePct', 'coachGender', 'coachFemalePct', 'ownerGender', 'ownerFemalePct'])
@@ -616,7 +628,7 @@
     allStarDunk: 'anytime', allStarDunkN: 'anytime', allStarThree: 'anytime', allStarThreeN: 'anytime', allStarSkills: 'anytime', allStarSkillsN: 'anytime',
     // All-Star Weekend (scripts/all-star-rules.js): the break is part of a season's schedule
     allStarBreak: 'schedule', allStarTiming: 'schedule', allStarPct: 'schedule', allStarDate: 'schedule', allStarBreakDays: 'schedule', allStarHost: 'schedule', allStarHostTeam: 'schedule',
-    seasonGames: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
+    seasonGames: 'schedule', schedulingMethod: 'schedule', autoAdjustQuotas: 'schedule', divisionGames: 'schedule', conferenceGames: 'schedule', scheduleFormat: 'schedule',
     enablePreseason: 'schedule', preseasonGames: 'schedule', openingDate: 'schedule', endDate: 'schedule', seasonCalendar: 'schedule',
     tradeDeadline: 'schedule', tradeDeadlineMode: 'schedule', tradeDeadlinePct: 'schedule', tradeDeadlineDate: 'schedule', calendarFormat: 'schedule',
     // the playoff format: seeding races depend on it, and a postseason never changes once under way
@@ -675,6 +687,7 @@
     allStarSkills: ASR.LABELS.allStarSkills, allStarSkillsN: ASR.LABELS.allStarSkillsN,
     seasonGames: 'Season length', playoffRounds: 'Playoff rounds', playoffSeries: 'Playoff series lengths', playoffByes: 'First-round byes',
     playoffPlayIn: 'Play-in tournament', playoffSplit: 'Split by conference', playoffReseed: 'Reseed rounds',
+    schedulingMethod: 'Scheduling method', autoAdjustQuotas: 'Automatically adjust scheduling quotas',
     divisionGames: 'Division games', conferenceGames: 'Conference games', scheduleFormat: 'Automatic opponent format', enablePreseason: 'Preseason',
     preseasonGames: 'Preseason games', openingDate: 'Opening date', endDate: 'Regular-season ending date', seasonCalendar: 'Automatic season window',
     calendarFormat: 'Calendar format', tradeDeadline: 'Trade deadline', tradeDeadlineMode: 'Trade deadline method', tradeDeadlinePct: 'Trade deadline (share of the season)', tradeDeadlineDate: 'Trade deadline date',
@@ -753,7 +766,7 @@
       case 'openingDate': case 'endDate': return value ? monthDayLabel(value) : 'Automatic';
       case 'tradeDeadlineDate': return value ? monthDayLabel(value) : '—';
       case 'tradeDeadlinePct': return value + '% of the season';
-      case 'scheduleFormat': case 'enablePreseason': case 'seasonCalendar': case 'tradeDeadline': case 'tradeDeadlineMode': case 'calendarFormat': return (o[key][value] || {}).label || String(value);
+      case 'schedulingMethod': case 'autoAdjustQuotas': case 'scheduleFormat': case 'enablePreseason': case 'seasonCalendar': case 'tradeDeadline': case 'tradeDeadlineMode': case 'calendarFormat': return (o[key][value] || {}).label || String(value);
       case 'playoffRounds': return value + (Number(value) === 1 ? ' round' : ' rounds');
       case 'playoffSeries': return deps().playoffFormat.seriesList(value).map(function (l) { return l === 1 ? 'Single game' : 'Best of ' + l; }).join(' · ');
       case 'playoffByes': return Number(value) === 0 ? 'None' : value + (Number(value) === 1 ? ' bye' : ' byes');
@@ -2581,6 +2594,14 @@
       var h = r && s.calendar && s.league.financeHistory && s.league.financeHistory[s.calendar.seasonYear];
       if (h && h.rules) FIN.KEYS_62.forEach(function (k) { if (h.rules[k] === undefined) h.rules[k] = r[k]; });
       s.schemaVersion = 62;
+      return s;
+    },
+    // 76 -> 77: Scheduling Method (HDSchedule.methodOf): existing dynasties keep the conference-based scheduling
+    // they were made with (exactly the same schedules); Custom's automatic quota adjustment starts on
+    76: function (s) {
+      var r = s.league && s.league.rules;
+      if (r) { if (r.schedulingMethod === undefined) r.schedulingMethod = 'conference'; if (r.autoAdjustQuotas === undefined) r.autoAdjustQuotas = 'on'; }
+      s.schemaVersion = 77;
       return s;
     },
     // 75 -> 76: defensive tracking (scripts/defense-actions.js tally, league-stats.js): version 24 games already
