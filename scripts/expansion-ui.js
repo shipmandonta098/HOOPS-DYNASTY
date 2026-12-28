@@ -474,7 +474,7 @@
           st.issues.length ? el('ul', { class: 'xp-warns', 'aria-label': 'Schedule checks' }, st.issues.map(function (i) {
             return el('li', { class: 'xp-warn' + (i.severity === 'block' ? ' is-block' : '') }, [dom.icon('alert'), el('span', { text: (i.severity === 'block' ? 'Must fix: ' : '') + i.text })]);
           })) : el('p', { class: 'xp-note', text: 'The ' + st.label + ' schedule can be generated: ' + st.teams + ' teams, ' + st.seasonGames + ' games each, home and away split evenly.' }),
-          st.issues.some(function (i) { return i.kind === 'schedule'; }) ? el('p', { class: 'xp-note is-bad', text: 'The ' + st.label + ' season can’t start until this is fixed: change the season length in League Rules (it applies from next season).' }) : null,
+          st.issues.some(function (i) { return i.kind === 'schedule'; }) ? el('p', { class: 'xp-note is-bad', text: 'The ' + st.label + ' season can’t start until this is fixed in League Rules: change the setting named above (season length, division and conference quotas, or Scheduling Method). It applies from next season.' }) : null,
           st.issues.some(function (i) { return i.kind === 'schedule'; }) ? el('button', { class: 'hd-btn', type: 'button', 'data-xp-go': 'settings', text: 'Change in League Rules' }) : null
         ]));
         var mv = st.plan ? st.plan.moves : [];

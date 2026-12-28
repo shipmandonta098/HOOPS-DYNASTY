@@ -966,7 +966,8 @@
    * Season S's league structure with the planned realignment: conference and division sizes,
    * and what stands in the way of its schedule. issues: [{ kind, severity: 'block' | 'warn', text }]
    *   'schedule'   HDSchedule.validateConfig fails (an odd number of teams with an odd season length,
-   *                or a season that doesn't fit the calendar): a season length has to change (League Rules)
+   *                a season that doesn't fit the calendar, or quotas the league can't meet): a League Rules scheduling
+   *                setting has to change (the message names it: season length, quotas, Scheduling Method)
    *   'conference' a conference below the playoff format's size
    *   'empty'      a division without a team
    *   'balance'    conferences, or divisions within one, more than one team apart (a realignment is suggested)
