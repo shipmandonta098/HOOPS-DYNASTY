@@ -3,7 +3,8 @@
    Lists every team in the league being set up, with Edit and Delete, and a
    Add Team view (default teams deleted earlier, ready-made expansion
    franchises, or a custom team built from scratch) and a full team editor: city (+ Relocate), team name, abbreviation, division
-   (or No division in a conference: HDTeams; the list groups those teams under "<Conf> · No division"),
+   (or No division in a conference: HDTeams; the list groups those teams under "<Conf> · No division";
+   Remove all divisions does every team at once, Restore default teams brings the default divisions back),
    population (drives market size), arena name & capacity, primary and
    secondary logos (upload from the device or an image URL), and colors.
 
@@ -174,7 +175,8 @@
       body.appendChild(el('div', { class: 'le-list-actions' }, [
         el('div', { class: 'le-list-actions-start' }, [
           el('button', { class: 'hd-btn', type: 'button', 'data-le-add': '', disabled: full, text: '+ Add team' }),
-          el('button', { class: 'hd-btn', type: 'button', 'data-le-restore': '', disabled: !custom, text: 'Restore default teams' })
+          el('button', { class: 'hd-btn', type: 'button', 'data-le-restore': '', disabled: !custom, text: 'Restore default teams' }),
+          el('button', { class: 'hd-btn', type: 'button', 'data-le-nodiv': '', disabled: !T.usesDivisions(teams), text: 'Remove all divisions' })
         ]),
         el('button', { class: 'hd-btn is-primary', type: 'button', 'data-le-done': '', text: 'Done' })
       ]));
@@ -694,6 +696,13 @@
       if (b.hasAttribute('data-le-restore')) {
         commit(T.defaultLeague());
         renderList(null, 'Default teams restored.');
+        body.querySelector('[data-le-done]').focus();
+        return;
+      }
+      if (b.hasAttribute('data-le-nodiv')) {
+        // every team keeps its conference; Restore default teams brings the divisions back
+        commit(T.withoutDivisions(teams));
+        renderList(null, 'Divisions removed: every team keeps its conference.');
         body.querySelector('[data-le-done]').focus();
         return;
       }
