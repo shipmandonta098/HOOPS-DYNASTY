@@ -349,6 +349,18 @@
         var anyOther = members.every(function (t) { return members.some(function (u) { return u !== t && category(t, u) === 1; }); });
         if (!anyOther) return { key: 'conferenceGames', text: 'Some teams have no conference opponents outside their own division, so they can’t play non-division conference games.' };
         if ((members.length * c) % 2) return { key: 'conferenceGames', text: 'A ' + members.length + '-team conference can’t give every team ' + c + ' conference games: ' + members.length + ' × ' + c + ' is odd.' };
+        // Non-division conference games are played against the rest of the conference only, so no
+        // division can need more of them than the rest of its conference has to give (every team
+        // plays c of them: a division of k teams needs k × c, the other teams give (size − k) × c).
+        // Exact for the counting (a games-per-pair matrix exists when this and the parity check
+        // hold), and it spares the matrix builder a slow failure on every candidate.
+        var byDiv = {};
+        members.forEach(function (t) { if (t.division) byDiv[t.division] = (byDiv[t.division] || 0) + 1; });
+        var big = Object.keys(byDiv).filter(function (k) { return byDiv[k] * 2 > members.length; })[0];
+        if (big) {
+          var dn = big.charAt(0).toUpperCase() + big.slice(1);
+          return { key: 'conferenceGames', text: 'The ' + dn + ' division has ' + byDiv[big] + ' of its conference’s ' + members.length + ' teams, so they can’t each play ' + c + ' conference games outside their division: they need ' + (byDiv[big] * c) + ' of those games and the other ' + (members.length - byDiv[big]) + ' teams can only give ' + ((members.length - byDiv[big]) * c) + '.' };
+        }
       }
     }
     if (Q.inter) {
@@ -359,23 +371,28 @@
     }
     return null;
   }
-  // Can the opponent matrix be built (a few seeded tries)?
-  function matrixOk(teams, rules) {
+  // Can the opponent matrix be built (a few seeded tries; `tries` defaults to 3)?
+  function matrixOk(teams, rules, tries) {
     if (!usesQuotas(teams, rules)) return true;
-    for (var a = 1; a <= 3; a++) { try { quotaCounts(teams, rules, R.rng('schedule-check:' + a)); return true; } catch (e) { void e; } }
+    for (var a = 1; a <= (tries || 3); a++) { try { quotaCounts(teams, rules, R.rng('schedule-check:' + a)); return true; } catch (e) { void e; } }
     return false;
   }
+  // Candidates suggestQuotas may test by building the matrix (each failed build of a large league
+  // can take a few hundred ms; quotaProblem's arithmetic rejects nearly every impossible candidate first)
+  var SUGGEST_MATRIX_BUDGET = 24;
   // Closest quotas that work in this structure (same season length)
   function suggestQuotas(teams, rules) {
     var Q = quotasOf(teams, rules), st = Q.structure, G = Number(rules.seasonGames);
-    var d0 = Q.division, c0 = st.hasConferences ? quotaValue(rules.conferenceGames) : null, best = null;
+    var d0 = Q.division, c0 = st.hasConferences ? quotaValue(rules.conferenceGames) : null, best = null, budget = SUGGEST_MATRIX_BUDGET;
     for (var dd = 0; dd <= 8 && !best; dd++) for (var dc = 0; dc <= 12 && !best; dc++) {
       [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(function (sg) {
         if (best) return;
         var d = d0 == null ? null : d0 + sg[0] * dd, c = c0 == null ? null : c0 + sg[1] * dc;
         if ((d != null && d < 0) || (c != null && c < 0) || (d || 0) + (c || 0) > G) return;
         var r2 = Object.assign({}, rules, { divisionGames: d == null ? 'auto' : d, conferenceGames: c == null ? 'auto' : c });
-        if (!quotaProblem(teams, r2) && matrixOk(teams, r2)) best = { divisionGames: d, conferenceGames: c };
+        if (quotaProblem(teams, r2) || budget <= 0) return;
+        budget--;
+        if (matrixOk(teams, r2)) best = { divisionGames: d, conferenceGames: c };
       });
     }
     return best;
