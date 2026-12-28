@@ -14,6 +14,7 @@
    a conference, its own. A league can be all divisions, none, or a mix (the
    scheduler and standings handle each; HDSchedule explains quota conflicts).
    Catalog teams added to a league with no divisions at all join no division.
+   withoutDivisions(list) takes every team out of its division at once.
 
    Logos are a local asset path, an http(s) image URL, or an uploaded image
    stored as a small data URL (the editor scales uploads down first).
@@ -122,6 +123,8 @@
   }
 
   var customCounter = 0;
+  // Copies of `list` with no divisions: every team keeps its conference (Customize League › Remove all divisions)
+  function withoutDivisions(list) { return (list || []).map(function (t) { var c = normalize(t); c.division = null; return c; }); }
   // True when any team in `list` has a division
   function usesDivisions(list) { return (list || []).some(function (t) { return !!F.division(t.division); }); }
 
@@ -309,6 +312,7 @@
     suggestAbbreviation: suggestAbbreviation,
     validateTeam: validateTeam,
     usesDivisions: usesDivisions,
+    withoutDivisions: withoutDivisions,
     validateLeague: validateLeague,
     isCustomized: isCustomized
   };

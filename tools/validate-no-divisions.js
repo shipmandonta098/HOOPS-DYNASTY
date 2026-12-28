@@ -66,6 +66,9 @@ console.log('A) HDTeams');
   var mixed = all.map(function (t0, i) { var y = T.copy(t0); if (t0.conference === 'west') y.division = null; return y; });
   ok(T.validateLeague(mixed).valid, 'a mixed league (East divisions, West none) validates');
   ok(!T.isCustomized(T.defaultLeague()) && T.isCustomized(league), 'isCustomized: removing divisions is a customization');
+  var wd = T.withoutDivisions(T.defaultLeague());
+  ok(wd.length === 30 && wd.every(function (t0, i) { return t0.division === null && t0.conference === all[i].conference; }) && T.validateLeague(wd).valid, 'withoutDivisions (Remove all divisions): 30 teams, none in a division, conferences kept, valid');
+  ok(all.every(function (t0) { return !!t0.division; }), '…without changing the list it was given');
 })();
 
 /* --- B ---------------------------------------------------------------------------------------- */
