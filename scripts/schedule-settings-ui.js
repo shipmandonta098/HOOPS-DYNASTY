@@ -5,8 +5,11 @@
    checks the generator runs, so the summary describes the schedule that
    will actually be built.
 
-   Sections: Regular Season (games per season, division and conference
-   quotas, interconference = the rest, automatic opponent format), Season
+   Sections: Regular Season (scheduling method: conference-based, balanced
+   league or custom (HDSchedule.methodOf); games per season, division and
+   conference quotas (disabled for Balanced League), interconference = the
+   rest, automatically adjust scheduling quotas (Custom only), automatic
+   opponent format), Season
    Calendar (calendar format: dual or single calendar year, HDSeason; opening
    date, optional ending date, automatic window — switching the format moves
    an opening date / fixed trade deadline still at the other format's
@@ -15,7 +18,9 @@
    the league's regular-season games, slider or number, or a month-day; the
    official date is fixed when the schedule is generated) and Schedule
    Summary (recomputed on every change; nothing is generated or saved by
-   adjusting a field).
+   adjusting a field) and Schedule Distribution Preview (HDSchedule.distribution:
+   league size, method, home / away, opponents, games per opponent, league
+   games, and an expandable opponent breakdown for every franchise; projected).
 
    HDScheduleSettingsUI.build(opts) -> { sections: [Element], values(), set(rules), refresh(), showErrors(errors) }
      opts.prefix      unique id prefix
@@ -116,9 +121,11 @@
     var problems = el('div', { class: 'sch-problems', role: 'status', 'aria-live': 'polite' });
     var timing = el('p', { class: 'sch-timing', 'data-sch-timing': '' });
 
+    var previewBox = el('div', { class: 'sch-preview', 'data-sch-preview': '' });
     var sections = [
       el('section', { class: 'hd-panel gs-panel sch-panel', 'aria-labelledby': fid('h-reg') }, [
         el('h2', { class: 'hd-eyebrow', id: fid('h-reg'), text: 'Regular Season' }),
+        field('schedulingMethod', 'Scheduling Method', select('schedulingMethod', choices('schedulingMethod'), r0.schedulingMethod), ''),
         field('seasonGames', 'Games Per Season', el('div', { class: 'sch-num-row' }, [
           el('button', { class: 'hd-btn is-icon', type: 'button', 'data-sch-step': '-1', 'aria-label': 'Fewer games', text: '−' }),
           numberInput('seasonGames', r0.seasonGames, 200),
@@ -130,6 +137,7 @@
           el('span', { class: 'hd-label', id: fid('inter-label'), text: 'Interconference Games' }), inter,
           el('p', { class: 'hd-hint', 'data-sch-hint': 'inter', text: 'Calculated: games per season − division − conference.' })
         ]),
+        seg('autoAdjustQuotas', { label: 'Automatically Adjust Scheduling Quotas', list: [{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }] }, r0.autoAdjustQuotas),
         field('scheduleFormat', 'Automatic Opponent Format', select('scheduleFormat', choices('scheduleFormat'), r0.scheduleFormat), '')
       ]),
       el('section', { class: 'hd-panel gs-panel sch-panel', 'aria-labelledby': fid('h-cal') }, [
@@ -157,6 +165,10 @@
       el('section', { class: 'hd-panel gs-panel sch-panel sch-summary-panel', 'aria-labelledby': fid('h-sum') }, [
         el('h2', { class: 'hd-eyebrow', id: fid('h-sum'), text: 'Schedule Summary' }),
         timing, problems, summaryBox
+      ]),
+      el('section', { class: 'hd-panel gs-panel sch-panel sch-summary-panel', 'aria-labelledby': fid('h-prev') }, [
+        el('h2', { class: 'hd-eyebrow', id: fid('h-prev'), text: 'Schedule Distribution Preview' }),
+        previewBox
       ])
     ];
     inter.setAttribute('aria-labelledby', fid('inter-label'));
@@ -170,6 +182,8 @@
         seasonGames: nodes.seasonGames.value.trim(),
         divisionGames: nodes.divisionGamesMode.value === 'auto' ? 'auto' : nodes.divisionGames.value.trim(),
         conferenceGames: nodes.conferenceGamesMode.value === 'auto' ? 'auto' : nodes.conferenceGames.value.trim(),
+        schedulingMethod: nodes.schedulingMethod.value,
+        autoAdjustQuotas: radio('autoAdjustQuotas') || 'on',
         scheduleFormat: nodes.scheduleFormat.value,
         calendarFormat: nodes.calendarFormat.value,
         openingDate: mdValue('openingDate'),
@@ -193,6 +207,8 @@
         if (!auto) nodes[k].value = String(r[k]);
       });
       nodes.scheduleFormat.value = r.scheduleFormat; nodes.seasonCalendar.value = r.seasonCalendar;
+      nodes.schedulingMethod.value = r.schedulingMethod === 'balanced' || r.schedulingMethod === 'custom' ? r.schedulingMethod : 'conference';
+      sections[0].querySelectorAll('input[name="' + fid('autoAdjustQuotas') + '"]').forEach(function (i) { i.checked = i.value === (r.autoAdjustQuotas === 'off' ? 'off' : 'on'); });
       nodes.calendarFormat.value = r.calendarFormat === 'single' ? 'single' : 'dual';
       [['openingDate', r.openingDate], ['endDate', r.endDate], ['tradeDeadlineDate', r.tradeDeadlineDate]].forEach(function (x) {
         var md = /^(\d{2})-(\d{2})$/.exec(x[1] || '');
@@ -238,7 +254,17 @@
       show('inter', st.hasConferences);
       nodes.divisionGames.hidden = nodes.divisionGamesMode.value === 'auto';
       nodes.conferenceGames.hidden = nodes.conferenceGamesMode.value === 'auto';
-      var anyAuto = (st.hasDivisions && v.divisionGames === 'auto') || (st.hasConferences && v.conferenceGames === 'auto') || (!st.hasDivisions && !st.hasConferences);
+      // the scheduling method: Balanced League has no quotas (disabled); automatic adjustment is Custom's
+      var method = nodes.schedulingMethod.value, balanced = method === 'balanced';
+      setHint('schedulingMethod', (O.schedulingMethod[method] || {}).detail || '');
+      ['divisionGames', 'conferenceGames'].forEach(function (k) {
+        nodes[k + 'Mode'].disabled = balanced; nodes[k].disabled = balanced;
+        sections[0].querySelector('[data-sch-field="' + k + '"]').classList.toggle('is-disabled', balanced);
+      });
+      sections[0].querySelector('[data-sch-field="inter"]').classList.toggle('is-disabled', balanced);
+      show('autoAdjustQuotas', method === 'custom');
+      setHint('autoAdjustQuotas', (O.autoAdjustQuotas[radio('autoAdjustQuotas') || 'on'] || {}).detail || '');
+      var anyAuto = !balanced && ((st.hasDivisions && v.divisionGames === 'auto') || (st.hasConferences && v.conferenceGames === 'auto') || (!st.hasDivisions && !st.hasConferences));
       show('scheduleFormat', anyAuto);
       setHint('scheduleFormat', ((O.scheduleFormat[v.scheduleFormat] || {}).detail || '') + ' Used for the games the quotas leave to the generator.');
       var endAuto = nodes.endDateMode.value === 'auto';
@@ -257,11 +283,11 @@
       if (pctNum != null && pctNum <= 100) { nodes.tradeDeadlinePctRange.value = String(pctNum); nodes.tradeDeadlinePctRange.setAttribute('aria-valuetext', pctNum + '%'); }
       setHint('tradeDeadlinePct', 'One league-wide date: the day the league has played this share of its scheduled regular-season games (0% = before opening night, 100% = the last day). It’s fixed when the schedule is generated.');
       setHint('tradeDeadlineDate', 'The last day trades are allowed. For ' + seasonName + ': ' + yearsNote);
-      setHint('divisionGames', !st.hasDivisions ? '' : nodes.divisionGamesMode.value === 'auto' ? 'Automatic: no separate division quota.' : 'Games against division opponents, spread as evenly as possible.');
-      setHint('conferenceGames', !st.hasConferences ? '' : nodes.conferenceGamesMode.value === 'auto' ? 'Automatic: no separate conference quota.' : (st.hasDivisions ? 'Games against the rest of the conference (not division games).' : 'Games against the other teams in the conference.'));
+      setHint('divisionGames', !st.hasDivisions ? '' : balanced ? 'Not used by Balanced League: divisions stay for standings, playoffs and awards.' : nodes.divisionGamesMode.value === 'auto' ? 'Automatic: no separate division quota.' : 'Games against division opponents, spread as evenly as possible.');
+      setHint('conferenceGames', !st.hasConferences ? '' : balanced ? 'Not used by Balanced League: conferences stay for standings, playoffs, awards and All-Star selections.' : nodes.conferenceGamesMode.value === 'auto' ? 'Automatic: no separate conference quota.' : (st.hasDivisions ? 'Games against the rest of the conference (not division games).' : 'Games against the other teams in the conference.'));
 
       var Q = S().quotasOf(teams, v);
-      inter.textContent = Q.inter != null ? Q.inter + ' games (' + v.seasonGames + ' − ' + (Q.division || 0) + ' − ' + Q.conference + ')' : 'Automatic';
+      inter.textContent = balanced ? 'Not used (Balanced League)' : Q.inter != null ? Q.inter + ' games (' + v.seasonGames + ' − ' + (Q.division || 0) + ' − ' + Q.conference + ')' : 'Automatic';
 
       // errors: rules first, then the schedule itself
       var errs = Object.assign({}, check.errors), an = null;
@@ -272,7 +298,7 @@
       lastAnalysis = an;
       showErrors(errs);
       problems.textContent = '';
-      var list = Object.keys(errs).filter(function (k) { return k in { calendarFormat: 1, seasonGames: 1, divisionGames: 1, conferenceGames: 1, openingDate: 1, endDate: 1, preseasonGames: 1, teams: 1, scheduleFormat: 1, seasonCalendar: 1, tradeDeadline: 1, tradeDeadlineMode: 1, tradeDeadlinePct: 1, tradeDeadlineDate: 1 }; });
+      var list = Object.keys(errs).filter(function (k) { return k in { calendarFormat: 1, schedulingMethod: 1, autoAdjustQuotas: 1, seasonGames: 1, divisionGames: 1, conferenceGames: 1, openingDate: 1, endDate: 1, preseasonGames: 1, teams: 1, scheduleFormat: 1, seasonCalendar: 1, tradeDeadline: 1, tradeDeadlineMode: 1, tradeDeadlinePct: 1, tradeDeadlineDate: 1 }; });
       if (list.length) problems.appendChild(el('p', { class: 'sch-problem is-error', role: 'alert' }, [dom.icon('alert'), el('span', { text: errs[list[0]] })]));
       if (an) an.warnings.forEach(function (w) { problems.appendChild(el('p', { class: 'sch-problem is-warning' }, [dom.icon('alert'), el('span', { text: w })])); });
 
@@ -282,8 +308,9 @@
       var cal = an && an.calendar, ok = an && !an.errors.length;
       var G = Number(v.seasonGames), pre = an ? an.preseason : 0, c = an && an.counts;
       var lines = [
+        row('Scheduling method', (O.schedulingMethod[method] || {}).label || '—', method === 'custom' ? 'Automatic adjustment ' + (v.autoAdjustQuotas === 'off' ? 'off' : 'on') : null),
         row('Regular-season games', Number.isInteger(G) ? G + ' per team' : '—'),
-        st.hasDivisions ? row('Division games', ok ? range(c && c[0]) : '—', Q.division == null ? 'Automatic' : null) : null,
+        st.hasDivisions ? row('Division games', ok ? range(c && c[0]) : '—', Q.division == null ? (balanced ? 'Balanced' : 'Automatic') : null) : null,
         row(st.hasConferences ? (st.hasDivisions ? 'Non-division conference games' : 'Conference games') : (st.hasDivisions ? 'Non-division games' : 'Games vs. the league'), ok ? range(c && c[1]) : '—', Q.conference == null && st.hasConferences ? 'Automatic' : null),
         st.hasConferences ? row('Interconference games', ok ? range(c && c[2]) : '—', Q.inter == null ? 'Automatic' : null) : null,
         row('Preseason games', pre ? pre + ' per team' : 'None'),
@@ -309,11 +336,44 @@
         summaryBox.appendChild(el('p', { class: 'sch-sum-head', text: 'Current schedule: ' + Sn().label(cs.seasonYear) + ' (confirmed)' }));
         summaryBox.appendChild(dl2);
       }
+      renderPreview(ok ? S().distribution(teams, v, season.year) : null, method);
       timing.textContent = season.timing || '';
       timing.hidden = !season.timing;
       if (opts.onChange) opts.onChange();
       return { check: check, analysis: an, errors: errs };
     }
+
+    // Schedule Distribution Preview: the league and every franchise's opponents (projected)
+    function renderPreview(d, method) {
+      previewBox.textContent = '';
+      if (!d) { previewBox.appendChild(el('p', { class: 'hd-hint', text: 'Unavailable until the settings above form a valid schedule.' })); return; }
+      var dl = el('dl', { class: 'sch-dl' });
+      [row('League size', d.teams + ' teams'), row('Scheduling method', (O.schedulingMethod[method] || {}).label || '—'),
+        row('Regular-season games', d.games + ' per team'), row('Home games', range(d.home)), row('Away games', range(d.away)),
+        row('Unique opponents', range(d.opponents)), row('Games against each opponent', range(d.perOpponent)), row('Total league games', d.leagueGames.toLocaleString())
+      ].forEach(function (pair) { dl.appendChild(pair); });
+      previewBox.appendChild(el('p', { class: 'sch-sum-head', text: 'Projected distribution' }));
+      previewBox.appendChild(dl);
+      previewBox.appendChild(el('p', { class: 'hd-hint sch-prev-note', text: 'Each season’s exact matchups are drawn when its schedule is generated; every count follows these rules.' }));
+      var list = el('div', { class: 'sch-prev-teams' });
+      d.rows.forEach(function (t) {
+        var body = el('table', { class: 'sch-prev-table' }, [
+          el('caption', { class: 'hd-visually-hidden', text: t.name + ' opponents' }),
+          el('thead', null, [el('tr', null, ['Opponent', 'Games', 'Home', 'Away', 'Conference'].map(function (h, i) { return el('th', { scope: 'col', class: i ? 'is-num' : null, text: h }); }))]),
+          el('tbody', null, t.opponents.map(function (o) {
+            return el('tr', null, [el('th', { scope: 'row', text: o.name }), el('td', { class: 'is-num', text: String(o.games) }), el('td', { class: 'is-num', text: String(o.home) }), el('td', { class: 'is-num', text: String(o.away) }),
+              el('td', { class: 'is-num', text: o.conference ? confName(o.conference) + (o.sameConference ? ' (same)' : '') : '—' })]);
+          }))
+        ]);
+        list.appendChild(el('details', { class: 'sch-prev-team' }, [
+          el('summary', null, [el('span', { class: 'sch-prev-name', text: t.name }), el('span', { class: 'sch-prev-sum', text: t.games + ' games · ' + t.home + ' home · ' + t.away + ' away · ' + t.opponents.length + ' opponents' })]),
+          el('div', { class: 'sch-prev-scroll' }, [body])
+        ]));
+      });
+      previewBox.appendChild(el('p', { class: 'sch-sum-head', text: 'Opponent breakdown by franchise' }));
+      previewBox.appendChild(list);
+    }
+    function confName(c) { var s0 = String(c); return s0.charAt(0).toUpperCase() + s0.slice(1); }
 
     function showErrors(errors) {
       sections.forEach(function (sec) {
@@ -354,7 +414,7 @@
   }
 
   // The scheduling rule keys this component owns (everything else stays with its screen)
-  var KEYS = ['calendarFormat', 'seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'openingDate', 'endDate', 'seasonCalendar', 'enablePreseason', 'preseasonGames', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate'];
+  var KEYS = ['calendarFormat', 'schedulingMethod', 'autoAdjustQuotas', 'seasonGames', 'divisionGames', 'conferenceGames', 'scheduleFormat', 'openingDate', 'endDate', 'seasonCalendar', 'enablePreseason', 'preseasonGames', 'tradeDeadline', 'tradeDeadlineMode', 'tradeDeadlinePct', 'tradeDeadlineDate'];
 
   /* "Standard scheduling" in a calendar format (the format itself is kept): dual = the default rules
      (82 games, 16 / 36, opening October 21); single calendar year = 40 games with automatic quotas,

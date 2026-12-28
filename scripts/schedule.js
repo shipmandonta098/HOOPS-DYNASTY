@@ -37,6 +37,23 @@
      the exact NBA matrix; all-Automatic leagues keep the weighted matrix.
      openingDate / endDate (MM-DD; endDate null = automatic: the playable days
      scale with the season, plus the fixed breaks; 82+ games unchanged).
+     Scheduling Method (rules.schedulingMethod, methodOf; every method keeps
+     conferences and divisions for standings, playoffs and awards):
+       'conference' (default) exactly the above.
+       'balanced'   no quotas: balancedCounts — one symmetric matrix (fillCounts,
+                    equal weights), every pair ⌊G / (n − 1)⌋ or one more, any
+                    league size or structure; rotateExtras moves the odd matchups
+                    off last season's pairs (previousOf).
+       'custom'     the quotas; rules.autoAdjustQuotas 'on' (default) =
+                    quotaCounts(…, tolerant): a category the structure can't give
+                    every team is met as far as possible and the rest is played
+                    elsewhere (G never changes; analyze warns "Adjusted…"); 'off'
+                    = exact, as conference-based.
+     matrixFor is the one matrix builder (generation, analyze, distribution).
+     Odd season lengths: orient(…, prefer) gives the extra home game to teams
+     that had the short end last season (alternateHome).
+     distribution(teams, rules, Y, save?) is the Schedule Distribution Preview
+     (projected: per-team and per-opponent games, home, away).
      analyze(teams, rules, Y) is the one validator: errors keyed by rule with a
      plain-language fix (it never changes a value), warnings, the projected
      calendar, quotas, per-category counts and league totals. Anything it
@@ -140,15 +157,23 @@
    *   conference   same conference, other divisions (needs 2+ conferences; without divisions: the whole conference)
    *   inter        other conferences = games − division − conference, when both applicable quotas are explicit
    */
+  /* Scheduling Method (rules.schedulingMethod): 'conference' (default: the long-standing system: exact
+     quotas, the NBA matrix, the automatic opponent format), 'balanced' (no quotas: every opponent as
+     equally often as the arithmetic allows, extra matchups rotating each season) or 'custom' (the
+     quotas, changed as little as needed when rules.autoAdjustQuotas is on; exact like conference-based
+     when it is off). Conferences and divisions stay for standings, playoffs and awards in every method. */
+  function methodOf(rules) { var m = rules && rules.schedulingMethod; return m === 'balanced' || m === 'custom' ? m : 'conference'; }
+  function adjusting(rules) { return methodOf(rules) === 'custom' && (rules.autoAdjustQuotas || 'on') !== 'off'; }
   function quotasOf(teams, rules) {
-    var st = structureOf(teams), G = Number(rules.seasonGames);
+    var st = structureOf(teams), G = Number(rules.seasonGames), method = methodOf(rules);
+    if (method === 'balanced') return { division: null, conference: null, inter: null, structure: st, method: method, adjust: false };
     var d = st.hasDivisions ? quotaValue(rules.divisionGames) : null;
     var c = st.hasConferences ? quotaValue(rules.conferenceGames) : null;
     var i = null;
     if (st.hasConferences && c != null && (d != null || !st.hasDivisions)) i = G - c - (d || 0);
     // one conference: everything that isn't a division game is a "conference" game
     if (!st.hasConferences && d != null) c = G - d;
-    return { division: d, conference: c, inter: i, structure: st };
+    return { division: d, conference: c, inter: i, structure: st, method: method, adjust: adjusting(rules) };
   }
   function category(a, b) { return a.division && a.division === b.division && a.conference === b.conference ? 0 : a.conference === b.conference ? 1 : 2; }
 
@@ -265,28 +290,36 @@
    * (evenly over its opponents), the rest of the season over the remaining
    * categories with the opponent-format weights. Throws { reason } if impossible.
    */
-  function quotaCounts(teams, rules, r) {
+  /* tolerant (Custom with automatic adjustment): a category that can't be met for every team gives
+     each team as many of its games as the structure allows, and the shortfall is played in the other
+     categories, so every team still plays exactly G games (changes as small as the matching allows). */
+  function quotaCounts(teams, rules, r, tolerant) {
     var n = teams.length, G = Number(rules.seasonGames), Q = quotasOf(teams, rules);
-    var cats = [Q.division, Q.conference, Q.inter], c = [];
-    for (var i = 0; i < n; i++) { c.push([]); for (var j = 0; j < n; j++) c[i].push(0); }
+    var cats = [Q.division, Q.conference, Q.inter], c = [], deg = [];
+    for (var i = 0; i < n; i++) { c.push([]); deg.push(0); for (var j = 0; j < n; j++) c[i].push(0); }
     var catOf = [];
     for (i = 0; i < n; i++) { catOf.push([]); for (j = 0; j < n; j++) catOf[i].push(i === j ? -1 : category(teams[i], teams[j])); }
-    var used = 0, NAMES = ['division', 'conference', 'interconference'];
+    var NAMES = ['division', 'conference', 'interconference'];
+    function addIn(m) { for (var a = 0; a < n; a++) for (var b = 0; b < n; b++) { c[a][b] += m[a][b]; deg[a] += m[a][b]; } }
     [0, 1, 2].forEach(function (k) {
       if (cats[k] == null || cats[k] === 0) return;
-      var tgt = teams.map(function () { return cats[k]; });
+      var tgt = teams.map(function (t, ti) { return tolerant ? Math.max(0, Math.min(cats[k], G - deg[ti])) : cats[k]; });
       var res = fillCounts(n, function (a, b) { return catOf[a][b] === k ? 1 : 0; }, tgt, r);
-      if (res.short.length) { var e = new Error(NAMES[k] + ' quota'); e.category = NAMES[k]; e.team = teams[res.short[0]]; throw e; }
-      for (var a = 0; a < n; a++) for (var b = 0; b < n; b++) c[a][b] += res.c[a][b];
-      used += cats[k];
+      if (res.short.length && !tolerant) { var e = new Error(NAMES[k] + ' quota'); e.category = NAMES[k]; e.team = teams[res.short[0]]; throw e; }
+      addIn(res.c);
     });
-    var rest = G - used;
-    if (rest > 0) {
+    var rest = deg.map(function (d0) { return G - d0; });
+    if (rest.some(function (x) { return x > 0; })) {
       var W = rules.scheduleFormat === 'balanced' ? [1, 1, 1] : [CONFIG.weights.division, CONFIG.weights.conference, CONFIG.weights.other];
       var open = [0, 1, 2].map(function (k) { return cats[k] == null; });
-      var res2 = fillCounts(n, function (a, b) { var k = catOf[a][b]; return k >= 0 && open[k] ? W[k] : 0; }, teams.map(function () { return rest; }), r);
+      var res2 = fillCounts(n, function (a, b) { var k = catOf[a][b]; return k >= 0 && open[k] ? W[k] : 0; }, rest, r);
+      if (res2.short.length && tolerant) {
+        addIn(res2.c);
+        // what the open categories couldn't take: any opponent
+        res2 = fillCounts(n, function (a, b) { return catOf[a][b] >= 0 ? 1 : 0; }, deg.map(function (d0) { return G - d0; }), r);
+      }
       if (res2.short.length) { var e2 = new Error('remaining games'); e2.category = 'remaining'; e2.team = teams[res2.short[0]]; throw e2; }
-      for (var a2 = 0; a2 < n; a2++) for (var b2 = 0; b2 < n; b2++) c[a2][b2] += res2.c[a2][b2];
+      addIn(res2.c);
     }
     return c;
   }
@@ -296,10 +329,10 @@
   function quotaProblem(teams, rules) {
     var Q = quotasOf(teams, rules), st = Q.structure, G = Number(rules.seasonGames);
     var d = Q.division, c = Q.conference;
-    if (d != null && (d < 0 || !Number.isInteger(d))) return { key: 'divisionGames', text: 'Division games must be a whole number, 0 or more.' };
-    if (st.hasConferences && c != null && (c < 0 || !Number.isInteger(c))) return { key: 'conferenceGames', text: 'Conference games must be a whole number, 0 or more.' };
-    if (d != null && d > G) return { key: 'divisionGames', text: d + ' division games is more than the ' + G + '-game season.' };
-    if (Q.inter != null && Q.inter < 0) return { key: 'conferenceGames', text: (d || 0) + ' division + ' + c + ' conference games is ' + ((d || 0) + c) + ', more than the ' + G + '-game season (that would leave ' + Q.inter + ' interconference games).' };
+    if (d != null && (d < 0 || !Number.isInteger(d))) return { key: 'divisionGames', hard: true, text: 'Division games must be a whole number, 0 or more.' };
+    if (st.hasConferences && c != null && (c < 0 || !Number.isInteger(c))) return { key: 'conferenceGames', hard: true, text: 'Conference games must be a whole number, 0 or more.' };
+    if (d != null && d > G) return { key: 'divisionGames', hard: true, text: d + ' division games is more than the ' + G + '-game season.' };
+    if (Q.inter != null && Q.inter < 0) return { key: 'conferenceGames', hard: true, text: (d || 0) + ' division + ' + c + ' conference games is ' + ((d || 0) + c) + ', more than the ' + G + '-game season (that would leave ' + Q.inter + ' interconference games).' };
     if (d) {
       var dk = Object.keys(st.divisions);
       for (var i = 0; i < dk.length; i++) {
@@ -465,11 +498,14 @@
     }
     if (!errors.length) {
       var qp = quotaProblem(teams, rules);
-      if (!qp && !matrixOk(teams, rules)) qp = { key: Q.conference != null ? 'conferenceGames' : 'divisionGames', text: 'These division and conference quotas can’t be met in this league’s structure.' };
+      // Custom with automatic adjustment: only invalid numbers are errors; structural conflicts are adjusted
+      if (Q.adjust && qp && !qp.hard) qp = null;
+      if (!qp && !Q.adjust && !matrixOk(teams, rules)) qp = { key: Q.conference != null ? 'conferenceGames' : 'divisionGames', text: 'These division and conference quotas can’t be met in this league’s structure.' };
       if (qp) {
         var sg = suggestQuotas(teams, rules);
         var fix = sg ? ' Try ' + [sg.divisionGames != null ? sg.divisionGames + ' division' : null, sg.conferenceGames != null ? sg.conferenceGames + ' conference' : null].filter(Boolean).join(' and ') + ' games' +
           (Q.structure.hasConferences && sg.conferenceGames != null && (sg.divisionGames != null || !Q.structure.hasDivisions) ? ' (' + (G - (sg.divisionGames || 0) - sg.conferenceGames) + ' interconference)' : '') + ', or set them to Automatic.' : ' Set the quotas to Automatic.';
+        fix += Q.method === 'custom' ? ' Or turn on Automatically Adjust Scheduling Quotas, or choose Balanced League.' : ' Or choose Balanced League (or Custom, which adjusts the quotas to fit).';
         err(qp.key, qp.text + fix);
         qp.suggestion = sg;
       }
@@ -498,8 +534,7 @@
       try {
         var tr = R.rng('schedule-summary');
         if (standardStructure(teams, rules)) C = standardGames(teams, standardStructure(teams, rules), Y).counts;
-        else if (usesQuotas(teams, rules)) C = quotaCounts(teams, rules, tr);
-        else C = pairCounts(teams, G, tr, rules.scheduleFormat === 'balanced' ? { division: 1, conference: 1, other: 1 } : CONFIG.weights);
+        else C = matrixFor(teams, rules, tr);
       } catch (e) { void e; }
       if (C) {
         var per = [[], [], []];
@@ -509,10 +544,61 @@
           for (var k = 0; k < 3; k++) per[k].push(row[k]);
         }
         counts = per.map(function (l) { return { min: Math.min.apply(null, l), max: Math.max.apply(null, l) }; });
+        // the adjustments automatic adjustment made (Custom), category by category
+        if (Q.adjust) {
+          var want = [Q.division, Q.conference, Q.inter], NM = ['division', Q.structure.hasDivisions ? 'non-division conference' : 'conference', 'interconference'], changed = [];
+          [0, 1, 2].forEach(function (k2) {
+            if (want[k2] == null) return;
+            if (counts[k2].min !== want[k2] || counts[k2].max !== want[k2]) changed.push(NM[k2] + ' games ' + range(counts[k2]) + ' per team (requested ' + want[k2] + ')');
+          });
+          if (changed.length) warnings.push('Adjusted for this league’s structure: ' + changed.join('; ') + '. Every team still plays ' + G + ' games.');
+        }
       }
+      else if (Q.adjust) err('conferenceGames', 'These quotas can’t be adjusted to a valid schedule in this league’s structure. Set them to Automatic or choose Balanced League.');
     }
     return { errors: errors, warnings: warnings, calendar: cal, quotas: Q, counts: counts, preseason: pre,
       leagueGames: Number.isInteger(G) ? n * G / 2 : null, tradeDeadline: deadline, calendarInfo: inf, label: Season.labelOf(inf) };
+  }
+
+  function range(c) { return c.min === c.max ? String(c.min) : c.min + '–' + c.max; }
+
+  /**
+   * The Schedule Distribution Preview: how the method would spread a season's games, from the
+   * generator's own matrix (and home/away orientation) — projected: the season's own draw is made
+   * when it is generated, so individual matchups can differ, but every count obeys the same rules.
+   *   save (optional): last season for the Balanced rotation / home alternation
+   * -> null when the configuration has errors, else { method, teams, games, home, away, opponents,
+   *    perOpponent, leagueGames, rows: [{ id, name, abbreviation, conference, division, games, home, away,
+   *    opponents: [{ id, name, abbreviation, conference, sameConference, games, home, away }] }] }
+   */
+  function distribution(teams, rules, Y, save) {
+    teams = teams || [];
+    var an = analyze(teams, rules, Y);
+    if (an.errors.length) return null;
+    var n = teams.length, G = Number(rules.seasonGames), r = R.rng('schedule-summary'), directed;
+    var struct = standardStructure(teams, rules), prev = save ? previousOf(save, Y, teams) : null, prefer = null;
+    if (prev && G % 2) prefer = teams.map(function (t, i) { return prev.home[i] != null && prev.games > 0 && prev.home[i] * 2 < prev.games; });
+    try { directed = struct ? standardGames(teams, struct, Y).games : orient(teams, matrixFor(teams, rules, r, { prev: prev && prev.c }), G, r, prefer); } catch (e) { return null; }
+    var H = [], A = [];
+    for (var i = 0; i < n; i++) { H.push([]); A.push([]); for (var j = 0; j < n; j++) { H[i].push(0); A[i].push(0); } }
+    directed.forEach(function (g) { H[g[0]][g[1]]++; A[g[1]][g[0]]++; });
+    function mm(list) { return { min: Math.min.apply(null, list), max: Math.max.apply(null, list) }; }
+    var rows = teams.map(function (t, a) {
+      var opp = [], home = 0, away = 0;
+      teams.forEach(function (o, b) {
+        if (a === b) return;
+        var h = H[a][b], w = A[a][b];
+        home += h; away += w;
+        if (h + w) opp.push({ id: o.id, name: o.fullName || o.name, abbreviation: o.abbreviation, conference: o.conference || null, sameConference: o.conference === t.conference, games: h + w, home: h, away: w });
+      });
+      opp.sort(function (x, y) { return y.games - x.games || String(x.name).localeCompare(String(y.name)); });
+      return { id: t.id, name: t.fullName || t.name, abbreviation: t.abbreviation, conference: t.conference || null, division: t.division || null, games: home + away, home: home, away: away, opponents: opp };
+    });
+    var per = [];
+    rows.forEach(function (rw) { rw.opponents.forEach(function (o) { per.push(o.games); }); });
+    return { method: methodOf(rules), teams: n, games: G, home: mm(rows.map(function (x) { return x.home; })), away: mm(rows.map(function (x) { return x.away; })),
+      opponents: mm(rows.map(function (x) { return x.opponents.length; })), perOpponent: per.length ? mm(per) : { min: 0, max: 0 },
+      leagueGames: n * G / 2, rows: rows, warnings: an.warnings };
   }
 
   /* --- opponent counts ---------------------------------------------------------- */
@@ -565,8 +651,91 @@
     return c;
   }
 
-  // Home / away: even splits per pair, odd games oriented to balance each team
-  function orient(teams, c, G, r) {
+  /* --- Balanced League ------------------------------------------------------------------
+     Every pair plays ⌊G / (n − 1)⌋ or one more (fillCounts with equal weights: one symmetric matrix,
+     so A–B and B–A are the same games). The pairs that differ from the rest (the extra matchups, or the
+     missing one when most pairs get the extra) rotate: 4-cycle swaps (i–j and k–l give a game to i–k
+     and j–l; every team keeps its total, every pair stays within one) move them off pairs that were
+     special the previous season. prev = last season's matrix by index (null rows: new teams). */
+  function balancedCounts(teams, G, r, prev) {
+    var n = teams.length;
+    var res = fillCounts(n, function (a, b) { return a === b ? 0 : 1; }, teams.map(function () { return G; }), r);
+    if (res.short.length) { var e = new Error('balanced matrix'); e.category = 'balanced'; e.team = teams[res.short[0]]; throw e; }
+    if (prev) rotateExtras(res.c, prev, r);
+    return res.c;
+  }
+  // the value most pairs have (a pair with any other value is "special")
+  function majorityOf(m, ok) {
+    var tally = {};
+    for (var i = 0; i < m.length; i++) for (var j = i + 1; j < m.length; j++) if (ok(i, j)) tally[m[i][j]] = (tally[m[i][j]] || 0) + 1;
+    var best = null; Object.keys(tally).forEach(function (v) { if (best == null || tally[v] > tally[best]) best = v; });
+    return best == null ? null : Number(best);
+  }
+  function rotateExtras(c, prev, r) {
+    var n = c.length;
+    function known(i, j) { return !!(prev[i] && prev[j] && prev[i][j] != null); }
+    var pm = majorityOf(prev, known), cm = majorityOf(c, function () { return true; });
+    if (pm == null || cm == null) return;
+    function was(i, j) { return known(i, j) && prev[i][j] !== pm ? 1 : 0; }
+    function pen(i, j, v) { return v !== cm && was(i, j) ? 1 : 0; }
+    var lo = Infinity, hi = -Infinity;
+    for (var a = 0; a < n; a++) for (var b = a + 1; b < n; b++) { lo = Math.min(lo, c[a][b]); hi = Math.max(hi, c[a][b]); }
+    if (hi - lo !== 1) return;
+    var order = []; for (a = 0; a < n; a++) order.push(a);
+    for (var pass = 0; pass < 30; pass++) {
+      for (var z = n - 1; z > 0; z--) { var y = Math.floor(r.next() * (z + 1)), t0 = order[z]; order[z] = order[y]; order[y] = t0; }
+      var moved = false;
+      for (var ii = 0; ii < n; ii++) for (var jj = 0; jj < n; jj++) {
+        var i = order[ii], j = order[jj];
+        if (i === j || c[i][j] !== hi) continue;
+        for (var k = 0; k < n && c[i][j] === hi; k++) {
+          if (k === i || k === j || c[i][k] !== lo) continue;
+          for (var l = 0; l < n; l++) {
+            if (l === i || l === j || l === k || c[k][l] !== hi || c[j][l] !== lo) continue;
+            var d = pen(i, j, lo) + pen(k, l, lo) + pen(i, k, hi) + pen(j, l, hi) - pen(i, j, hi) - pen(k, l, hi) - pen(i, k, lo) - pen(j, l, lo);
+            if (d < 0) {
+              c[i][j]--; c[j][i]--; c[k][l]--; c[l][k]--; c[i][k]++; c[k][i]++; c[j][l]++; c[l][j]++;
+              moved = true; break;
+            }
+          }
+        }
+      }
+      if (!moved) break;
+    }
+  }
+  /* The one games-per-pair matrix for a non-standard season (generation, analyze and the
+     distribution preview all use it). ctx.prev: the previous season's matrix (Balanced rotation). */
+  function matrixFor(teams, rules, r, ctx) {
+    var G = Number(rules.seasonGames);
+    if (methodOf(rules) === 'balanced') return balancedCounts(teams, G, r, ctx && ctx.prev);
+    if (usesQuotas(teams, rules)) return quotaCounts(teams, rules, r, adjusting(rules));
+    return pairCounts(teams, G, r, rules.scheduleFormat === 'balanced' ? { division: 1, conference: 1, other: 1 } : CONFIG.weights);
+  }
+  /* The previous season of this save, by the current teams' indices: { c: matrix, home: [home games] }
+     (null rows / entries: teams that didn't play it, e.g. a new expansion franchise). */
+  function previousOf(save, Y, teams) {
+    var ps = save && save.schedule && save.schedule.seasons && save.schedule.seasons[Y - 1];
+    if (!ps || !Array.isArray(ps.games)) return null;
+    var idx = {}, n = teams.length, c = [], home = [], played = [];
+    teams.forEach(function (t, i) { idx[t.id] = i; });
+    for (var i = 0; i < n; i++) { c.push([]); home.push(0); played.push(false); for (var j = 0; j < n; j++) c[i].push(0); }
+    ps.games.forEach(function (g) {
+      if (g.phase !== 'regular') return;
+      var h = idx[g.homeId], a = idx[g.awayId];
+      if (h == null || a == null) return;
+      c[h][a]++; c[a][h]++; home[h]++; played[h] = played[a] = true;
+    });
+    if (!played.some(Boolean)) return null;
+    for (i = 0; i < n; i++) if (!played[i]) { c[i] = null; home[i] = null; }
+    for (i = 0; i < n; i++) if (c[i]) for (j = 0; j < n; j++) if (!c[j]) c[i][j] = null;
+    var prevG = Number(ps.config && ps.config.seasonGames);
+    return { c: c, home: home, games: prevG };
+  }
+
+  // Home / away: even splits per pair, odd games oriented to balance each team.
+  // prefer[i] (optional): team i should take the extra home game of an odd-length season (it had the
+  // short end last season), so the extra home game alternates between seasons where the matchups allow.
+  function orient(teams, c, G, r, prefer) {
     var n = teams.length, home = [], games = [];
     for (var i = 0; i < n; i++) home.push(0);
     var odd = [];
@@ -611,8 +780,39 @@
     }
     var lo = Math.floor(target), hi = Math.ceil(target);
     if (home.some(function (h) { return h < lo || h > hi; })) balanceSingles(n, odd, r);
+    if (prefer && lo !== hi) alternateHome(n, c, odd, prefer, lo, hi);
     odd.forEach(function (e) { games.push(e.home === e[0] ? [e[0], e[1]] : [e[1], e[0]]); });
     return games;   // [homeIndex, awayIndex]
+  }
+
+  /* Odd season length: hand the extra home game from a team that had it last season (home = hi, not
+     preferred) to one that didn't (home = lo, preferred) along a path of single games (each step flips
+     one game; the teams in between keep their counts). Splits stay within one throughout. */
+  function alternateHome(n, c, odd, prefer, lo, hi) {
+    var home = [];
+    for (var i = 0; i < n; i++) { home.push(0); for (var j = 0; j < n; j++) if (i !== j) home[i] += Math.floor(c[i][j] / 2); }
+    odd.forEach(function (e) { home[e.home]++; });
+    for (var u = 0; u < n; u++) {
+      if (home[u] !== hi || prefer[u]) continue;
+      var prev = {}, seen = {}, queue = [u], found = -1;
+      seen[u] = true;
+      while (queue.length && found < 0) {
+        var x = queue.shift();
+        for (var ei = 0; ei < odd.length; ei++) {
+          var e = odd[ei];
+          if (e.home !== x) continue;
+          var v = e[0] === x ? e[1] : e[0];
+          if (seen[v]) continue;
+          seen[v] = true; prev[v] = ei;
+          if (home[v] === lo && prefer[v]) { found = v; break; }
+          queue.push(v);
+        }
+      }
+      if (found < 0) continue;
+      var w = found;
+      while (w !== u) { var edge = odd[prev[w]]; var from = edge.home; edge.home = w; w = from; }
+      home[u]--; home[found]++;
+    }
   }
 
   /* Fallback when the repair above leaves a team unbalanced (some odd season lengths): orient
@@ -647,7 +847,7 @@
 
   // [conference][division] -> team indices, or null when the league isn't the standard shape
   function standardStructure(teams, rules) {
-    if (Number(rules.seasonGames) !== 82) return null;
+    if (Number(rules.seasonGames) !== 82 || methodOf(rules) === 'balanced') return null;
     var dq = quotaValue(rules.divisionGames), cq = quotaValue(rules.conferenceGames);
     if (!((dq === 16 && cq === 36) || (dq == null && cq == null && (rules.scheduleFormat || 'nba') === 'nba'))) return null;
     var confs = {};
@@ -1356,7 +1556,7 @@
     per.forEach(function (c, t) { if (c !== G) problems.push(teams[t].fullName + ' has ' + c + ' games'); });
     home.forEach(function (h, t) { if (Math.abs(h - (G - h)) > 1) problems.push(teams[t].fullName + ' home/away is ' + h + '–' + (G - h)); });
     var Qx = quotasOf(teams, rules);
-    if (!struct && (Qx.division != null || Qx.conference != null)) {
+    if (!struct && !Qx.adjust && (Qx.division != null || Qx.conference != null)) {
       for (var tq = 0; tq < n; tq++) {
         var got = [0, 0, 0];
         placedGames.forEach(function (g) { if (g.home === tq || g.away === tq) got[category(teams[tq], teams[g.home === tq ? g.away : g.home])]++; });
@@ -1435,18 +1635,18 @@
     var teams = save.teams.slice();
     var n = teams.length, G = Number(rules.seasonGames);
     var cal = buildCalendar(Y, rules, n, inf);
-    var struct = standardStructure(teams, rules), quotas = !struct && usesQuotas(teams, rules);
+    var struct = standardStructure(teams, rules);
+    // last season (Balanced rotation; an odd-length season's extra home game alternates)
+    var prev = previousOf(save, Y, teams), prefer = null;
+    if (prev && G % 2) prefer = teams.map(function (t, i) { return prev.home[i] != null && prev.games > 0 && prev.home[i] * 2 < prev.games; });
     var regular = null, attempts = 0, lastErr = null, directed = null;
     for (attempts = 1; attempts <= 8 && !regular; attempts++) {
       // regenerations get a fresh draw (the first schedule keeps its original seed)
       var regen = st.regens && st.regens[Y] ? ':r' + st.regens[Y] : '';
       var r = R.rng('schedule:' + R.seedOf(save) + ':' + Y + ':' + attempts + regen);
       if (struct) directed = standardGames(teams, struct, Y).games;
-      else if (quotas) {
-        try { directed = orient(teams, quotaCounts(teams, rules, r), G, r); } catch (qe) { lastErr = qe; continue; }
-      } else {
-        var W = rules.scheduleFormat === 'balanced' ? { division: 1, conference: 1, other: 1 } : CONFIG.weights;
-        directed = orient(teams, pairCounts(teams, G, r, W), G, r);
+      else {
+        try { directed = orient(teams, matrixFor(teams, rules, r, { prev: prev && prev.c }), G, r, prefer); } catch (qe) { lastErr = qe; continue; }
       }
       try {
         var placedGames = placeRegular(teams, directed, cal, rules, r, G);
@@ -1486,7 +1686,7 @@
     st.seasons[Y] = {
       seasonYear: Y, dynastyId: save.id, generatedAt: save.calendar.currentDate,
       config: { seasonGames: G, playoff: PF.snapshot(rules), teams: n,
-        preseasonGames: preseasonCount(rules), scheduleFormat: rules.scheduleFormat || 'nba',
+        preseasonGames: preseasonCount(rules), scheduleFormat: rules.scheduleFormat || 'nba', schedulingMethod: methodOf(rules), autoAdjustQuotas: methodOf(rules) === 'custom' ? (rules.autoAdjustQuotas === 'off' ? 'off' : 'on') : null,
         backToBacks: rules.backToBacks || 'standard', seasonCalendar: rules.seasonCalendar || 'standard', densityRules: rules.densityRules || 'modern',
         travelOptimization: rules.travelOptimization || 'on', structure: struct ? 'standard' : 'custom',
         divisionGames: quotaValue(rules.divisionGames), conferenceGames: quotaValue(rules.conferenceGames),
@@ -2101,7 +2301,7 @@
 
   return {
     VERSION: VERSION, CONFIG: CONFIG, SPREAD: SPREAD, ROUND_NAMES: ROUND_NAMES,
-    validateConfig: validateConfig, analyze: analyze, infoFor: infoFor, autoDays: autoDays, tradeDeadlineFor: tradeDeadlineFor, refreshTradeDeadline: refreshTradeDeadline, quotaCounts: quotaCounts, fillCounts: fillCounts, quotasOf: quotasOf, structureOf: structureOf, monthDay: monthDay, postseasonEnd: postseasonEnd, generateSeason: generateSeason, ensure: ensure, regenerateSeason: regenerateSeason,
+    validateConfig: validateConfig, analyze: analyze, infoFor: infoFor, autoDays: autoDays, tradeDeadlineFor: tradeDeadlineFor, refreshTradeDeadline: refreshTradeDeadline, quotaCounts: quotaCounts, fillCounts: fillCounts, quotasOf: quotasOf, methodOf: methodOf, matrixFor: matrixFor, distribution: distribution, previousOf: previousOf, structureOf: structureOf, monthDay: monthDay, postseasonEnd: postseasonEnd, generateSeason: generateSeason, ensure: ensure, regenerateSeason: regenerateSeason,
     buildCalendar: buildCalendar, standardStructure: standardStructure, standardGames: standardGames, DENSITY: DENSITY, B2B_TARGET: B2B_TARGET, B2B_PLAN: B2B_PLAN, planBackToBacks: planBackToBacks, VARIETY: VARIETY, eventsFor: eventsFor, keyDates: keyDates,
     context: context, overview: overview, absoluteTime: absoluteTime,
     season: season, seasons: seasons, games: games, get: get, teamGames: teamGames, gamesOn: gamesOn, seasonOfDate: seasonOfDate,

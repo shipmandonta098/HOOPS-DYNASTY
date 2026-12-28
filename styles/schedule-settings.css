@@ -55,3 +55,22 @@
 .pf-leaguewide { margin-top: 0.5rem; }
 .pf-leaguewide[hidden] { display: none; }
 .pf-rules { margin: 0.5rem 0 0; }
+
+/* Scheduling Method: quota fields that Balanced League doesn't use */
+.sch-field.is-disabled .hd-label, .sch-field.is-disabled .sch-calc { color: var(--text-muted); }
+.sch-field.is-disabled select, .sch-field.is-disabled input { opacity: 0.55; cursor: not-allowed; }
+
+/* Schedule Distribution Preview */
+.sch-prev-note { margin: 0.5rem 0 0; }
+.sch-prev-teams { display: grid; gap: 0.35rem; }
+.sch-prev-team { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+.sch-prev-team > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; min-height: 2.75rem; padding: 0.5rem 0.75rem; cursor: pointer; color: var(--text); }
+.sch-prev-team > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sch-prev-name { font-weight: 700; overflow-wrap: anywhere; }
+.sch-prev-sum { color: var(--text-muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.sch-prev-scroll { overflow-x: auto; padding: 0 0.75rem 0.6rem; }
+.sch-prev-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.sch-prev-table th, .sch-prev-table td { padding: 0.35rem 0.5rem; border-top: 1px solid var(--line); text-align: left; color: var(--text); white-space: nowrap; }
+.sch-prev-table thead th { border-top: 0; color: var(--text-muted); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.sch-prev-table tbody th { font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.sch-prev-table .is-num { text-align: right; }
