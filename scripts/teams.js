@@ -9,7 +9,11 @@
      { id, franchiseId, city, name, abbreviation, division, conference,
        population, marketSize, arenaName, arenaCapacity,
        logo, secondaryLogo, colors{primary,secondary,tertiary}, overall }
-   conference and marketSize are always derived (division / population).
+   marketSize is always derived from population, and conference from the
+   division. A team can have no division (division null): it still belongs to
+   a conference, its own. A league can be all divisions, none, or a mix (the
+   scheduler and standings handle each; HDSchedule explains quota conflicts).
+   Catalog teams added to a league with no divisions at all join no division.
 
    Logos are a local asset path, an http(s) image URL, or an uploaded image
    stored as a small data URL (the editor scales uploads down first).
@@ -113,15 +117,20 @@
     var t = fromFranchise(f);
     var taken = (list || []).some(function (o) { return String(o.abbreviation).toUpperCase() === t.abbreviation; });
     if (taken) t.abbreviation = suggestAbbreviation(t.city, list, t.id);
+    if (list && list.length && !usesDivisions(list)) t.division = null;
     return { team: t, errors: validateTeam(t, list) };
   }
 
   var customCounter = 0;
-  // A blank team for "Create a custom team" (generic logo, neutral colors)
-  function newCustomTeam(division) {
+  // True when any team in `list` has a division
+  function usesDivisions(list) { return (list || []).some(function (t) { return !!F.division(t.division); }); }
+
+  // A blank team for "Create a custom team" (generic logo, neutral colors). division null with a
+  // conference: a team with no division in that conference.
+  function newCustomTeam(division, conference) {
     customCounter++;
     var id = 'cx-' + Date.now().toString(36) + '-' + customCounter;
-    var div = F.division(division) || F.DIVISIONS[0];
+    var div = F.division(division) || (division === null && F.conference(conference) ? { id: null, conference: conference } : F.DIVISIONS[0]);
     return {
       id: id,
       franchiseId: id,
@@ -158,6 +167,7 @@
     ['primary', 'secondary', 'tertiary'].forEach(function (k) { c.colors[k] = String(c.colors[k]).toUpperCase(); });
     var div = F.division(c.division);
     if (div) c.conference = div.conference;
+    else if (c.division === '' || c.division === undefined) c.division = null;
     if (Number.isInteger(c.population)) c.marketSize = F.marketSizeFor(c.population);
     return c;
   }
@@ -228,7 +238,7 @@
     else if (others.some(function (o) { return String(o.abbreviation).toUpperCase() === t.abbreviation; })) {
       e.abbreviation = t.abbreviation + ' is already used by another team.';
     }
-    if (!F.division(t.division)) e.division = 'Choose a division.';
+    if (t.division === null ? !F.conference(t.conference) : !F.division(t.division)) e.division = 'Choose a division, or No division in a conference.';
     if (!Number.isInteger(t.population) || t.population < LIMITS.population.min || t.population > LIMITS.population.max) {
       e.population = 'Enter a population from ' + LIMITS.population.min.toLocaleString('en-US') + ' to ' + LIMITS.population.max.toLocaleString('en-US') + '.';
     }
@@ -298,6 +308,7 @@
     isLogoRef: isLogoRef,
     suggestAbbreviation: suggestAbbreviation,
     validateTeam: validateTeam,
+    usesDivisions: usesDivisions,
     validateLeague: validateLeague,
     isCustomized: isCustomized
   };

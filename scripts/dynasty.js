@@ -1883,8 +1883,10 @@
           save.league.conferences.forEach(function (c) { c.teamIds = save.teams.filter(function (t) { return t.conference === c.id; }).map(function (t) { return t.id; }); });
           if (save.league.divisions) save.league.divisions = divisionsFor(save.teams);
         }
+        var field = result.changed.indexOf('division') !== -1 ? 'division' : 'city';
         result.changed = [];
-        result.errors = { city: 'The schedule couldn’t be rebuilt for this change (' + regen.reason + ').' };
+        result.errors = {};
+        result.errors[field] = 'The schedule couldn’t be rebuilt for this change (' + regen.reason + ').';
         return result;
       }
       result.regenerated = true;
@@ -2853,7 +2855,7 @@
         req(typeof t.abbreviation === 'string' && /^[A-Z]{2,4}$/.test(t.abbreviation), where + ': invalid abbreviation.');
         req(deps().teams.isLogoRef(t.logo), where + ': invalid logo reference.');
         req(t.secondaryLogo === null || deps().teams.isLogoRef(t.secondaryLogo), where + ': invalid secondary logo.');
-        req(typeof t.division === 'string' && t.division.length <= 40, where + ': missing division.');
+        req(t.division === null || (typeof t.division === 'string' && t.division.length <= 40), where + ': missing division.');   // null: no division
         req(isInt(t.population, 1, 100000000), where + ': invalid population.');
         req(t.arena && isText(t.arena.name, 60) && isInt(t.arena.capacity, 1, 200000), where + ': invalid arena.');
         req(t.colors && HEX.test(t.colors.primary) && HEX.test(t.colors.secondary) && HEX.test(t.colors.tertiary), where + ': invalid colors.');
