@@ -26,6 +26,10 @@
    defender); they are the defense's lines (side). A steal with a kind (k) reads from STEAL and
    names the player who lost it (p2); a chase-down block (k 'chase') says so; a charge (foul ch 1)
    names who drew it; a missed rotation after help is BREAKDOWN.rotate.
+   Version 25 (post-rebound decisions): prb reads from PRB by its branch (k) and, for outlets and
+   pushes, whether a break followed (r): {a} the rebounder, {b} who has the ball next (p2), {c} the
+   crasher (p3); a board chinned through contact (cn 1) opens with CHIN. adv 'early' is early offense,
+   screen 'drag' the drag screen in it.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -47,7 +51,8 @@
       walk: ['{a} brings the ball up the floor.', '{a} brings it up.', '{a} walks it up the floor.'],
       push: ['{a} pushes the ball up the floor.', '{a} pushes it in transition.', '{a} pushes the pace.', '{a} advances the ball in transition.'],
       settle: ['{a} pushes it ahead, then slows down and sets up the offense.', '{a} looks to run, but pulls it back as the defense gets set.',
-        '{a} pushes the pace, but the defense is back.', '{a} brings it up and sets up the offense.'] },
+        '{a} pushes the pace, but the defense is back.', '{a} brings it up and sets up the offense.'],
+      early: ['{a} attacks early, before the defense is set.', '{a} pushes it into early offense.', '{a} keeps the pressure on in early offense.'] },   // version 25
     pass: { pass: ['{a} passes to {b}.', '{a} passes to {b}.', '{a} gets it to {b}.'], back: ['{a} passes back to {b}.', '{a} gives it back to {b}.'],
       swing: ['{a} swings it to {b}.'], outlet: ['{a} outlets to {b}.'], ahead: ['{a} throws it ahead to {b}.'],
       kickout: ['{a} kicks it out to {b}.'], entry: ['{a} feeds {b} in the post.', '{a} dumps it into the post to {b}.'],
@@ -55,7 +60,7 @@
       lob: ['{a} throws the lob to {b}.'] },
     drive: { '': ['{a} drives toward the basket.', '{a} drives into the lane.', '{a} attacks the basket.'], baseline: ['{a} drives baseline.'],
       transition: ['{a} races to the basket.'] },
-    screen: ['{a} sets a screen for {b}.'],
+    screen: { '': ['{a} sets a screen for {b}.'], drag: ['{a} sets a drag screen for {b}.', '{a} runs up to set a drag screen for {b}.'] },
     use: ['{a} comes off the screen.', '{a} uses the screen.'],
     post: ['{a} posts up.', '{a} sets up in the post.'],
     iso: ['{a} isolates.', '{a} goes one-on-one.'],
@@ -92,7 +97,8 @@
   var DEFL = {
     oob: { pass: ['{d} deflects the pass intended for {o} out of bounds.', '{d} tips the pass meant for {o} out of bounds — the offense keeps it.',
         '{d} gets a fingertip on the pass to {o}; it sails out of bounds.'],
-      drib: ['{d} pokes the ball away from {o} and out of bounds.', '{d} swipes at {o}’s dribble and knocks it out of bounds.'] },
+      drib: ['{d} pokes the ball away from {o} and out of bounds.', '{d} swipes at {o}’s dribble and knocks it out of bounds.'],
+      reb: ['{d} knocks the ball out of {o}’s hands and out of bounds.', '{d} gets a hand on it as {o} comes down with it; out of bounds, still their ball.'] },   // version 25 (v2 2): off a rebound
     scramble: { pass: ['{d} tips the pass to {o} — loose ball!', '{d} deflects the pass meant for {o}, and the ball is on the floor!'],
       drib: ['{d} pokes it away from {o} — loose ball!', '{d} gets a hand in on {o}; the ball squirts free!'] },
     steal: { pass: ['{d} jumps the passing lane and deflects the pass to {o}.', '{d} reads it and gets a hand on the pass to {o}.'],
@@ -114,7 +120,7 @@
   function deflection(e, n) {
     var p = DEFL[e.k];
     if (!p) return n(e.p1) + ' deflection (' + e.v + ' DEFL).';
-    var x = pick(p[e.v2 ? 'pass' : 'drib'], e).replace('{d}', n(e.p1)).replace('{o}', n(e.p2));
+    var x = pick(p[e.v2 === 2 && p.reb ? 'reb' : e.v2 ? 'pass' : 'drib'], e).replace('{d}', n(e.p1)).replace('{o}', n(e.p2));
     return /\.$/.test(x) ? x.slice(0, -1) + ' (' + e.v + ' DEFL).' : x + ' (' + e.v + ' DEFL)';
   }
 
@@ -216,6 +222,34 @@
     trap: ['The trap works — {d} comes up with the steal!', '{d} steals it out of the double-team!'],
     loose: ['{d} comes up with the steal.', '{d} gets the steal.']
   };
+  // Post-rebound decisions (engine version 25). {a} = the rebounder, {b} = who has the ball next, {c} = the crasher.
+  // b / self: a receiver or the rebounder keeps it; 1 / 0: a break follows or not (ahead 0: the pass doesn't get there).
+  var PRB = {
+    safety: { b: ['{a} chins it and hands it off to {b}.', '{a} secures it, pivots away from the traffic and flips it to {b}.', '{a} gives it up to {b} to bring it up.'],
+      self: ['{a} secures the board and brings it up.', '{a} grabs it and brings it up the floor.'] },
+    outlet: { 1: ['{a} swings the outlet to {b} on the sideline, and the break is on.', '{a} outlets to {b} on the wing, and they’re off.'],
+      0: ['{a} hits {b} with a quick outlet on the sideline.', '{a} swings it out to {b} to start the secondary break.'] },
+    ahead: { 1: ['{a} spots {b} leaking out and throws it ahead past midcourt.', '{a} fires a hit-ahead pass to {b} streaking up the floor.', 'Long outlet from {a}: {b} has a step on the defense.'],
+      0: ['{a} looks for {b} streaking ahead…', '{a} tries to hit {b} ahead past midcourt…'] },
+    push: { 1: ['{a} grabs it and goes, attacking the middle before the defense sets.', '{a} skips the outlet and pushes the break.', 'Grab-and-go: {a} takes off up the floor.'],
+      0: ['{a} grabs it and pushes, but the defense is matched up.', 'Grab-and-go from {a}, but the defense gets back.'] },
+    hold: { b: ['{a} gets it to {b}, who races up the floor with time running out.'], self: ['{a} grabs it and races up the floor with time running out.'] },
+    timeout: ['{a} secures the rebound and signals for time.'],
+    ft: { b: ['{a} gets it to {b}, the best free-throw shooter on the floor for the team.'], self: ['{a} secures it and keeps it, the best free-throw shooter on the floor for the team.'] },
+    tie: ['{c} ties up {a}: held ball.', '{a} and {c} both have their hands on it: held ball.'],
+    oob: ['{a} comes down with it in a crowd.'],
+    strip: ['{a} comes down with it in traffic, and {c} is right there.']
+  };
+  var CHIN = ['{c} digs in, but {a} chins it.', '{a} chins the ball as {c} reaches in.'];
+  function postRebound(e, n) {
+    var p = PRB[e.k];
+    if (!p) return n(e.p1) + ' secures the rebound.';
+    var list = Array.isArray(p) ? p : p.b ? p[e.p2 ? 'b' : 'self'] : p[e.r ? 1 : 0];
+    var sub = function (x) { return x.replace(/\{a\}/g, n(e.p1)).replace(/\{b\}/g, n(e.p2)).replace(/\{c\}/g, n(e.p3)); };
+    var x = sub(list[mix(e) % list.length]);
+    return e.cn && e.p3 ? sub(CHIN[mix(e) % CHIN.length]) + ' ' + x : x;
+  }
+
   // a mixed hash of the event's sequence number: nearby events (two screens in one possession) land on unrelated lines
   function mix(e) { var h = ((e.s || 0) + 0x9e37 * ((e.pos || 0) + 1)) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; return (h ^ (h >>> 16)) >>> 0; }
   function defLine(table, e, n) {
@@ -337,6 +371,7 @@
       case 'rot': text = defLine(ROT, e, n) || n(e.p1) + ' rotates.'; break;
       case 'deny': text = defLine(DENY, e, n) || n(e.p1) + ' denies the pass.'; break;
       case 'tdef': text = defLine(TDEF, e, n) || 'The defense gets back.'; break;
+      case 'prb': text = postRebound(e, n); break;                       // version 25
       case 'defl': text = deflection(e, n); break;
       case 'brk': text = breakdown(e, n); break;
       case 'react': text = pick(REACT[e.k] || REACT.contest, e).replace('{a}', n(e.p1)).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)); break;

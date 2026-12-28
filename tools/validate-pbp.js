@@ -19,6 +19,8 @@
        before a make; from version 23 it follows the shot's contest level instead: a
        contest / cut-off drive on a contested shot, q 2+, separation / a beaten
        defender on a wide-open one, q 0) and name that shot's defender
+     · post-rebound decisions (version 25): a prb row hands the ball to who has it next (p2, or the
+       rebounder) and keeps the ball live; a held ball's jump ball gives it to the player tipped to; a failed hit-ahead stays with the rebounder
      · version 4 plays exactly the version-3 game (same stats events and box)
        (games are played at the current version; the v4/v3 pair from the same snapshot)
      node tools/validate-pbp.js [games=200] */
@@ -52,7 +54,7 @@ games.forEach(function (g) {
     }
     if (pushed && /^(screen|iso|post|reset)$/.test(e.t)) prob(g.id, e, 'set play right after a transition push');
     if (pushed && e.t === 'tov' && /shot clock/.test(e.k)) prob(g.id, e, 'shot-clock violation after a transition push');
-    if (e.t === 'steal' || (e.t === 'reb' && e.k === 'defensive') || (e.t === 'pass' && /outlet|ahead/.test(e.k))) live = true;
+    if (e.t === 'steal' || (e.t === 'reb' && e.k === 'defensive') || (e.t === 'pass' && /outlet|ahead/.test(e.k)) || (e.t === 'prb' && /^(safety|outlet|ahead|push|hold|ft)$/.test(e.k))) live = true;
     else if (e.t !== 'sub' && e.t !== 'adv' && !(e.t === 'pass' && live)) live = false;
     if (e.t === 'sub') { var a = e.p1.split(':'), b = e.p2.split(':'); on[a[0]][on[a[0]].indexOf(+b[1])] = +a[1]; return; }
     if (st.v >= 8) {
@@ -96,6 +98,8 @@ games.forEach(function (g) {
       hold = e.p2; lastPasser = e.p1; lastAct = 'pass';
     } else if (NAR[e.t]) { if (e.t !== 'screen') { if (!hold) hold = e.p1; lastAct = e.t; } }
     else if (e.t === 'reb') { hold = e.p1; lastPasser = null; lastAct = 'reb'; }
+    else if (e.t === 'prb') { if (e.p2 && +e.p2.split(':')[0] !== e.tm) prob(g.id, e, 'post-rebound pass to the other team'); var miss = e.k === 'ahead' && !e.r; hold = miss ? e.p1 : e.p2 || e.p1; lastPasser = e.p2 && !miss ? e.p1 : null; lastAct = 'prb'; }   // version 25 (a failed hit-ahead never arrives)
+    else if (e.t === 'jumpBall' && e.k) { hold = e.k; lastPasser = null; }
     else if (e.t === 'defl') {
       c.defl = (c.defl || 0) + 1; c['defl:' + e.k] = (c['defl:' + e.k] || 0) + 1; deflCount[e.tm]++; defl = e;
       if (e.k === 'oob') { hold = null; lastPasser = null; }
