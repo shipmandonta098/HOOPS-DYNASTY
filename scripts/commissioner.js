@@ -308,7 +308,7 @@
   function isPlans(p) {
     if (p === undefined) return true;
     if (!p || typeof p !== 'object' || Array.isArray(p)) return false;
-    return Object.keys(p).every(function (k) { var x = p[k]; return x && typeof x.city === 'string' && isInt(x.population) && typeof x.division === 'string' && typeof x.conference === 'string' && typeof x.date === 'string'; });
+    return Object.keys(p).every(function (k) { var x = p[k]; return x && typeof x.city === 'string' && isInt(x.population) && (x.division === null || typeof x.division === 'string') && typeof x.conference === 'string' && typeof x.date === 'string'; });
   }
   // AI-to-AI trades held for approval (scripts/trades.js queueForReview)
   function isQueue(q) {
@@ -1491,7 +1491,7 @@
   function planWords(save, before, plan) {
     var out = [];
     if (plan.city !== before.city) out.push('relocation to ' + plan.city);
-    if (plan.division !== before.division) out.push('move to the ' + divisionLabel(save, plan.division) + (plan.conference !== before.conference ? ' (' + conferenceLabel(save, plan.conference) + ')' : ''));
+    if (plan.division !== before.division) out.push((plan.division ? 'move to the ' + divisionLabel(save, plan.division) : 'play with no division') + (plan.conference !== before.conference ? ' (' + conferenceLabel(save, plan.conference) + ')' : ''));
     if (plan.population !== before.population) out.push('market population ' + before.population.toLocaleString('en-US') + ' → ' + plan.population.toLocaleString('en-US'));
     return out;
   }
@@ -1501,7 +1501,7 @@
     Object.keys(all).forEach(function (tid) {
       if (bad) return;
       var cur = editable(x, tid); if (!cur) return;
-      var r = D.updateTeam(x, Object.assign(cur, { city: all[tid].city, population: all[tid].population, division: all[tid].division }), { ignoreLocks: true, noSchedule: true });
+      var r = D.updateTeam(x, Object.assign(cur, { city: all[tid].city, population: all[tid].population, division: all[tid].division, conference: all[tid].conference }), { ignoreLocks: true, noSchedule: true });
       if (!r.ok) bad = r.errors;
     });
     if (bad) return [bad[Object.keys(bad)[0]]];
@@ -1529,7 +1529,7 @@
     var extra = {}; extra[before.id] = plan;
     var se = planScheduleErrors(save, extra);
     if (se.length) return { ok: false, errors: { division: 'Next season couldn’t be scheduled with this change: ' + se[0] }, changed: [] };
-    var now = Object.assign({}, input, { city: before.city, population: before.population, division: before.division });
+    var now = Object.assign({}, input, { city: before.city, population: before.population, division: before.division, conference: before.conference });
     var res = D.updateTeam(save, now);
     if (!res.ok) return res;
     var c = ensure(save), prev = c.teamPlans && c.teamPlans[before.id];
@@ -1560,7 +1560,7 @@
     Object.keys(plans).forEach(function (tid) {
       var plan = plans[tid], cur = editable(save, tid);
       if (!cur) return;
-      var probe = clone(save), input = Object.assign({}, cur, { city: plan.city, population: plan.population, division: plan.division });
+      var probe = clone(save), input = Object.assign({}, cur, { city: plan.city, population: plan.population, division: plan.division, conference: plan.conference });
       var r = D.updateTeam(probe, input, { ignoreLocks: true, noSchedule: true }), se = [];
       if (r.ok) { var Sc = mod('schedule'), rules = D.nextSeasonRules ? D.nextSeasonRules(probe) : probe.league.rules; se = Sc && Sc.validateConfig ? Sc.validateConfig(probe.teams, rules, Y) : []; }
       var words = planWords(save, cur, plan), was = teamName(save, tid);

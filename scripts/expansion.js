@@ -69,11 +69,14 @@
      · season S's league = today's teams + the franchises joining by then, with the planned moves;
        checks: HDSchedule.validateConfig (an odd number of teams can't play an odd season length;
        the season must fit the calendar), each conference large enough for the playoff format, no
-       empty division, and a warning when conferences (or divisions within one) are more than a
+       empty division (in a conference that uses divisions), and a warning when conferences (or divisions within one) are more than a
        team apart. League Rules refuse an odd season length for an odd (projected) league, and
        HDGameSim.startNextSeason holds the rollover while a blocking issue remains (seasonBlockers).
      · the suggestion evens conferences, then divisions, on top of the planned moves; the team
        that moves is the one whose home (HDGeo) is nearest the receiving group.
+     · a team's place is a slot: its division id, or 'none:<conference>' for a team with no division
+       (slotOf / placement). A conference whose teams have no divisions gets no division checks or
+       moves, and a team moved into it has no division either.
      · the plan takes effect at the rollover into S, before S's schedule is generated; completed
        seasons keep their own alignment (each season's schedule stores its teams' conference and
        division). Between seasons a single team can still move in Team Management.
@@ -368,7 +371,10 @@
       if (!c) return { ok: false, errors: { source: 'That franchise isn’t available.' } };
       team = c.team;
     } else {
-      team = T.newCustomTeam(opts.division || 'atlantic');
+      // a league with no divisions: the new team has none either (smaller conference)
+      var flat = !T.usesDivisions(others), F0 = deps().F;
+      var conf = flat ? F0.CONFERENCES.map(function (c) { return { id: c.id, n: others.filter(function (t) { return t.conference === c.id; }).length }; }).sort(function (a, b) { return a.n - b.n; })[0].id : null;
+      team = opts.division !== undefined || !flat ? T.newCustomTeam(opts.division === undefined ? 'atlantic' : opts.division, opts.conference) : T.newCustomTeam(null, conf);
       team.abbreviation = T.suggestAbbreviation(team.city, others, team.id);
     }
     var id = nextId(save);
@@ -930,13 +936,25 @@
     });
     var map = plan ? planOf(save, S) : null;
     out.forEach(function (t) {
-      t.current = t.division;
-      if (map && map[t.id] && divisionById(map[t.id])) { t.division = map[t.id]; t.conference = divisionById(map[t.id]).conference; }
+      t.current = slotOf(t);
+      var p = map && map[t.id] ? placement(map[t.id]) : null;
+      if (p) { t.division = p.division; t.conference = p.conference; }
+      t.slot = slotOf(t);
       t.geo = G.forTeam({ city: t.city, division: t.division, conference: t.conference });
     });
     return out;
   }
   function divisionById(id) { return deps().F.DIVISIONS.filter(function (d) { return d.id === id; })[0] || null; }
+  // A team's place: its division id, or 'none:<conference>' (no division)
+  function slotOf(t) { return t.division || 'none:' + t.conference; }
+  // slot -> { division, conference } (null when unknown)
+  function placement(v) {
+    var d = divisionById(v);
+    if (d) return { division: d.id, conference: d.conference };
+    var m = /^none:(.+)$/.exec(String(v || ''));
+    return m && deps().F.conference(m[1]) ? { division: null, conference: m[1] } : null;
+  }
+  function slotName(v) { var p = placement(v); return !p ? '—' : p.division ? divisionById(p.division).name : 'No division (' + deps().F.conference(p.conference).name + ')'; }
   function planOf(save, S) { var a = store(save).realign[S]; return a && !a.applied ? a.divisions : null; }
   // Teams per conference the playoff format(s) in force need
   function playoffNeed(save, S) {
@@ -959,7 +977,10 @@
       var divs = F.DIVISIONS.filter(function (d) { return d.conference === c.id; }).map(function (d) {
         return { id: d.id, name: d.name, shortName: d.shortName, teams: teams.filter(function (t) { return t.division === d.id; }) };
       });
-      return { id: c.id, name: c.name, shortName: c.shortName, size: teams.filter(function (t) { return t.conference === c.id; }).length, divisions: divs };
+      // a conference that uses no divisions (none of its teams has one) has no division checks
+      var used = teams.some(function (t) { return t.conference === c.id && t.division; });
+      return { id: c.id, name: c.name, shortName: c.shortName, size: teams.filter(function (t) { return t.conference === c.id; }).length, divisions: used ? divs : [],
+        noDivision: teams.filter(function (t) { return t.conference === c.id && !t.division; }) };
     });
     deps().Schedule.validateConfig(teams, r).forEach(function (text) { issues.push({ kind: 'schedule', severity: 'block', text: text }); });
     var need = playoffNeed(save, S);
@@ -971,7 +992,7 @@
     if (Math.max.apply(null, sizes) - Math.min.apply(null, sizes) > 1) issues.push({ kind: 'balance', severity: 'warn', text: 'The conferences would be uneven (' + confs.map(function (c) { return c.shortName + ' ' + c.size; }).join(', ') + ').' });
     confs.forEach(function (c) {
       var ds = c.divisions.map(function (d) { return d.teams.length; });
-      if (Math.max.apply(null, ds) - Math.min.apply(null, ds) > 1) issues.push({ kind: 'balance', severity: 'warn', text: 'The ' + c.name + '’s divisions would be uneven (' + c.divisions.map(function (d) { return d.shortName + ' ' + d.teams.length; }).join(', ') + ').' });
+      if (ds.length && Math.max.apply(null, ds) - Math.min.apply(null, ds) > 1) issues.push({ kind: 'balance', severity: 'warn', text: 'The ' + c.name + '’s divisions would be uneven (' + c.divisions.map(function (d) { return d.shortName + ' ' + d.teams.length; }).join(', ') + ').' });
     });
     var a = store(save).realign[S];
     return { season: S, label: label(S), teams: teams.length, seasonGames: Number(r.seasonGames), conferences: confs, issues: issues,
@@ -983,7 +1004,7 @@
     var a = store(save).realign[S];
     if (!a) return [];
     if (a.applied) return (a.moves || []).slice();
-    return projectedTeams(save, S, true).filter(function (t) { return t.division !== t.current; }).map(function (t) { return { teamId: t.id, fullName: t.fullName, from: t.current, to: t.division }; });
+    return projectedTeams(save, S, true).filter(function (t) { return t.slot !== t.current; }).map(function (t) { return { teamId: t.id, fullName: t.fullName, from: t.current, to: t.slot }; });
   }
 
   /**
@@ -994,12 +1015,13 @@
    */
   function suggestRealignment(save, S) {
     var F = deps().F, G = deps().Geo, teams = projectedTeams(save, S, true), out = {};
-    teams.forEach(function (t) { if (t.division !== t.current) out[t.id] = t.division; });
+    teams.forEach(function (t) { if (t.slot !== t.current) out[t.id] = t.slot; });
     function centre(list, div) {
-      if (!list.length) return G.forTeam({ city: '', division: div, conference: (divisionById(div) || {}).conference });
+      if (!list.length) return G.forTeam({ city: '', division: (placement(div) || {}).division, conference: (placement(div) || {}).conference });
       return { lat: list.reduce(function (s, t) { return s + t.geo.lat; }, 0) / list.length, lon: list.reduce(function (s, t) { return s + t.geo.lon; }, 0) / list.length };
     }
-    function move(t, div) { t.division = div; t.conference = divisionById(div).conference; out[t.id] = div; }
+    function move(t, slot) { var p = placement(slot); t.division = p.division; t.conference = p.conference; t.slot = slot; out[t.id] = slot; }
+    function usesDivisions(c) { return teams.some(function (t) { return t.conference === c && t.division; }); }
     function pick(cands, toC, fromC) {
       return cands.map(function (t) { return { t: t, v: G.miles(t.geo, toC) - G.miles(t.geo, fromC) }; })
         .sort(function (a, b) { return a.v - b.v || (a.t.id < b.t.id ? -1 : 1); })[0].t;
@@ -1008,10 +1030,12 @@
     for (var guard = 0; guard < 60; guard++) {
       var cs = F.CONFERENCES.map(function (c) { return { c: c, list: teams.filter(function (t) { return t.conference === c.id; }) }; }).sort(function (a, b) { return b.list.length - a.list.length; });
       if (cs[0].list.length - cs[cs.length - 1].list.length <= 1) break;
-      var big = cs[0], small = cs[cs.length - 1], to = smallest(F.DIVISIONS.filter(function (d) { return d.conference === small.c.id; }));
-      move(pick(big.list, centre(small.list), centre(big.list)), to.id);
+      var big = cs[0], small = cs[cs.length - 1];
+      var to = usesDivisions(small.c.id) ? smallest(F.DIVISIONS.filter(function (d) { return d.conference === small.c.id; })).id : 'none:' + small.c.id;
+      move(pick(big.list, centre(small.list), centre(big.list)), to);
     }
     F.CONFERENCES.forEach(function (c) {
+      if (!usesDivisions(c.id)) return;
       var divs = F.DIVISIONS.filter(function (d) { return d.conference === c.id; });
       for (var g2 = 0; g2 < 60; g2++) {
         var ds = divs.map(function (d) { return { d: d, list: teams.filter(function (t) { return t.division === d.id; }) }; }).sort(function (a, b) { return b.list.length - a.list.length || (a.d.id < b.d.id ? -1 : 1); });
@@ -1036,9 +1060,9 @@
     if (!divisions) { delete x.realign[S]; return { ok: true, errors: {} }; }
     var ids = {}, clean = {};
     projectedTeams(save, S, false).forEach(function (t) { ids[t.id] = t; });
-    var bad = Object.keys(divisions).filter(function (id) { return !ids[id] || !divisionById(divisions[id]); });
+    var bad = Object.keys(divisions).filter(function (id) { return !ids[id] || !placement(divisions[id]); });
     if (bad.length) return { ok: false, errors: { plan: 'Unknown team or division in the realignment.' } };
-    Object.keys(divisions).forEach(function (id) { if (divisions[id] !== ids[id].division) clean[id] = divisions[id]; });
+    Object.keys(divisions).forEach(function (id) { if (divisions[id] !== ids[id].slot) clean[id] = divisions[id]; });
     var prev = x.realign[S];
     x.realign[S] = { divisions: clean, by: by === 'suggested' ? 'suggested' : 'user', date: today(save) };
     var st = structure(save, S), hard = st.issues.filter(function (i) { return i.kind === 'conference' || i.kind === 'empty'; });
@@ -1057,15 +1081,15 @@
     if (!a || a.applied) return { applied: false };
     var list = moves(save, S), done = [];
     list.forEach(function (m) {
-      var t = teamById(save, m.teamId), d = divisionById(m.to);
+      var t = teamById(save, m.teamId), d = placement(m.to);
       if (!t || !d) return;
-      t.division = d.id; t.conference = d.conference; done.push(m);
+      t.division = d.division; t.conference = d.conference; done.push(m);
     });
     save.league.conferences.forEach(function (c) { c.teamIds = save.teams.filter(function (t) { return t.conference === c.id; }).map(function (t) { return t.id; }); });
     if (save.league.divisions) save.league.divisions = deps().Dynasty.divisionsFor(save.teams);
     a.applied = today(save); a.moves = done;
     if (done.length) news(save, 'expansion-realign:' + S, 3, 'The ' + save.league.name + ' realigns for ' + label(S) + '.',
-      done.map(function (m) { return 'The ' + m.fullName + ' move to the ' + divisionById(m.to).name + ' (' + deps().F.conference(divisionById(m.to).conference).name + ').'; }).join(' '),
+      done.map(function (m) { var d = placement(m.to), cn = deps().F.conference(d.conference).name; return 'The ' + m.fullName + (d.division ? ' move to the ' + divisionById(d.division).name + ' (' + cn + ').' : ' play with no division in the ' + cn + '.'); }).join(' '),
       done.map(function (m) { return m.teamId; }));
     return { applied: true, moves: done };
   }
@@ -1166,7 +1190,7 @@
     openProtection: openProtection, freeze: freeze, available: available, current: current, start: start, select: select,
     simNext: simNext, simRemaining: simRemaining, finish: finish, process: process, completeForRollover: completeForRollover,
     joiningIds: joiningIds, blocksLottery: blocksLottery, lotteryDay: lotteryDay, rookieSlot: rookieSlot, tradeFreeze: tradeFreeze, existingTeams: existingTeams,
-    setControl: setControl, controlView: controlView, projectedTeams: projectedTeams, structure: structure, suggestRealignment: suggestRealignment,
+    setControl: setControl, controlView: controlView, projectedTeams: projectedTeams, slotOf: slotOf, slotName: slotName, structure: structure, suggestRealignment: suggestRealignment,
     setRealignment: setRealignment, applyRealignment: applyRealignment, seasonBlockers: seasonBlockers, realignSeasons: realignSeasons
   };
 });

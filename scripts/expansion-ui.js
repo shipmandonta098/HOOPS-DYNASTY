@@ -42,7 +42,7 @@
   function fmt(n) { return Number(n).toLocaleString('en-US'); }
   function logo(src, size, alt) { return el('img', { class: 'xp-logo', src: src || 'assets/logos/custom.svg', alt: alt || '', width: size, height: size }); }
   function confName(id) { var c = Fr().conference(id); return c ? c.name : '—'; }
-  function divName(id) { var d = Fr().division(id); return d ? d.name : '—'; }
+  function divName(id) { return X().slotName(id); }
   function fullName(f) { return T().fullName(f.team) || 'New franchise'; }
 
   /* --- announcement pop-up --------------------------------------------------------------------- */
@@ -134,7 +134,7 @@
         logo(f.team.logo, 48),
         el('div', { class: 'xp-card-main' }, [
           el('p', { class: 'xp-card-name', text: fullName(f) }),
-          el('p', { class: 'xp-card-meta', text: [f.team.city + (f.region ? ', ' + f.region : ''), confName(f.team.conference), divName(f.team.division)].join(' · ') }),
+          el('p', { class: 'xp-card-meta', text: [f.team.city + (f.region ? ', ' + f.region : ''), confName(f.team.conference), (f.team.division ? divName(f.team.division) : 'No division')].join(' · ') }),
           el('p', { class: 'xp-card-meta', text: (f.team.arenaName || 'Arena —') + ' · ' + fmt(f.team.arenaCapacity) + ' seats · ' + (Fr().marketSize(f.team.marketSize) || { label: '—' }).label + ' market' }),
           el('p', { class: 'xp-card-meta', text: (f.status === 'approved' ? 'Approved ' + date(f.approved) + ' · inaugural season ' : 'Being set up · planned for ') + label(f.inaugural) })
         ]),
@@ -451,7 +451,8 @@
     /* --- Realignment ------------------------------------------------------------------------- */
     function divOptions(sel) {
       return Fr().CONFERENCES.map(function (c) {
-        return el('optgroup', { label: c.name }, Fr().DIVISIONS.filter(function (d) { return d.conference === c.id; }).map(function (d) { return el('option', { value: d.id, selected: d.id === sel, text: d.name }); }));
+        return el('optgroup', { label: c.name }, Fr().DIVISIONS.filter(function (d) { return d.conference === c.id; }).map(function (d) { return el('option', { value: d.id, selected: d.id === sel, text: d.name }); })
+          .concat([el('option', { value: 'none:' + c.id, selected: sel === 'none:' + c.id, text: 'No division (' + c.shortName + ')' })]));
       });
     }
     function realign() {
@@ -469,7 +470,7 @@
           el('h2', { class: 'hd-eyebrow', text: 'League structure · ' + st.label }),
           el('div', { class: 'xp-stats' }, [stat('Teams', String(st.teams), st.teams % 2 ? 'Odd: one team rests on every full slate' : 'Even')
             , stat('Regular season', st.seasonGames + ' games', 'per team (League Rules)')]
-            .concat(st.conferences.map(function (c) { return stat(c.name, c.size + ' teams', c.divisions.map(function (d) { return d.shortName + ' ' + d.teams.length; }).join(' · ')); }))),
+            .concat(st.conferences.map(function (c) { return stat(c.name, c.size + ' teams', c.divisions.length ? c.divisions.map(function (d) { return d.shortName + ' ' + d.teams.length; }).join(' · ') + (c.noDivision.length ? ' · No division ' + c.noDivision.length : '') : 'No divisions'); }))),
           st.issues.length ? el('ul', { class: 'xp-warns', 'aria-label': 'Schedule checks' }, st.issues.map(function (i) {
             return el('li', { class: 'xp-warn' + (i.severity === 'block' ? ' is-block' : '') }, [dom.icon('alert'), el('span', { text: (i.severity === 'block' ? 'Must fix: ' : '') + i.text })]);
           })) : el('p', { class: 'xp-note', text: 'The ' + st.label + ' schedule can be generated: ' + st.teams + ' teams, ' + st.seasonGames + ' games each, home and away split evenly.' }),
@@ -490,17 +491,18 @@
           ]) : null
         ]));
         var teams = X().projectedTeams(save, S, true).sort(function (a, b) {
-          var da = Fr().DIVISIONS.map(function (d) { return d.id; });
-          return da.indexOf(a.division) - da.indexOf(b.division) || String(a.fullName).localeCompare(b.fullName);
+          var da = [];
+          Fr().CONFERENCES.forEach(function (c) { Fr().DIVISIONS.forEach(function (d) { if (d.conference === c.id) da.push(d.id); }); da.push('none:' + c.id); });
+          return da.indexOf(a.slot) - da.indexOf(b.slot) || String(a.fullName).localeCompare(b.fullName);
         });
         out.push(el('section', { class: 'hd-panel xp-panel', 'aria-label': 'Divisions ' + st.label }, [
           el('h2', { class: 'hd-eyebrow', text: 'Divisions · ' + st.label }),
           table('Divisions for ' + st.label, el('tr', null, [el('th', { class: 'st-col-text', scope: 'col', text: 'TEAM' }), el('th', { class: 'st-col-text', scope: 'col', text: 'NOW' }), el('th', { class: 'st-col-text', scope: 'col', text: st.label.toUpperCase() })]),
             teams.map(function (t, i) {
-              return el('tr', { class: (i % 2 ? 'is-alt' : '') + (t.division !== t.current ? ' is-user' : '') }, [
+              return el('tr', { class: (i % 2 ? 'is-alt' : '') + (t.slot !== t.current ? ' is-user' : '') }, [
                 el('td', { class: 'st-col-text' }, [el('span', { class: 'xp-team' }, [logo(t.logo, 22), el('span', { text: t.fullName + (t.incoming ? ' (new)' : '') })])]),
                 el('td', { class: 'st-col-text', text: divName(t.current) }),
-                el('td', { class: 'st-col-text' }, [el('div', { class: 'hd-select-wrap xp-div-select' }, [el('select', { class: 'hd-select', 'data-xp-div': t.id, 'data-xp-season': String(S), disabled: !st.editable, 'aria-label': t.fullName + ' division in ' + st.label }, divOptions(t.division))])])
+                el('td', { class: 'st-col-text' }, [el('div', { class: 'hd-select-wrap xp-div-select' }, [el('select', { class: 'hd-select', 'data-xp-div': t.id, 'data-xp-season': String(S), disabled: !st.editable, 'aria-label': t.fullName + ' division in ' + st.label }, divOptions(t.slot))])])
               ]);
             }), 'xp-compact')
         ]));
@@ -618,7 +620,7 @@
             var f = X().byId(save, id), t = teamOf(id), team = t || (f && f.team) || {};
             return el('li', { class: 'xp-card', style: { '--xp-primary': team.colors ? team.colors.primary : null } }, [logo(team.logo, 48), el('div', { class: 'xp-card-main' }, [
               el('p', { class: 'xp-card-name', text: t ? t.fullName : f ? fullName(f) : id }),
-              el('p', { class: 'xp-card-meta', text: [(f ? f.team.city + (f.region ? ', ' + f.region : '') : null), confName(team.conference), divName(team.division)].filter(Boolean).join(' · ') }),
+              el('p', { class: 'xp-card-meta', text: [(f ? f.team.city + (f.region ? ', ' + f.region : '') : null), confName(team.conference), (team.division ? divName(team.division) : 'No division')].filter(Boolean).join(' · ') }),
               el('p', { class: 'xp-card-meta', text: 'Approved ' + date(f && f.approved) + ' · joined ' + date(f && f.joined) + ' · inaugural season ' + label(rec.season) })
             ])]);
           })),
@@ -782,7 +784,7 @@
         var S4 = Number(t.getAttribute('data-xp-season')), to = t.value;
         commit(function (copy) {
           var map = {};
-          X().projectedTeams(copy, S4, true).forEach(function (x) { if (x.division !== x.current) map[x.id] = x.division; });
+          X().projectedTeams(copy, S4, true).forEach(function (x) { if (x.slot !== x.current) map[x.id] = x.slot; });
           map[v] = to;
           return X().setRealignment(copy, S4, map, 'user');
         }).then(function (r) {

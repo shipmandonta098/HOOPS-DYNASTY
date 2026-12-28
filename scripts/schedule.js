@@ -1314,7 +1314,7 @@
     // Fixed nights first: opening night marquee, Christmas, the final day
     function marquee(dayIdx, howMany) {
       var cand = pool.filter(function (g) { return g.day < 0 && densityOk(g.h, dayIdx) && densityOk(g.a, dayIdx); }).map(function (g) {
-        var rival = teams[g.h].division === teams[g.a].division ? 6 : teams[g.h].conference === teams[g.a].conference ? 2 : 0;
+        var rival = teams[g.h].division && teams[g.h].division === teams[g.a].division ? 6 : teams[g.h].conference === teams[g.a].conference ? 2 : 0;
         return { g: g, s: strengthOf(g.h) + strengthOf(g.a) + rival + r.next() * 6 };
       }).sort(function (x, y) { return y.s - x.s; });
       var used = {}, k = 0;
@@ -1335,7 +1335,7 @@
         order.forEach(function (a2) {
           if (used2[a2]) return;
           var options = pool.filter(function (g) { return g.day < 0 && (g.h === a2 || g.a === a2) && !used2[g.h] && !used2[g.a]; });
-          options.sort(function (x, y2) { var dx = teams[x.h].division === teams[x.a].division ? 1 : 0, dy = teams[y2.h].division === teams[y2.a].division ? 1 : 0; return dy - dx || r.next() - 0.5; });
+          options.sort(function (x, y2) { var dx = teams[x.h].division && teams[x.h].division === teams[x.a].division ? 1 : 0, dy = teams[y2.h].division && teams[y2.h].division === teams[y2.a].division ? 1 : 0; return dy - dx || r.next() - 0.5; });
           if (options[0]) { used2[options[0].h] = used2[options[0].a] = true; pick.push(options[0]); }
         });
         if (!best || pick.length > best.length) best = pick;

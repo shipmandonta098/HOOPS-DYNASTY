@@ -270,7 +270,7 @@ console.log('I) distribution preview');
 console.log('J) a balanced 15-team dynasty played through the regular season');
 (function () {
   var Sim = require(R + '/scripts/game-sim.js'), St = require(R + '/scripts/standings.js');
-  var teams = league(15, 7, false).map(function (t) { var x = Object.assign({}, t); delete x.fullName; x.division = x.conference === 'east' ? 'atlantic' : 'pacific'; return x; });   // setup needs a division per team: one per conference
+  var teams = league(15, 7, false).map(function (t) { var x = Object.assign({}, t); delete x.fullName; x.division = x.conference === 'east' ? 'atlantic' : 'pacific'; return x; });   // one division per conference
   var s;
   try {
     s = D.createDynasty({ leagueName: 'Balanced 15', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: teams[0].id, seed: 'bal-15', teams: teams,

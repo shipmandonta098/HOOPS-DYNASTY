@@ -2,7 +2,8 @@
    HOOPS DYNASTY — Customize League dialog (New Dynasty → Select Franchise)
    Lists every team in the league being set up, with Edit and Delete, and a
    Add Team view (default teams deleted earlier, ready-made expansion
-   franchises, or a custom team built from scratch) and a full team editor: city (+ Relocate), team name, abbreviation, division,
+   franchises, or a custom team built from scratch) and a full team editor: city (+ Relocate), team name, abbreviation, division
+   (or No division in a conference: HDTeams; the list groups those teams under "<Conf> · No division"),
    population (drives market size), arena name & capacity, primary and
    secondary logos (upload from the device or an image URL), and colors.
 
@@ -32,9 +33,12 @@
   var T = window.HDTeams;
   var F = window.HDFranchises;
 
-  var LOGO_MAX_PX = 512;     // raster uploads are scaled to fit this square (sharp on 2–3× screens)
+  var LOGO_MAX_PX = 512;
+  var DIV_HINT = 'The division sets the conference. No division keeps the team in a conference with no division.';     // raster uploads are scaled to fit this square (sharp on 2–3× screens)
 
   function fmt(n) { return Number(n).toLocaleString('en-US'); }
+  // " added to the Atlantic Division.", or the conference for a team with no division
+  function addedTo(t) { var d = F.division(t.division); return d ? ' added to the ' + d.name + '.' : ' added to the ' + F.conference(t.conference).name + ' (no division).'; }
   function marketLabel(pop) { var m = F.marketSize(F.marketSizeFor(pop)); return m ? m.label : '—'; }
 
   function readDataUrl(file) {
@@ -176,17 +180,24 @@
       ]));
       if (full) body.appendChild(el('p', { class: 'le-row-note', text: 'The league is full (' + T.LIMITS.maxTeams + ' teams).' }));
 
-      F.DIVISIONS.forEach(function (div) {
-        var inDiv = teams.filter(function (t) { return t.division === div.id; })
-          .sort(function (a, b) { return T.fullName(a).localeCompare(T.fullName(b)); });
-        var conf = F.conference(div.conference);
-        var section = el('section', { class: 'le-division', 'aria-label': div.name });
-        section.appendChild(el('h3', { class: 'hd-eyebrow le-division-title', text: conf.shortName + ' · ' + div.name + ' (' + inDiv.length + ')' }));
-        if (!inDiv.length) section.appendChild(el('p', { class: 'le-empty', text: 'No teams in this division.' }));
-        var ul = el('ul', { class: 'le-rows' });
-        inDiv.forEach(function (t) { ul.appendChild(row(t)); });
-        section.appendChild(ul);
-        body.appendChild(section);
+      // each conference: its divisions (when any of its teams has one), then its teams with no division
+      F.CONFERENCES.forEach(function (conf) {
+        var inConf = teams.filter(function (t) { return T.normalize(t).conference === conf.id; });
+        var groups = inConf.some(function (t) { return F.division(t.division); })
+          ? F.DIVISIONS.filter(function (d) { return d.conference === conf.id; }).map(function (d) { return { name: d.name, list: inConf.filter(function (t) { return t.division === d.id; }), div: true }; })
+          : [];
+        var none = inConf.filter(function (t) { return !F.division(t.division); });
+        if (none.length || !groups.length) groups.push({ name: 'No division', list: none, div: false });
+        groups.forEach(function (g) {
+          var list = g.list.slice().sort(function (a, b) { return T.fullName(a).localeCompare(T.fullName(b)); });
+          var section = el('section', { class: 'le-division', 'aria-label': conf.shortName + ' ' + g.name });
+          section.appendChild(el('h3', { class: 'hd-eyebrow le-division-title', text: conf.shortName + ' · ' + g.name + ' (' + list.length + ')' }));
+          if (!list.length) section.appendChild(el('p', { class: 'le-empty', text: g.div ? 'No teams in this division.' : 'No teams in this conference.' }));
+          var ul = el('ul', { class: 'le-rows' });
+          list.forEach(function (t) { ul.appendChild(row(t)); });
+          section.appendChild(ul);
+          body.appendChild(section);
+        });
       });
 
       if (focusId) {
@@ -253,7 +264,7 @@
       }
       var ul = el('ul', { class: 'le-rows' });
       list.forEach(function (c) {
-        var f = c.f, div = F.division(f.division);
+        var f = c.f, div = { name: T.usesDivisions(teams) ? F.division(f.division).name : 'No division (' + F.conference(f.conference).shortName + ')' };
         var shared = T.sameMarket(f, teams);
         var li = el('li', { class: 'le-row', 'data-cat': c.kind + ':' + f.id, style: { '--team-primary': f.colors.primary } }, [
           el('img', { class: 'le-row-logo', src: f.logo.src, alt: '', width: 40, height: 40, decoding: 'async' }),
@@ -321,7 +332,7 @@
       box.textContent = '';
       box.appendChild(el('img', { class: 'le-preview-logo', src: n.logo, alt: 'Primary logo', width: 72, height: 72 }));
       box.appendChild(el('span', { class: 'le-preview-text' }, [
-        el('span', { class: 'hd-eyebrow', text: (F.division(n.division) || {}).name || '' }),
+        el('span', { class: 'hd-eyebrow', text: F.division(n.division) ? F.division(n.division).name : F.conference(n.conference) ? F.conference(n.conference).shortName + ' · No division' : '' }),
         el('span', { class: 'le-preview-name', text: T.fullName(n) || 'Team name' }),
         el('span', { class: 'le-preview-sub', text: (n.abbreviation || '—') + ' · ' + (n.arenaName || 'Arena') })
       ]));
@@ -381,6 +392,8 @@
         F.DIVISIONS.filter(function (d) { return d.conference === c.id; }).forEach(function (d) {
           group.appendChild(el('option', { value: d.id, text: d.name, selected: d.id === draft.division }));
         });
+        // a team with no division still plays in a conference
+        group.appendChild(el('option', { value: 'none:' + c.id, text: 'No division (' + c.shortName + ')', selected: !draft.division && draft.conference === c.id }));
         sel.appendChild(group);
       });
       return el('div', { class: 'hd-select-wrap' }, [sel]);
@@ -450,7 +463,7 @@
       if (locks.population) body.querySelector('#le-population').disabled = true;
       if (locks.division) {
         body.querySelector('#le-division').disabled = true;
-        body.querySelector('#le-division-hint').textContent = 'The division sets the conference. ' + note;
+        body.querySelector('#le-division-hint').textContent = DIV_HINT + ' ' + note;
       }
     }
 
@@ -485,7 +498,7 @@
       ]), 'Edit to rename the city, or relocate to move the team to a new market.'));
       identity.appendChild(field('name', 'Team name', input('name', draft.name, { maxlength: String(T.LIMITS.nameMax) })));
       identity.appendChild(field('abbreviation', 'Abbreviation', input('abbreviation', draft.abbreviation, { maxlength: '4', spellcheck: 'false', autocapitalize: 'characters', class: 'hd-input le-abbr' }), '2–4 letters, e.g. ATL.'));
-      identity.appendChild(field('division', 'Division', divisionSelect(), 'The division sets the conference.'));
+      identity.appendChild(field('division', 'Division', divisionSelect(), DIV_HINT));
       form.appendChild(identity);
 
       var market = el('fieldset', { class: 'le-group' }, [el('legend', { class: 'hd-eyebrow', text: 'Market & arena' })]);
@@ -530,7 +543,9 @@
       draft.city = get('city');
       draft.name = get('name');
       draft.abbreviation = get('abbreviation').toUpperCase();
-      draft.division = get('division');
+      var place = get('division');
+      if (place.indexOf('none:') === 0) { draft.division = null; draft.conference = place.slice(5); }
+      else draft.division = place;
       draft.population = parseCount(get('population'));
       draft.arenaName = get('arenaName');
       draft.arenaCapacity = parseCount(get('arenaCapacity'));
@@ -587,7 +602,7 @@
       if (isNew) {
         commit(teams.concat([saved]));
         isNew = false;
-        renderList(saved.id, T.fullName(saved) + ' added to the ' + F.division(saved.division).name + '.');
+        renderList(saved.id, T.fullName(saved) + addedTo(saved));
         return;
       }
       commit(teams.map(function (t) { return t.id === saved.id ? saved : t; }));
@@ -685,6 +700,12 @@
       if ((id = b.getAttribute('data-le-edit'))) { listScroll = sheet().scrollTop; renderEdit(id); return; }
       if (b.hasAttribute('data-le-add')) { listScroll = sheet().scrollTop; renderAdd(); sheet().scrollTop = 0; title.focus({ preventScroll: true }); return; }
       if (b.hasAttribute('data-le-custom')) {
+        if (!T.usesDivisions(teams)) {
+          // a league with no divisions: the new team joins the smaller conference, with no division
+          var smallConf = F.CONFERENCES.slice().sort(function (a, c) { return confCount(a.id) - confCount(c.id); })[0];
+          renderEdit(null, T.newCustomTeam(null, smallConf.id));
+          return;
+        }
         var firstDiv = F.DIVISIONS.slice().sort(function (a, c) {
           return teams.filter(function (t) { return t.division === a.id; }).length - teams.filter(function (t) { return t.division === c.id; }).length;
         })[0];
@@ -694,7 +715,7 @@
       if ((id = b.getAttribute('data-le-add-cat'))) {
         var cut = id.indexOf(':'), added = addCatalog(id.slice(0, cut), id.slice(cut + 1));
         if (added && added !== 'edit') {
-          renderAdd(T.fullName(added) + ' added to the ' + F.division(added.division).name + '.');
+          renderAdd(T.fullName(added) + addedTo(added));
           var nextBtn = body.querySelector('[data-le-add-cat]') || body.querySelector('[data-le-back]');
           nextBtn.focus({ preventScroll: true });
         }
