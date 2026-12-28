@@ -213,8 +213,15 @@ Object.keys(pSums).slice(0, 200).forEach(function (k) {
   if (line.g !== pSums[k][0] || !near(line.perGame.defl, c.defl / line.g) || !near(line.ftoPg, (c.stl + c.chg) / line.g) || !near(line.dfgPct, c.sd ? c.sdm / c.sd : null) || !near(line.min, pSums[k][1] / 60)) dBad++;
 });
 ok(dBad === 0 && nP > 0, 'a player\u2019s tracking by season and team equals the bucket, and the per-game line recomputes (' + nP + ' checked, ' + dBad + ' wrong)');
-var benchless = save.players.filter(function (p) { return !Object.keys(pSums).some(function (k) { return k.split('|')[0] === p.id; }); })[0];
-var bpd = benchless ? LS.playerDefense(save, benchless.id, 'regular') : null;
+var benchless = save.players.filter(function (p) { return !Object.keys(pSums).some(function (k) { return k.split('|')[0] === p.id; }); })[0], bSave = save;
+if (!benchless) {   // everyone got into a game in this sample: the same league with one player's tracking taken out of the buckets
+  bSave = JSON.parse(JSON.stringify(save)); bSave.id = save.id + '-no-tracking'; benchless = bSave.players[0];
+  Object.keys(bSave.leagueStats.seasons).forEach(function (y) { Object.keys(bSave.leagueStats.seasons[y]).forEach(function (ty) {
+    var m = bSave.leagueStats.seasons[y][ty] && bSave.leagueStats.seasons[y][ty].dt && bSave.leagueStats.seasons[y][ty].dt.p;
+    if (m) Object.keys(m).forEach(function (k) { if (k.split('|')[0] === benchless.id) delete m[k]; });
+  }); });
+}
+var bpd = benchless ? LS.playerDefense(bSave, benchless.id, 'regular') : null;
 ok(benchless && Object.keys(bpd).length === 0 && LS.defenseLine([].concat.apply([], Object.keys(bpd).map(function (y) { return Object.keys(bpd[y]).map(function (t) { return bpd[y][t]; }); }))) === null && LS.defenseLine([null]) === null,
   'a player without a tracked game gets null ("—"), not zeros');
 ok(Object.keys(LS.playerDefense(save, pg.rows[0].id, 'playoffs')).length === 0, 'the playoffs view holds only playoff games (none yet)');

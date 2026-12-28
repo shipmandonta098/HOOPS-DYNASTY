@@ -83,8 +83,9 @@ var L0 = league(4242);
 })();
 (function () {
   var g = L0.games[3], a = play(L0.save, g, 24).st, b = play(L0.save, g, 24).st;
-  ok(E.VERSION === 24 && E.create(L0.save, g).v === 24, 'new games play at version 24');
+  ok(E.VERSION >= 24 && E.create(L0.save, g).v === E.VERSION, 'new games play at version 24 or later (' + E.VERSION + ')');
   ok(JSON.stringify(a.events) === JSON.stringify(b.events), 'version 24 is deterministic');
+  a = play(L0.save, g, E.VERSION).st;                     // the saved / stepped games below play at the current version
   var c = E.create(L0.save, g), n = 0;
   while (!c.done && n < 120) { E.step(c); n++; }
   var d2 = JSON.parse(JSON.stringify(c));
