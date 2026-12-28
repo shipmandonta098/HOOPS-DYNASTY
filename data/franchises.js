@@ -109,7 +109,8 @@
     'fr-040': ['pacific',    3270000, 'Mission Bay Arena',       18000],
     'fr-041': ['atlantic',   1155000, 'Niagara Fieldhouse',      18700],
     'fr-042': ['central',    2271000, 'Ohio River Arena',        17500],
-    'fr-043': ['southwest',  2221000, 'Heartland Arena',         18900]
+    'fr-043': ['southwest',  2221000, 'Heartland Arena',         18900],
+    'fr-044': ['pacific',    2337000, 'Silver State Arena',      18200]
   };
 
   // Labels for the provisional rating bands (used for display only).
@@ -193,7 +194,8 @@
     team('fr-040', 'San Diego',      'Surf',        'SD',  'west', 'medium', 63, ['#0B4F71', '#F6E7C8', '#F28F3B'], 'diamond', 'surfboard'),
     team('fr-041', 'Buffalo',        'Falls',       'BUF', 'east', 'small',  59, ['#16325C', '#E6F1F8', '#4FA3D9'], 'hexagon', 'falls'),
     team('fr-042', 'Cincinnati',     'Lanterns',    'CIN', 'east', 'medium', 62, ['#3A2A1E', '#F4D58D', '#C2452D'], 'hexagon', 'lantern'),
-    team('fr-043', 'Kansas City',    'Fountains',   'KC',  'west', 'medium', 61, ['#21415E', '#E9F3F8', '#58B6C0'], 'roundel', 'fountain')
+    team('fr-043', 'Kansas City',    'Fountains',   'KC',  'west', 'medium', 61, ['#21415E', '#E9F3F8', '#58B6C0'], 'roundel', 'fountain'),
+    team('fr-044', 'Las Vegas',      'High Rollers', 'LV', 'west', 'medium', 63, ['#1C1538', '#F2C94C', '#E5487A'], 'diamond', 'dice')
   ];
 
   FRANCHISES.concat(EXPANSION).forEach(function (t) { Object.freeze(t.colors); Object.freeze(t.logo); Object.freeze(t.arena); Object.freeze(t); });

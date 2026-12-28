@@ -253,6 +253,12 @@ const EMBLEMS = {
     <path d="M38 52c-10-2-14-10-12-20 4 4 8 4 12 2-2 6 0 12 6 14Z M82 52c10-2 14-10 12-20-4 4-8 4-12 2 2 6 0 12-6 14Z" fill="${A}"/>
     <g stroke="${S}" stroke-width="3.5" stroke-linecap="round"><path d="M40 72l-12 6M40 78l-10 10M80 72l12 6M80 78l10 10"/></g>
     <circle cx="54" cy="58" r="2.6" fill="${P}"/><circle cx="66" cy="58" r="2.6" fill="${P}"/>`,
+  dice: (S, A, P) => `
+    <rect x="26" y="40" width="36" height="36" rx="7" fill="${S}" transform="rotate(-14 44 58)"/>
+    <rect x="56" y="46" width="36" height="36" rx="7" fill="${A}" transform="rotate(12 74 64)"/>
+    <g fill="${P}" transform="rotate(-14 44 58)"><circle cx="35" cy="49" r="3.2"/><circle cx="44" cy="58" r="3.2"/><circle cx="53" cy="67" r="3.2"/></g>
+    <g fill="${P}" transform="rotate(12 74 64)"><circle cx="65" cy="55" r="3.2"/><circle cx="83" cy="55" r="3.2"/><circle cx="65" cy="73" r="3.2"/><circle cx="83" cy="73" r="3.2"/></g>
+    <path d="M60 24l2.4 5 5.6.8-4 3.9 1 5.5-5-2.6-5 2.6 1-5.5-4-3.9 5.6-.8Z" fill="${A}"/>`,
   trophy: (S, A) => `
     <path d="M42 28h36v14c0 14-8 24-18 24S42 56 42 42Z" fill="${S}"/>
     <path d="M42 34H32c0 12 6 18 12 18M78 34h10c0 12-6 18-12 18" fill="none" stroke="${S}" stroke-width="4"/>
