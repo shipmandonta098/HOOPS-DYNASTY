@@ -19,6 +19,7 @@
    H  expansion 15 -> 16 under Balanced League: earlier seasons untouched
    I  the distribution preview
    J  a balanced 15-team dynasty played through its regular season into the playoffs
+   K  a division too big for its conference: refused with the reason in milliseconds, not minutes
    ========================================================================== */
 'use strict';
 var R = require('path').join(__dirname, '..');
@@ -294,6 +295,18 @@ console.log('J) a balanced 15-team dynasty played through the regular season');
   var hr = s.teams.map(function (t) { return TH.seasonRow(s, t.id, Y); });
   ok(hr.every(function (h) { return h && h.gp === 44 && h.confSize === (h.identity.conference === 'east' ? 7 : 8); }), 'team history: every franchise’s season row shows 44 games and its 7- or 8-team conference finish');
   ok(D.validateDynasty(s).valid, 'the save validates after the season');
+})();
+
+/* --- K ---------------------------------------------------------------------------------------- */
+console.log('K) an impossible division layout is explained quickly');
+(function () {
+  // 32 teams, the West in an 11-team and a 5-team division: 36 non-division conference games can't work
+  var teams = ALL.slice(0, 32).map(function (t, i) { var x = Object.assign({}, t); if (x.conference === 'west') x.division = i % 3 ? 'northwest' : 'southwest'; return x; });
+  var west = teams.filter(function (t) { return t.conference === 'west'; }), nw = west.filter(function (t) { return t.division === 'northwest'; }).length;
+  var t1 = Date.now(), errs = Sc.validateConfig(teams, rules({}), 2025), ms = Date.now() - t1;
+  ok(errs.length && /Northwest division has \d+ of its conference/.test(errs[0]), 'refused with the reason (' + nw + ' of ' + west.length + ' West teams in one division): ' + (errs[0] || '').slice(0, 120));
+  ok(ms < 3000, 'in ' + ms + ' ms');
+  ok(Sc.validateConfig(teams, rules({ schedulingMethod: 'balanced' }), 2025).length === 0, 'Balanced League schedules the same league');
 })();
 
 console.log((fails ? fails + ' of ' + total + ' check(s) FAILED' : 'All ' + total + ' scheduling-method checks passed') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + 's)');
