@@ -28,6 +28,9 @@
    names who drew it; a missed rotation after help is BREAKDOWN.rotate.
    Version 30 (zone defense): zdef k '2-3' | '3-2' | '1-3-1' | 'man' reads from ZDEF ({team} the defense
    going into its zone or back to man); a defense line (side).
+   Version 31 (the full-court press): fcp k 'trap' | 'eight' | 'beat' | 'slow' reads from FCP ({team} the
+   defense, {d} the defender on the ball or the trapper, {o} the handler); a defense line (side). A
+   trap's steal is STEAL.trap.
    Version 29 (defense that spends the clock): press k 'bleed' | 'reset' reads from PRESS ({d} the
    handler's defender, {o} the handler); a defense line (side).
    Version 28 (fouling up 3): a foul with u3 (the foul came too late, on a shooter rising into the three);
@@ -223,8 +226,17 @@
     zone: ['{team} switches to a {look} zone.', '{team} drops back into a {look} zone.', '{team} shows a {look} zone.', 'A {look} zone from {team} this time down.'],
     man: ['{team} goes back to man-to-man.', '{team} is back in man.', '{team} comes out of the zone and matches up.']
   };
+  var FCP = {   // version 31: {team} = the pressing defense, {d} = the defender on the ball / the trapper, {o} = the handler
+    trap: ['{team} picks up full court, and {d} traps {o} in the backcourt…', '{team} springs the press; {o} gets trapped by {d} along the sideline…',
+      'Full-court pressure from {team}: {d} and a teammate corner {o} in the backcourt…'],
+    eight: ['{team} presses full court, and {o} can’t shake {d} in the backcourt…', '{team}’s press has {o} pinned in the backcourt by {d}, the count running…'],
+    beat: ['{team} presses full court, but {o} breaks it, and the numbers go the other way!', '{o} splits the {team} press, and they’re off!',
+      'The {team} press is broken: {o} beats {d} up the floor with a man advantage!'],
+    slow: ['{team} picks up full court; {o} gets it across, but the press ate the clock.', '{d} and the {team} press make {o} work just to get over half court.',
+      '{team} presses; {o} finally gets it across with the shot clock running.']
+  };
   var PRESS = {   // version 29
-    bleed: ['{d} picks up {o} full court and makes every dribble a fight.', '{d} hounds {o} up the floor, eating the clock.',
+    bleed: ['{d} picks up {o} early and makes every dribble a fight.', '{d} hounds {o} up the floor, eating the clock.',
       '{d} turns {o} twice in the backcourt.', '{o} needs time to get it across against {d}.'],
     reset: ['{d} walls off {o}, and they have to reset.', '{d} cuts off {o}’s first look; the offense swings it back out.',
       'Nothing there for {o} against {d}. Reset.', '{d} takes away the first option; {o} pulls it back out.']
@@ -277,6 +289,10 @@
     tip: ['Not enough time to catch and shoot: {team} lobs it toward the rim for {a}…', 'Only time for a tip: {team} throws it up for {a}…'],
     expire: ['{team} inbounds in the backcourt with no time for a shot, and the clock runs out.', 'Too little time left for {team} to get a shot off from the backcourt.']
   };
+  function fcpLine(e, n, team) {   // version 31
+    var list = FCP[e.k] || FCP.slow;
+    return list[mix(e) % list.length].replace(/\{team\}/g, team(1 - e.tm)).replace(/\{d\}/g, n(e.p1)).replace(/\{o\}/g, n(e.p2));
+  }
   function zoneLine(e, team) {   // version 30
     var man = e.k === 'man', list = man ? ZDEF.man : ZDEF.zone;
     return list[mix(e) % list.length].replace(/\{team\}/g, team(1 - e.tm)).replace(/\{look\}/g, e.k || '2-3');
@@ -417,6 +433,7 @@
       case 'prb': text = postRebound(e, n); break;                       // version 25
       case 'clock': text = clockLine(e, n, team); break;                 // version 27
       case 'zdef': text = zoneLine(e, team); break;                      // version 30
+      case 'fcp': text = fcpLine(e, n, team); break;                     // version 31
       case 'defl': text = deflection(e, n); break;
       case 'brk': text = breakdown(e, n); break;
       case 'react': text = pick(REACT[e.k] || REACT.contest, e).replace('{a}', n(e.p1)).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)); break;
@@ -452,7 +469,7 @@
     return { text: text, scoring: isScoring(e), team: side(e) };
   }
 
-  var DEF_TYPES = { cover: 1, duel: 1, help: 1, rot: 1, deny: 1, tdef: 1, press: 1, zdef: 1 };
+  var DEF_TYPES = { cover: 1, duel: 1, help: 1, rot: 1, deny: 1, tdef: 1, press: 1, zdef: 1, fcp: 1 };
   /** The team a line is about (its badge and team filter): the possession team, except a
       switch or a defensive reaction (version 8), which is the defender's team. */
   function side(e) {

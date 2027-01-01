@@ -27,7 +27,7 @@
    Effects (single place): gameModifiers() for the game engine,
    offenseSystem() / defenseSystem() for the engine's play calling and shot
    contests (defenseSystem: engine version 23, scripts/shot-quality.js; zoneDefense: engine
-   version 30, scripts/zone-defense.js),
+   version 30, scripts/zone-defense.js; fullCourtPress: engine version 31, scripts/full-court-press.js),
    progressionMultiplier() for development, scoutingError() for scouting,
    moraleFactor() / rotationSize() / rotationOrder() used by morale today,
    lobbying() for front-office requests.
@@ -455,6 +455,22 @@
     return { rate: Math.round(rate * 1000) / 1000, kind: kind, label: rate >= 0.15 ? 'Often' : rate >= 0.05 ? 'Sometimes' : 'Rarely' };
   }
 
+  // How often the coach presses full court after a dead ball (engine version 31, scripts/full-court-press.js):
+  // about one coach in ten presses as a habit, the rest rarely. A fast pace and a Perimeter Defense specialty lean
+  // to it, a Bigs specialty away; a pressing coach's Defensive Scheme / IQ pushes it further. Derived, never stored.
+  function fullCourtPress(c) {
+    if (!c || !c.attributes || !c.id) return { rate: 0.02, label: 'Rarely' };
+    var a = c.attributes, sp = c.specialty, h = 2166136261 ^ 0x5c;                 // its own salt: independent of the zone habit
+    for (var i = 0; i < c.id.length; i++) h = Math.imul(h ^ c.id.charCodeAt(i), 16777619) >>> 0;
+    h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0; h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0; h ^= h >>> 16; h >>>= 0;
+    var presser = h % 100 < 10;
+    var rate = presser ? 0.22 + (h % 7) * 0.04 : 0.005 + (h % 6) * 0.007;
+    var lean = (typeof a.pace === 'number' ? (a.pace - 50) / 50 * 0.35 : 0) + (sp === 'defense' ? 0.25 : 0) - (sp === 'post' ? 0.2 : 0) +
+      (presser && typeof a.defense === 'number' ? (a.defense - 50) / 50 * 0.15 : 0);
+    rate = Math.max(0.003, Math.min(0.6, rate * (1 + lean)));
+    return { rate: Math.round(rate * 1000) / 1000, label: rate >= 0.15 ? 'Often' : rate >= 0.04 ? 'Sometimes' : 'Rarely' };
+  }
+
   function rotationSize(c) {
     if (!c) return 9;
     var r = c.attributes.rotation;
@@ -583,7 +599,7 @@
     VERSION: VERSION, ATTRIBUTES: ATTRIBUTES, KEYS: KEYS, GROUPS: GROUPS, SPECIALTIES: SPECIALTIES,
     ensure: ensure, newCoachRecord: newCoach, get: get, forTeam: forTeam, available: available, overall: overall, fullName: fullName,
     coachingInterest: coachingInterest, considerCoaching: considerCoaching, hire: hire,
-    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, defenseSystem: defenseSystem, zoneDefense: zoneDefense, lateGame: lateGame, garbageTime: garbageTime, timeoutAggression: timeoutAggression, progressionMultiplier: progressionMultiplier,
+    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, defenseSystem: defenseSystem, zoneDefense: zoneDefense, fullCourtPress: fullCourtPress, lateGame: lateGame, garbageTime: garbageTime, timeoutAggression: timeoutAggression, progressionMultiplier: progressionMultiplier,
     scoutingError: scoutingError, minutesScore: minutesScore, moraleFactor: moraleFactor, streakBuffer: streakBuffer,
     lobbying: lobbying, styleLabel: styleLabel, summary: summary, isValid: isValid
   };

@@ -85,6 +85,10 @@
    Version 30 zone defense (scripts/zone-defense.js): zdef (tm offense, k '2-3' | '3-2' | '1-3-1' when the defense
      goes into its zone, 'man' when it comes out), at the start of the trip that changes; a shot
      / shotFouled on a zone trip carries zn 1.
+   Version 31 full-court press (scripts/full-court-press.js): fcp (tm offense, p1 the defender on the ball or
+     the trapper, p2 the handler, k 'trap' | 'eight' | 'beat' | 'slow') right after the backcourt inbound of a
+     pressed trip; a trap's turnover is followed by steal k 'trap' (p2 the handler) when it's a steal; an 8-second
+     call is a team tov k '8-second violation'.
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
@@ -112,11 +116,12 @@
     function () { return node ? require('./two-for-one.js') : root.HDTwoForOne; },
     function () { return node ? require('./foul-up3.js') : root.HDFoulUp3; },
     function () { return node ? require('./defense-press.js') : root.HDDefensePress; },
-    function () { return node ? require('./zone-defense.js') : root.HDZoneDefense; }
+    function () { return node ? require('./zone-defense.js') : root.HDZoneDefense; },
+    function () { return node ? require('./full-court-press.js') : root.HDFullCourtPress; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF, Up3, DPress, ZoneD) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF, Up3, DPress, ZoneD, FCP) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -357,7 +362,15 @@
   //    stretches); a zone trip reads the 'zone' scheme wherever the man scheme is read (shot quality, switching, screen
   //    coverage, help, doubles, denial, v29's reset), has no v29 bleed, shifts the play call and shot choice to threes
   //    and mid-range, and its misses are rebounded by the offense more (× 1.12). Versions 1–29 replay unchanged.
-  var VERSION = 30;
+  // 31: the full-court press (scripts/full-court-press.js; the coach's habit from HDCoaches.fullCourtPress, in the
+  //    snapshot). A dead ball inbounded in the backcourt (after a make, a dead ball or a timeout; full shot clock, more
+  //    than 24 s left) may be pressed: the coach's rate, a trailing team's last four minutes whatever its habit, not
+  //    with a big lead, less on tired legs. The pressers (Steal, Speed, Agility, Perimeter Defense, pressure, energy)
+  //    against the ball (handler and floor: Ball Handling, Pass, IQ) decide the ending: a trap (a backcourt turnover,
+  //    mostly a steal that often runs the other way), an 8-second violation, the press broken (the trip plays as a
+  //    transition possession) or a slowed bring-up (3–6 s more off the shot clock; no v29 bleed on top). Each pressed
+  //    trip drains the pressing five; the half-court turnover chance × 0.975 keeps the league's rate. Versions 1–30 replay unchanged.
+  var VERSION = 31;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -627,6 +640,7 @@
           base.dsys = Coaches().defenseSystem(coach).key; base.datt = coach.attributes.defense; base.oatt = coach.attributes.offense;
         }
         if (coach && Coaches().zoneDefense) { var zd = Coaches().zoneDefense(coach); base.zone = { rate: zd.rate, kind: zd.kind }; }   // version 30
+        if (coach && Coaches().fullCourtPress) base.fcp = { rate: Coaches().fullCourtPress(coach).rate };   // version 31
 
         return base;
       })(),
@@ -1293,7 +1307,7 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
   // relative time each action takes (scaled to the possession's real length)
-  var NARRATE_TIME = { inbound: 0.6, adv: 4.5, push: 2, pass: 2.2, drive: 2, screen: 1.4, use: 1.4, post: 2.5, iso: 2, reset: 3, switch: 0.5, react: 0.4, brk: 0.6,
+  var NARRATE_TIME = { fcp: 3, inbound: 0.6, adv: 4.5, push: 2, pass: 2.2, drive: 2, screen: 1.4, use: 1.4, post: 2.5, iso: 2, reset: 3, switch: 0.5, react: 0.4, brk: 0.6,
     cover: 0.8, duel: 0.5, help: 0.5, rot: 0.4, deny: 0.5, tdef: 0.5, press: 2.5 };   // version 29: press (the clock it took)   // version 24: defensive actions share the possession's time
   // live-ball entries (the defense may not be set) vs. dead-ball ones (it is)
   var LIVE_ENTRY = { drb: 1, steal: 1 };
@@ -1364,13 +1378,17 @@
         hold = ei != null ? ei : H;
         handed = hold !== H;
         if (handed) pass(H, en.k === 'drb' ? 'outlet' : en.k === 'steal' && z.trans ? 'ahead' : 'pass');
-      } else { add('inbound', o.buzz && inOn(o.passer) && o.passer !== H ? o.passer : mate([H], function (i) { return isBig(i) ? 2 : 1; }), H, en.k); hold = H; }
+      } else {
+        add('inbound', o.buzz && inOn(o.passer) && o.passer !== H ? o.passer : mate([H], function (i) { return isBig(i) ? 2 : 1; }), H, en.k); hold = H;
+        if (z.fcp) chain.push({ t: 'fcp', tm: t, p1: key(1 - t, z.fcp.d), p2: key(t, inOn(z.fcp.h) ? z.fcp.h : H), k: z.fcp.k });   // version 31: the press
+      }
       // the bring-up follows what came before: push the break; after a rebound or a steal
       // without one, the ball is pushed and then pulled back (or simply brought up) —
       // never walked up; walking it up is for dead balls (made basket, timeout...)
       var adv = brk ? 'push' : (z.trans || LIVE_ENTRY[en.k]) ? (z.trans || handed || nr() < 0.6 ? 'settle' : 'up') : en.k === 'tip' ? 'up' : 'walk';
       if (pr25 && !brk) adv = z.early ? 'early' : z.trans ? 'settle' : 'up';      // version 25: early offense, a break that fizzled, or the handoff's bring-up
-      if ((!o.heave || o.buzz === 'pullup') && !(o.end === 'foul' && o.late) && !en.front) add('adv', H, null, o.buzz === 'pullup' ? 'push' : adv);   // v27: the last trip's dribble up   // v7: inbounded in the frontcourt
+      var fcEnd = z.fcp && z.fcp.k !== 'beat';                                       // version 31: the press row already told the bring-up (or ended it)
+      if ((!o.heave || o.buzz === 'pullup') && !(o.end === 'foul' && o.late) && !en.front && !fcEnd) add('adv', H, null, o.buzz === 'pullup' ? 'push' : adv);   // v27: the last trip's dribble up   // v7: inbounded in the frontcourt
       // version 25: grab-and-go into a matched-up defense: a big runs the drag screen for him
       if (pr25 && en.drag && z.early && o.end === 'shot' && !o.heave && !setPlay) { var dg = screener([H]); if (dg != null) { add('screen', dg, H, 'drag'); add('use', H); } }
     }
@@ -1436,7 +1454,7 @@
       if (o.kind === 'bad pass') { if (hold !== o.who) pass(o.who); }
       else {
         if (hold !== o.who) pass(o.who);
-        if (o.kind === 'lost ball' && nr() < 0.5) add('drive', o.who, null, '');
+        if (o.kind === 'lost ball' && !(z.fcp && z.fcp.k === 'trap') && nr() < 0.5) add('drive', o.who, null, '');   // v31: trapped, not driving
       }
     } else if (o.end === 'violation') {
       for (var n = 0; n < 2; n++) { var m2 = mate([hold]); if (m2 != null) pass(m2); }
@@ -1988,11 +2006,30 @@
         st.zoneOn[d] = zn ? 1 : 0; st.ctx.zone = zn;
       }
     }
+    var fc31 = null;
+    if (st.v >= 31 && FCP() && !buzz && !st.ctx.transition && !early && resume == null && !front && !st.ctx.second && st.pz &&
+        st.shotClock >= st.rules.shotClock - 0.5 && st.clock > 24 && (E27.k === 'made' || E27.k === 'dead' || E27.k === 'timeout')) {
+      // version 31: the full-court press (scripts/full-court-press.js) — a dead ball inbounded in the backcourt
+      var fr31 = (st.teams[d].coach || {}).fcp, en31 = st.on[d].reduce(function (a, i) { return a + st.energy[d][i]; }, 0) / 5;
+      var w31 = FCP().want({ rate: fr31 ? fr31.rate : 0, lead: st.score[d] - st.score[t], lastPeriod: st.period >= st.rules.periods, clock: st.clock, energy: en31 });
+      if (w31 > 0 && chance(st, w31)) {
+        var avg31 = function (s, k) { return st.on[s].reduce(function (a, i) { return a + eff(st, s, i, k); }, 0) / 5; }, hp31 = plr(st, t, handler);
+        var out31 = FCP().outcome({ steal: avg31(d, 'steal'), speed: avg31(d, 'speed'), agility: avg31(d, 'agility'), pd: avg31(d, 'perimeterDefense'), pressure: avgTen(st, d, 'onBallPressure'), energy: en31 },
+          { bh: eff(st, t, handler, 'ballHandling'), pass: eff(st, t, handler, 'pass'), iq: ment(hp31, 'iq'), floorBh: avg31(t, 'ballHandling'), floorPass: avg31(t, 'pass') }, rand(st));
+        if (out31 === 'beat' && tzOn(st, 'fb') && !chance(st, fastBreak(st, 1))) out31 = 'slow';   // the league's Fast Break Tendency: no break, no run-out
+        var man31 = guard(st, t, handler);
+        fc31 = { k: out31, d: man31 == null ? st.on[d][0] : man31, h: handler };
+        st.on[d].forEach(function (i) { var dr = FCP().CONFIG.drain * drainRate(st, d, i); st.energy[d][i] = clamp(st.energy[d][i] - dr, 0, 100); st.resid[d][i] += dr * P.v3.residual; });
+        st.pz.fcp = fc31;
+        if (out31 === 'beat') { st.ctx.transition = true; st.pz.trans = true; }
+      }
+    }
     if (buzz === 'expire') {                                  // version 27: inbounded in the backcourt under 0.3 s — no legal shot
       emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'expire' });
       st.pz = null; run(st, st.clock);
       return changePossession(st, t, { deadBall: true });
     }
+    if (fc31 && (fc31.k === 'trap' || fc31.k === 'eight')) return pressTurnover(st, t, handler, fc31);   // version 31
     if (lateFoul) {
       run(st, between(st, 1.5, 4));
       narrate(st, { end: 'foul', holder: handler, late: true });
@@ -2010,8 +2047,9 @@
     if (resume != null) dur = Math.max(1, resume + 0.5);
     if (front) dur = Math.max(2, dur - 4);   // the set picks up where it stopped (the clock stops on the dead ball), not from scratch
     var lateClock = false, heave = false, hunt = false;
+    if (fc31 && fc31.k === 'slow') dur += FCP().secs('slow', rand(st));               // version 31: the press ate the bring-up
     // version 29: the defense spends the clock (scripts/defense-press.js) — on a fresh half-court trip only
-    if (st.v >= 29 && DPress() && !st.ctx.transition && !early && resume == null && !front && !st.ctx.second && st.shotClock >= 20 && st.clock > 40 && st.pz) {
+    if (st.v >= 29 && DPress() && !fc31 && !st.ctx.transition && !early && resume == null && !front && !st.ctx.second && st.shotClock >= 20 && st.clock > 40 && st.pz) {
       var DPr = DPress(), mn29 = guard(st, t, handler), pr29 = [];
       if (mn29 != null) {
         var dp29 = plr(st, d, mn29), hp29 = plr(st, t, handler);
@@ -2041,13 +2079,13 @@
         emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: buzz });
       } else {
         v27.bring = TF.bring({ entry: E27.k, transition: v27.transition, front: !!E27.front });
-        var rel = TF.hunt(v27, R27), leave;
+        var rel = fc31 && fc31.k === 'beat' ? null : TF.hunt(v27, R27), leave;   // version 31: a broken press is already running
         if (rel != null) {
           var hp27 = plr(st, t, handler), dn = chance(st, TF.deny({ pressure: avgTen(st, d, 'onBallPressure'), handle: attr(hp27, 'ballHandling') }));
           if (dn) rel -= TF.delay(R27);
           if (!dn || TF.stillOn(rel)) { hunt = true; dur = c27 - rel; st.ctx.transition = false; if (st.pz) st.pz.trans = false; emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'hunt' }); }
           else { dur = Math.max(dur, c27 - rel); emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'abort' }); }
-        } else if ((leave = TF.milk(v27, R27)) != null) {
+        } else if (!(fc31 && fc31.k === 'beat') && (leave = TF.milk(v27, R27)) != null) {
           dur = st.shotClock - leave; lateClock = true;
           emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'milk' });
         } else if (c27 <= 24 && c27 - dur < 1.5) {
@@ -2074,6 +2112,7 @@
       if (mn != null) tovP *= clamp(1 + 0.14 * ((eff(st, d, mn, 'perimeterDefense') + eff(st, d, mn, 'steal')) / 2 - 62) / 14 + 0.07 * (ten(plr(st, d, mn), 'onBallPressure') - 50) / 25, 0.7, 1.35) * P.v24.tov;
     }
     if (st.v >= 25) tovP *= P.v25.tov;                                                // version 25: the hit-ahead and strip turnovers are new
+    if (st.v >= 31 && FCP()) tovP *= FCP().TOV;                                       // version 31: the press's turnovers are new
     if (tzOn(st, 'tov')) tovP *= tz(st, 'tov');                                       // league turnover tendency
     if (!heave && !buzz && chance(st, tovP)) {
       run(st, Math.min(dur * between(st, 0.3, 0.9), st.clock));
@@ -2252,6 +2291,32 @@
   }
 
   function avgTen(st, t, k) { return st.on[t].reduce(function (s, i) { return s + ten(plr(st, t, i), k); }, 0) / 5; }
+
+  // version 31: the press forces a turnover in the backcourt (a trap) or an 8-second violation
+  function pressTurnover(st, t, handler, f) {
+    var d = 1 - t, C = FCP().CONFIG, eight = f.k === 'eight';
+    run(st, Math.min(FCP().secs(eight ? 'eightSecs' : 'trapSecs', rand(st)), st.clock - 0.1));
+    var kind = eight ? '8-second violation' : chance(st, 0.55) ? 'bad pass' : 'lost ball', thief = null;
+    var stP31 = tzOn(st, 'stl') ? clamp(C.steal * tz(st, 'stl'), 0, 0.98) : C.steal;   // the league's Steal Tendency: a steal or a dead ball, same turnover
+    if (!eight && chance(st, stP31)) {
+      thief = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (s) {
+        var i = st.on[d][s], p = plr(st, d, i);
+        return Math.pow(attr(p, 'steal') / 50, 2) * (0.6 + attr(p, 'speed') / 100) * (i === f.d ? 2 : 1);
+      })];
+      f.d = thief;                                                                   // the fcp row names the trapper
+    }
+    narrate(st, { end: 'tov', who: handler, kind: kind });
+    st.stats[t][handler].tov++;
+    if (eight) emit(st, { t: 'tov', tm: t, p1: null, k: kind, v: null });          // a team turnover (the box charges the handler)
+    else emit(st, { t: 'tov', tm: t, p1: key(t, handler), k: kind, v: st.stats[t][handler].tov });
+    if (thief != null) {
+      st.stats[d][thief].stl++; st.stats[d][thief].defl++;
+      emit(st, { t: 'steal', tm: d, p1: key(d, thief), v: st.stats[d][thief].stl, k: 'trap', p2: key(t, handler) });
+      return changePossession(st, t, { live: true, offTO: true, transition: chance(st, fastBreak(st, 0.8)), entry: { k: 'steal', i: thief } });
+    }
+    substitutions(st, t, 'dead ball'); substitutions(st, d, 'dead ball');
+    return changePossession(st, t, { deadBall: true, offTO: true });
+  }
 
   function turnover(st, t, handler) {
     var d = 1 - t;
