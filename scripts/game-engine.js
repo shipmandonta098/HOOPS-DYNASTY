@@ -2074,7 +2074,10 @@
   }
   function buzzType(st, sh, zone, kind) {
     var three = zone === 'three' || zone === 'corner3' || zone === 'deep3';
-    if (kind === 'tip') return attr(sh, 'dunk') >= 60 && attr(sh, 'vertical') >= 50 ? 'alley-oop dunk' : chance(st, 0.5) ? 'alley-oop layup' : 'tip shot';
+    if (kind === 'tip') {
+      var dunker = attr(sh, 'dunk') >= 60 && attr(sh, 'vertical') >= 50 && (!tzOn(st, 'dnk') || chance(st, clamp(tz(st, 'dnk'), 0, 1)));   // the league's Dunk tendency
+      return dunker ? 'alley-oop dunk' : chance(st, 0.5) ? 'alley-oop layup' : 'tip shot';
+    }
     if (kind === 'catch') return three ? 'catch-and-shoot three-pointer' : 'catch-and-shoot jumper';
     return three ? 'pull-up three-pointer' : 'pull-up jump shot';
   }
