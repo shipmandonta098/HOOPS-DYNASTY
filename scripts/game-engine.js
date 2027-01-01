@@ -347,7 +347,7 @@
   //    its shot is chosen, so a trip pushed against the shot clock becomes a late-clock shot. Half-court
   //    trips × 0.96 keep league possessions. Box-outs replace v24's flat ×1.12 after help: the helper at the
   //    rim, the defender who rotated and the one who closed out hard (a heavily contested jumper) lose
-  //    defensive-rebound weight. Versions 1–28 replay unchanged.
+  //    defensive-rebound weight. v26's breakaway layup (nobody caught up) is never a shooting foul. Versions 1–28 replay unchanged.
   var VERSION = 29;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
@@ -2624,6 +2624,7 @@
     var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1) * (st.v >= 21 ? P.v21.foul : 1) * tz(st, 'foul');
     if (sq) foulP *= SQ().foulFactor(sq.q);                                             // version 23: contact comes with the contest
     var fouled = !blocked && chance(st, foulP);
+    if (st.v >= 29 && ctx.leak) fouled = false;                                         // version 29: nobody caught the breakaway, so nobody fouls it (the draw stays)
     var defIdx = guard(st, t, shIdx);
     if (st.v >= 29 && DPress()) st.ctx.box = DPress().box(dv, zone === 'rim' || zone === 'close', sq && sq.q, defIdx);   // version 29: who is out of box-out position
     var u3x = null;
