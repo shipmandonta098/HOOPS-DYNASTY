@@ -1047,7 +1047,9 @@ console.log('R) All-Star weekend (PR11)');
   var want = ids.filter(function (x) { return x !== natWin; })[0], shooter = r.three.filter(function (x) { return x !== natRes.three.winnerId; }).slice(-1)[0];
   var fg = C.forceAllStarGame(s, Y, 'game', want), fc = C.forceContestWinner(s, Y, 'three', shooter);
   ok(fg.ok && fc.ok && rec.forced.game.winner === want && rec.forced.three.winnerId === shooter, 'forced: ' + fg.entry.text + ' / ' + fc.entry.text);
-  ok(!C.forceAllStarGame(s, Y, 'game', 'nope').ok && !C.forceContestWinner(s, Y, 'three', pool()[0].id).ok, 'refused: a team not in the game, a player not in the field');
+  // (the 3-Point field can hold non-All-Stars: the refused player must really be outside it, or the call succeeds and replaces the forced winner)
+  var outside = pool().filter(function (p) { return r.three.indexOf(p.id) === -1; })[0].id;
+  ok(!C.forceAllStarGame(s, Y, 'game', 'nope').ok && !C.forceContestWinner(s, Y, 'three', outside).ok, 'refused: a team not in the game, a player not in the field');
   var cl = clone(s); ok(C.forceContestWinner(cl, Y, 'skills', r.skills[0]).ok && C.forceContestWinner(cl, Y, 'skills', null).ok && !cl.allStar.seasons[Y].forced.skills, 'a forced winner can be cleared');
   while (Sn.compareDates(s.calendar.currentDate, dt.sunday) <= 0) { if (s.gmOffice) s.gmOffice.fired = null; G.advanceDay(s); }
   var g = rec.results.game, three = rec.results.three;

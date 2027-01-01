@@ -26,6 +26,8 @@
    defender); they are the defense's lines (side). A steal with a kind (k) reads from STEAL and
    names the player who lost it (p2); a chase-down block (k 'chase') says so; a charge (foul ch 1)
    names who drew it; a missed rotation after help is BREAKDOWN.rotate.
+   Version 28 (fouling up 3): a foul with u3 (the foul came too late, on a shooter rising into the three);
+   ft im 1 (the last free throw missed on purpose).
    Version 27 (the end-of-period clock): clock k 'hunt' | 'abort' | 'milk' | 'pullup' | 'catch' | 'tip' |
    'expire' reads from CLOCK (the 2-for-1, holding for the last shot, the last trip's look).
    Version 26 (the foul game): prb k 'wrap' (the rebounder keeps it or, with pt, looks for pt and is
@@ -376,6 +378,7 @@
       case 'ft':
         var parts = String(e.k || '1/1').split(' ');
         var nm = parts[0].split('/');
+        if (e.im) { text = n(e.p1) + ' misses free throw ' + nm[0] + ' of ' + nm[1] + ' on purpose, hard off the rim.'; break; }   // version 28
         text = n(e.p1) + (e.r ? ' makes' : ' misses') + ' free throw ' + nm[0] + ' of ' + nm[1] + (parts[1] === 'and-one' ? ' (and-one)' : parts[1] === 'flagrant' ? ' (flagrant)' : parts[1] === 'clear-path' ? ' (clear path)' : parts[1] === 'technical' ? ' (technical)' : '') + (e.r ? ' (' + e.v + ' PTS).' : '.');
         break;
       case 'reb': text = n(e.p1) + ' ' + e.k + ' rebound (' + e.v + ' REB).'; break;
@@ -401,6 +404,7 @@
       case 'loose': text = pick(LOOSE[e.k] || LOOSE.offense, e).replace('{p}', n(e.p1)); break;
       case 'foul':
         if ((text = takeFoul(e, n, team))) break;
+        if (e.u3) { text = n(e.p1) + ' is late with the foul: ' + n(e.p2) + ' was already rising into the three (' + e.v + ' PF, team fouls ' + e.v2 + ').'; break; }   // version 28
         if (e.k === 'excessive timeout') { text = n(e.p1) + ' calls timeout with none left: technical foul on ' + team(e.tm) + ' (excessive timeout).'; break; }
         text = n(e.p1) + ' ' + (e.k === 'loose ball' ? 'loose ball' : e.k) + ' foul' + (e.p2 && e.k !== 'offensive' ? ' on ' + n(e.p2) : '') + (e.ch && e.p2 ? ', charge drawn by ' + n(e.p2) : '') +
           ' (' + e.v + ' PF' + (e.k !== 'offensive' && e.k !== 'technical' ? ', team fouls ' + e.v2 : '') + ').';
