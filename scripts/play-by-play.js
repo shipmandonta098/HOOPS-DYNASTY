@@ -26,6 +26,8 @@
    defender); they are the defense's lines (side). A steal with a kind (k) reads from STEAL and
    names the player who lost it (p2); a chase-down block (k 'chase') says so; a charge (foul ch 1)
    names who drew it; a missed rotation after help is BREAKDOWN.rotate.
+   Version 27 (the end-of-period clock): clock k 'hunt' | 'abort' | 'milk' | 'pullup' | 'catch' | 'tip' |
+   'expire' reads from CLOCK (the 2-for-1, holding for the last shot, the last trip's look).
    Version 26 (the foul game): prb k 'wrap' (the rebounder keeps it or, with pt, looks for pt and is
    grabbed first), 'pitch' (to p2 before the foul), 'leak' (the long outlet behind the defense); the foul
    row that follows is an ordinary take foul or a clear path.
@@ -249,6 +251,17 @@
     leak: ['{a} hits {b} leaking out behind the scrambling defense!', 'Long outlet from {a}: {b} is all alone behind the defense!']
   };
   var CHIN = ['{c} digs in, but {a} chins it.', '{a} chins the ball as {c} reaches in.'];
+  // The end-of-period clock (engine version 27). {a} = the ball handler (the shooter on the last trip's catch / tip), {team} = the offense.
+  var CLOCK = {
+    hunt: ['{team} pushes it early, hunting the 2-for-1.', '{a} brings it up in a hurry: {team} wants two shots to one.', '{team} looks for a quick one to get the ball back at the end.'],
+    abort: ['{team} wants the 2-for-1, but the defense takes the early shot away: back into the half court.', '{a} looks for the quick shot, but the defense is there; no 2-for-1.'],
+    milk: ['{team} holds it, running the shot clock down so the other end gets as little time as possible.', '{a} walks it up: {team} will take the last shot of the period.', '{team} milks the clock.'],
+    pullup: ['{a} races it across half court with the seconds ticking away…', '{a} takes it coast to coast with time running out…'],
+    catch: ['{team} inbounds in the frontcourt, looking for {a} on the catch-and-shoot…', 'One quick look for {team}: get it to {a} and let it fly…'],
+    tip: ['Not enough time to catch and shoot: {team} lobs it toward the rim for {a}…', 'Only time for a tip: {team} throws it up for {a}…'],
+    expire: ['{team} inbounds in the backcourt with no time for a shot, and the clock runs out.', 'Too little time left for {team} to get a shot off from the backcourt.']
+  };
+  function clockLine(e, n, team) { var list = CLOCK[e.k] || CLOCK.milk; return list[mix(e) % list.length].replace(/\{a\}/g, n(e.p1)).replace(/\{team\}/g, team(e.tm)); }
   function postRebound(e, n) {
     var p = PRB[e.k];
     if (!p) return n(e.p1) + ' secures the rebound.';
@@ -380,6 +393,7 @@
       case 'deny': text = defLine(DENY, e, n) || n(e.p1) + ' denies the pass.'; break;
       case 'tdef': text = defLine(TDEF, e, n) || 'The defense gets back.'; break;
       case 'prb': text = postRebound(e, n); break;                       // version 25
+      case 'clock': text = clockLine(e, n, team); break;                 // version 27
       case 'defl': text = deflection(e, n); break;
       case 'brk': text = breakdown(e, n); break;
       case 'react': text = pick(REACT[e.k] || REACT.contest, e).replace('{a}', n(e.p1)).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)); break;

@@ -152,7 +152,10 @@ var PPG = byId(tbl('players', 'perGame')), PTOT = byId(tbl('players', 'totals'))
 Object.keys(pSums).forEach(function (k) { var pid = k.split('|')[0], s = byPid[pid]; if (!s) byPid[pid] = pSums[k].slice(); else for (var j = 0; j < s.length; j++) s[j] += pSums[k][j]; });
 Object.keys(byPid).forEach(function (pid) {
   var s = byPid[pid], g = s[0], min = s[1] / 60, c = DF.toObject(s, 2), r1 = PPG[pid], r2 = PTOT[pid], r3 = P36[pid];
-  if (!r1 || !r2 || !r3) { pvBad.push(pid + ' missing'); return; }
+  // the Stats table lists a player with a game in the season line; a cameo of a second or two can be
+  // tracked on defense (a box entry) without counting as a game played there: no row is expected
+  var gpLine = (b.c.players[pid] || []).some(function (x) { return x.seasonYear === Y && x.g > 0; });
+  if (!r1 || !r2 || !r3) { if (gpLine || c.defl + c.con + c.sd + c.stl + c.blk + c.chg + c.help + c.clo + c.brk > 0) pvBad.push(pid + ' missing'); return; }
   VK.concat(['fto']).forEach(function (k) {
     var n = k === 'fto' ? c.stl + c.chg : c[k];
     if (!near(r2.v[k], n) || !near(r1.v[k], n / g) || !near(r3.v[k], min > 0 ? n / (min / 36) : null)) pvBad.push(pid + ' ' + k);

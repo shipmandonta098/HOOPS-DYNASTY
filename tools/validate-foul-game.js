@@ -99,9 +99,10 @@ games.forEach(function (g) {
         c.give++;
         var ib = after.filter(function (x) { return x.t === 'inbound' || x.t === 'timeout'; })[0];
         var inb = after.filter(function (x) { return x.t === 'inbound' || x.t === 'defl' && x.tm === t; })[0];   // (the inbound itself can be deflected away)
+        var c27 = after[0] && after[0].t === 'clock' && after[0].tm === o ? after[0] : null;              // version 27: a clock call stamps the possession's start (the inbound comes later in a held possession)
         if (after[0] && after[0].t === 'periodEnd') {}                              // the next inbound and wrap-up ran out the clock
         else if (!inb || inb.tm !== o) flag('a foul to give without the rebounding team’s side inbound', g.id + ' #' + e.s + ' ' + after.slice(0, 5).map(function (x) { return x.t + ':' + (x.k || '') + ':' + x.tm; }).join(' '));
-        else if (inb.t === 'inbound' && ib && ib.t === 'inbound' && inb.sc < 20) flag('the shot clock after a backcourt foul to give is not a full 24', g.id + ' #' + e.s + ' sc ' + inb.sc + ' ' + after.slice(0, 5).map(function (x) { return x.t + ':' + (x.k || '') + ':' + x.tm + ':' + x.sc; }).join(' '));
+        else if (inb.t === 'inbound' && ib && ib.t === 'inbound' && (c27 || inb).sc < 20) flag('the shot clock after a backcourt foul to give is not a full 24', g.id + ' #' + e.s + ' sc ' + inb.sc + ' ' + after.slice(0, 5).map(function (x) { return x.t + ':' + (x.k || '') + ':' + x.tm + ':' + x.sc; }).join(' '));
       }
     }
     if (e.k === 'leak') {
