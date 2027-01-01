@@ -2727,7 +2727,7 @@
       var dm = guard(st, o, i), x = eff(st, o, i, 'speed') - (dm != null ? eff(st, t, dm, 'speed') : 60);
       if (x > edge) { edge = x; run_ = i; }
     });
-    var lk = run_ != null ? FG.leak({ pass: eff(st, o, ri, 'pass'), iq: ment(rp, 'iq'), edge: edge, crash: crash }) : 0;
+    var lk = run_ != null ? fastBreak(st, FG.leak({ pass: eff(st, o, ri, 'pass'), iq: ment(rp, 'iq'), edge: edge, crash: crash })) : 0;   // the league's Fast Break tendency
     if (lk > 0 && chance(st, lk)) {
       e.k = 'leak'; e.p2 = key(o, run_); emit(st, e); tick('leak');
       if (st.clock <= 0.05) return 'change';
