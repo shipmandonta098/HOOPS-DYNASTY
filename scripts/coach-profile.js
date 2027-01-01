@@ -46,8 +46,10 @@
         })() : null,
         // how the team defends: shot contests, help and switching (the game engine, version 23)
         C().defenseSystem ? row('Defensive System', C().defenseSystem(c).name) : null,
-        // how often his team plays zone in the half court, and which one (the game engine, version 30)
+        // how often the team plays zone in the half court, and which one (the game engine, version 30)
         C().zoneDefense ? (function () { var z = C().zoneDefense(c); return row('Zone Defense', z.label === 'Rarely' ? z.label : z.label + ' · ' + z.kind); })() : null,
+        // how often the team presses full court after a dead ball (the game engine, version 31)
+        C().fullCourtPress ? row('Full-Court Press', C().fullCourtPress(c).label) : null,
         // when he empties his bench in a blowout (the game engine, version 17)
         C().garbageTime ? row('Garbage Time', C().garbageTime(c).label) : null
       ])
