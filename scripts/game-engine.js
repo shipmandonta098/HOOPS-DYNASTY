@@ -2016,6 +2016,7 @@
         var avg31 = function (s, k) { return st.on[s].reduce(function (a, i) { return a + eff(st, s, i, k); }, 0) / 5; }, hp31 = plr(st, t, handler);
         var out31 = FCP().outcome({ steal: avg31(d, 'steal'), speed: avg31(d, 'speed'), agility: avg31(d, 'agility'), pd: avg31(d, 'perimeterDefense'), pressure: avgTen(st, d, 'onBallPressure'), energy: en31 },
           { bh: eff(st, t, handler, 'ballHandling'), pass: eff(st, t, handler, 'pass'), iq: ment(hp31, 'iq'), floorBh: avg31(t, 'ballHandling'), floorPass: avg31(t, 'pass') }, rand(st));
+        if (out31 === 'beat' && tzOn(st, 'fb') && !chance(st, fastBreak(st, 1))) out31 = 'slow';   // the league's Fast Break Tendency: no break, no run-out
         var man31 = guard(st, t, handler);
         fc31 = { k: out31, d: man31 == null ? st.on[d][0] : man31, h: handler };
         st.on[d].forEach(function (i) { var dr = FCP().CONFIG.drain * drainRate(st, d, i); st.energy[d][i] = clamp(st.energy[d][i] - dr, 0, 100); st.resid[d][i] += dr * P.v3.residual; });
@@ -2296,7 +2297,8 @@
     var d = 1 - t, C = FCP().CONFIG, eight = f.k === 'eight';
     run(st, Math.min(FCP().secs(eight ? 'eightSecs' : 'trapSecs', rand(st)), st.clock - 0.1));
     var kind = eight ? '8-second violation' : chance(st, 0.55) ? 'bad pass' : 'lost ball', thief = null;
-    if (!eight && chance(st, C.steal)) {
+    var stP31 = tzOn(st, 'stl') ? clamp(C.steal * tz(st, 'stl'), 0, 0.98) : C.steal;   // the league's Steal Tendency: a steal or a dead ball, same turnover
+    if (!eight && chance(st, stP31)) {
       thief = st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (s) {
         var i = st.on[d][s], p = plr(st, d, i);
         return Math.pow(attr(p, 'steal') / 50, 2) * (0.6 + attr(p, 'speed') / 100) * (i === f.d ? 2 : 1);
