@@ -26,6 +26,8 @@
    defender); they are the defense's lines (side). A steal with a kind (k) reads from STEAL and
    names the player who lost it (p2); a chase-down block (k 'chase') says so; a charge (foul ch 1)
    names who drew it; a missed rotation after help is BREAKDOWN.rotate.
+   Version 29 (defense that spends the clock): press k 'bleed' | 'reset' reads from PRESS ({d} the
+   handler's defender, {o} the handler); a defense line (side).
    Version 28 (fouling up 3): a foul with u3 (the foul came too late, on a shooter rising into the three);
    ft im 1 (the last free throw missed on purpose).
    Version 27 (the end-of-period clock): clock k 'hunt' | 'abort' | 'milk' | 'pullup' | 'catch' | 'tip' |
@@ -215,6 +217,12 @@
     late: ['The defense fails to get back in time.', 'The defense is slow getting back.', 'Nobody is back for the defense.',
       'The defense is caught behind the play.', 'The break catches the defense outnumbered.']
   };
+  var PRESS = {   // version 29
+    bleed: ['{d} picks up {o} full court and makes every dribble a fight.', '{d} hounds {o} up the floor, eating the clock.',
+      '{d} turns {o} twice in the backcourt.', '{o} needs time to get it across against {d}.'],
+    reset: ['{d} walls off {o}, and they have to reset.', '{d} cuts off {o}’s first look; the offense swings it back out.',
+      'Nothing there for {o} against {d}. Reset.', '{d} takes away the first option; {o} pulls it back out.']
+  };
   // steals by kind (version 24): {d} = the player credited with the steal, {o} = the player charged with the turnover
   var STEAL = {
     strip: ['{d} strips {o}!', '{d} rips it away from {o}!', '{d} knocks the ball loose from {o} and takes it.'],
@@ -395,6 +403,7 @@
       case 'rot': text = defLine(ROT, e, n) || n(e.p1) + ' rotates.'; break;
       case 'deny': text = defLine(DENY, e, n) || n(e.p1) + ' denies the pass.'; break;
       case 'tdef': text = defLine(TDEF, e, n) || 'The defense gets back.'; break;
+      case 'press': text = defLine(PRESS, e, n) || 'The defense makes them work.'; break;   // version 29
       case 'prb': text = postRebound(e, n); break;                       // version 25
       case 'clock': text = clockLine(e, n, team); break;                 // version 27
       case 'defl': text = deflection(e, n); break;
@@ -432,7 +441,7 @@
     return { text: text, scoring: isScoring(e), team: side(e) };
   }
 
-  var DEF_TYPES = { cover: 1, duel: 1, help: 1, rot: 1, deny: 1, tdef: 1 };
+  var DEF_TYPES = { cover: 1, duel: 1, help: 1, rot: 1, deny: 1, tdef: 1, press: 1 };
   /** The team a line is about (its badge and team filter): the possession team, except a
       switch or a defensive reaction (version 8), which is the defender's team. */
   function side(e) {

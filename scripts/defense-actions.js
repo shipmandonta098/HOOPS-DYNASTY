@@ -73,7 +73,7 @@
       defl: 1.8, shift: 0.15, backdoor: 0.22, backdoorShift: -0.6 },
     back: { base: 0.1, speed: 0.6, aware: 0.4, energy: 0.35, steal: 0.6, pusher: 0.4, shift: { 1: 0.55, 0: -0.3 }, brk: { 1: 0.3, 0: 1.5 }, block: 3 },
     helpBlock: 2.5,              // the helper's weight in the block credit after coming over
-    helpOrb: 1.12                // help left a man unboxed: the offensive-rebound chance on that shot
+    helpOrb: 1.12                // help left a man unboxed: the offensive-rebound chance on that shot (versions 24–28; version 29: box-outs, scripts/defense-press.js)
   };
 
   function n(v, d) { return typeof v === 'number' && isFinite(v) ? v : d === undefined ? 60 : d; }
