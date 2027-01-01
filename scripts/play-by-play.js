@@ -26,6 +26,9 @@
    defender); they are the defense's lines (side). A steal with a kind (k) reads from STEAL and
    names the player who lost it (p2); a chase-down block (k 'chase') says so; a charge (foul ch 1)
    names who drew it; a missed rotation after help is BREAKDOWN.rotate.
+   Version 26 (the foul game): prb k 'wrap' (the rebounder keeps it or, with pt, looks for pt and is
+   grabbed first), 'pitch' (to p2 before the foul), 'leak' (the long outlet behind the defense); the foul
+   row that follows is an ordinary take foul or a clear path.
    Version 25 (post-rebound decisions): prb reads from PRB by its branch (k) and, for outlets and
    pushes, whether a break followed (r): {a} the rebounder, {b} who has the ball next (p2), {c} the
    crasher (p3); a board chinned through contact (cn 1) opens with CHIN. adv 'early' is early offense,
@@ -238,14 +241,19 @@
     ft: { b: ['{a} gets it to {b}, the best free-throw shooter on the floor for the team.'], self: ['{a} secures it and keeps it, the best free-throw shooter on the floor for the team.'] },
     tie: ['{c} ties up {a}: held ball.', '{a} and {c} both have their hands on it: held ball.'],
     oob: ['{a} comes down with it in a crowd.'],
-    strip: ['{a} comes down with it in traffic, and {c} is right there.']
+    strip: ['{a} comes down with it in traffic, and {c} is right there.'],
+    // version 26: the foul game
+    wrap: { kept: ['{a} secures it and keeps it, waiting for the foul.', '{a} grabs the board and clutches it as the defense comes to foul.'],
+      tried: ['{a} looks for {t}, but gets wrapped up before the pass.', '{a} holds it too low looking for {t} and gets grabbed.'] },
+    pitch: ['{a} flips it to {b} before the foul lands.', 'Hot potato: {a} gets it to {b} just ahead of the foul.'],
+    leak: ['{a} hits {b} leaking out behind the scrambling defense!', 'Long outlet from {a}: {b} is all alone behind the defense!']
   };
   var CHIN = ['{c} digs in, but {a} chins it.', '{a} chins the ball as {c} reaches in.'];
   function postRebound(e, n) {
     var p = PRB[e.k];
     if (!p) return n(e.p1) + ' secures the rebound.';
-    var list = Array.isArray(p) ? p : p.b ? p[e.p2 ? 'b' : 'self'] : p[e.r ? 1 : 0];
-    var sub = function (x) { return x.replace(/\{a\}/g, n(e.p1)).replace(/\{b\}/g, n(e.p2)).replace(/\{c\}/g, n(e.p3)); };
+    var list = Array.isArray(p) ? p : p.kept ? p[e.pt ? 'tried' : 'kept'] : p.b ? p[e.p2 ? 'b' : 'self'] : p[e.r ? 1 : 0];
+    var sub = function (x) { return x.replace(/\{a\}/g, n(e.p1)).replace(/\{b\}/g, n(e.p2)).replace(/\{c\}/g, n(e.p3)).replace(/\{t\}/g, n(e.pt)); };
     var x = sub(list[mix(e) % list.length]);
     return e.cn && e.p3 ? sub(CHIN[mix(e) % CHIN.length]) + ' ' + x : x;
   }
