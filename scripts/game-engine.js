@@ -91,8 +91,8 @@
      call is a team tov k '8-second violation'.
    Version 32 box-and-one (scripts/box-and-one.js): bx1 (tm offense, k 'on' with p1 the chaser and p2 the star when the
      defense goes into it, or when it turns to a new star; k 'off', p1 / p2 null, when it drops it), at the start of the
-     trip that changes (an on row again when the chaser changes: the old one went to the bench); a shot / shotFouled on a
-     box-and-one trip carries bx 1 (not zn).
+     trip that changes (an on row again when the chaser changes: the old one went to the bench); a shot / shotFouled, and an
+     iso / post / drive row that names its defender (df), on a box-and-one trip carries bx 1 (shots: not zn).
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
@@ -1493,6 +1493,7 @@
 
     // 4) clocks: spread the actions over the possession's real time (the end event keeps the current clocks)
     if (!chain.length) return;
+    if (z.bx) chain[0].bx = 1;                                                   // version 32: the trip's first row says the box-and-one is on
     var total = Math.max(0, z.c0 - st.clock), tail = o.end === 'shot' ? Math.min(total * 0.12, 0.4 + nr()) : Math.min(total * 0.1, 0.3);
     var w = chain.map(function (e) { return NARRATE_TIME[e.t === 'adv' && e.k === 'push' ? 'push' : e.t] || 2; });
     // HOOK (version 6): deflections. Every pass, inbound, drive and dribble move above is
@@ -1597,6 +1598,7 @@
         // a drive-and-kick is about the pass: name the defender only when the matchup is worth a word
         if (e.t === 'drive' && !note && nxt && nxt.t === 'pass' && nxt.p1 === e.p1) return;
         e.df = key(d, di);
+        if (st.v >= 32 && st.ctx.b1) e.bx = 1;                // version 32: a box-and-one trip (the chaser has the star)
         if (note) e.mm = note.kind;
       }
       if (e.t === 'screen' && o.end !== 'offFoul') {
@@ -1647,6 +1649,13 @@
   }
   // how much the defense has to worry about this scorer: usage against the floor (≈1) and tonight's points
   function threat(st, t, i) { return usage(st, t, i) + Math.max(0, st.stats[t][i].pts - 15) / 30; }
+  // version 32: the chaser takes the star (b: { s, c }); the chaser's old man gets the star's old defender. Idempotent
+  function boxSwap(st, t, b) {
+    var mx = Object.assign({}, st.ctx.mx || {}), ss = st.on[t].indexOf(b.s), cs = st.on[1 - t].indexOf(b.c), old = mx[ss] != null ? mx[ss] : ss;
+    if (ss === -1 || cs === -1 || old === cs) return;
+    for (var o = 0; o < 5; o++) if (o !== ss && (mx[o] != null ? mx[o] : o) === cs) mx[o] = old;
+    mx[ss] = cs; st.ctx.mx = mx;
+  }
   // the defense's scheme on this trip: its coach's man scheme, or 'zone' on a version 30 zone trip
   function schemeOf(st, d) { return st.v >= 30 && st.ctx.zone ? 'zone' : (st.teams[d].coach || {}).dsys; }
   function defensePass(st, z, chain, mxAt, o, brk) {
@@ -1839,13 +1848,15 @@
     // rewind to the start of the possession, then play the clock forward through the deflected action
     st.clock = z.c0; st.shotClock = z.sc0; st.energy = z.save.e; st.resid = z.save.r;
     st.stats.forEach(function (side, tt) { side.forEach(function (x, i) { x.sec = z.save.sec[tt][i]; }); });
-    var W = w.reduce(function (a, b) { return a + b; }, 0), acc = 0;
+    var W = w.reduce(function (a, b) { return a + b; }, 0), acc = 0, shown = 0;
     for (var k = 0; k <= dx.j; k++) {
       acc += w[k];
       run(st, Math.max(0, span * acc / W - (z.c0 - st.clock)));
-      if (k < dx.j || !dx.pass) emit(st, chain[k]);           // a deflected pass never arrives: the defl event tells it
+      if (k < dx.j || !dx.pass) { emit(st, chain[k]); shown++; }   // a deflected pass never arrives: the defl event tells it
     }
-    emit(st, deflEvent(st, t, dx));
+    var de = deflEvent(st, t, dx);
+    if (z.bx && !shown) de.bx = 1;                           // version 32: the trip's first row (the stamped one never showed)
+    emit(st, de);
     var left = Math.max(0, st.clock - endClock);             // what the play had left to run
     if (dx.outcome === 'oob') {
       // knocked out of bounds: the offense inbounds from the side; the shot clock does not reset
@@ -1990,8 +2001,18 @@
     var TF = st.v >= 27 ? TwoF() : null, E27 = st.ctx.entry || { k: 'dead' };
     st.ctx.keepShotClock = false;
     if (st.v >= 30) st.ctx.zone = false;                                              // version 30: decided below, per trip
-    if (st.v >= 32) st.ctx.b1 = null;                                                 // version 32: likewise
     var resume = st.ctx.resume; st.ctx.resume = null;
+    if (st.v >= 32 && st.ctx.b1) {
+      // version 32: a box-and-one stays on through a resumed play or a second chance while the star is on the floor (the
+      // chaser's slot still has the star: a sub who took it is the chaser now); any other trip decides again below
+      var c32 = st.ctx.b1, cs0 = st.on[1 - t].indexOf(c32.c);
+      if ((resume != null || st.ctx.second) && st.on[t].indexOf(c32.s) !== -1 && st.boxOn && st.boxOn[1 - t] === key(t, c32.s)) {
+        var cslot = st.ctx.mx && st.ctx.mx[st.on[t].indexOf(c32.s)];
+        if (cs0 === -1 && cslot != null) { c32.c = st.on[1 - t][cslot]; st.boxCh[1 - t] = key(1 - t, c32.c); }
+        if (st.on[1 - t].indexOf(c32.c) === -1) st.ctx.b1 = null;                       // (no chaser to be found: decide again)
+        else { boxSwap(st, t, c32); st.ctx.zone = true; st.ctx.b1keep = true; }        // a timeout re-matched the defense: the chaser takes the star again
+      } else st.ctx.b1 = null;
+    }
     var front = st.v >= 7 && st.ctx.entry && st.ctx.entry.front;   // version 7: advanced by a timeout — no bring-up   // version 6: the seconds the play had left when a deflection stopped it
     var pace = offTeam.coach.pace || 98;
     // version 25: after a defensive rebound, the post-rebound branch already used some clock (used), decided early
@@ -2010,7 +2031,8 @@
     var handler = holder != null ? holder : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, t, st.on[t][s]); return (ten(p, 'pnrHandler') + 20) * (p.pos === 'PG' ? 1.6 : 1); })];
     narrateStart(st, t, handler);
     var b32 = null;
-    if (st.v >= 32 && B1() && !buzz && !st.ctx.transition && !early && resume == null && !st.ctx.second && st.pz) {
+    if (st.ctx.b1keep) { st.ctx.b1keep = false; if (st.pz) st.pz.bx = 1; }
+    else if (st.v >= 32 && B1() && !buzz && !st.ctx.transition && !early && resume == null && !st.ctx.second && st.pz) {
       // version 32: the box-and-one (scripts/box-and-one.js) — a chaser on the one scorer who stands out, four in a zone
       st.boxOn = st.boxOn || [null, null];                                           // the star each defense is boxing (key) or null
       st.boxCh = st.boxCh || [null, null];                                           // …and its chaser (key): it stays on the star
@@ -2031,13 +2053,10 @@
       if (b32) {
         if (b32.fresh) emit(st, { t: 'bx1', tm: t, p1: key(d, b32.c), p2: key(t, b32.s), k: 'on' });   // at the start of the trip (a new star or chaser too)
         st.boxOn[d] = key(t, b32.s); st.boxCh[d] = key(d, b32.c);
-        // the chaser takes the star: the chaser's old man gets the star's old defender
-        var mx32 = Object.assign({}, st.ctx.mx || {}), ss32 = st.on[t].indexOf(b32.s), cs32 = st.on[d].indexOf(b32.c), old32 = mx32[ss32] != null ? mx32[ss32] : ss32;
-        for (var o32 = 0; o32 < 5; o32++) if (o32 !== ss32 && (mx32[o32] != null ? mx32[o32] : o32) === cs32) mx32[o32] = old32;
-        mx32[ss32] = cs32; st.ctx.mx = mx32;
+        boxSwap(st, t, b32);
         var dr32 = B1().CONFIG.drain * drainRate(st, d, b32.c);
         st.energy[d][b32.c] = clamp(st.energy[d][b32.c] - dr32, 0, 100); st.resid[d][b32.c] += dr32 * P.v3.residual;
-        st.ctx.b1 = b32; st.ctx.zone = true;                                          // the four play the zone (v30's own zone state is left as it was)
+        st.ctx.b1 = b32; st.ctx.zone = true; st.pz.bx = 1;                           // the four play the zone (v30's own zone state is left as it was)
       } else if (was32) {
         emit(st, { t: 'bx1', tm: t, p1: null, p2: null, k: 'off' });
         st.boxOn[d] = null; st.boxCh[d] = null;
