@@ -236,7 +236,7 @@
       '{team} presses; {o} finally gets it across with the shot clock running.']
   };
   var PRESS = {   // version 29
-    bleed: ['{d} picks up {o} full court and makes every dribble a fight.', '{d} hounds {o} up the floor, eating the clock.',
+    bleed: ['{d} picks up {o} early and makes every dribble a fight.', '{d} hounds {o} up the floor, eating the clock.',
       '{d} turns {o} twice in the backcourt.', '{o} needs time to get it across against {d}.'],
     reset: ['{d} walls off {o}, and they have to reset.', '{d} cuts off {o}’s first look; the offense swings it back out.',
       'Nothing there for {o} against {d}. Reset.', '{d} takes away the first option; {o} pulls it back out.']

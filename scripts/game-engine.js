@@ -85,6 +85,10 @@
    Version 30 zone defense (scripts/zone-defense.js): zdef (tm offense, k '2-3' | '3-2' | '1-3-1' when the defense
      goes into its zone, 'man' when it comes out), at the start of the trip that changes; a shot
      / shotFouled on a zone trip carries zn 1.
+   Version 31 full-court press (scripts/full-court-press.js): fcp (tm offense, p1 the defender on the ball or
+     the trapper, p2 the handler, k 'trap' | 'eight' | 'beat' | 'slow') right after the backcourt inbound of a
+     pressed trip; a trap's turnover is followed by steal k 'trap' (p2 the handler) when it's a steal; an 8-second
+     call is a team tov k '8-second violation'.
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
