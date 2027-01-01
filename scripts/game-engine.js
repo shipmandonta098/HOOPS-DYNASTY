@@ -369,7 +369,7 @@
   //    against the ball (handler and floor: Ball Handling, Pass, IQ) decide the ending: a trap (a backcourt turnover,
   //    mostly a steal that often runs the other way), an 8-second violation, the press broken (the trip plays as a
   //    transition possession) or a slowed bring-up (3–6 s more off the shot clock; no v29 bleed on top). Each pressed
-  //    trip drains the pressing five. Versions 1–30 replay unchanged.
+  //    trip drains the pressing five; the half-court turnover chance × 0.975 keeps the league's rate. Versions 1–30 replay unchanged.
   var VERSION = 31;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
@@ -2111,6 +2111,7 @@
       if (mn != null) tovP *= clamp(1 + 0.14 * ((eff(st, d, mn, 'perimeterDefense') + eff(st, d, mn, 'steal')) / 2 - 62) / 14 + 0.07 * (ten(plr(st, d, mn), 'onBallPressure') - 50) / 25, 0.7, 1.35) * P.v24.tov;
     }
     if (st.v >= 25) tovP *= P.v25.tov;                                                // version 25: the hit-ahead and strip turnovers are new
+    if (st.v >= 31 && FCP()) tovP *= FCP().TOV;                                       // version 31: the press's turnovers are new
     if (tzOn(st, 'tov')) tovP *= tz(st, 'tov');                                       // league turnover tendency
     if (!heave && !buzz && chance(st, tovP)) {
       run(st, Math.min(dur * between(st, 0.3, 0.9), st.clock));

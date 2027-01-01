@@ -28,6 +28,9 @@
                          clock (a trip pushed against it becomes a late-clock shot)
      drain      the press costs the pressing five: each defender on the floor
                 loses DRAIN seconds' worth of their own energy drain
+     TOV        the regular (half-court) turnover chance × this keeps the league's
+                turnovers per 100 possessions at version 30's: the press's traps and
+                8-second calls are taken back from the trips that weren't pressed
      Commentary: an fcp row after the inbound (k the outcome; p1 the defender on
      the ball, the trapper on a trap, p2 the handler); a trap's steal k 'trap'.
 
@@ -55,6 +58,7 @@
     slow: [1.5, 3.5], trapSecs: [2, 5], eightSecs: [8, 8.5],
     drain: 6                                                              // seconds of the defender's own drain, per pressed trip
   });
+  var TOV = 0.975;   // the half-court turnover chance × this keeps the league's turnover rate at version 30's (the press adds its own)
 
   function n(v, d) { return typeof v === 'number' && isFinite(v) ? v : d === undefined ? 60 : d; }
   function sig(x) { return 1 / (1 + Math.exp(-x)); }
@@ -103,5 +107,5 @@
   /** Seconds: kind 'slow' | 'trapSecs' | 'eightSecs', u in [0, 1). */
   function secs(kind, u) { var r = CONFIG[kind]; return r[0] + (r[1] - r[0]) * u; }
 
-  return { CONFIG: CONFIG, want: want, edge: edge, odds: odds, outcome: outcome, secs: secs };
+  return { CONFIG: CONFIG, TOV: TOV, want: want, edge: edge, odds: odds, outcome: outcome, secs: secs };
 });
