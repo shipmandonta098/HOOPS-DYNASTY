@@ -70,6 +70,11 @@
      to) | 'leak' (p2 the teammate behind the defense: a clear-path foul or an uncontested fast-break layup
      follows) | 'timeout' (the advance timeout, up 1–2 under 10 s); then foul k 'take' on the player with the
      ball (two free throws in the bonus, else a side inbound with a full 24).
+   Version 27 the end-of-period clock (scripts/two-for-one.js): clock (tm offense, p1 the ball handler or
+     shooter, k 'hunt' (going for the 2-for-1) | 'abort' (the defense took the early shot away: an ordinary
+     possession follows) | 'milk' (holding for the last shot) | 'pullup' | 'catch' | 'tip' (the last trip's
+     look) | 'expire' (inbounded in the backcourt under 0.3 s: no legal shot, the period ends)), at the
+     start of the possession; shot events of a late make stamp the release, the ball's flight follows.
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
@@ -93,11 +98,12 @@
     function () { return node ? require('./shot-quality.js') : root.HDShotQuality; },
     function () { return node ? require('./defense-actions.js') : root.HDDefense; },
     function () { return node ? require('./post-rebound.js') : root.HDPostRebound; },
-    function () { return node ? require('./foul-game.js') : root.HDFoulGame; }
+    function () { return node ? require('./foul-game.js') : root.HDFoulGame; },
+    function () { return node ? require('./two-for-one.js') : root.HDTwoForOne; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -307,7 +313,17 @@
   //    bonus, else a foul to give: a side inbound with a full 24 (a backcourt foul) and the version-5 gate
   //    asks again. Overtime's bonus starts on the 4th team foul (NBA; through v25 the 5th). A straight-up
   //    decision holds for that possession (no version-5 foul at its start). Versions 1–25 replay unchanged.
-  var VERSION = 26;
+  // 27: the end-of-period clock, the 2-for-1 (scripts/two-for-one.js). In the last 40 s of any period
+  //    the team with the ball (28–40 s left, a shot clock of 20+, not protecting a 4+ lead in the 4th or
+  //    overtime) hunts an early shot released with 28–31 s left: a quick pull-up three or early drive,
+  //    slightly worse than a set look. A defense that takes it away past 27 s turns it back into an
+  //    ordinary possession. The opponent, getting the ball back with 24.5–29.5 s, holds it until 1.0–2.5 s
+  //    are left on its shot clock. The final trip under 5.5 s depends on the clock and where the ball is
+  //    inbounded: a fast pull-up (3.5–5.5 s, backcourt), a sideline catch-and-shoot (1.0–3.4 s,
+  //    frontcourt), catch-and-shoot only (0.3–0.9 s), a tip or lob only under 0.3 s (the Trent Tucker
+  //    rule; from the backcourt no legal shot). A make in the last 40 s now runs the ball's flight
+  //    (0.6–1.6 s), as a miss always did. Versions 1–26 replay unchanged.
+  var VERSION = 27;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -418,6 +434,7 @@
     // version 25 (post-rebound decisions): early offense's length (× (98 / pace)) and play call; the strip's shot
     // comes this fast; halfCourt: × a half-court possession's length (keeps the league's pace with early offense);
     // tov: × the pre-shot turnover chance (the hit-ahead and strip turnovers are new)
+    v27: { halfCourt: 0.995 },   // version 27: the end-of-period clock holds the ball longer (milk, the last shot); league pace stays where v26 had it
     v25: { early: { dur: [6, 15], play: { three: 1.12, rim: 1.2, post: 0.55, mid: 0.9 } }, strip: [0.5, 1.5], halfCourt: 1.017, tov: 1.02 }
   };
 
@@ -1287,7 +1304,7 @@
       hold = ei != null ? ei : H;
       if (hold !== H) { kick = en.k === 'orb'; pass(H); } else if (nr() < 0.5) add('reset', H);
     } else if (en.k === 'side' || (o.late && !(st.v >= 5 && LIVE_ENTRY[en.k]))) {   // v5: a live ball fouled at once reads as the outlet below
-      add('inbound', mate([H], function (i) { return isBig(i) ? 2 : 1; }), H, 'side'); hold = H;
+      add('inbound', o.buzz && inOn(o.passer) && o.passer !== H ? o.passer : mate([H], function (i) { return isBig(i) ? 2 : 1; }), H, 'side'); hold = H;
     } else {
       var pr25 = st.v >= 25 && en.k === 'drb' && en.pr;                     // version 25: the prb event already told the outlet / handoff
       if (pr25) { hold = H; var handed = en.h !== en.i; }
@@ -1295,13 +1312,13 @@
         hold = ei != null ? ei : H;
         handed = hold !== H;
         if (handed) pass(H, en.k === 'drb' ? 'outlet' : en.k === 'steal' && z.trans ? 'ahead' : 'pass');
-      } else { add('inbound', mate([H], function (i) { return isBig(i) ? 2 : 1; }), H, en.k); hold = H; }
+      } else { add('inbound', o.buzz && inOn(o.passer) && o.passer !== H ? o.passer : mate([H], function (i) { return isBig(i) ? 2 : 1; }), H, en.k); hold = H; }
       // the bring-up follows what came before: push the break; after a rebound or a steal
       // without one, the ball is pushed and then pulled back (or simply brought up) —
       // never walked up; walking it up is for dead balls (made basket, timeout...)
       var adv = brk ? 'push' : (z.trans || LIVE_ENTRY[en.k]) ? (z.trans || handed || nr() < 0.6 ? 'settle' : 'up') : en.k === 'tip' ? 'up' : 'walk';
       if (pr25 && !brk) adv = z.early ? 'early' : z.trans ? 'settle' : 'up';      // version 25: early offense, a break that fizzled, or the handoff's bring-up
-      if (!o.heave && !(o.end === 'foul' && o.late) && !en.front) add('adv', H, null, adv);   // v7: inbounded in the frontcourt
+      if ((!o.heave || o.buzz === 'pullup') && !(o.end === 'foul' && o.late) && !en.front) add('adv', H, null, o.buzz === 'pullup' ? 'push' : adv);   // v27: the last trip's dribble up   // v7: inbounded in the frontcourt
       // version 25: grab-and-go into a matched-up defense: a big runs the drag screen for him
       if (pr25 && en.drag && z.early && o.end === 'shot' && !o.heave && !setPlay) { var dg = screener([H]); if (dg != null) { add('screen', dg, H, 'drag'); add('use', H); } }
     }
@@ -1882,6 +1899,7 @@
     var t = st.poss, d = 1 - t, offTeam = st.teams[t];
     st.possId++;
     st.shotClock = st.ctx.keepShotClock ? st.shotClock : st.rules.shotClock;
+    var TF = st.v >= 27 ? TwoF() : null, E27 = st.ctx.entry || { k: 'dead' };
     st.ctx.keepShotClock = false;
     var resume = st.ctx.resume; st.ctx.resume = null;
     var front = st.v >= 7 && st.ctx.entry && st.ctx.entry.front;   // version 7: advanced by a timeout — no bring-up   // version 6: the seconds the play had left when a deflection stopped it
@@ -1896,8 +1914,16 @@
     if (st.v >= 5) { var fr = intentionalFoul(st, t); if (fr !== undefined) return fr; }
     // late game: trailing defense fouls on purpose (versions 1–4; version 5: intentionalFoul)
     var lateFoul = st.v < 5 && st.period >= st.rules.periods && st.clock <= 50 && st.clock > 2 && (st.score[d] - st.score[t]) <= -3 && (st.score[t] - st.score[d]) <= 9;
+    // version 27: the last trip (under 5.5 s, shot clock off) — where the ball comes in decides the look
+    var buzz = TF ? TF.last({ clock: st.clock, shotClock: st.shotClock, front: frontcourt(st, E27) }) : null, bz = null;
+    if (buzz === 'catch' || buzz === 'tip') { bz = buzzPlayers(st, t, buzz, E27); holder = bz.shooter; }
     var handler = holder != null ? holder : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, t, st.on[t][s]); return (ten(p, 'pnrHandler') + 20) * (p.pos === 'PG' ? 1.6 : 1); })];
     narrateStart(st, t, handler);
+    if (buzz === 'expire') {                                  // version 27: inbounded in the backcourt under 0.3 s — no legal shot
+      emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'expire' });
+      st.pz = null; run(st, st.clock);
+      return changePossession(st, t, { deadBall: true });
+    }
     if (lateFoul) {
       run(st, between(st, 1.5, 4));
       narrate(st, { end: 'foul', holder: handler, late: true });
@@ -1909,14 +1935,40 @@
     }
     // possession length (transition is quicker), never past the shot clock or period
     var dur = st.ctx.transition ? between(st, 3, 8) : early ? between(st, P.v25.early.dur[0], P.v25.early.dur[1]) * (98 / pace)
-      : between(st, 7, 23) * (98 / pace) * (st.v >= 2 ? PLAYBOOK.durationScale : 1) * (st.v >= 22 ? P.v22.halfCourt : 1) * (st.v >= 25 ? P.v25.halfCourt : 1);
+      : between(st, 7, 23) * (98 / pace) * (st.v >= 2 ? PLAYBOOK.durationScale : 1) * (st.v >= 22 ? P.v22.halfCourt : 1) * (st.v >= 25 ? P.v25.halfCourt : 1) * (st.v >= 27 ? P.v27.halfCourt : 1);
     if (tzOn(st, 'pace')) dur *= Math.pow(100 / tz(st, 'pace'), st.ctx.transition ? TZ.paceTrans : TZ.paceHalf[tz(st, 'pace') < 100 ? 0 : 1]);   // league pace (the shot clock still caps it)
     if (used) dur = Math.max(st.ctx.transition ? 1.5 : 2, dur - used);             // version 25: the outlet / push / handoff already ran
     if (resume != null) dur = Math.max(1, resume + 0.5);
     if (front) dur = Math.max(2, dur - 4);   // the set picks up where it stopped (the clock stops on the dead ball), not from scratch
-    var lateClock = false, heave = false;
+    var lateClock = false, heave = false, hunt = false;
     if (dur >= st.shotClock - 1) { dur = st.shotClock - between(st, 0.3, 1.8); lateClock = true; }
-    if (st.clock <= 3) {
+    if (TF) {
+      // version 27: the end-of-period clock (scripts/two-for-one.js)
+      var c27 = st.clock, lead27 = st.score[t] - st.score[d], clutch27 = offTeam.coach && offTeam.coach.to ? offTeam.coach.to.clutch : 50, R27 = function () { return rand(st); };
+      var v27 = { clock: c27, shotClock: st.shotClock, period: st.period, periods: st.rules.periods, lead: lead27, clutch: clutch27, transition: !!st.ctx.transition };
+      if (buzz === 'heave') { dur = c27; heave = true; lateClock = true; }
+      else if (buzz) {
+        lateClock = true;
+        dur = buzz === 'pullup' ? c27 - between(st, 0.2, Math.max(0.2, Math.min(1, c27 - 2.3)))
+          : buzz === 'tip' ? c27 * between(st, 0.3, 0.8)
+          : c27 < 1 ? c27 * between(st, 0.55, 0.95) : c27 - between(st, 0.2, Math.max(0.2, Math.min(0.8, c27 - 0.5)));
+        emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: buzz });
+      } else {
+        v27.bring = TF.bring({ entry: E27.k, transition: v27.transition, front: !!E27.front });
+        var rel = TF.hunt(v27, R27), leave;
+        if (rel != null) {
+          var hp27 = plr(st, t, handler), dn = chance(st, TF.deny({ pressure: avgTen(st, d, 'onBallPressure'), handle: attr(hp27, 'ballHandling') }));
+          if (dn) rel -= TF.delay(R27);
+          if (!dn || TF.stillOn(rel)) { hunt = true; dur = c27 - rel; st.ctx.transition = false; if (st.pz) st.pz.trans = false; emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'hunt' }); }
+          else { dur = Math.max(dur, c27 - rel); emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'abort' }); }
+        } else if ((leave = TF.milk(v27, R27)) != null) {
+          dur = st.shotClock - leave; lateClock = true;
+          emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'milk' });
+        } else if (c27 <= 24 && c27 - dur < 1.5) {
+          dur = Math.max(c27 * 0.6, c27 - between(st, 0.3, 2.5)); lateClock = true;
+        }
+      }
+    } else if (st.clock <= 3) {
       // almost nothing left: a quick heave / catch-and-shoot at the buzzer
       dur = st.clock;
       // a new possession needs the length of the floor: from the backcourt it's a heave
@@ -1937,12 +1989,12 @@
     }
     if (st.v >= 25) tovP *= P.v25.tov;                                                // version 25: the hit-ahead and strip turnovers are new
     if (tzOn(st, 'tov')) tovP *= tz(st, 'tov');                                       // league turnover tendency
-    if (!heave && chance(st, tovP)) {
+    if (!heave && !buzz && chance(st, tovP)) {
       run(st, Math.min(dur * between(st, 0.3, 0.9), st.clock));
       return turnover(st, t, handler);
     }
     // shot clock violation (rare)
-    if (!heave && st.clock > st.shotClock && chance(st, P.shotClockViolation * tz(st, 'tov'))) {
+    if (!heave && !buzz && st.clock > st.shotClock && chance(st, P.shotClockViolation * tz(st, 'tov'))) {
       run(st, st.shotClock);
       narrate(st, { end: 'violation' });
       st.stats[t][handler].tov++;
@@ -1950,7 +2002,7 @@
       return changePossession(st, t, { deadBall: true });
     }
     // non-shooting foul on the floor
-    if (!heave && chance(st, P.nonShootingFoul * P.foulRate * (st.rules.foulRate || 1) * tz(st, 'foul'))) {
+    if (!heave && !buzz && chance(st, P.nonShootingFoul * P.foulRate * (st.rules.foulRate || 1) * tz(st, 'foul'))) {
       run(st, dur * between(st, 0.2, 0.7));
       var df = st.on[d][Math.floor(rand(st) * 5)];
       var defP = plr(st, d, df);
@@ -1987,7 +2039,44 @@
       return null;                                          // same team inbounds: possession continues
     }
     run(st, dur);
-    return shoot(st, t, { lateClock: lateClock, heave: heave });
+    if (buzz && !heave) return shoot(st, t, { lateClock: true, buzz: buzz, shooter: bz ? bz.shooter : handler, passer: bz ? bz.passer : null });
+    return shoot(st, t, { lateClock: lateClock, heave: heave, hunt: hunt });
+  }
+
+  /* --- The end-of-period clock (version 27; rules in scripts/two-for-one.js) --------------- */
+  // the ball comes in past half court: a timeout advanced it, an offensive rebound, a loose ball the
+  // offense kept, or a side out in the frontcourt (a stoppage that kept the shot clock under a full reset)
+  function frontcourt(st, ent) {
+    return !!(ent.front || ent.k === 'orb' || ent.k === 'loose' || (ent.k === 'side' && st.shotClock < st.rules.shotClock));
+  }
+  // the last trip's catch-and-shoot or tip: the shooter (a shooter off the catch / a big for the lob or
+  // tip) and the passer (the offensive rebounder kicking it out, else the best passer inbounding it)
+  function buzzPlayers(st, t, kind, ent) {
+    var on = st.on[t], from = (ent.k === 'orb' || ent.k === 'loose') && on.indexOf(ent.i) !== -1 ? ent.i : null;   // the offensive rebounder / loose-ball winner kicks it out
+    var pool = on.filter(function (i) { return i !== from; });
+    var shooter = pool[pickWeighted(st, pool.map(function (x, j) { return j; }), function (j) {
+      var p = plr(st, t, pool[j]);
+      if (kind === 'tip') return Math.pow(attr(p, 'vertical') / 60, 2) * ({ C: 3, PF: 2, SF: 1 }[p.pos] || 0.4);
+      return Math.pow(attr(p, 'threePoint') / 60, 3) * (0.5 + ten(p, 'catchShoot') / 100);
+    })];
+    var passer = from;
+    if (passer == null) passer = on.filter(function (i) { return i !== shooter; }).sort(function (a, b) { return attr(plr(st, t, b), 'pass') - attr(plr(st, t, a), 'pass') || a - b; })[0];
+    return { shooter: shooter, passer: passer };
+  }
+  // the last trip's look -> zone
+  function buzzZone(st, t, sh, kind) {
+    if (kind === 'tip') return 'rim';
+    var d = 1 - t, need3 = st.period >= st.rules.periods && st.score[d] - st.score[t] === 3;
+    if (need3) return 'three';
+    var w = kind === 'catch' ? { three: Math.pow(attr(sh, 'threePoint') / 60, 2), corner3: 0.4 * Math.pow(attr(sh, 'threePoint') / 60, 2), long: 0.45 }
+      : { three: Math.pow(attr(sh, 'threePoint') / 60, 2), long: 0.6 * Math.pow(attr(sh, 'midRange') / 60, 2), mid: 0.3 };
+    return pickWeighted(st, Object.keys(w), function (k) { return w[k]; });
+  }
+  function buzzType(st, sh, zone, kind) {
+    var three = zone === 'three' || zone === 'corner3' || zone === 'deep3';
+    if (kind === 'tip') return attr(sh, 'dunk') >= 60 && attr(sh, 'vertical') >= 50 ? 'alley-oop dunk' : chance(st, 0.5) ? 'alley-oop layup' : 'tip shot';
+    if (kind === 'catch') return three ? 'catch-and-shoot three-pointer' : 'catch-and-shoot jumper';
+    return three ? 'pull-up three-pointer' : 'pull-up jump shot';
   }
 
   /* --- late-game intentional fouls (version 5) -------------------------------------
@@ -2151,6 +2240,7 @@
       if (ctx.lateClock) w[k] *= PLAYBOOK.situation.lateClock[k];
       if (ctx.afterKick) w[k] *= PLAYBOOK.situation.afterKick[k];
       if (ctx.early) w[k] *= P.v25.early.play[k];                                  // version 25: early offense attacks before the shell is set
+      if (ctx.hunt) w[k] *= TwoF().PLAY[k];                                        // version 27: the 2-for-1's quick shot
     });
     if (st.v >= 21) w.three *= P.v21.three;     // version 21: more threes (NBA share)
     if (st.tz) { w.__base3 = w.three / (w.three + w.rim + w.post + w.mid); shapeShots(st, w, ['rim', 'post'], ['mid']); }   // league shot selection
@@ -2171,9 +2261,9 @@
     var resets = 0, exclude = null, kickFrom = null, afterKick = false;
     st.pb = st.pb || { plays: 0, resets: 0, clashes: 0, clashChecks: 0, clashPass: 0, forced: 0, drawFoul: 0, floater: 0 };
     for (;;) {
-      var call = callPlay(st, t, { transition: ctx.transition, lateClock: ctx.lateClock, afterKick: afterKick, kicked: kickFrom != null, early: ctx.early && resets === 0 }, exclude);
+      var call = callPlay(st, t, { transition: ctx.transition, lateClock: ctx.lateClock, afterKick: afterKick, kicked: kickFrom != null, early: ctx.early && resets === 0, hunt: ctx.hunt && resets === 0 }, exclude);
       var p = plr(st, t, call.target), fit = playFit(p, call.play);
-      var canReset = resets < PLAYBOOK.reset.maxPerPossession && st.shotClock > PLAYBOOK.reset.seconds[1] + 1 && st.clock > PLAYBOOK.reset.minPeriodClock && !ctx.transition;
+      var canReset = resets < PLAYBOOK.reset.maxPerPossession && st.shotClock > PLAYBOOK.reset.seconds[1] + 1 && st.clock > PLAYBOOK.reset.minPeriodClock && !ctx.transition && !ctx.hunt;   // version 27: the 2-for-1's quick shot doesn't reset
       st.pb.plays++;
       // Conflict: the call doesn't suit him -> Basketball IQ / Discipline check
       if (fit < PLAYBOOK.clashBelow) {
@@ -2375,23 +2465,26 @@
     if (st.v >= 24) st.ctx.dv = null;                    // version 24: set by narrate's defensive actions for this shot only
     var ctx = { transition: st.ctx.transition, lateClock: opts.lateClock, putback: putbackIdx != null, heave: opts.heave,
       early: st.v >= 25 && !!st.ctx.early, strip: st.v >= 25 && !!st.ctx.strip };   // version 25: early offense; a strip's shot at the rim
+    if (st.v >= 27) { ctx.buzz = opts.buzz || null; ctx.hunt = !!opts.hunt; if (ctx.buzz) ctx.transition = false; }   // version 27: the last trip's look; the 2-for-1's early shot
     st.ctx.strip = false;
     var leakFrom = st.v >= 26 && st.ctx.leak != null ? st.ctx.leak : null;           // version 26: the breakaway off the foul game's long outlet
     st.ctx.leak = null; if (leakFrom != null) ctx.leak = true;
     // version 2: the two-stage pipeline picks the shooter and the look (putbacks and heaves skip it)
-    var plan = st.v >= 2 && putbackIdx == null && !opts.heave ? runPlay(st, t, ctx) : null;
-    var shIdx = plan ? plan.shooter : putbackIdx != null ? putbackIdx : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return usage(st, t, st.on[t][s]); })];
+    var plan = st.v >= 2 && putbackIdx == null && !opts.heave && !ctx.buzz ? runPlay(st, t, ctx) : null;
+    var shIdx = ctx.buzz ? opts.shooter : plan ? plan.shooter : putbackIdx != null ? putbackIdx : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return usage(st, t, st.on[t][s]); })];
     var sh = plr(st, t, shIdx);
     if (plan) { ctx.style = plan.style; ctx.penalty = plan.penalty; ctx.foulBoost = plan.foulBoost; ctx.forced = plan.forced; }
-    var zone = ctx.leak ? 'rim' : plan ? plan.zone : chooseZone(st, t, sh, ctx);
+    if (ctx.hunt) ctx.penalty = (ctx.penalty || 0) + TwoF().PENALTY.hunt;
+    if (ctx.buzz) ctx.penalty = (ctx.penalty || 0) + TwoF().PENALTY[ctx.buzz];
+    var zone = ctx.leak ? 'rim' : ctx.buzz ? buzzZone(st, t, sh, ctx.buzz) : plan ? plan.zone : chooseZone(st, t, sh, ctx);
     var loc = shotLocation(st, zone);
     var passer = null, type;
     if (st.v >= 9) {
       // version 9: the look first (a lob is a designed play), then whether a pass created it
-      ctx.alley = zone === 'rim' && !ctx.putback && !ctx.heave && !ctx.transition && !(plan && plan.forced) && chance(st, P.assisted.rim * ASSIST.lob * lobFactor(st, sh) * tz(st, 'ast'));
+      ctx.alley = zone === 'rim' && !ctx.putback && !ctx.heave && !ctx.buzz && !ctx.transition && !(plan && plan.forced) && chance(st, P.assisted.rim * ASSIST.lob * lobFactor(st, sh) * tz(st, 'ast'));
       if (st.v >= 16) ctx.kick = !!(plan && plan.kickFrom != null && plan.kickFrom !== shIdx && st.on[t].indexOf(plan.kickFrom) !== -1);
-      type = shotType(st, sh, loc, ctx);
-      passer = creditedPasser(st, t, shIdx, sh, zone, type, plan, ctx);
+      type = ctx.buzz ? buzzType(st, sh, zone, ctx.buzz) : shotType(st, sh, loc, ctx);
+      passer = ctx.buzz ? (ASSIST.fromPass.test(type) ? opts.passer : null) : creditedPasser(st, t, shIdx, sh, zone, type, plan, ctx);
       if (ctx.leak) passer = leakFrom;                                              // the long outlet set it up
     } else {
     // potential assist decided before the shot (passer exists)
@@ -2413,7 +2506,7 @@
     // end the possession here on a deflection, or make the shot harder if the offense recovered
     st.ctx.sq = null;
     if (!ctx.putback) {
-      var dfl = narrate(st, { end: 'shot', shooter: shIdx, passer: passer, type: type, zone: zone, heave: opts.heave,
+      var dfl = narrate(st, { end: 'shot', shooter: shIdx, passer: ctx.buzz ? opts.passer : passer, type: type, zone: zone, heave: opts.heave || !!ctx.buzz, buzz: ctx.buzz,
         quality: st.v >= 23 ? function (info) { return shotQuality(st, t, shIdx, zone, type, ctx, plan, info); } : null });
       if (dfl && 'end' in dfl) { st.ctx.sq = null; return dfl.end; }
       if (dfl) ctx.penalty = (ctx.penalty || 0) + dfl.penalty;
@@ -2486,6 +2579,7 @@
       if (passer != null) { st.stats[t][passer].ast++; assistKey = key(t, passer); astVal = st.stats[t][passer].ast; }
       addPoints(st, t, value, shIdx, { paint: loc.d <= 8 });
       emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), p2: assistKey, st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 1, pts: value, v: s.pts, v2: astVal, k: fouled ? 'and-one' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined, hd: dv && dv.hd != null ? key(d, dv.hd) : undefined });
+      if (st.v >= 27 && TwoF()) { var fl27 = TwoF().flight(st.clock, function () { return rand(st); }); if (fl27 != null) run(st, Math.min(st.clock, fl27)); }   // version 27: the ball in the air late in a period
       if (fouled) {
         personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
         substitutions(st, d, 'foul');
