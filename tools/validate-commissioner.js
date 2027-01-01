@@ -386,7 +386,8 @@ console.log('J) player events and discipline (PR3)');
   while (teamGames().length < before + 5 && d < 30) { G.advanceDay(s); d++; }
   var after = teamGames().slice(before), x = Su.list(s, sp.id)[0];
   ok(after.length >= 5 && after.slice(0, 3).every(function (g) { return !played(g); }) && x.status === 'served' && x.served === 3 && x.gameIds.length === 3 && x.endDate === after[2].date, 'he sits out exactly his team’s next 3 games, then the suspension is served');
-  ok(after.slice(3).some(played) && !I.isOut(s, sp), 'and he plays again afterwards');
+  // (he can be hurt in a game after it, so out only by a new injury still counts as back)
+  ok(after.slice(3).some(played) && (!I.isOut(s, sp) || !!(sp.injury && sp.injury.source === 'game')), 'and he plays again afterwards');
   ok(D.validateDynasty(s).valid, 'the save validates after the games');
   // a free agent serves nothing until he signs; lift
   var fa = s.freeAgents[0];

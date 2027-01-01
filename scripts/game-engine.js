@@ -82,6 +82,9 @@
    Version 29 defense that spends the clock (scripts/defense-press.js): press (tm offense, p1 the defender,
      p2 the ball handler, k 'bleed' (ball pressure on the bring-up) | 'reset' (the first action walled off)),
      in the play-by-play chain after the bring-up; the possession ran that much longer.
+   Version 30 zone defense (scripts/zone-defense.js): zdef (tm offense, k '2-3' | '3-2' | '1-3-1' when the defense
+     goes into its zone, 'man' when it comes out), at the start of the trip that changes; a shot
+     / shotFouled on a zone trip carries zn 1.
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
@@ -108,11 +111,12 @@
     function () { return node ? require('./foul-game.js') : root.HDFoulGame; },
     function () { return node ? require('./two-for-one.js') : root.HDTwoForOne; },
     function () { return node ? require('./foul-up3.js') : root.HDFoulUp3; },
-    function () { return node ? require('./defense-press.js') : root.HDDefensePress; }
+    function () { return node ? require('./defense-press.js') : root.HDDefensePress; },
+    function () { return node ? require('./zone-defense.js') : root.HDZoneDefense; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF, Up3, DPress) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF, Up3, DPress, ZoneD) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -348,7 +352,12 @@
   //    trips × 0.96 keep league possessions. Box-outs replace v24's flat ×1.12 after help: the helper at the
   //    rim, the defender who rotated and the one who closed out hard (a heavily contested jumper) lose
   //    defensive-rebound weight. v26's breakaway layup (nobody caught up) is never a shooting foul. Versions 1–28 replay unchanged.
-  var VERSION = 29;
+  // 30: zone defense (scripts/zone-defense.js; the coach's habit from HDCoaches.zoneDefense, in the snapshot). Each fresh
+  //    half-court trip may be played in zone (the coach's rate, more against poor shooters, less late in a close game, in
+  //    stretches); a zone trip reads the 'zone' scheme wherever the man scheme is read (shot quality, switching, screen
+  //    coverage, help, doubles, denial, v29's reset), has no v29 bleed, shifts the play call and shot choice to threes
+  //    and mid-range, and its misses are rebounded by the offense more (× 1.12). Versions 1–29 replay unchanged.
+  var VERSION = 30;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -617,6 +626,8 @@
         if (coach && Coaches().defenseSystem) {                                                      // version 23: scheme and the two tactical ratings
           base.dsys = Coaches().defenseSystem(coach).key; base.datt = coach.attributes.defense; base.oatt = coach.attributes.offense;
         }
+        if (coach && Coaches().zoneDefense) { var zd = Coaches().zoneDefense(coach); base.zone = { rate: zd.rate, kind: zd.kind }; }   // version 30
+
         return base;
       })(),
       players: order.map(function (p, i) {
@@ -951,6 +962,7 @@
       mid: prof.shots.mid * 0.55, long: prof.shots.mid * 0.45, three: prof.shots.three * 1.35 };
     if (opts.lateClock) { w.long *= 1.4; w.three *= 1.3; w.rim *= 0.7; }
     if (st.v >= 21) w.three *= P.v21.three;
+    if (st.v >= 30 && st.ctx.zone && !opts.putback && !opts.transition && ZoneD()) ZoneD().shots(w);   // version 30: against a zone
     if (st.tz) { w.__base3 = w.three / (w.rim + w.close + w.mid + w.long + w.three); shapeShots(st, w, ['rim', 'close'], ['mid', 'long']); }
     var z = pickWeighted(st, Object.keys(w), function (k) { return w[k]; });
     if (z === 'three') {
@@ -1081,7 +1093,7 @@
   /* --- free throws, rebounds, fouls ------------------------------------------------------- */
 
   function freeThrows(st, t, shIdx, n, label) {
-    st.ctx.box = null;                                                                 // version 29: free-throw rebounds are lined up, not boxed out on a release
+    st.ctx.box = null; st.ctx.zoneReb = false;                                         // version 29: free-throw rebounds are lined up, not boxed out on a release
     // version 21: a player ejected before his free throws (a double technical with the fouler)
     // doesn't shoot them: the substitute who replaced him does (else the best shooter on the floor)
     if (st.v >= 21 && st.out[t][shIdx]) {
@@ -1121,7 +1133,8 @@
       return { team: tt, idx: null };
     }
     var box = st.v >= 29 && st.ctx.box && !(opt && opt.imiss) ? st.ctx.box : null;   // version 29: defenders out of box-out position on this shot
-    st.ctx.box = null;
+    var zreb = st.v >= 30 && st.ctx.zoneReb && !(opt && opt.imiss);                    // version 30: a zone trip's miss: nobody had a man to box out
+    st.ctx.box = null; st.ctx.zoneReb = false;
     function bw(side, i) { return box && side !== t && box[i] != null ? box[i] : 1; }
     function strength(side, offense) {
       return st.on[side].reduce(function (s, i) { var p = plr(st, side, i); return s + (offense ? attr(p, 'offensiveRebounding') * (0.6 + ten(p, 'crashGlass') / 120) : attr(p, 'defensiveRebounding') * (0.6 + ten(p, 'boxOut') / 120) * bw(side, i)); }, 0);
@@ -1129,6 +1142,7 @@
     var o = strength(t, true), dd = strength(1 - t, false);
     var orbP = opt && opt.imiss ? Up3().orb(o, dd) : clamp(P.orb * Math.pow(o / dd, 1.4), 0.12, 0.4);   // version 28: an intentional miss
     if (st.v >= 24 && st.ctx.helpOrb) { orbP *= DefA().CONFIG.helpOrb; st.ctx.helpOrb = false; }   // version 24: the helper left a man unboxed
+    if (zreb) orbP = clamp(orbP * ZoneD().CONFIG.orb, 0, 0.5);
     if (tzOn(st, 'orb')) orbP = clamp(orbP * tz(st, 'orb'), 0, 0.9);                // league offensive rebounding (the rest are defensive)
     var side = chance(st, orbP) ? t : 1 - t;
     var off = side === t;
@@ -1559,7 +1573,7 @@
         var dB = def(B), dS = def(S);
         nx.scr[B] = 0;
         var swP = M.switchChance(defM(st, d, dB), defM(st, d, dS));
-        if (st.v >= 23 && SQ()) { var sch = SQ().SCHEMES[(st.teams[d].coach || {}).dsys]; if (sch) swP = Math.min(0.95, swP * sch.switchMult); }   // version 23: the scheme
+        if (st.v >= 23 && SQ()) { var sch = SQ().SCHEMES[schemeOf(st, d)]; if (sch) swP = Math.min(0.95, swP * sch.switchMult); }   // version 23: the scheme
         if (!chance(st, swP)) return;
         nx.scr[B] = 1;
         var tmp = mx[sB] != null ? mx[sB] : sB;
@@ -1601,9 +1615,11 @@
   }
   // how much the defense has to worry about this scorer: usage against the floor (≈1) and tonight's points
   function threat(st, t, i) { return usage(st, t, i) + Math.max(0, st.stats[t][i].pts - 15) / 30; }
+  // the defense's scheme on this trip: its coach's man scheme, or 'zone' on a version 30 zone trip
+  function schemeOf(st, d) { return st.v >= 30 && st.ctx.zone ? 'zone' : (st.teams[d].coach || {}).dsys; }
   function defensePass(st, z, chain, mxAt, o, brk) {
     var DA = DefA(), C = DA.CONFIG, t = z.t, d = 1 - t, S = o.shooter, sk = key(t, S), five = st.on[d];
-    var sys = (st.teams[d].coach || {}).dsys, scheme = SQ() && SQ().SCHEMES[sys] ? sys : 'balanced';
+    var sys = schemeOf(st, d), scheme = SQ() && SQ().SCHEMES[sys] ? sys : 'balanced';
     var T = o.type || '', sDrive = o.zone === 'rim' || o.zone === 'close' || /driving|floater|running/.test(T);
     var out = [], at = [], dm = [], dt = [], hold = null, pend = {}, pendTrap = {}, denied = false, dueled = {}, lastAct = {}, lastBig = -1, pendCover = null;
     var info = { dx: 0, minQ: 0, maxQ: 3, kick: false, rot: undefined, rotBy: null, help: false, hd: null, tback: undefined, back: null, duelS: false };
@@ -1941,6 +1957,7 @@
     st.shotClock = st.ctx.keepShotClock ? st.shotClock : st.rules.shotClock;
     var TF = st.v >= 27 ? TwoF() : null, E27 = st.ctx.entry || { k: 'dead' };
     st.ctx.keepShotClock = false;
+    if (st.v >= 30) st.ctx.zone = false;                                              // version 30: decided below, per trip
     var resume = st.ctx.resume; st.ctx.resume = null;
     var front = st.v >= 7 && st.ctx.entry && st.ctx.entry.front;   // version 7: advanced by a timeout — no bring-up   // version 6: the seconds the play had left when a deflection stopped it
     var pace = offTeam.coach.pace || 98;
@@ -1959,6 +1976,18 @@
     if (buzz === 'catch' || buzz === 'tip') { bz = buzzPlayers(st, t, buzz, E27); holder = bz.shooter; }
     var handler = holder != null ? holder : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { var p = plr(st, t, st.on[t][s]); return (ten(p, 'pnrHandler') + 20) * (p.pos === 'PG' ? 1.6 : 1); })];
     narrateStart(st, t, handler);
+    if (st.v >= 30) {
+      // version 30: zone or man on this trip (scripts/zone-defense.js) — fresh half-court trips only
+      var zc = (st.teams[d].coach || {}).zone;
+      if (ZoneD() && zc && !buzz && !st.ctx.transition && !early && resume == null && !st.ctx.second && st.pz) {
+        st.zoneOn = st.zoneOn || [0, 0];
+        var lead30 = st.score[t] - st.score[d], late30 = st.period >= st.rules.periods && st.clock <= 120 && Math.abs(lead30) <= 6;
+        var sp30 = st.on[t].reduce(function (a, i) { return a + eff(st, t, i, 'threePoint'); }, 0) / 5;
+        var zn = chance(st, ZoneD().chance({ rate: zc.rate, spacing: sp30, late: late30, prev: !!st.zoneOn[d] }));
+        if (zn !== !!st.zoneOn[d]) emit(st, { t: 'zdef', tm: t, p1: null, p2: null, k: zn ? zc.kind : 'man' });   // at the start of the trip
+        st.zoneOn[d] = zn ? 1 : 0; st.ctx.zone = zn;
+      }
+    }
     if (buzz === 'expire') {                                  // version 27: inbounded in the backcourt under 0.3 s — no legal shot
       emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'expire' });
       st.pz = null; run(st, st.clock);
@@ -1986,12 +2015,12 @@
       var DPr = DPress(), mn29 = guard(st, t, handler), pr29 = [];
       if (mn29 != null) {
         var dp29 = plr(st, d, mn29), hp29 = plr(st, t, handler);
-        if (chance(st, DPr.bleed({ pd: eff(st, d, mn29, 'perimeterDefense'), steal: eff(st, d, mn29, 'steal'), speed: eff(st, d, mn29, 'speed'), agility: eff(st, d, mn29, 'agility'),
+        if (!(st.v >= 30 && st.ctx.zone) && chance(st, DPr.bleed({ pd: eff(st, d, mn29, 'perimeterDefense'), steal: eff(st, d, mn29, 'steal'), speed: eff(st, d, mn29, 'speed'), agility: eff(st, d, mn29, 'agility'),
             pressure: ten(dp29, 'onBallPressure'), energy: st.energy[d][mn29], aware: (ment(dp29, 'defConsistency') + ment(dp29, 'iq')) / 2 },
             { bh: eff(st, t, handler, 'ballHandling'), speed: eff(st, t, handler, 'speed'), iq: ment(hp29, 'iq'), clutch: ment(hp29, 'clutch') }))) {
           dur += DPr.secs('bleed', rand(st)); pr29.push({ k: 'bleed', d: mn29, h: handler });
         }
-        var sys29 = (st.teams[d].coach || {}).dsys, sch29 = SQ() && SQ().SCHEMES[sys29] ? sys29 : 'balanced';
+        var sys29 = schemeOf(st, d), sch29 = SQ() && SQ().SCHEMES[sys29] ? sys29 : 'balanced';
         if (DefA() && chance(st, DPr.reset(DefA().duel(oView(st, t, handler), dView(st, d, mn29)).contain, sch29))) {
           dur += DPr.secs('reset', rand(st)); pr29.push({ k: 'reset', d: mn29, h: handler });
         }
@@ -2322,6 +2351,7 @@
       if (ctx.hunt) w[k] *= TwoF().PLAY[k];                                        // version 27: the 2-for-1's quick shot
     });
     if (st.v >= 21) w.three *= P.v21.three;     // version 21: more threes (NBA share)
+    if (st.v >= 30 && st.ctx.zone && !ctx.transition && ZoneD()) ZoneD().plays(w);   // version 30: against a zone
     if (st.tz) { w.__base3 = w.three / (w.three + w.rim + w.post + w.mid); shapeShots(st, w, ['rim', 'post'], ['mid']); }   // league shot selection
     var play = pickWeighted(st, PLAYS, function (k) { return w[k]; });
     var slots = [0, 1, 2, 3, 4].filter(function (sl) { return st.on[t][sl] !== exclude; });
@@ -2504,7 +2534,7 @@
       aware: avg(five, function (i) { var p = plr(st, d, i); return (ment(p, 'defConsistency') + ment(p, 'iq')) / 2; }),
       energy: avg(five, function (i) { return st.energy[d][i]; }),
       morale: avg(five, function (i) { var p = plr(st, d, i); return typeof p.mo === 'number' ? p.mo : 60; }),
-      coach: typeof cd.datt === 'number' ? cd.datt : 50, scheme: cd.dsys || 'balanced' };
+      coach: typeof cd.datt === 'number' ? cd.datt : 50, scheme: schemeOf(st, d) || 'balanced' };
     var off = { creation: creation(sh), iq: ment(sh, 'iq'), spacing: avg(mates, function (i) { return eff(st, t, i, 'threePoint'); }),
       passing: passingFactor(st, t, mates), move: co.move == null ? 0.5 : co.move, coach: typeof co.oatt === 'number' ? co.oatt : 50 };
     var A = P.v21.attention, share = g === 'inside' ? usage(st, t, shIdx) : 0;
@@ -2627,6 +2657,7 @@
     if (st.v >= 29 && ctx.leak) fouled = false;                                         // version 29: nobody caught the breakaway, so nobody fouls it (the draw stays)
     var defIdx = guard(st, t, shIdx);
     if (st.v >= 29 && DPress()) st.ctx.box = DPress().box(dv, zone === 'rim' || zone === 'close', sq && sq.q, defIdx);   // version 29: who is out of box-out position
+    var zn30 = st.v >= 30 && st.ctx.zone ? 1 : undefined; st.ctx.zoneReb = !!zn30;   // version 30: a zone trip's shot
     var u3x = null;
     if (ctx.up3 != null) { fouled = true; defIdx = ctx.up3; u3x = { u3: 1 }; }         // version 28: the fouler who came too late
     // version 8: one defensive reaction that follows from what actually happened (before the shot line)
@@ -2651,7 +2682,7 @@
       personalFoul(st, d, defIdx, 'shooting', key(t, shIdx), u3x);
       st.ctx.deferTech = false;
       substitutions(st, d, 'foul');
-      emit(st, { t: 'shotFouled', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined,
+      emit(st, { t: 'shotFouled', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined, zn: zn30,
         hd: dv && dv.hd != null ? key(d, dv.hd) : undefined });
       if (st.ctx.pendTech) { var ptq = st.ctx.pendTech; st.ctx.pendTech = null; technical(st, ptq); }
       var lastMiss = freeThrows(st, t, shIdx, value);
@@ -2663,7 +2694,7 @@
       var assistKey = null, astVal = null;
       if (passer != null) { st.stats[t][passer].ast++; assistKey = key(t, passer); astVal = st.stats[t][passer].ast; }
       addPoints(st, t, value, shIdx, { paint: loc.d <= 8 });
-      emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), p2: assistKey, st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 1, pts: value, v: s.pts, v2: astVal, k: fouled ? 'and-one' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined, hd: dv && dv.hd != null ? key(d, dv.hd) : undefined });
+      emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), p2: assistKey, st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 1, pts: value, v: s.pts, v2: astVal, k: fouled ? 'and-one' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined, hd: dv && dv.hd != null ? key(d, dv.hd) : undefined, zn: zn30 });
       if (st.v >= 27 && TwoF()) { var fl27 = TwoF().flight(st.clock, function () { return rand(st); }); if (fl27 != null) run(st, Math.min(st.clock, fl27)); }   // version 27: the ball in the air late in a period
       if (fouled) {
         personalFoul(st, d, defIdx, 'shooting', key(t, shIdx), u3x);
@@ -2673,7 +2704,7 @@
       }
       return changePossession(st, t, { made: true });
     }
-    emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 0, pts: 0, v: s.pts, k: blocked ? 'blocked' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined, hd: dv && dv.hd != null ? key(d, dv.hd) : undefined });
+    emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 0, pts: 0, v: s.pts, k: blocked ? 'blocked' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined, hd: dv && dv.hd != null ? key(d, dv.hd) : undefined, zn: zn30 });
     if (blocked) {
       var blk = bk ? st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { return bk.c[sl]; })]
         : st.on[d][pickWeighted(st, [0, 1, 2, 3, 4], function (sl) { var p = plr(st, d, st.on[d][sl]); return Math.pow(attr(p, 'blocks') / 50, 2.4) * (0.4 + ten(p, 'helpBlock') / 70); })];

@@ -8,7 +8,8 @@
                                  brk: chance of a defensive breakdown, kinds: { kind: weight } }
      makeEdge(group, q)     -> the make-chance change for that contest level
      blockFactor(q) / foulFactor(q)   contest level × block / shooting-foul chance
-     SCHEMES                the coaches' defensive schemes (HDCoaches.defenseSystem picks one)
+     SCHEMES                the coaches' defensive schemes (HDCoaches.defenseSystem picks one); 'zone' is a zone trip
+                            (engine version 30, scripts/zone-defense.js), never a coach's identity
      LEVELS                 ['wide open', 'open', 'contested', 'heavily contested']
      tally(events)          one finished game's defensive tallies (opponent attempts / makes by shot
                             group and level, per team); summary(tally) the numbers the Stats section,
@@ -60,7 +61,11 @@
     perimeter: { name: 'Protect the Perimeter', inside: -0.15, mid: 0.05, three: 0.3, drive: -0.25, kick: 0.1, catch: 0.1, screen: 0, iso: 0, switchMult: 1.1, brk: { drive: 1.5 } },
     help:      { name: 'Aggressive Help', inside: 0.1, mid: 0, three: -0.05, drive: 0.3, kick: -0.35, catch: -0.05, screen: 0, iso: 0.25, switchMult: 1, brk: { help: 1.8 } },
     home:      { name: 'Stay Home on Shooters', inside: -0.15, mid: 0, three: 0.15, drive: -0.3, kick: 0.25, catch: 0.3, screen: 0, iso: -0.1, switchMult: 1, brk: { drive: 1.4, help: 0.5 } },
-    switch:    { name: 'Switch-Heavy', inside: 0, mid: 0, three: 0, drive: 0, kick: 0, catch: 0, screen: 0.35, iso: 0, switchMult: 1.7, brk: { screen: 0.4, switch: 1.3 }, mismatch: 1.3 }
+    switch:    { name: 'Switch-Heavy', inside: 0, mid: 0, three: 0, drive: 0, kick: 0, catch: 0, screen: 0.35, iso: 0, switchMult: 1.7, brk: { screen: 0.4, switch: 1.3 }, mismatch: 1.3 },
+    // engine version 30: a zone trip (scripts/zone-defense.js), never a coach's man identity. onBall scales the matched defender's
+    // weight; vsSpace / vsPass open the perimeter looks further by the offense's spacing (Three Point, ref 60) and passing (ref 1)
+    zone:      { name: 'Zone', inside: 0.42, mid: -0.18, three: -0.2, drive: 0.35, kick: -0.3, catch: -0.22, screen: 0.3, iso: 0.35, switchMult: 0, brk: { closeout: 1.5, help: 0.6 },
+      mismatch: 0.35, onBall: 0.55, vsSpace: 0.4, vsPass: 0.18 }
   });
 
   var CONFIG = {
@@ -96,7 +101,7 @@
   function assess(look, off, def) {
     var C = CONFIG, g = group(look.zone), S = SCHEMES[def.scheme] || SCHEMES.balanced, W = C.def, O = C.off, L = C.look;
     // the defense: positive is tighter
-    var D = W.onBall * (n(def.onBall, 60) - 62) / 14 + W.unit * (n(def.unit, 60) - 61) / 9 +
+    var D = W.onBall * (S.onBall != null ? S.onBall : 1) * (n(def.onBall, 60) - 62) / 14 + W.unit * (n(def.unit, 60) - 61) / 9 +
       (g === 'inside' || look.drive ? W.help * (n(def.rim, 60) - 64) / 12 : 0) +
       W.aware * (n(def.aware, 52) - 53) / 9 + W.energy * (n(def.energy, 85) - 85) / 15 +
       W.comm * (n(def.coach, 50) - 50) / 25 + W.morale * (n(def.morale, 60) - 60) / 20;
@@ -127,6 +132,8 @@
     if (look.catchShoot) sc += S.catch;
     if (look.offScreen) sc += S.screen;
     if (look.iso) sc += S.iso;
+    if (S.vsSpace && g === 'three') sc -= S.vsSpace * (n(off.spacing, 60) - 60) / 10;                 // version 30: a zone against shooters
+    if (S.vsPass && (look.kick || look.catchShoot)) sc -= S.vsPass * (n(off.passing, 1) - 1) / 0.25;   // …and against ball movement
     var x = C.base[g] + C.scale.def * D - C.scale.off * Of + c + sc;
     var cum = C.cuts.map(function (k) { return sig(k - x); });
     var p = [cum[0], cum[1] - cum[0], cum[2] - cum[1], 1 - cum[2]];

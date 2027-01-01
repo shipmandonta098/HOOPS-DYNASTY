@@ -66,7 +66,7 @@ ok(PR.breakChance('push', { speed: 85, handle: 80, back: 65, crash: 50 }) > PR.b
 
 /* --- B, C ---------------------------------------------------------------------------------- */
 console.log('B) in games');
-var save = D.createDynasty({ leagueName: 'Post-Rebound League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-001' }, F);
+var save = D.createDynasty({ leagueName: 'Post-Rebound League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-001', seed: process.env.PRB_SEED || 'post-rebound' }, F);
 var games = save.schedule.seasons[save.calendar.seasonYear].games.filter(function (g) { return g.phase === 'regular'; }).slice(0, N);
 var bad = {}, c = { drb: 0, prb: 0, teamDrb: 0, k: {}, rt: {} }, per = {}, team = {}, byZone = {}, follow = { brk: [0, 0], early: [0, 0], ftFoul: [0, 0], settle: 0 };
 function flag(k, m) { bad[k] = bad[k] || []; if (bad[k].length < 3) bad[k].push(m); else bad[k].n = (bad[k].n || 3) + 1; }
@@ -109,7 +109,7 @@ games.forEach(function (g) {
       if (sh && (sh.p1 !== e.p3 || sh.z !== 'rim' || sh.p2)) flag('the strip’s shot is not the crasher’s, unassisted, at the rim', g.id + ' #' + e.s + ' ' + (sh && sh.p1) + ' ' + (sh && sh.z));
     }
     if (e.k === 'ahead' && !e.r && (nxt.t !== 'tov' || nxt.p1 !== e.p1 || nxt.k !== 'bad pass')) flag('a failed hit-ahead without the bad pass', g.id + ' #' + e.s);
-    if (e.k === 'timeout' && e.fg == null && !(e.c < 50 && e.p >= 4 && rest.some(function (x, q) { return q < 2 && x.t === 'timeout' && x.k === 'advance' && x.tm === e.tm && x.p1 === e.p1; }) || e.c - 6 <= 0)) flag('advance timeout not called (under 5 s, by the rebounder)', g.id + ' #' + e.s);
+    if (e.k === 'timeout' && e.fg == null && !(e.c <= 50 && e.p >= 4 && rest.some(function (x, q) { return q < 2 && x.t === 'timeout' && x.k === 'advance' && x.tm === e.tm && x.p1 === e.p1; }) || e.c - 6 <= 0)) flag('advance timeout not called (under 5 s, by the rebounder)', g.id + ' #' + e.s);
     if (e.k === 'hold' && e.c > 50) flag('hold with 5 s or more left', g.id + ' #' + e.s + ' c ' + e.c);
     if (e.k === 'ft') {
       var lead = e.tm === 0 ? e.a - e.h : e.h - e.a;

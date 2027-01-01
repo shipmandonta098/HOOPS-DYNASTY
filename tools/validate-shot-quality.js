@@ -322,7 +322,7 @@ L0.save.teams.forEach(function (t) {
 });
 ok(all, 'I every head coach has a scheme (deterministic), and the game snapshot carries it with the coach\u2019s Defensive Scheme / IQ');
 var anyKeys = {}; leagues.forEach(function (Lg) { Object.keys(Lg.save.coaches.items || {}).forEach(function (id) { anyKeys[C.defenseSystem(Lg.save.coaches.items[id]).key] = 1; }); });
-ok(Object.keys(SQ.SCHEMES).every(function (k) { return anyKeys[k]; }), 'I all six schemes exist among the leagues\u2019 coaches (head coaches: ' + Object.keys(keys).map(function (k) { return SQ.SCHEMES[k].name + ' ' + keys[k]; }).join(', ') + ')');
+ok(Object.keys(SQ.SCHEMES).every(function (k) { return k === 'zone' || anyKeys[k]; }), 'I all six schemes exist among the leagues\u2019 coaches (head coaches: ' + Object.keys(keys).map(function (k) { return SQ.SCHEMES[k].name + ' ' + keys[k]; }).join(', ') + ')');
 
 console.log((fails ? fails + ' of ' + checks + ' checks FAILED' : checks + ' checks, all passed') + ' (' + Math.round((Date.now() - t0) / 1000) + ' s)');
 process.exit(fails ? 1 : 0);

@@ -18,7 +18,8 @@
                 On a bleed the trip takes 1.5–3.0 s longer.
      reset()    the offense's first action is walled off and it has to reset: the
                 version 24 duel's contain chance (the same odds the play-by-play's
-                duel uses) × a share by the coach's scheme. On a reset the trip
+                duel uses) × a share by the coach's scheme (a zone trip, version 30:
+                0.5, the ball swings; no bleed on a zone trip: nobody picks up the handler). On a reset the trip
                 takes 2.5–4.0 s longer.
                 Both only lengthen the possession before its shot is chosen: a trip
                 pushed up against the shot clock becomes a late-clock shot (the
@@ -49,7 +50,7 @@
 
   var CONFIG = Object.freeze({
     bleed: { base: -2.3, d: 0.75, off: 0.75, span: 14, pressure: 0.6, energy: 0.35, aware: 0.25, min: 0.02, max: 0.3, secs: [1.5, 3] },
-    reset: { share: { balanced: 0.35, paint: 0.3, perimeter: 0.4, help: 0.3, home: 0.45, switch: 0.45 }, max: 0.35, secs: [2.5, 4] },
+    reset: { share: { balanced: 0.35, paint: 0.3, perimeter: 0.4, help: 0.3, home: 0.45, switch: 0.45, zone: 0.5 }, max: 0.35, secs: [2.5, 4] },
     box: { help: 0.45, rotate: 0.6, closeout: 0.75 }
   });
   var HALF_COURT = 0.95;
