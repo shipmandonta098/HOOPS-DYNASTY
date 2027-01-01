@@ -26,7 +26,8 @@
 
    Effects (single place): gameModifiers() for the game engine,
    offenseSystem() / defenseSystem() for the engine's play calling and shot
-   contests (defenseSystem: engine version 23, scripts/shot-quality.js),
+   contests (defenseSystem: engine version 23, scripts/shot-quality.js; zoneDefense: engine
+   version 30, scripts/zone-defense.js),
    progressionMultiplier() for development, scoutingError() for scouting,
    moraleFactor() / rotationSize() / rotationOrder() used by morale today,
    lobbying() for front-office requests.
@@ -431,6 +432,29 @@
     return { key: best, name: DEF_NAMES[best] };
   }
 
+  /**
+   * Zone defense (engine version 30): how often his team plays zone in the half court, from who
+   * he is (the rules of a zone trip live in scripts/zone-defense.js; this only sizes the habit).
+   * About one coach in seven is a zone coach (zone on a fifth to a third of half-court trips at
+   * baseline); the rest go to it rarely (1–6%). A Bigs specialty and a slow pace lean to it; a
+   * Perimeter Defense specialty and a fast pace away from it; a strong defensive mind plays it more
+   * when he does. The look (2-3, 3-2, 1-3-1) is a stable personal pick (its own hash).
+   * -> { rate (0..1, half-court trips at baseline), kind: '2-3' | '3-2' | '1-3-1', label: 'Often' | 'Sometimes' | 'Rarely' }
+   */
+  function zoneDefense(c) {
+    if (!c || !c.attributes || !c.id) return { rate: 0.03, kind: '2-3', label: 'Rarely' };
+    var a = c.attributes, sp = c.specialty, h = 2166136261 ^ 0x2f;                 // FNV-1a with a finalizer: coach ids differ by a digit or two
+    for (var i = 0; i < c.id.length; i++) h = Math.imul(h ^ c.id.charCodeAt(i), 16777619) >>> 0;
+    h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0; h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0; h ^= h >>> 16; h >>>= 0;
+    var zoneCoach = h % 100 < 14;
+    var rate = zoneCoach ? 0.18 + (h % 7) * 0.025 : 0.01 + (h % 6) * 0.01;
+    var lean = (sp === 'post' ? 0.3 : 0) - (sp === 'defense' ? 0.2 : 0) - (typeof a.pace === 'number' ? (a.pace - 50) / 50 * 0.25 : 0) +
+      (zoneCoach && typeof a.defense === 'number' ? (a.defense - 50) / 50 * 0.15 : 0);
+    rate = Math.max(0.005, Math.min(0.4, rate * (1 + lean)));
+    var k = (h >>> 7) % 10, kind = k < 6 ? '2-3' : k < 8 ? '3-2' : '1-3-1';
+    return { rate: Math.round(rate * 1000) / 1000, kind: kind, label: rate >= 0.15 ? 'Often' : rate >= 0.05 ? 'Sometimes' : 'Rarely' };
+  }
+
   function rotationSize(c) {
     if (!c) return 9;
     var r = c.attributes.rotation;
@@ -559,7 +583,7 @@
     VERSION: VERSION, ATTRIBUTES: ATTRIBUTES, KEYS: KEYS, GROUPS: GROUPS, SPECIALTIES: SPECIALTIES,
     ensure: ensure, newCoachRecord: newCoach, get: get, forTeam: forTeam, available: available, overall: overall, fullName: fullName,
     coachingInterest: coachingInterest, considerCoaching: considerCoaching, hire: hire,
-    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, defenseSystem: defenseSystem, lateGame: lateGame, garbageTime: garbageTime, timeoutAggression: timeoutAggression, progressionMultiplier: progressionMultiplier,
+    gameModifiers: gameModifiers, rotationSize: rotationSize, offenseSystem: offenseSystem, defenseSystem: defenseSystem, zoneDefense: zoneDefense, lateGame: lateGame, garbageTime: garbageTime, timeoutAggression: timeoutAggression, progressionMultiplier: progressionMultiplier,
     scoutingError: scoutingError, minutesScore: minutesScore, moraleFactor: moraleFactor, streakBuffer: streakBuffer,
     lobbying: lobbying, styleLabel: styleLabel, summary: summary, isValid: isValid
   };

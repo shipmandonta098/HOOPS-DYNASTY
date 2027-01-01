@@ -48,7 +48,8 @@
       perimeter: { over: 4, under: 0.5, drop: 1, hedge: 2.2, trap: 1.2 },
       help:      { over: 2.2, under: 0.8, drop: 1.2, hedge: 2.6, trap: 2.6 },
       home:      { over: 3.5, under: 0.8, drop: 2.4, hedge: 0.8, trap: 0.4 },
-      switch:    { over: 3, under: 1, drop: 1, hedge: 1.5, trap: 0.8 }
+      switch:    { over: 3, under: 1, drop: 1, hedge: 1.5, trap: 0.8 },
+      zone:      { over: 0.6, under: 1.6, drop: 6, hedge: 0.4, trap: 0.25 }      // version 30: a zone trip drops the big, goes under
     },
     // navigating a screen: base (logit) by coverage
     nav: { over: 0.45, under: 1.4, drop: 0.7, hedge: 0.55, chase: 0.35 },
@@ -63,13 +64,13 @@
     trap: { clean: { shooter: -0.55, roller: -0.3, defl: 1.4 }, messy: { shooter: -0.2, roller: -0.1, defl: 3 } },
     duel: { scale: 8, beat: 1.1, contain: 0.7, pressure: 0.4,
       effect: { beaten: -0.5, separation: -0.45, contain: 0.4, cutoff: 0.4, pressure: 0.4 }, pressureDefl: 1.6, pressureFrom: 58 },
-    help: { base: { balanced: 0.4, paint: 0.55, perimeter: 0.3, help: 0.65, home: 0.2, switch: 0.35 },
+    help: { base: { balanced: 0.4, paint: 0.55, perimeter: 0.3, help: 0.65, home: 0.2, switch: 0.35, zone: 0.62 },
       beaten: 1.6, contain: 0.45, min: 0.03, max: 0.92,
       onShot: 0.45, rimQ: 0.3, noHelp: -0.2, other: -0.1 },
-    double: { base: { balanced: 0.16, paint: 0.28, perimeter: 0.1, help: 0.32, home: 0.06, switch: 0.1 },
+    double: { base: { balanced: 0.16, paint: 0.28, perimeter: 0.1, help: 0.32, home: 0.06, switch: 0.1, zone: 0.34 },
       size: 1.5, min: 0.01, max: 0.7, onShot: 0.7 },
     rot: { base: 0.55, aware: 0.6, speed: 0.4, energy: 0.35, comm: 0.25, pass: 0.5, space: 0.3 },
-    deny: { base: 0.035, scheme: { balanced: 1, paint: 0.75, perimeter: 1.3, help: 0.85, home: 1.4, switch: 1 },
+    deny: { base: 0.035, scheme: { balanced: 1, paint: 0.75, perimeter: 1.3, help: 0.85, home: 1.4, switch: 1, zone: 0.25 },
       defl: 1.8, shift: 0.15, backdoor: 0.22, backdoorShift: -0.6 },
     back: { base: 0.1, speed: 0.6, aware: 0.4, energy: 0.35, steal: 0.6, pusher: 0.4, shift: { 1: 0.55, 0: -0.3 }, brk: { 1: 0.3, 0: 1.5 }, block: 3 },
     helpBlock: 2.5,              // the helper's weight in the block credit after coming over
