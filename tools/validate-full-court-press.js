@@ -69,7 +69,7 @@ games.forEach(function (g) {
     var before = ev.slice(0, j).filter(function (x) { return x.pos === e.pos; }), prev = before.filter(function (x) { return x.t === 'inbound'; }).pop();
     var start = ev.slice(0, j).filter(function (x) { return x.pos != null && x.pos < e.pos; }).pop(), c0 = start ? start.c : 7200;
     var rest = ev.slice(j + 1).filter(function (x) { return x.pos === e.pos; });
-    if (!prev || !/^(made|dead|timeout)$/.test(prev.k) || before.some(function (x) { return x.t !== 'inbound' && x.t !== 'defl' && x.t !== 'clock' && x.t !== 'zdef'; })) b.badEntry++;   // zdef: v30 says the look at the start of the trip (press, then the zone)
+    if (!prev || !/^(made|dead|timeout)$/.test(prev.k) || before.some(function (x) { return x.t !== 'inbound' && x.t !== 'defl' && x.t !== 'clock' && x.t !== 'zdef' && x.t !== 'bx1'; })) b.badEntry++;   // zdef: v30 says the look at the start of the trip (press, then the zone)
     if (c0 <= 240) b.late++;
     var tx = PBP.describe(e, naming).text; if (!tx || /\{|undefined|null/.test(tx) || tx.indexOf('Team' + (1 - e.tm)) === -1 && tx.indexOf('P' + e.p1) === -1) b.text.push(tx);
     if (e.k === 'trap') {
