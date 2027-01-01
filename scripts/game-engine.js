@@ -64,6 +64,12 @@
      strip → tov (lost ball) + steal k 'strip' and the crasher's shot at the rim; ahead r 0 → tov (bad
      pass) and maybe steal k 'outlet'; timeout → timeout k 'advance' (p1 the rebounder); screen k 'drag'
      in early offense after a push.
+   Version 26 the foul game after a defensive rebound (scripts/foul-game.js): prb gains fg (1: the trailing
+     team fouls, 0: it plays straight up and the normal branches follow) and k 'wrap' (fouled with the ball:
+     pt = the teammate he looked for, if he tried the pitch) | 'pitch' (p2 the free-throw shooter he got it
+     to) | 'leak' (p2 the teammate behind the defense: a clear-path foul or an uncontested fast-break layup
+     follows) | 'timeout' (the advance timeout, up 1–2 under 10 s); then foul k 'take' on the player with the
+     ball (two free throws in the bonus, else a side inbound with a full 24).
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
@@ -86,11 +92,12 @@
     function () { return node ? require('./injuries.js') : root.HDInjuries; },
     function () { return node ? require('./shot-quality.js') : root.HDShotQuality; },
     function () { return node ? require('./defense-actions.js') : root.HDDefense; },
-    function () { return node ? require('./post-rebound.js') : root.HDPostRebound; }
+    function () { return node ? require('./post-rebound.js') : root.HDPostRebound; },
+    function () { return node ? require('./foul-game.js') : root.HDFoulGame; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -288,7 +295,19 @@
   //    uses its own clock tick, taken off the next possession's length; the player holding the ball is the
   //    possession's handler. Early offense is a shorter half-court possession with a play call leaning to
   //    the rim and the three (P.v25). Calibrated to version 24's league totals. Versions 1–24 replay unchanged.
-  var VERSION = 25;
+  // 26: the foul game after a defensive rebound (scripts/foul-game.js). Late in the last period or
+  //    overtime, when the rebounding team leads by 1–8 (1–10 against an aggressive fouling coach) with under
+  //    35 s left, a dedicated gate replaces the post-rebound weights (and version 25's free-throw safety):
+  //    the trailing team fouls or plays it straight up (down 1–3 with the shot clock still on: mostly
+  //    straight up; a poor free-throw shooter who rebounds gets fouled more surely); the leading coach
+  //    may call an advance timeout (up 1–2, under 10 s); a long outlet may find a teammate behind the
+  //    scrambling defense (a clear-path foul if a chaser gets there, else an uncontested layup); else the
+  //    rebounder keeps it (a good free-throw shooter) or tries the hot-potato pitch to the best one before
+  //    the wrap-up. The foul lands 0.6–2.2 s after the rebound (1.5–3.5 s after a pitch): two shots in the
+  //    bonus, else a foul to give: a side inbound with a full 24 (a backcourt foul) and the version-5 gate
+  //    asks again. Overtime's bonus starts on the 4th team foul (NBA; through v25 the 5th). A straight-up
+  //    decision holds for that possession (no version-5 foul at its start). Versions 1–25 replay unchanged.
+  var VERSION = 26;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -908,6 +927,7 @@
       if (tzOn(st, 'dnk')) dp = clamp(dp * tz(st, 'dnk'), 0, 0.95);                // league dunk tendency (only players who can dunk)
       var dunk = canDunk && chance(st, dp);
       if (ctx.strip) return dunk ? 'standing dunk' : 'layup';                     // version 25: right under the rim after the strip
+      if (ctx.leak) return dunk ? 'fast-break dunk' : 'fast-break layup';           // version 26: the breakaway
       if (ctx.putback) return dunk ? 'putback dunk' : chance(st, 0.3) ? 'tip shot' : 'putback layup';
       if (ctx.transition) return dunk ? 'fast-break dunk' : 'fast-break layup';
       if (ctx.alley && canDunk) return chance(st, tzOn(st, 'dnk') ? clamp(0.75 * tz(st, 'dnk'), 0, 0.95) : 0.75) ? 'alley-oop dunk' : 'alley-oop layup';
@@ -1142,7 +1162,9 @@
     var sh = st.on[o].slice().sort(function (a, b) { return attr(plr(st, o, b), 'freeThrow') - attr(plr(st, o, a), 'freeThrow') || a - b; })[0];
     freeThrows(st, o, sh, 1, 'technical');
   }
-  function inBonus(st, d) { return st.teamFouls[d] >= st.rules.bonus || (st.clock <= 120 && st.teamFouls[d] >= 2 && st.lastTwoFouls && st.lastTwoFouls[d] >= 2); }
+  // the team-foul count that puts the opponent in the bonus: version 26 follows the NBA in overtime (the 4th)
+  function bonusLimit(st) { return st.v >= 26 && st.period > st.rules.periods ? 4 : st.rules.bonus; }
+  function inBonus(st, d) { return st.teamFouls[d] >= bonusLimit(st) || (st.clock <= 120 && st.teamFouls[d] >= 2 && st.lastTwoFouls && st.lastTwoFouls[d] >= 2); }
 
   /* --- clock ----------------------------------------------------------------------------- */
 
@@ -1980,6 +2002,7 @@
   function intentionalFoul(st, t) {
     var d = 1 - t, F = Foul();
     if (!F || !st.rules.intentional) return undefined;
+    if (st.v >= 26 && st.ctx.entry && st.ctx.entry.k === 'drb' && st.ctx.entry.fg === 0) return undefined;   // version 26: they chose to play it straight up
     var R = function () { return rand(st); };
     var margin = st.score[d] - st.score[t];
     var call = F.decide({ period: st.period, periods: st.rules.periods, clock: st.clock, shotClock: st.shotClock, margin: margin,
@@ -1994,6 +2017,11 @@
     run(st, between(st, F.CONFIG.wrapUp[0], F.CONFIG.wrapUp[1]));          // inbound + wrap-up
     if (st.clock <= 0.05) { st.pz = null; return null; }                  // they ran out the clock: period over
     narrate(st, { end: 'foul', holder: target, late: true });
+    return takeFoul(st, t, target, call.kind === 'up3' ? 'take-up3' : 'take', margin);
+  }
+  // the foul itself (versions 5+; version 26's foul game too): who fouls, a flagrant / clear path, the bonus
+  function takeFoul(st, t, target, kind, margin) {
+    var d = 1 - t, F = Foul(), R = function () { return rand(st); };
     var fouler = F.pickFouler(st.on[d].map(function (i) { return { i: i, pf: st.stats[d][i].pf, ovr: plr(st, d, i).ovr }; }), st.rules.foulLimit, R);
     var fp = plr(st, d, fouler), tk = key(t, target);
     // edge case: the grab is ruled flagrant (or, on a break, a clear path): two shots and the ball
@@ -2005,8 +2033,8 @@
       return sideOut(st, t);
     }
     // bonus counts THIS foul: the 5th team foul, or the 2nd in the period's last two minutes
-    var bonus = st.teamFouls[d] + 1 >= st.rules.bonus || (st.clock <= 120 && st.lastTwoFouls[d] + 1 >= 2);
-    personalFoul(st, d, fouler, call.kind === 'up3' ? 'take-up3' : 'take', tk, { r: bonus ? 1 : 0, d: margin });
+    var bonus = st.teamFouls[d] + 1 >= bonusLimit(st) || (st.clock <= 120 && st.lastTwoFouls[d] + 1 >= 2);
+    personalFoul(st, d, fouler, kind, tk, { r: bonus ? 1 : 0, d: margin });
     substitutions(st, d, 'foul');
     if (bonus) return afterFreeThrows(st, t, freeThrows(st, t, target, 2));
     return sideOut(st, t);                                               // a foul to give
@@ -2348,12 +2376,14 @@
     var ctx = { transition: st.ctx.transition, lateClock: opts.lateClock, putback: putbackIdx != null, heave: opts.heave,
       early: st.v >= 25 && !!st.ctx.early, strip: st.v >= 25 && !!st.ctx.strip };   // version 25: early offense; a strip's shot at the rim
     st.ctx.strip = false;
+    var leakFrom = st.v >= 26 && st.ctx.leak != null ? st.ctx.leak : null;           // version 26: the breakaway off the foul game's long outlet
+    st.ctx.leak = null; if (leakFrom != null) ctx.leak = true;
     // version 2: the two-stage pipeline picks the shooter and the look (putbacks and heaves skip it)
     var plan = st.v >= 2 && putbackIdx == null && !opts.heave ? runPlay(st, t, ctx) : null;
     var shIdx = plan ? plan.shooter : putbackIdx != null ? putbackIdx : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) { return usage(st, t, st.on[t][s]); })];
     var sh = plr(st, t, shIdx);
     if (plan) { ctx.style = plan.style; ctx.penalty = plan.penalty; ctx.foulBoost = plan.foulBoost; ctx.forced = plan.forced; }
-    var zone = plan ? plan.zone : chooseZone(st, t, sh, ctx);
+    var zone = ctx.leak ? 'rim' : plan ? plan.zone : chooseZone(st, t, sh, ctx);
     var loc = shotLocation(st, zone);
     var passer = null, type;
     if (st.v >= 9) {
@@ -2362,6 +2392,7 @@
       if (st.v >= 16) ctx.kick = !!(plan && plan.kickFrom != null && plan.kickFrom !== shIdx && st.on[t].indexOf(plan.kickFrom) !== -1);
       type = shotType(st, sh, loc, ctx);
       passer = creditedPasser(st, t, shIdx, sh, zone, type, plan, ctx);
+      if (ctx.leak) passer = leakFrom;                                              // the long outlet set it up
     } else {
     // potential assist decided before the shot (passer exists)
     if (plan && plan.kickFrom != null && st.on[t].indexOf(plan.kickFrom) !== -1 && chance(st, PLAYBOOK.kickAssist)) {
@@ -2390,7 +2421,7 @@
     // version 23: the contest level (from narrate's hook, else here: putbacks, heaves, a play with no narration)
     var sq = null;
     if (st.v >= 23) {
-      sq = st.ctx.sq || shotQuality(st, t, shIdx, zone, type, ctx, plan, null);
+      sq = ctx.leak ? { q: 0, brk: null } : st.ctx.sq || shotQuality(st, t, shIdx, zone, type, ctx, plan, null);   // version 26: nobody back
       if (!st.ctx.sq && sq.brk) emit(st, { t: 'brk', tm: t, p1: sq.brk.df != null ? key(d, sq.brk.df) : null, p2: key(t, shIdx), k: sq.brk.k });
       st.ctx.sq = null;
       ctx.q = sq.q;
@@ -2561,6 +2592,7 @@
       st.ctx.keepShotClock = true; st.ctx.used = used;
       st.ctx.transition = !!(extra && extra.transition); st.ctx.early = !!(extra && extra.early);
       st.ctx.entry = { k: 'drb', i: ri, h: h, pr: k, drag: extra && extra.drag ? 1 : undefined };
+      if (e.fg === 0) st.ctx.entry.fg = 0;                                          // version 26: they play this one straight up
       return 'change';
     }
     // 1) contact: the crashers dig in before he chins it
@@ -2609,6 +2641,8 @@
     }
     // 2) the clock
     if (st.v >= 7 && Timeouts()) timeoutCaps(st);
+    // version 26: the foul game (the trailing team within reach late) overrides everything below
+    if (st.v >= 26 && FoulG() && Foul()) { var fgr = foulGame(st, t, ri, cr, type, e, lead, crash); if (fgr !== undefined) return fgr; }
     var gate = PR.clockGate({ period: st.period, periods: st.rules.periods, clock: st.clock, lead: lead, timeouts: st.timeouts ? st.timeouts[o] : 0,
       advanced: false, intentional: !!(Foul() && st.rules.intentional) });
     if (gate === 'timeout' && Timeouts()) {
@@ -2618,7 +2652,7 @@
       return 'change';
     }
     if (gate === 'hold' || gate === 'timeout') return done('hold', st.clock < 3 ? ri : primaryHandler(st, o, null));   // race it up (the rebounder heaves it himself)
-    if (gate === 'ft') {
+    if (gate === 'ft' && st.v < 26) {                                            // version 26: the foul game decides instead
       var ftb = st.on[o].slice().sort(function (a, b) { return attr(plr(st, o, b), 'freeThrow') - attr(plr(st, o, a), 'freeThrow') || a - b; })[0];
       return done('ft', ftb);
     }
@@ -2660,6 +2694,69 @@
     }
     var gb = chance(st, fastBreak(st, PR.breakChance('outlet', { speed: eff(st, o, g, 'speed'), pace: pace })));
     return done('outlet', g, { r: gb ? 1 : 0, transition: gb, early: !gb });
+  }
+
+  /* --- The foul game after a defensive rebound (version 26; rules in scripts/foul-game.js) ---
+     t: the trailing (shooting) team, now defending; o: the rebounding team, now on offense (the
+     possession has already changed). e: the prb row, not yet emitted.
+       -> undefined  not a foul-game rebound, or they play it straight up (e.fg 0): the normal branches
+          'change'   the period ran out, a timeout, or what the foul / shot returned
+          null       a foul to give or a clear path: the rebounding team inbounds, possession() asks again */
+  function foulGame(st, t, ri, cr, type, e, lead, crash) {
+    var FG = FoulG(), o = 1 - t, R = function () { return rand(st); }, late = st.teams[t].coach && st.teams[t].coach.late;
+    var aggr = late && typeof late.foul === 'number' ? late.foul : 50;
+    if (!FG.trigger({ period: st.period, periods: st.rules.periods, clock: st.clock, lead: lead, aggr: aggr, intentional: !!st.rules.intentional })) return undefined;
+    var rp = plr(st, o, ri), rft = attr(rp, 'freeThrow');
+    var call = FG.decide({ clock: st.clock, lead: lead, aggr: aggr, ft: rft }, R);
+    e.fg = call === 'foul' ? 1 : 0;
+    function tick(k) { return run(st, Math.min(st.clock, between(st, FG.TICK[k][0], FG.TICK[k][1]))); }
+    // the leading coach's advance timeout (the foul coming, or heavy ball pressure)
+    var pressure = clamp((avgTen(st, t, 'onBallPressure') - 50) / 30, 0, 1);
+    var toP = Timeouts() ? FG.advance({ clock: st.clock, lead: lead, timeouts: st.timeouts ? st.timeouts[o] : 0, advanced: !!st.ctx.advanced, pressure: pressure, foul: call === 'foul' }) : 0;
+    if (toP > 0 && chance(st, toP)) {
+      e.k = 'timeout'; emit(st, e); tick('timeout');
+      if (st.clock <= 0.05) return 'change';
+      callTimeout(st, o, { reason: 'advance' }, ri);
+      return 'change';
+    }
+    if (call === 'straight') return undefined;
+    // a long outlet to a teammate already behind the scrambling defense
+    var run_ = null, edge = -Infinity;
+    st.on[o].forEach(function (i) {
+      if (i === ri) return;
+      var dm = guard(st, o, i), x = eff(st, o, i, 'speed') - (dm != null ? eff(st, t, dm, 'speed') : 60);
+      if (x > edge) { edge = x; run_ = i; }
+    });
+    var lk = run_ != null ? FG.leak({ pass: eff(st, o, ri, 'pass'), iq: ment(rp, 'iq'), edge: edge, crash: crash }) : 0;
+    if (lk > 0 && chance(st, lk)) {
+      e.k = 'leak'; e.p2 = key(o, run_); emit(st, e); tick('leak');
+      if (st.clock <= 0.05) return 'change';
+      var chaser = st.on[t].slice().sort(function (a, b) { return eff(st, t, b, 'speed') - eff(st, t, a, 'speed') || a - b; })[0];
+      if (chance(st, FG.caught({ chaser: eff(st, t, chaser, 'speed'), runner: eff(st, o, run_, 'speed') }))) {
+        // a chaser gets there: a clear-path foul (two shots and the ball; the take-foul rule doesn't apply in the last two minutes)
+        personalFoul(st, t, chaser, 'clear path', key(o, run_), { r: 1, d: -lead });
+        substitutions(st, t, 'foul');
+        freeThrows(st, o, run_, 2, 'clear-path');
+        return sideOut(st, o);
+      }
+      st.ctx.transition = true; st.ctx.leak = ri;                                    // nobody catches up: an uncontested layup
+      return shoot(st, o, {}, run_);
+    }
+    // keep it (a good free-throw shooter) or the hot-potato pitch to the best one before the wrap-up
+    var best = st.on[o].filter(function (i) { return i !== ri; }).sort(function (a, b) { return attr(plr(st, o, b), 'freeThrow') - attr(plr(st, o, a), 'freeThrow') || a - b; })[0];
+    var target = ri, k = 'wrap';
+    if (best != null && !FG.keep(rft, attr(plr(st, o, best), 'freeThrow'), st.clock)) {
+      var dp = plr(st, t, cr), hustle = 0.5 * eff(st, t, cr, 'speed') + 0.3 * eff(st, t, cr, 'steal') + 0.2 * ten(dp, 'onBallPressure');
+      e.pt = key(o, best);                                                          // the player he looks for
+      if (chance(st, FG.pitch({ iq: ment(rp, 'iq'), pass: eff(st, o, ri, 'pass'), ft: rft, hustle: hustle, clock: st.clock, glued: type === 'traffic' || !!e.cn }))) { target = best; k = 'pitch'; }
+    }
+    e.k = k; if (target !== ri) e.p2 = key(o, target);
+    emit(st, e); tick(k);
+    if (st.clock <= 0.05) return 'change';                                          // the period ran out before the foul landed
+    st.ctx.transition = false; st.ctx.entry = { k: 'drb', i: ri, h: target, pr: k, fg: 1 };
+    var res = takeFoul(st, o, target, 'take', -lead);
+    if (res === null) st.shotClock = st.rules.shotClock;                            // a foul in the backcourt: a full 24 (NBA)
+    return res;
   }
 
   function afterFreeThrows(st, t, lastMissed) {
