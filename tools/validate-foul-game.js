@@ -52,7 +52,7 @@ ok(FG.TICK.wrap[0] === 0.6 && FG.TICK.wrap[1] === 2.2 && FG.TICK.pitch[0] === 1.
 
 /* --- B ------------------------------------------------------------------------------------- */
 console.log('B) in games');
-var save = D.createDynasty({ leagueName: 'Foul Game League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-001' }, F);
+var save = D.createDynasty({ leagueName: 'Foul Game League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-001', seed: process.env.FG_SEED || 'foul-game' }, F);   // seeded (FG_SEED to try others)
 var games = save.schedule.seasons[save.calendar.seasonYear].games.filter(function (g) { return g.phase === 'regular'; }).slice(0, N);
 var bad = {}, c = { fg: 0, straight: 0, k: {}, bonus: 0, give: 0, ended: 0, ft25: 0, otTake: 0, leakShot: 0, leakFoul: 0 };
 function flag(k, m) { bad[k] = bad[k] || []; if (bad[k].length < 3) bad[k].push(m); else bad[k].n = (bad[k].n || 3) + 1; }
@@ -101,7 +101,7 @@ games.forEach(function (g) {
         var inb = after.filter(function (x) { return x.t === 'inbound' || x.t === 'defl' && x.tm === t; })[0];   // (the inbound itself can be deflected away)
         var c27 = after[0] && after[0].t === 'clock' && after[0].tm === o ? after[0] : null;              // version 27: a clock call stamps the possession's start (the inbound comes later in a held possession)
         if (after[0] && after[0].t === 'periodEnd') {}                              // the next inbound and wrap-up ran out the clock
-        else if (!inb || inb.tm !== o) flag('a foul to give without the rebounding team’s side inbound', g.id + ' #' + e.s + ' ' + after.slice(0, 5).map(function (x) { return x.t + ':' + (x.k || '') + ':' + x.tm; }).join(' '));
+        else if (!inb || (inb.t === 'inbound' && inb.tm !== o)) flag('a foul to give without the rebounding team’s side inbound', g.id + ' #' + e.s + ' ' + after.slice(0, 5).map(function (x) { return x.t + ':' + (x.k || '') + ':' + x.tm; }).join(' '));
         else if (inb.t === 'inbound' && ib && ib.t === 'inbound' && (c27 || inb).sc < 20) flag('the shot clock after a backcourt foul to give is not a full 24', g.id + ' #' + e.s + ' sc ' + inb.sc + ' ' + after.slice(0, 5).map(function (x) { return x.t + ':' + (x.k || '') + ':' + x.tm + ':' + x.sc; }).join(' '));
       }
     }

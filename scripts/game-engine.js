@@ -79,6 +79,9 @@
      is a shooting foul on the three (foul k 'shooting' with u3 1, then shotFouled and three free throws,
      or an and-one make); ft im 1: the trailing team's last free throw missed on purpose. A missed free
      throw in the last 40 s of a period runs no flight: the clock starts when the rebound is touched.
+   Version 29 defense that spends the clock (scripts/defense-press.js): press (tm offense, p1 the defender,
+     p2 the ball handler, k 'bleed' (ball pressure on the bring-up) | 'reset' (the first action walled off)),
+     in the play-by-play chain after the bring-up; the possession ran that much longer.
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
@@ -104,11 +107,12 @@
     function () { return node ? require('./post-rebound.js') : root.HDPostRebound; },
     function () { return node ? require('./foul-game.js') : root.HDFoulGame; },
     function () { return node ? require('./two-for-one.js') : root.HDTwoForOne; },
-    function () { return node ? require('./foul-up3.js') : root.HDFoulUp3; }
+    function () { return node ? require('./foul-up3.js') : root.HDFoulUp3; },
+    function () { return node ? require('./defense-press.js') : root.HDDefensePress; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF, Up3) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF, Up3, DPress) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -336,7 +340,15 @@
   //    purpose when making it can't tie and 4 s or less are left (offensive rebound ~14% by the two
   //    teams' rebounding). A missed free throw in the last 40 s of a period no longer runs 0.6–1.6 s of flight
   //    (the clock starts on the touch, NBA; earlier the old timing stays, as with v27's flight on makes). Versions 1–27 replay unchanged.
-  var VERSION = 28;
+  // 29: defense that spends the clock, and box-outs on the release (scripts/defense-press.js). On a fresh
+  //    half-court possession (not transition or early offense, not the last 40 s of a period) the handler's
+  //    man may bleed the clock with ball pressure (1.5–3 s) and the first action may be contained into a
+  //    reset (2.5–4 s, version 24's duel contain odds × the scheme): the trip runs that much longer before
+  //    its shot is chosen, so a trip pushed against the shot clock becomes a late-clock shot. Half-court
+  //    trips × 0.96 keep league possessions. Box-outs replace v24's flat ×1.12 after help: the helper at the
+  //    rim, the defender who rotated and the one who closed out hard (a heavily contested jumper) lose
+  //    defensive-rebound weight. v26's breakaway layup (nobody caught up) is never a shooting foul. Versions 1–28 replay unchanged.
+  var VERSION = 29;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -1069,6 +1081,7 @@
   /* --- free throws, rebounds, fouls ------------------------------------------------------- */
 
   function freeThrows(st, t, shIdx, n, label) {
+    st.ctx.box = null;                                                                 // version 29: free-throw rebounds are lined up, not boxed out on a release
     // version 21: a player ejected before his free throws (a double technical with the fouler)
     // doesn't shoot them: the substitute who replaced him does (else the best shooter on the floor)
     if (st.v >= 21 && st.out[t][shIdx]) {
@@ -1107,8 +1120,11 @@
       emit(st, { t: 'teamReb', tm: tt, k: tt === t ? 'offensive' : 'defensive' });
       return { team: tt, idx: null };
     }
+    var box = st.v >= 29 && st.ctx.box && !(opt && opt.imiss) ? st.ctx.box : null;   // version 29: defenders out of box-out position on this shot
+    st.ctx.box = null;
+    function bw(side, i) { return box && side !== t && box[i] != null ? box[i] : 1; }
     function strength(side, offense) {
-      return st.on[side].reduce(function (s, i) { var p = plr(st, side, i); return s + (offense ? attr(p, 'offensiveRebounding') * (0.6 + ten(p, 'crashGlass') / 120) : attr(p, 'defensiveRebounding') * (0.6 + ten(p, 'boxOut') / 120)); }, 0);
+      return st.on[side].reduce(function (s, i) { var p = plr(st, side, i); return s + (offense ? attr(p, 'offensiveRebounding') * (0.6 + ten(p, 'crashGlass') / 120) : attr(p, 'defensiveRebounding') * (0.6 + ten(p, 'boxOut') / 120) * bw(side, i)); }, 0);
     }
     var o = strength(t, true), dd = strength(1 - t, false);
     var orbP = opt && opt.imiss ? Up3().orb(o, dd) : clamp(P.orb * Math.pow(o / dd, 1.4), 0.12, 0.4);   // version 28: an intentional miss
@@ -1119,7 +1135,7 @@
     var POSW = st.v >= 18 ? P.v18.reb : { C: 1.7, PF: 1.45, SF: 1, SG: 0.75, PG: 0.62 };
     var idx = pickWeighted(st, st.on[side], function (i) {
       var p = plr(st, side, i);
-      return POSW[p.pos] * Math.pow(attr(p, off ? 'offensiveRebounding' : 'defensiveRebounding') / 50, 2) * (0.5 + ten(p, off ? 'crashGlass' : 'boxOut') / 100);
+      return POSW[p.pos] * Math.pow(attr(p, off ? 'offensiveRebounding' : 'defensiveRebounding') / 50, 2) * (0.5 + ten(p, off ? 'crashGlass' : 'boxOut') / 100) * (off ? 1 : bw(side, i));
     });
     var s = st.stats[side][idx];
     if (off) s.orb++; else s.drb++;
@@ -1264,7 +1280,7 @@
   }
   // relative time each action takes (scaled to the possession's real length)
   var NARRATE_TIME = { inbound: 0.6, adv: 4.5, push: 2, pass: 2.2, drive: 2, screen: 1.4, use: 1.4, post: 2.5, iso: 2, reset: 3, switch: 0.5, react: 0.4, brk: 0.6,
-    cover: 0.8, duel: 0.5, help: 0.5, rot: 0.4, deny: 0.5, tdef: 0.5 };   // version 24: defensive actions share the possession's time
+    cover: 0.8, duel: 0.5, help: 0.5, rot: 0.4, deny: 0.5, tdef: 0.5, press: 2.5 };   // version 29: press (the clock it took)   // version 24: defensive actions share the possession's time
   // live-ball entries (the defense may not be set) vs. dead-ball ones (it is)
   var LIVE_ENTRY = { drb: 1, steal: 1 };
 
@@ -1345,6 +1361,8 @@
       if (pr25 && en.drag && z.early && o.end === 'shot' && !o.heave && !setPlay) { var dg = screener([H]); if (dg != null) { add('screen', dg, H, 'drag'); add('use', H); } }
     }
 
+    // version 29: the defense spent the clock on the bring-up (possession() decided it)
+    if (z.press && !brk) z.press.forEach(function (x) { if (inOn(x.h)) chain.push({ t: 'press', tm: t, p1: key(1 - t, x.d), p2: key(t, x.h), k: x.k }); });
     // 2) the passes the play pipeline made on the way (the "resets")
     if (o.end === 'shot' && !o.heave) z.resets.forEach(function (rs) {
       if (!inOn(rs.i)) return;
@@ -1957,12 +1975,29 @@
     }
     // possession length (transition is quicker), never past the shot clock or period
     var dur = st.ctx.transition ? between(st, 3, 8) : early ? between(st, P.v25.early.dur[0], P.v25.early.dur[1]) * (98 / pace)
-      : between(st, 7, 23) * (98 / pace) * (st.v >= 2 ? PLAYBOOK.durationScale : 1) * (st.v >= 22 ? P.v22.halfCourt : 1) * (st.v >= 25 ? P.v25.halfCourt : 1) * (st.v >= 27 ? P.v27.halfCourt : 1);
+      : between(st, 7, 23) * (98 / pace) * (st.v >= 2 ? PLAYBOOK.durationScale : 1) * (st.v >= 22 ? P.v22.halfCourt : 1) * (st.v >= 25 ? P.v25.halfCourt : 1) * (st.v >= 27 ? P.v27.halfCourt : 1) * (st.v >= 29 ? DPress().HALF_COURT : 1);
     if (tzOn(st, 'pace')) dur *= Math.pow(100 / tz(st, 'pace'), st.ctx.transition ? TZ.paceTrans : TZ.paceHalf[tz(st, 'pace') < 100 ? 0 : 1]);   // league pace (the shot clock still caps it)
     if (used) dur = Math.max(st.ctx.transition ? 1.5 : 2, dur - used);             // version 25: the outlet / push / handoff already ran
     if (resume != null) dur = Math.max(1, resume + 0.5);
     if (front) dur = Math.max(2, dur - 4);   // the set picks up where it stopped (the clock stops on the dead ball), not from scratch
     var lateClock = false, heave = false, hunt = false;
+    // version 29: the defense spends the clock (scripts/defense-press.js) — on a fresh half-court trip only
+    if (st.v >= 29 && DPress() && !st.ctx.transition && !early && resume == null && !front && !st.ctx.second && st.shotClock >= 20 && st.clock > 40 && st.pz) {
+      var DPr = DPress(), mn29 = guard(st, t, handler), pr29 = [];
+      if (mn29 != null) {
+        var dp29 = plr(st, d, mn29), hp29 = plr(st, t, handler);
+        if (chance(st, DPr.bleed({ pd: eff(st, d, mn29, 'perimeterDefense'), steal: eff(st, d, mn29, 'steal'), speed: eff(st, d, mn29, 'speed'), agility: eff(st, d, mn29, 'agility'),
+            pressure: ten(dp29, 'onBallPressure'), energy: st.energy[d][mn29], aware: (ment(dp29, 'defConsistency') + ment(dp29, 'iq')) / 2 },
+            { bh: eff(st, t, handler, 'ballHandling'), speed: eff(st, t, handler, 'speed'), iq: ment(hp29, 'iq'), clutch: ment(hp29, 'clutch') }))) {
+          dur += DPr.secs('bleed', rand(st)); pr29.push({ k: 'bleed', d: mn29, h: handler });
+        }
+        var sys29 = (st.teams[d].coach || {}).dsys, sch29 = SQ() && SQ().SCHEMES[sys29] ? sys29 : 'balanced';
+        if (DefA() && chance(st, DPr.reset(DefA().duel(oView(st, t, handler), dView(st, d, mn29)).contain, sch29))) {
+          dur += DPr.secs('reset', rand(st)); pr29.push({ k: 'reset', d: mn29, h: handler });
+        }
+      }
+      if (pr29.length) st.pz.press = pr29;
+    }
     if (dur >= st.shotClock - 1) { dur = st.shotClock - between(st, 0.3, 1.8); lateClock = true; }
     if (TF) {
       // version 27: the end-of-period clock (scripts/two-for-one.js)
@@ -2564,7 +2599,7 @@
       st.ctx.sq = null;
       ctx.q = sq.q;
       var dv = st.v >= 24 ? st.ctx.dv : null;
-      if (st.v >= 24) st.ctx.helpOrb = !!(dv && dv.help);
+      if (st.v >= 24) st.ctx.helpOrb = st.v < 29 && !!(dv && dv.help);                  // (version 29: box-outs instead, below)
       // what the play-by-play calls it agrees with the contest
       if (sq.q != null && sq.q <= 1 && /^contested /.test(shown)) shown = value === 3 ? 'three-point jump shot' : 'jump shot';
       else if (sq.q === 3 && (shown === 'jump shot' || shown === 'three-point jump shot')) shown = value === 3 ? 'contested three-pointer' : 'contested jump shot';
@@ -2589,7 +2624,9 @@
     var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1) * (st.v >= 21 ? P.v21.foul : 1) * tz(st, 'foul');
     if (sq) foulP *= SQ().foulFactor(sq.q);                                             // version 23: contact comes with the contest
     var fouled = !blocked && chance(st, foulP);
+    if (st.v >= 29 && ctx.leak) fouled = false;                                         // version 29: nobody caught the breakaway, so nobody fouls it (the draw stays)
     var defIdx = guard(st, t, shIdx);
+    if (st.v >= 29 && DPress()) st.ctx.box = DPress().box(dv, zone === 'rim' || zone === 'close', sq && sq.q, defIdx);   // version 29: who is out of box-out position
     var u3x = null;
     if (ctx.up3 != null) { fouled = true; defIdx = ctx.up3; u3x = { u3: 1 }; }         // version 28: the fouler who came too late
     // version 8: one defensive reaction that follows from what actually happened (before the shot line)
