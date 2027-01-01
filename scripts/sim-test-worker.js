@@ -9,7 +9,7 @@
 /* global importScripts, HDSimTest */
 'use strict';
 importScripts('random.js', 'player-tendencies.js', 'energy.js', 'intentional-foul.js', 'deflections.js', 'timeouts.js', 'matchups.js',
-  'sim-tendencies.js', 'post-rebound.js', 'foul-game.js', 'two-for-one.js', 'game-engine.js', 'sim-test.js');
+  'sim-tendencies.js', 'post-rebound.js', 'foul-game.js', 'two-for-one.js', 'foul-up3.js', 'game-engine.js', 'sim-test.js');
 
 self.onmessage = function (e) {
   var m = e.data || {};

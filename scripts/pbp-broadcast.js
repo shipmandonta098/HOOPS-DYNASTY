@@ -299,7 +299,7 @@
     return { text: lead + ' ' + txt, lead: lead, reaction: re.text };
   }
   function ftResult(events, i, ctx, avoid) {
-    var e = events[i], seed = hash(e.s, e.pos, 'ftr'), r = wpick(e.r ? FT_MAKE : FT_MISS, seed, avoid);
+    var e = events[i], seed = hash(e.s, e.pos, 'ftr'), r = e.im ? 'They want the rebound!' : wpick(e.r ? FT_MAKE : FT_MISS, seed, avoid);   // version 28: the intentional miss
     return { text: r + ' ' + official(events, i, ctx), lead: r, reaction: r };
   }
 

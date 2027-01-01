@@ -75,6 +75,10 @@
      possession follows) | 'milk' (holding for the last shot) | 'pullup' | 'catch' | 'tip' (the last trip's
      look) | 'expire' (inbounded in the backcourt under 0.3 s: no legal shot, the period ends)), at the
      start of the possession; shot events of a late make stamp the release, the ball's flight follows.
+   Version 28 fouling up 3 (scripts/foul-up3.js): foul k 'take-up3' as before; a foul that comes too late
+     is a shooting foul on the three (foul k 'shooting' with u3 1, then shotFouled and three free throws,
+     or an and-one make); ft im 1: the trailing team's last free throw missed on purpose. A missed free
+     throw in the last 40 s of a period runs no flight: the clock starts when the rebound is touched.
    Version 4 commentary events (no stats attached; tm = offense, p1 actor, p2 receiver):
      inbound · adv (walk | up | settle | push) · pass (pass | back | swing | outlet | ahead | kickout |
      entry | find | roll | cut | lob) · drive · screen (p2 = teammate screened for) ·
@@ -99,11 +103,12 @@
     function () { return node ? require('./defense-actions.js') : root.HDDefense; },
     function () { return node ? require('./post-rebound.js') : root.HDPostRebound; },
     function () { return node ? require('./foul-game.js') : root.HDFoulGame; },
-    function () { return node ? require('./two-for-one.js') : root.HDTwoForOne; }
+    function () { return node ? require('./two-for-one.js') : root.HDTwoForOne; },
+    function () { return node ? require('./foul-up3.js') : root.HDFoulUp3; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF, Up3) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -323,7 +328,15 @@
   //    frontcourt), catch-and-shoot only (0.3–0.9 s), a tip or lob only under 0.3 s (the Trent Tucker
   //    rule; from the backcourt no legal shot). A make in the last 40 s now runs the ball's flight
   //    (0.6–1.6 s), as a miss always did. Versions 1–26 replay unchanged.
-  var VERSION = 27;
+  // 28: fouling up 3 (scripts/foul-up3.js). Up exactly 3 under 8 s in the 4th or overtime, the defense
+  //    fouls before the tying three: always with a foul to give, in the bonus by the coach's up-3 habit
+  //    and the offense's free-throw shooting; never once only a heave (under 1.5 s) or a frontcourt
+  //    catch-and-shoot (under 3.5 s) is left. A foul that comes too late lands on a shooter rising into
+  //    a three: three free throws or a four-point play. The trailing team misses its last free throw on
+  //    purpose when making it can't tie and 4 s or less are left (offensive rebound ~14% by the two
+  //    teams' rebounding). A missed free throw in the last 40 s of a period no longer runs 0.6–1.6 s of flight
+  //    (the clock starts on the touch, NBA; earlier the old timing stays, as with v27's flight on makes). Versions 1–27 replay unchanged.
+  var VERSION = 28;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -1065,7 +1078,16 @@
     }
     var sh = plr(st, t, shIdx), s = st.stats[t][shIdx];
     var lastMissed = false;
+    if (st.v >= 28) st.ctx.imiss = false;
     for (var k = 1; k <= n; k++) {
+      // version 28: the last free throw missed on purpose (making it can't tie, no time to foul and get it back)
+      if (st.v >= 28 && k === n && Up3() && Up3().miss({ period: st.period, periods: st.rules.periods, clock: st.clock, behind: st.score[1 - t] - st.score[t],
+          live: !label || label === 'and-one' }, function () { return rand(st); })) {
+        s.fta++;
+        emit(st, { t: 'ft', tm: t, p1: key(t, shIdx), r: 0, pts: 0, k: k + '/' + n + (label ? ' ' + label : ''), v: s.pts, im: 1 });
+        st.ctx.imiss = true; lastMissed = true;
+        break;
+      }
       var ftp = ftChance(sh) * (clutchTime(st) ? 1 + (ment(sh, 'clutch') - 55) / 600 : 1);
       if (tzOn(st, 'ft')) ftp = clamp(ftp * tz(st, 'ft'), 0, 0.99);                  // league free-throw accuracy
       var made = chance(st, ftp);
@@ -1077,7 +1099,7 @@
     return lastMissed;
   }
 
-  function rebound(st, t) {
+  function rebound(st, t, opt) {
     // t = shooting team. -> { team, idx | null (team rebound) }
     if (chance(st, P.teamRebound)) {
       var tt = chance(st, tzOn(st, 'orb') ? clamp(1 - 0.3 * tz(st, 'orb'), 0.05, 1) : 0.7) ? 1 - t : t;
@@ -1089,7 +1111,7 @@
       return st.on[side].reduce(function (s, i) { var p = plr(st, side, i); return s + (offense ? attr(p, 'offensiveRebounding') * (0.6 + ten(p, 'crashGlass') / 120) : attr(p, 'defensiveRebounding') * (0.6 + ten(p, 'boxOut') / 120)); }, 0);
     }
     var o = strength(t, true), dd = strength(1 - t, false);
-    var orbP = clamp(P.orb * Math.pow(o / dd, 1.4), 0.12, 0.4);
+    var orbP = opt && opt.imiss ? Up3().orb(o, dd) : clamp(P.orb * Math.pow(o / dd, 1.4), 0.12, 0.4);   // version 28: an intentional miss
     if (st.v >= 24 && st.ctx.helpOrb) { orbP *= DefA().CONFIG.helpOrb; st.ctx.helpOrb = false; }   // version 24: the helper left a man unboxed
     if (tzOn(st, 'orb')) orbP = clamp(orbP * tz(st, 'orb'), 0, 0.9);                // league offensive rebounding (the rest are defensive)
     var side = chance(st, orbP) ? t : 1 - t;
@@ -2097,7 +2119,18 @@
     if (st.v >= 26 && st.ctx.entry && st.ctx.entry.k === 'drb' && st.ctx.entry.fg === 0) return undefined;   // version 26: they chose to play it straight up
     var R = function () { return rand(st); };
     var margin = st.score[d] - st.score[t];
-    var call = F.decide({ period: st.period, periods: st.rules.periods, clock: st.clock, shotClock: st.shotClock, margin: margin,
+    var U = st.v >= 28 && margin === 3 ? Up3() : null, front28 = false;
+    var call;
+    if (U) {
+      // version 28: fouling up 3 (scripts/foul-up3.js)
+      front28 = frontcourt(st, st.ctx.entry || { k: 'dead' });
+      var bon28 = st.teamFouls[d] + 1 >= bonusLimit(st) || (st.clock <= 120 && st.lastTwoFouls[d] + 1 >= 2);
+      var uw = st.on[t].map(function (i) { return usage(st, t, i); }), us = uw.reduce(function (a, b) { return a + b; }, 0) || 1;
+      var ft28 = st.on[t].reduce(function (a, i, k) { return a + attr(plr(st, t, i), 'freeThrow') * uw[k] / us; }, 0);
+      var lg = st.teams[d].coach && st.teams[d].coach.late;
+      call = U.decide({ period: st.period, periods: st.rules.periods, clock: st.clock, margin: margin, front: front28, bonus: bon28, ft: ft28,
+        up3: lg ? lg.up3 : undefined }, R);
+    } else call = F.decide({ period: st.period, periods: st.rules.periods, clock: st.clock, shotClock: st.shotClock, margin: margin,
       coach: st.teams[d].coach && st.teams[d].coach.late }, R);
     if (!call) return undefined;
     // the offense gets the ball to its handler (and away from poor free-throw shooters)
@@ -2106,8 +2139,16 @@
       var p = plr(st, t, i); return { i: i, pos: p.pos, usage: usage(st, t, i), ft: attr(p, 'freeThrow') };
     }), R);
     narrateStart(st, t, target);
-    run(st, between(st, F.CONFIG.wrapUp[0], F.CONFIG.wrapUp[1]));          // inbound + wrap-up
+    var wrap = between(st, U ? U.CONFIG.wrap[0] : F.CONFIG.wrapUp[0], U ? U.CONFIG.wrap[1] : F.CONFIG.wrapUp[1]);
+    run(st, U ? Math.min(wrap, st.clock * U.CONFIG.wrapShare) : wrap);   // inbound + wrap-up (version 28 up 3: the grab on the catch, before the clock is gone)
     if (st.clock <= 0.05) { st.pz = null; return null; }                  // they ran out the clock: period over
+    if (U) {
+      // version 28: the grab comes too late, the handler is already rising into a three
+      var fl28 = F.pickFouler(st.on[d].map(function (i) { return { i: i, pf: st.stats[d][i].pf, ovr: plr(st, d, i).ovr }; }), st.rules.foulLimit, R);
+      var hp28 = plr(st, t, target), fp28 = plr(st, d, fl28);
+      if (chance(st, U.late({ front: front28, iq: ment(hp28, 'iq'), three: attr(hp28, 'threePoint'), discipline: ment(fp28, 'discipline'), fiq: ment(fp28, 'iq') })))
+        return shoot(st, t, { lateClock: true, buzz: 'pullup', shooter: target, up3: fl28 });
+    }
     narrate(st, { end: 'foul', holder: target, late: true });
     return takeFoul(st, t, target, call.kind === 'up3' ? 'take-up3' : 'take', margin);
   }
@@ -2468,7 +2509,8 @@
     if (st.v >= 24) st.ctx.dv = null;                    // version 24: set by narrate's defensive actions for this shot only
     var ctx = { transition: st.ctx.transition, lateClock: opts.lateClock, putback: putbackIdx != null, heave: opts.heave,
       early: st.v >= 25 && !!st.ctx.early, strip: st.v >= 25 && !!st.ctx.strip };   // version 25: early offense; a strip's shot at the rim
-    if (st.v >= 27) { ctx.buzz = opts.buzz || null; ctx.hunt = !!opts.hunt; if (ctx.buzz) ctx.transition = false; }   // version 27: the last trip's look; the 2-for-1's early shot
+    if (st.v >= 27) { ctx.buzz = opts.buzz || null; ctx.hunt = !!opts.hunt; if (ctx.buzz) ctx.transition = false; }
+    if (st.v >= 28 && opts.up3 != null) ctx.up3 = opts.up3;                          // version 28: fouled rising into the three (the fouler)   // version 27: the last trip's look; the 2-for-1's early shot
     st.ctx.strip = false;
     var leakFrom = st.v >= 26 && st.ctx.leak != null ? st.ctx.leak : null;           // version 26: the breakaway off the foul game's long outlet
     st.ctx.leak = null; if (leakFrom != null) ctx.leak = true;
@@ -2541,12 +2583,15 @@
     var mc = makeChance(st, t, sh, shIdx, loc, type, ctx) * (bk && P.v12.make[zone] ? P.v12.make[zone] : 1);
     var acc = value === 3 ? 'a3' : 'a2';
     if (tzOn(st, acc)) mc = clamp(mc * tz(st, acc), 0, 0.99);                          // league shooting accuracy (after difficulty)
+    if (ctx.up3 != null) { blocked = false; mc *= Up3().CONFIG.late.make; }            // version 28: grabbed on the way up
     var make = !blocked && chance(st, mc);
     // shooting foul (draw: strength, attacking style; fouler: discipline)
     var foulP = (P.foulOnShot[zone] || 0) * P.foulRate * (st.rules.foulRate || 1) * (0.75 + (attr(sh, 'strength') + ten(sh, 'rimAttack')) / 400) * (/dunk/.test(type) ? 1.2 : 1) * (ctx.foulBoost || 1) * (st.v >= 21 ? P.v21.foul : 1) * tz(st, 'foul');
     if (sq) foulP *= SQ().foulFactor(sq.q);                                             // version 23: contact comes with the contest
     var fouled = !blocked && chance(st, foulP);
     var defIdx = guard(st, t, shIdx);
+    var u3x = null;
+    if (ctx.up3 != null) { fouled = true; defIdx = ctx.up3; u3x = { u3: 1 }; }         // version 28: the fouler who came too late
     // version 8: one defensive reaction that follows from what actually happened (before the shot line)
     if (sq) {
       // version 23: the defensive reaction follows the contest (decided before the shot), never the result
@@ -2566,7 +2611,7 @@
     if (fouled && !make) {
       // missed while fouled: not a field goal attempt
       st.ctx.deferTech = true;
-      personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
+      personalFoul(st, d, defIdx, 'shooting', key(t, shIdx), u3x);
       st.ctx.deferTech = false;
       substitutions(st, d, 'foul');
       emit(st, { t: 'shotFouled', tm: t, p1: key(t, shIdx), st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined,
@@ -2584,7 +2629,7 @@
       emit(st, { t: 'shot', tm: t, p1: key(t, shIdx), p2: assistKey, st: shown, z: zone, d: loc.d, x: loc.x, y: loc.y, r: 1, pts: value, v: s.pts, v2: astVal, k: fouled ? 'and-one' : '', df: st.v >= 8 ? key(d, defIdx) : undefined, q: sq && sq.q != null ? sq.q : undefined, hd: dv && dv.hd != null ? key(d, dv.hd) : undefined });
       if (st.v >= 27 && TwoF()) { var fl27 = TwoF().flight(st.clock, function () { return rand(st); }); if (fl27 != null) run(st, Math.min(st.clock, fl27)); }   // version 27: the ball in the air late in a period
       if (fouled) {
-        personalFoul(st, d, defIdx, 'shooting', key(t, shIdx));
+        personalFoul(st, d, defIdx, 'shooting', key(t, shIdx), u3x);
         substitutions(st, d, 'foul');
         var lm = freeThrows(st, t, shIdx, 1, 'and-one');
         return afterFreeThrows(st, t, lm);
@@ -2632,13 +2677,16 @@
   // info (version 25): the missed shot { zone, blocked } — what kind of rebound it gives
   function afterMiss(st, t, info) {
     if (st.clock <= 0.05) return changePossession(st, t, { deadBall: true });
-    run(st, Math.min(st.clock, between(st, 0.6, 1.6)));                 // the ball in the air
+    var ftMiss = st.v >= 28 && info && info.zone === 'ft';
+    var noFlight = ftMiss && st.clock < Up3().CONFIG.ftClock;
+    if (!noFlight) run(st, Math.min(st.clock, between(st, 0.6, 1.6)));  // the ball in the air (version 28: a free throw late in a period runs none: the clock starts on the touch)
     if (st.clock <= 0.05) return changePossession(st, t, { deadBall: true });
-    var rb = rebound(st, t);
+    var rb = rebound(st, t, ftMiss && info.imiss ? { imiss: true } : null);
     if (rb.team === t) {
       // offensive rebound: shot clock resets to 14; maybe a putback
       st.ctx.second = true; st.ctx.transition = false;
-      if (rb.idx != null && st.clock > 1 && chance(st, P.putback * (plr(st, t, rb.idx).pos === 'C' || plr(st, t, rb.idx).pos === 'PF' ? 1 : 0.55))) {
+      var need3 = ftMiss && info.imiss && st.score[1 - t] - st.score[t] >= 3;   // version 28: down 3 off the intentional miss: kick it out for the three
+      if (rb.idx != null && !need3 && st.clock > 1 && chance(st, P.putback * (plr(st, t, rb.idx).pos === 'C' || plr(st, t, rb.idx).pos === 'PF' ? 1 : 0.55))) {
         run(st, between(st, 0.5, 2.5));
         st.shotClock = st.rules.orbReset;
         return shoot(st, t, {}, rb.idx);
@@ -2865,7 +2913,8 @@
       substitutions(st, 0, 'free throws'); substitutions(st, 1, 'free throws');
       return changePossession(st, t, {});
     }
-    if (lastMissed && st.clock > 0.05) return afterMiss(st, t, { zone: 'ft' });
+    var im28 = !!st.ctx.imiss; st.ctx.imiss = false;
+    if (lastMissed && st.clock > 0.05) return afterMiss(st, t, { zone: 'ft', imiss: im28 });
     substitutions(st, 0, 'free throws'); substitutions(st, 1, 'free throws');
     return changePossession(st, t, { made: true });
   }
