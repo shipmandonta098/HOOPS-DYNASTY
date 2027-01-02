@@ -10,7 +10,7 @@
        canSave() -> error message | null  current setup must be valid to save
      }) -> { refresh(), reset() }
 
-     HDPresetUI.transfer({ mount })       Settings › Presets (main menu): how many
+     HDPresetUI.transfer({ mount })       the Presets screen (main menu): how many
                                           presets of each kind are on this device,
                                           Export All Presets (one file) and Import
                                           Presets (that file or a single-preset
@@ -425,7 +425,7 @@
     };
   }
 
-  /* --- Settings › Presets: every preset, to or from another device ------------- */
+  /* --- the Presets screen: every preset, to or from another device ------------- */
 
   var MAX_IMPORT_BYTES = 25 * 1024 * 1024;
   var KIND = { league: ['league preset', 'league presets'], franchises: ['franchise preset', 'franchise presets'], tendencies: ['tendency preset', 'tendency presets'] };
