@@ -926,7 +926,9 @@ console.log('P) franchise control: several franchises, AI delegation (PR9)');
   ok(exp0.every(function (id) { var p = e.players.concat(e.freeAgents).filter(function (q) { return q.id === id; })[0]; return !p || p.teamId !== FZ || false; }) && e.players.filter(function (p) { return p.teamId === FZ; }).length >= FA.CONFIG.userRosterFloor,
     'its expiring players weren’t re-signed (' + exp0.length + ' reached free agency), and its roster was kept at the floor');
   var moves = (us.trade || 0) + (us['signed-free-agent'] || 0) + (us['re-signed'] || 0) + (us['signed-10-day'] || 0) + (us.buyout || 0);
-  ok(moves > 0 && (us.drafted || 0) >= 1 && e.draft.years[EY + 1].selections.filter(function (x) { return x.teamId === U; }).every(function (x) { return !x.user; }), 'the delegated team was run by its GM: ' + JSON.stringify(us));
+  // it drafts, unless its GM traded its picks away (a deadline deal can send both)
+  var dealtPicks = tx.some(function (t) { return t.type === 'trade' && (t.assets || []).some(function (x) { return x.kind === 'pick' && x.from === U && x.year === EY + 1; }); });
+  ok(moves > 0 && ((us.drafted || 0) >= 1 || dealtPicks) && e.draft.years[EY + 1].selections.filter(function (x) { return x.teamId === U; }).every(function (x) { return !x.user; }), 'the delegated team was run by its GM: ' + JSON.stringify(us) + (dealtPicks ? ' (its ' + Sn.label(EY + 1) + ' picks traded)' : ''));
 })();
 
 console.log('Q) awards, Hall of Fame and retired numbers (PR10)');
