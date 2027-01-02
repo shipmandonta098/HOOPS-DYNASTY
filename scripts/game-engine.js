@@ -2286,7 +2286,7 @@
         emit(st, { t: 'tov', tm: t, p1: null, k: 'shot clock violation', v: null });
         return changePossession(st, t, { deadBall: true });
       }
-      var lk = LC.looks({ rating: lcR, speed: eff(st, t, lcS, 'speed'), layups: eff(st, t, lcS, 'layups'), mid: eff(st, t, lcS, 'midRange'), three: eff(st, t, lcS, 'threePoint'), left: sw34 ? left34 : null });   // the swing can eat the time
+      var lk = LC.looks({ rating: lcR, speed: eff(st, t, lcS, 'speed'), layups: eff(st, t, lcS, 'layups'), mid: eff(st, t, lcS, 'midRange'), three: eff(st, t, lcS, 'threePoint'), left: sw34 ? left34 : null, t3: tz(st, 't3') });   // the swing can eat the time
       lc34.look = pickWeighted(st, Object.keys(lk), function (k) { return lk[k]; });
     }
     // shot clock violation (rare; version 34: only the late-clock scramble's, above)

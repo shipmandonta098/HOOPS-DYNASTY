@@ -44,6 +44,7 @@ var L = function (o) { var w = LC.looks(Object.assign({ rating: 70, speed: 65, l
 ok(L({ left: 0.4 }).bail === 1, 'with the time gone (under ' + LC.CONFIG.BAIL + ' s after the swing): nothing but a bailout');
 ok(L({ rating: 55 }).bail > L({ rating: 80 }).bail * 2, 'a poor creator ends up chucking more (' + pct(L({ rating: 55 }).bail, 1) + ' against ' + pct(L({ rating: 80 }).bail, 1) + ')');
 ok(L({ three: 85, mid: 55 }).pull3 > L({ three: 85, mid: 55 }).pull2 * 2 && L({ three: 50, mid: 85 }).pull2 > L({ three: 50, mid: 85 }).pull3 * 2, 'the shooter’s range picks the pull-up');
+ok(L({ t3: 0 }).pull3 === 0 && L({ t3: 0 }).bail === 0 && L({ t3: 0, left: 0.4 }).pull2 === 1 && L({ t3: 0.5 }).pull3 < L({}).pull3, 'the league’s Three-Point Tendency scales the threes (at 0: none, the bailout a long two)');
 ok(L({ speed: 90, layups: 90 }).drive > L({ speed: 50, layups: 50 }).drive * 1.5, 'a quick finisher drives more');
 ok(LC.penalty(55) > LC.penalty(70) && LC.penalty(70) > LC.penalty(85) && LC.penalty(0) <= LC.CONFIG.pen.max && LC.penalty(100) >= 0,
   'the make penalty: less for a better creator, bounded (' + f3(LC.penalty(55)) + ' / ' + f3(LC.penalty(70)) + ' / ' + f3(LC.penalty(85)) + ')');

@@ -24,7 +24,8 @@
      look()        the shot it gets: a drive (Speed, Layups), a floater, a pull-up
                    three or a pull-up jumper (by the shooter's Three Point and
                    Mid-Range), or a bailout deep three (more for a poor creator,
-                   always with under BAIL seconds left).
+                   always with under BAIL seconds left). The league's Three-Point
+                   Tendency scales the threes (at 0: none, the bailout a long two).
      penalty()     the make chance it costs on top of the usual late-clock
                    penalty: less the better the creator (a real creator's late
                    shot is close to an ordinary one; a poor one's is a bad shot).
@@ -69,17 +70,18 @@
     var V = CONFIG.viol;
     return clamp(V.base * Math.exp(-(n(c.rating, V.at) - V.at) / V.rating) * (1 + V.pressure * (n(c.pressure, 55) - 55) / 20) * (c.swung ? V.swing : 1), V.min, V.max);
   }
-  /** Weights of the looks. v: { rating, speed, layups, mid, three, left (seconds) } -> { drive, floater, pull3, pull2, bail } */
+  /** Weights of the looks. v: { rating, speed, layups, mid, three, left (seconds), t3 (the league's Three-Point Tendency, 1) }
+      -> { drive, floater, pull3, pull2, bail } */
   function looks(v) {
-    var L = CONFIG.look;
-    if (n(v.left, 2) < CONFIG.BAIL) return { drive: 0, floater: 0, pull3: 0, pull2: 0, bail: 1 };
+    var L = CONFIG.look, t3 = Math.max(0, n(v.t3, 1));
+    if (n(v.left, 2) < CONFIG.BAIL) return t3 > 0 ? { drive: 0, floater: 0, pull3: 0, pull2: 0, bail: 1 } : { drive: 0, floater: 0, pull3: 0, pull2: 1, bail: 0 };   // no threes: a long two
     var three = n(v.three, 55), mid = n(v.mid, 55), pull = L.pull * Math.pow(Math.max(three, mid) / 60, 2), s3 = Math.pow(three / 60, 3), s2 = Math.pow(mid / 60, 3);
     return {
       drive: L.drive * Math.pow((n(v.speed, 55) + n(v.layups, 55)) / 120, 2),
       floater: L.floater,
-      pull3: pull * s3 / (s3 + s2),
+      pull3: pull * s3 / (s3 + s2) * t3,
       pull2: pull * s2 / (s3 + s2),
-      bail: L.bail * clamp(1 + (L.at - n(v.rating, L.at)) / 10, 0.1, 3)
+      bail: L.bail * clamp(1 + (L.at - n(v.rating, L.at)) / 10, 0.1, 3) * t3
     };
   }
   /** The make chance lost on top of the usual late-clock penalty. */
