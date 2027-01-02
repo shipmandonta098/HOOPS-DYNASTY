@@ -28,7 +28,7 @@ function ok(c, m) { checks++; if (!c) { fails++; if (fails <= 25) console.log('F
 function near(a, b, eps) { return Math.abs(a - b) <= (eps || 1e-9); }
 
 var rules = Object.assign({}, D.DEFAULT_RULES, { seasonGames: 29, divisionGames: 'auto', conferenceGames: 'auto', playoffFormat: 'play-in', seriesLength: 3 });
-var save = D.createDynasty({ leagueName: 'Stats League', gmName: 'Stats GM', inauguralYear: '2026', franchiseId: 'fr-001', rules: rules }, F);
+var save = D.createDynasty({ leagueName: 'Stats League', gmName: 'Stats GM', inauguralYear: '2026', franchiseId: 'fr-001', rules: rules, seed: process.env.VS_SEED || 'stats' }, F);
 var Y = save.calendar.seasonYear;
 ok(save.leagueStats && save.leagueStats.seasons, 'new dynasty has a league stats database');
 

@@ -122,7 +122,9 @@ ok(Math.abs(t05.fga + 0.44 * t05.fta - B0.fga - 0.44 * B0.fta) < 3, 'shot select
 console.log('  (3P% at 0.50 / 1.00 / 1.50: ' + [t05, B0, t15].map(function (X) { return f(100 * X.p3); }).join(' / ') + '; 2P%: ' + [t05, B0, t15].map(function (X) { return f(100 * X.p2); }).join(' / ') + ' — who takes the extra shots moves these, not the make chance)');
 
 var a3 = run('acc3', { tendThreeAcc: 1.1 }), a2 = run('acc2', { tendTwoAcc: 1.1 }), aft = run('accFt', { tendFtAcc: 0.9 });
-ok(near(rel(a3.p3, B0.p3), 1.1, 0.03) && Math.abs(a3.p2 - B0.p2) < 0.01 && Math.abs(a3.share - B0.share) < 0.015, 'Three-Point Accuracy 1.10: 3P% ×' + f(rel(a3.p3, B0.p3), 3) + ' (' + f(100 * B0.p3) + ' → ' + f(100 * a3.p3) + '), twos and shot mix unchanged');
+// 3P% rests on ~12k threes a run (±0.45 pts each), so the ratio of two runs carries ±0.018: ±0.045 is 2.5σ (±0.03 tripped
+// whenever a new engine version moved the random path, e.g. v32: 36.5 → 41.5 where v31 read 37.4 → 41.7)
+ok(near(rel(a3.p3, B0.p3), 1.1, 0.045) && Math.abs(a3.p2 - B0.p2) < 0.01 && Math.abs(a3.share - B0.share) < 0.015, 'Three-Point Accuracy 1.10: 3P% ×' + f(rel(a3.p3, B0.p3), 3) + ' (' + f(100 * B0.p3) + ' → ' + f(100 * a3.p3) + '), twos and shot mix unchanged');
 ok(near(rel(a2.p2, B0.p2), 1.1, 0.03) && Math.abs(a2.p3 - B0.p3) < 0.012, 'Two-Point Accuracy 1.10: 2P% ×' + f(rel(a2.p2, B0.p2), 3) + ' (' + f(100 * B0.p2) + ' → ' + f(100 * a2.p2) + '), threes unchanged');
 ok(near(rel(aft.pft, B0.pft), 0.9, 0.03) && Math.abs(aft.fta - B0.fta) < 1.2, 'Free-Throw Accuracy 0.90: FT% ' + f(100 * B0.pft) + ' → ' + f(100 * aft.pft) + ', the same number of free throws (' + f(B0.fta) + ' / ' + f(aft.fta) + ')');
 
