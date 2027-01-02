@@ -33,6 +33,8 @@
    trap's steal is STEAL.trap.
    Version 32 (the box-and-one): bx1 k 'on' | 'off' reads from BX1 ({team} the defense, {d} the chaser,
    {o} the star); a defense line (side).
+   Version 34 (the late-clock scramble): clock k 'late' reads from CLOCK ({a} the ball handler, {team}
+   the offense) when the set dies on the shot clock; pass k 'late' is the one quick swing to a creator.
    Version 33 (hunting the mismatch): screen k 'hunt' is the screen called to force a switch; scram
    ({team} the defense, {d} the defender who takes {o} back) the switch undone; a defense line (side).
    Version 29 (defense that spends the clock): press k 'bleed' | 'reset' reads from PRESS ({d} the
@@ -75,7 +77,8 @@
       swing: ['{a} swings it to {b}.'], outlet: ['{a} outlets to {b}.'], ahead: ['{a} throws it ahead to {b}.'],
       kickout: ['{a} kicks it out to {b}.'], entry: ['{a} feeds {b} in the post.', '{a} dumps it into the post to {b}.'],
       find: ['{a} finds {b}.', '{a} finds {b} open.'], roll: ['{a} finds {b} rolling to the basket.'], cut: ['{a} finds {b} cutting to the basket.'],
-      lob: ['{a} throws the lob to {b}.'] },
+      lob: ['{a} throws the lob to {b}.'],
+      late: ['{a} gets it to {b} to beat the shot clock.', '{a} swings it to {b} with the shot clock winding down.', 'One quick swing from {a}: {b} has to make something happen.'] },   // version 34
     drive: { '': ['{a} drives toward the basket.', '{a} drives into the lane.', '{a} attacks the basket.'], baseline: ['{a} drives baseline.'],
       transition: ['{a} races to the basket.'] },
     screen: { '': ['{a} sets a screen for {b}.'], drag: ['{a} sets a drag screen for {b}.', '{a} runs up to set a drag screen for {b}.'],
@@ -298,7 +301,10 @@
     pullup: ['{a} races it across half court with the seconds ticking away…', '{a} takes it coast to coast with time running out…'],
     catch: ['{team} inbounds in the frontcourt, looking for {a} on the catch-and-shoot…', 'One quick look for {team}: get it to {a} and let it fly…'],
     tip: ['Not enough time to catch and shoot: {team} lobs it toward the rim for {a}…', 'Only time for a tip: {team} throws it up for {a}…'],
-    expire: ['{team} inbounds in the backcourt with no time for a shot, and the clock runs out.', 'Too little time left for {team} to get a shot off from the backcourt.']
+    expire: ['{team} inbounds in the backcourt with no time for a shot, and the clock runs out.', 'Too little time left for {team} to get a shot off from the backcourt.'],
+    // version 34: the set died on the shot clock ({a} the ball handler)
+    late: ['The set goes nowhere, and the shot clock is winding down on {team}…', '{team} can’t find anything; {a} has the ball with the shot clock running out…',
+      'Nothing there for {team}: the shot clock is under five, and {a} has it…']
   };
   function fcpLine(e, n, team) {   // version 31
     var list = FCP[e.k] || FCP.slow;
