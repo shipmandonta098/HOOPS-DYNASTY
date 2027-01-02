@@ -508,6 +508,7 @@
       <button class="menu-btn" data-action="new-dynasty" type="button"><span class="label">New Dynasty</span></button>
       <button class="menu-btn" data-action="load-dynasty" type="button"><span class="label">Load Dynasty</span></button>
       <button class="menu-btn" data-action="settings" type="button"><span class="label">Settings</span></button>
+      <button class="menu-btn" data-action="presets" type="button"><span class="label">Presets</span></button>
       <button class="menu-btn" data-action="how-to-play" type="button"><span class="label">How to Play</span></button>
     </nav>
   </div>
@@ -689,11 +690,32 @@
         <button class="hd-btn" type="button" data-settings-reset>Reset to Defaults</button>
       </div>
 
-      <!-- Presets: move saved presets between devices (scripts/preset-ui.js HDPresetUI.transfer) -->
+    </div>
+  </section>
+
+
+  <!-- ===== Presets screen =====
+       Move saved league, franchise and tendency presets between devices.
+       Behaviour: scripts/preset-ui.js (HDPresetUI.transfer). Styles: styles/settings.css (.prt-*).
+       Shown/hidden by the screen router at the bottom of this file. -->
+  <section class="hd-screen settings-screen presets-screen" id="presets-screen" aria-labelledby="presets-title" hidden>
+    <div class="hd-screen-bar">
+      <div class="hd-screen-bar-inner">
+        <button class="hd-btn is-quiet hd-back" type="button" data-presets-back>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+          Back
+        </button>
+      </div>
+    </div>
+
+    <div class="hd-screen-body">
+      <h1 class="hd-screen-title" id="presets-title" tabindex="-1">Presets</h1>
+      <p class="hd-screen-intro">Your saved league, franchise and tendency presets are stored on this device only. Export them all to one file to move them to another device or keep a backup, then use Import Presets on the other device. Import also takes a single exported preset.</p>
+
       <section class="settings-category hd-panel" aria-labelledby="preset-transfer-title" data-preset-transfer>
-        <h2 class="settings-category-title" id="preset-transfer-title">Presets</h2>
-        <p class="prt-desc">Your saved league, franchise and tendency presets are stored on this device only. Export them all to one file to move them to another device or keep a backup, then use Import Presets on the other device. Import also takes a single exported preset.</p>
+        <h2 class="settings-category-title" id="preset-transfer-title">Move Presets Between Devices</h2>
       </section>
+      <p class="prt-where">Create, load and manage presets in New Dynasty (League Setup, Select Franchise and the Tendencies rules). Tendency presets can also be saved from a dynasty’s Settings › Tendencies.</p>
     </div>
   </section>
 
@@ -1399,6 +1421,7 @@
       'new-dynasty':  ({ button }) => openScreen('new-dynasty', button, 1),
       'load-dynasty': ({ button }) => openScreen('load-dynasty', button),
       'settings':     ({ button }) => openScreen('settings', button),
+      'presets':      ({ button }) => openScreen('presets', button),
       'how-to-play':  soon('How to Play')
     };
 
@@ -1553,6 +1576,7 @@
     const stage = $('.stage');
     const SCREENS = {
       'settings':     { root: $('#settings-screen'),     hash: '#settings' },
+      'presets':      { root: $('#presets-screen'),      hash: '#presets' },
       'new-dynasty':  { root: $('#new-dynasty-screen'),  hash: '#new-dynasty' },
       'load-dynasty': { root: $('#load-dynasty-screen'), hash: '#load-dynasty' },
       'owner-welcome': { root: $('#owner-welcome-screen'), hash: '#welcome' },
@@ -1590,7 +1614,7 @@
         const root = SCREENS[name].root;
         root.scrollTop = 0;
         if (name === 'load-dynasty') loadScreen.refresh();
-        const title = root.querySelector('#settings-title, #ld-title, #ow-title');
+        const title = root.querySelector('#settings-title, #presets-title, #ld-title, #ow-title');
         if (title) title.focus({ preventScroll: true });
       }
     }
@@ -1701,7 +1725,9 @@
     });
 
     window.HDSettings.init({ root: SCREENS.settings.root, onBack: closeScreen });
-    if (window.HDPresetUI && window.HDPresetUI.transfer) window.HDPresetUI.transfer({ mount: SCREENS.settings.root.querySelector('[data-preset-transfer]') });
+    if (window.HDPresetUI && window.HDPresetUI.transfer) window.HDPresetUI.transfer({ mount: SCREENS.presets.root.querySelector('[data-preset-transfer]') });
+    SCREENS.presets.root.querySelector('[data-presets-back]').addEventListener('click', closeScreen);
+    SCREENS.presets.root.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closeScreen(); } });
 
     welcome = window.HDOwnerWelcome.init({
       root: SCREENS['owner-welcome'].root,

@@ -22,7 +22,7 @@
    Presets are creation templates only: no rosters, stats, contracts,
    records, transactions or progress ever go in one.
 
-   Moving presets between devices (Settings › Presets, scripts/preset-ui.js):
+   Moving presets between devices (main menu › Presets, scripts/preset-ui.js):
      exportAllText(presets)  one file ("hoops-dynasty-presets" bundle) with
                              every saved preset, every category
      parseAny(text)          a bundle or a single-preset file -> { presets,
@@ -319,7 +319,7 @@
   function parseImport(text, expectedCategory) {
     var data = readJson(text);
     if (data && typeof data === 'object' && data.format === BUNDLE_FORMAT) {
-      throw new ImportError('This file holds several presets. Import it from Settings › Presets on the main menu.');
+      throw new ImportError('This file holds several presets. Import it from Presets on the main menu.');
     }
     if (!data || typeof data !== 'object' || data.format !== EXPORT_FORMAT || !data.preset || typeof data.preset !== 'object') {
       throw new ImportError('This file isn’t a Hoops Dynasty preset.');

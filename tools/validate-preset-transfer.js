@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /* Dev tool: moving presets between devices (scripts/presets.js exportAllText / parseAny / planImport /
-   resolveImport; the UI is Settings › Presets, scripts/preset-ui.js transfer).
+   resolveImport; the UI is the main menu's Presets screen, scripts/preset-ui.js transfer).
      A  export: one file with every preset of every category, counts, a dated file name
      B  import: the file reads back exactly; a single-preset file works too; a bad preset is skipped (the
         rest still import); duplicates in the file, a newer bundle version, an empty or foreign file refuse
-        cleanly; the single-preset import points a bundle to Settings › Presets
+        cleanly; the single-preset import points a bundle to the Presets screen
      C  merging with what's on the device: new / already here / different (same ID); replace or keep both;
         names already used in a category get "(Imported)"; nothing already here is duplicated
    node tools/validate-preset-transfer.js   (~1 s) */
@@ -52,7 +52,7 @@ var m = throwsMsg(function () { P.parseAny(JSON.stringify(allBad)); });
 ok(/None of the presets/.test(m || ''), 'a file where nothing is usable is refused (' + m + ')');
 ok(/valid JSON/.test(throwsMsg(function () { P.parseAny('{nope'); }) || '') && /isn’t a Hoops Dynasty preset/.test(throwsMsg(function () { P.parseAny('{"format":"something-else"}'); }) || '') && /empty/.test(throwsMsg(function () { P.parseAny('  '); }) || ''),
   'not JSON, a foreign file and an empty file are refused');
-ok(/Settings › Presets/.test(throwsMsg(function () { P.parseImport(text, 'league'); }) || ''), 'the one-at-a-time import (New Dynasty › Manage) points a multi-preset file to Settings › Presets');
+ok(/Presets on the main menu/.test(throwsMsg(function () { P.parseImport(text, 'league'); }) || ''), 'the one-at-a-time import (New Dynasty › Manage) points a multi-preset file to Presets on the main menu');
 
 console.log('C) merging with this device');
 var edited = JSON.parse(JSON.stringify(lg)); edited.config.rules.seasonGames = 70; edited.modifiedAt = '2027-01-03T00:00:00.000Z';
