@@ -93,7 +93,8 @@ games.forEach(function (g) {
       }
       if (e.t === 'foul') lastFoul = e;
       if (e.t === 'shotFouled' && (!lastFoul || lastFoul.p1 !== e.df)) prob(g.id, e, 'fouled shot names ' + e.df + ' but ' + (lastFoul && lastFoul.p1) + ' fouled');
-      if (e.df && e.t !== 'switch' && e.t !== 'shotFouled' && guardOf(e.p1) !== e.df) prob(g.id, e, e.t + ' by ' + e.p1 + ' names defender ' + e.df + ' but ' + guardOf(e.p1) + ' guards him');
+      var u3n = st.events[n + 1];                                 // version 28: fouled rising into the three — the shot names the late fouler
+      if (e.df && e.t !== 'switch' && e.t !== 'shotFouled' && !(e.t === 'shot' && u3n && u3n.t === 'foul' && u3n.u3 && u3n.p1 === e.df) && guardOf(e.p1) !== e.df) prob(g.id, e, e.t + ' by ' + e.p1 + ' names defender ' + e.df + ' but ' + guardOf(e.p1) + ' guards him');
       if (e.t === 'react' && /^(contest|recover|walled|beaten|separation)$/.test(e.k)) pendingReact = e;
       if ((e.t === 'shot' || e.t === 'shotFouled') && pendingReact) {
         var rx = pendingReact; pendingReact = null; c.reacts = (c.reacts || 0) + 1;

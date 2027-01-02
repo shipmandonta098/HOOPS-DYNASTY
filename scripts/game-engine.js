@@ -123,11 +123,12 @@
     function () { return node ? require('./zone-defense.js') : root.HDZoneDefense; },
     function () { return node ? require('./full-court-press.js') : root.HDFullCourtPress; },
     function () { return node ? require('./box-and-one.js') : root.HDBoxAndOne; },
-    function () { return node ? require('./mismatch-hunt.js') : root.HDMismatchHunt; }
+    function () { return node ? require('./mismatch-hunt.js') : root.HDMismatchHunt; },
+    function () { return node ? require('./late-clock.js') : root.HDLateClock; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF, Up3, DPress, ZoneD, FCP, B1, MMH) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF, Up3, DPress, ZoneD, FCP, B1, MMH, LateC) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -395,7 +396,13 @@
   //    spots, so the defense lines up with the 1st quarter's matchups (a replacement for a starter who is out takes
   //    that starter's spot), and the break counts as rest: every stint on the floor restarts, so the starters get a
   //    real run instead of coming out at the first dead ball. No new random draws. Versions 1–33 replay unchanged.
-  var VERSION = 34;
+  // 35: the late-clock scramble (scripts/late-clock.js). A half-court set that dies on the shot clock no longer ends in
+  //    an ordinary play call: the ball handler keeps it or makes one quick swing to the best late-clock creator on the
+  //    floor, and that player gets a shot up (a drive, a floater, a pull-up, or a bailout deep three), the make chance a
+  //    little lower the poorer the creator — or doesn't, a shot-clock violation (from version 35 they come only from
+  //    here, no longer as a flat rate). Rows: clock k 'late' (p1 the handler), pass k 'late' for the swing. Versions
+  //    1–34 replay unchanged.
+  var VERSION = 35;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -1432,6 +1439,15 @@
       if (rs.clash && st.v >= 8) chain.push({ t: '_clash', i: rs.i });   // version 8: maybe "forced to give it up" (matchups pass)
     });
 
+    // version 35: the set died on the shot clock — back to the handler, the scramble, maybe one quick swing
+    var late34 = z.late && !brk && (o.end === 'shot' && !o.heave || o.end === 'violation') && inOn(z.late.b) && inOn(z.late.s) && (o.end !== 'shot' || o.shooter === z.late.s) ? z.late : null;
+    if (late34) {
+      if (!chain.some(function (e) { return e.t === 'pass'; })) { var w34 = mate([hold]); if (w34 != null) pass(w34); }   // the set going nowhere (when nothing showed it)
+      if (hold !== late34.b) pass(late34.b);
+      kick = false;
+      add('clock', late34.b, null, 'late');
+      if (late34.sw) pass(late34.s, 'late');
+    }
     // 3) how it ends
     if (o.end === 'shot') {
       var S = o.shooter, A = inOn(o.passer) ? o.passer : null, T = o.type || '', zn = o.zone;
@@ -1484,6 +1500,8 @@
         if (hold !== o.who) pass(o.who);
         if (o.kind === 'lost ball' && !(z.fcp && z.fcp.k === 'trap') && nr() < 0.5) add('drive', o.who, null, '');   // v31: trapped, not driving
       }
+    } else if (o.end === 'violation' && late34) {
+      if (nr() < 0.5) add('drive', hold, null, '');                          // version 35: the scramble came up empty
     } else if (o.end === 'violation') {
       for (var n = 0; n < 2; n++) { var m2 = mate([hold]); if (m2 != null) pass(m2); }
       add('reset', hold);
@@ -2214,7 +2232,8 @@
         }
       }
     }
-    if (dur >= st.shotClock - 1) { dur = st.shotClock - between(st, 0.3, 1.8); lateClock = true; }
+    var cap34 = false, milk34 = false;                                               // version 35: the set died on the shot clock
+    if (dur >= st.shotClock - 1) { dur = st.shotClock - between(st, 0.3, 1.8); lateClock = true; cap34 = true; }
     if (TF) {
       // version 27: the end-of-period clock (scripts/two-for-one.js)
       var c27 = st.clock, lead27 = st.score[t] - st.score[d], clutch27 = offTeam.coach && offTeam.coach.to ? offTeam.coach.to.clutch : 50, R27 = function () { return rand(st); };
@@ -2235,7 +2254,7 @@
           if (!dn || TF.stillOn(rel)) { hunt = true; dur = c27 - rel; st.ctx.transition = false; if (st.pz) st.pz.trans = false; emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'hunt' }); }
           else { dur = Math.max(dur, c27 - rel); emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'abort' }); }
         } else if (!(fc31 && fc31.k === 'beat') && (leave = TF.milk(v27, R27)) != null) {
-          dur = st.shotClock - leave; lateClock = true;
+          dur = st.shotClock - leave; lateClock = true; milk34 = true;
           emit(st, { t: 'clock', tm: t, p1: key(t, handler), k: 'milk' });
         } else if (c27 <= 24 && c27 - dur < 1.5) {
           dur = Math.max(c27 * 0.6, c27 - between(st, 0.3, 2.5)); lateClock = true;
@@ -2267,8 +2286,30 @@
       run(st, Math.min(dur * between(st, 0.3, 0.9), st.clock));
       return turnover(st, t, handler);
     }
-    // shot clock violation (rare)
-    if (!heave && !buzz && st.clock > st.shotClock && chance(st, P.shotClockViolation * tz(st, 'tov'))) {
+    // version 35: the late-clock scramble (scripts/late-clock.js) — the set died on the shot clock
+    var lc34 = null;
+    if (st.v >= 35 && LateC() && cap34 && !milk34 && !heave && !buzz && !hunt && !st.ctx.transition && st.clock > st.shotClock + 1 && st.on[t].indexOf(handler) !== -1) {   // the shot clock, not the period's, is running out
+      var LC = LateC(), lcv = function (i) { var p = plr(st, t, i); return LC.rating({ bh: eff(st, t, i, 'ballHandling'), mid: eff(st, t, i, 'midRange'), three: eff(st, t, i, 'threePoint'),
+        speed: eff(st, t, i, 'speed'), clutch: ment(p, 'clutch'), iq: ment(p, 'iq') }); };
+      var rH = lcv(handler), best34 = null, rB = -1;
+      st.on[t].forEach(function (i) { if (i === handler) return; var r = lcv(i); if (r > rB) { rB = r; best34 = i; } });
+      var sw34 = best34 != null && chance(st, LC.swing({ h: rH, best: rB, iq: ment(plr(st, t, handler), 'iq') }));
+      var lcS = sw34 ? best34 : handler, lcR = sw34 ? rB : rH, lcD = guard(st, t, lcS);
+      var left34 = st.shotClock - dur;
+      lc34 = { s: lcS, b: handler, sw: sw34, r: lcR };
+      if (st.pz) st.pz.late = lc34;
+      if (chance(st, LC.violation({ rating: lcR, pressure: lcD != null ? eff(st, d, lcD, 'perimeterDefense') : 55, swung: sw34 }) * tz(st, 'tov'))) {
+        run(st, st.shotClock);
+        narrate(st, { end: 'violation', late: 1 });
+        st.stats[t][lcS].tov++;
+        emit(st, { t: 'tov', tm: t, p1: null, k: 'shot clock violation', v: null });
+        return changePossession(st, t, { deadBall: true });
+      }
+      var lk = LC.looks({ rating: lcR, speed: eff(st, t, lcS, 'speed'), layups: eff(st, t, lcS, 'layups'), mid: eff(st, t, lcS, 'midRange'), three: eff(st, t, lcS, 'threePoint'), left: sw34 ? left34 : null, t3: tz(st, 't3') });   // the swing can eat the time
+      lc34.look = pickWeighted(st, Object.keys(lk), function (k) { return lk[k]; });
+    }
+    // shot clock violation (rare; version 35: only the late-clock scramble's, above)
+    if (st.v < 35 && !heave && !buzz && st.clock > st.shotClock && chance(st, P.shotClockViolation * tz(st, 'tov'))) {
       run(st, st.shotClock);
       narrate(st, { end: 'violation' });
       st.stats[t][handler].tov++;
@@ -2314,7 +2355,7 @@
     }
     run(st, dur);
     if (buzz && !heave) return shoot(st, t, { lateClock: true, buzz: buzz, shooter: bz ? bz.shooter : handler, passer: bz ? bz.passer : null });
-    return shoot(st, t, { lateClock: lateClock, heave: heave, hunt: hunt });
+    return shoot(st, t, { lateClock: lateClock, heave: heave, hunt: hunt, late: lc34 });
   }
 
   /* --- The end-of-period clock (version 27; rules in scripts/two-for-one.js) --------------- */
@@ -2810,27 +2851,30 @@
     var ctx = { transition: st.ctx.transition, lateClock: opts.lateClock, putback: putbackIdx != null, heave: opts.heave,
       early: st.v >= 25 && !!st.ctx.early, strip: st.v >= 25 && !!st.ctx.strip };   // version 25: early offense; a strip's shot at the rim
     if (st.v >= 27) { ctx.buzz = opts.buzz || null; ctx.hunt = !!opts.hunt; if (ctx.buzz) ctx.transition = false; }
-    if (st.v >= 28 && opts.up3 != null) ctx.up3 = opts.up3;                          // version 28: fouled rising into the three (the fouler)   // version 27: the last trip's look; the 2-for-1's early shot
+    if (st.v >= 28 && opts.up3 != null) ctx.up3 = opts.up3;
+    var lc34 = st.v >= 35 && opts.late && opts.late.look && st.on[t].indexOf(opts.late.s) !== -1 ? opts.late : null;   // version 35: the late-clock scramble's shot
+    if (lc34) ctx.late = lc34;                          // version 28: fouled rising into the three (the fouler)   // version 27: the last trip's look; the 2-for-1's early shot
     st.ctx.strip = false;
     var leakFrom = st.v >= 26 && st.ctx.leak != null ? st.ctx.leak : null;           // version 26: the breakaway off the foul game's long outlet
     st.ctx.leak = null; if (leakFrom != null) ctx.leak = true;
     // version 2: the two-stage pipeline picks the shooter and the look (putbacks and heaves skip it)
-    var plan = st.v >= 2 && putbackIdx == null && !opts.heave && !ctx.buzz ? runPlay(st, t, ctx) : null;
-    var shIdx = ctx.buzz ? opts.shooter : plan ? plan.shooter : putbackIdx != null ? putbackIdx : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) {
+    var plan = st.v >= 2 && putbackIdx == null && !opts.heave && !ctx.buzz && !lc34 ? runPlay(st, t, ctx) : null;
+    var shIdx = ctx.buzz ? opts.shooter : lc34 ? lc34.s : plan ? plan.shooter : putbackIdx != null ? putbackIdx : st.on[t][pickWeighted(st, [0, 1, 2, 3, 4], function (s) {
       return usage(st, t, st.on[t][s]) * (st.v >= 32 && st.ctx.b1 && !ctx.transition && st.on[t][s] === st.ctx.b1.s ? B1().CONFIG.usage : 1); })];   // version 32
     var sh = plr(st, t, shIdx);
     if (plan) { ctx.style = plan.style; ctx.penalty = plan.penalty; ctx.foulBoost = plan.foulBoost; ctx.forced = plan.forced; }
     if (ctx.hunt) ctx.penalty = (ctx.penalty || 0) + TwoF().PENALTY.hunt;
     if (ctx.buzz) ctx.penalty = (ctx.penalty || 0) + TwoF().PENALTY[ctx.buzz];
-    var zone = ctx.leak ? 'rim' : ctx.buzz ? buzzZone(st, t, sh, ctx.buzz) : plan ? plan.zone : chooseZone(st, t, sh, ctx);
+    if (lc34) ctx.penalty = (ctx.penalty || 0) + LateC().penalty(lc34.r);
+    var zone = ctx.leak ? 'rim' : ctx.buzz ? buzzZone(st, t, sh, ctx.buzz) : lc34 ? LateC().ZONE[lc34.look] : plan ? plan.zone : chooseZone(st, t, sh, ctx);
     var loc = shotLocation(st, zone);
     var passer = null, type;
     if (st.v >= 9) {
       // version 9: the look first (a lob is a designed play), then whether a pass created it
-      ctx.alley = zone === 'rim' && !ctx.putback && !ctx.heave && !ctx.buzz && !ctx.transition && !(plan && plan.forced) && chance(st, P.assisted.rim * ASSIST.lob * lobFactor(st, sh) * tz(st, 'ast'));
+      ctx.alley = zone === 'rim' && !ctx.putback && !ctx.heave && !ctx.buzz && !lc34 && !ctx.transition && !(plan && plan.forced) && chance(st, P.assisted.rim * ASSIST.lob * lobFactor(st, sh) * tz(st, 'ast'));
       if (st.v >= 16) ctx.kick = !!(plan && plan.kickFrom != null && plan.kickFrom !== shIdx && st.on[t].indexOf(plan.kickFrom) !== -1);
-      type = ctx.buzz ? buzzType(st, sh, zone, ctx.buzz) : shotType(st, sh, loc, ctx);
-      passer = ctx.buzz ? (ASSIST.fromPass.test(type) ? opts.passer : null) : creditedPasser(st, t, shIdx, sh, zone, type, plan, ctx);
+      type = ctx.buzz ? buzzType(st, sh, zone, ctx.buzz) : lc34 ? LateC().TYPE[lc34.look] : shotType(st, sh, loc, ctx);
+      passer = ctx.buzz ? (ASSIST.fromPass.test(type) ? opts.passer : null) : lc34 ? null : creditedPasser(st, t, shIdx, sh, zone, type, plan, ctx);   // v34: the scramble's shot is self-created
       if (ctx.leak) passer = leakFrom;                                              // the long outlet set it up
     } else {
     // potential assist decided before the shot (passer exists)
