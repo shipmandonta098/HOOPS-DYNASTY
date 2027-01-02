@@ -122,11 +122,12 @@
     function () { return node ? require('./defense-press.js') : root.HDDefensePress; },
     function () { return node ? require('./zone-defense.js') : root.HDZoneDefense; },
     function () { return node ? require('./full-court-press.js') : root.HDFullCourtPress; },
-    function () { return node ? require('./box-and-one.js') : root.HDBoxAndOne; }
+    function () { return node ? require('./box-and-one.js') : root.HDBoxAndOne; },
+    function () { return node ? require('./mismatch-hunt.js') : root.HDMismatchHunt; }
   );
   if (node) module.exports = api;
   else root.HDEngine = api;
-})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF, Up3, DPress, ZoneD, FCP, B1) {
+})(typeof self !== 'undefined' ? self : this, function (Tend, Coaches, Roster, Sched, Rotations, Energy, Foul, Defl, Timeouts, Match, Injuries, SQ, DefA, PostReb, FoulG, TwoF, Up3, DPress, ZoneD, FCP, B1, MMH) {
   'use strict';
 
   // 2: two-stage possession pipeline (coach's system → player tendencies).
@@ -383,7 +384,14 @@
   //    them threes); the chaser (the best on-ball stopper on the floor, by weight) takes the star in man: the matchup
   //    moves, the star's shots are contested harder and the star gets the ball less in the play call and the shooter
   //    pick. The chaser pays a little extra drain. Versions 1–31 replay unchanged.
-  var VERSION = 32;
+  // 33: hunting the mismatch (scripts/mismatch-hunt.js). On a fresh half-court trip against man-to-man the offense may
+  //    call for the screen that would hand it a mismatch if switched (the ball handler's man onto a slower big, or a
+  //    small defender onto a big in the post: HDMatchups.assess, the offensive player's IQ to read it), the more so the
+  //    likelier the defense is to switch it; the screen takes 0.5–1.5 s, the defense switches it by the usual odds and
+  //    may scram back. The play call then reads the switched matchups in force (any switch this possession) and may go
+  //    straight at one: a post-up, a drive or a pull-up for the player who has it; that shot is contested a little less
+  //    (the offense cleared out for it), the rest comes from the real defender's ratings. Versions 1–32 replay unchanged.
+  var VERSION = 33;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -1409,6 +1417,8 @@
 
     // version 29: the defense spent the clock on the bring-up (possession() decided it)
     if (z.press && !brk) z.press.forEach(function (x) { if (inOn(x.h)) chain.push({ t: 'press', tm: t, p1: key(1 - t, x.d), p2: key(t, x.h), k: x.k }); });
+    // version 33: the screen the offense called to hunt a switch (possession() decided it; matchupPass tells the switch)
+    if (z.hunt && !brk && inOn(z.hunt.s) && inOn(z.hunt.b)) { if (hold !== z.hunt.b) pass(z.hunt.b); chain.push({ t: 'screen', tm: t, p1: key(t, z.hunt.s), p2: key(t, z.hunt.b), k: 'hunt', hx: 1 }); }
     // 2) the passes the play pipeline made on the way (the "resets")
     if (o.end === 'shot' && !o.heave) z.resets.forEach(function (rs) {
       if (!inOn(rs.i)) return;
@@ -1569,7 +1579,7 @@
   // a kick-out after a drive / post-up draws help, a clash reset against an elite defender
   // reads as forced. -> { chain (with switch / react events), mx: [matchups before each action] }
   function matchupPass(st, z, chain, o) {
-    var M = Match(), t = z.t, d = 1 - t, out = [], at = [], mx = Object.assign({}, st.ctx.mx || {});
+    var M = Match(), t = z.t, d = 1 - t, out = [], at = [], mx = Object.assign({}, (z.hunt && z.hunt.pre) || st.ctx.mx || {});   // version 33: before the hunted switch
     var live = !(o.end === 'foul' && o.late) && !o.heave, brk = z.trans;
     function slot(k) { return st.on[t].indexOf(slotIdx(k)); }
     function def(i) { return matchup(st, t, i, mx); }
@@ -1606,15 +1616,25 @@
         if (sB === -1 || sS === -1) return;
         var dB = def(B), dS = def(S);
         nx.scr[B] = 0;
-        var swP = M.switchChance(defM(st, d, dB), defM(st, d, dS));
-        if (st.v >= 23 && SQ()) { var sch = SQ().SCHEMES[schemeOf(st, d)]; if (sch) swP = Math.min(0.95, swP * sch.switchMult); }   // version 23: the scheme
-        if (!chance(st, swP)) return;
+        if (e.hx) {                                                // version 33: the hunted screen, decided in possession()
+          if (!z.hunt.sw) return;
+        } else {
+          var swP = M.switchChance(defM(st, d, dB), defM(st, d, dS));
+          if (st.v >= 23 && SQ()) { var sch = SQ().SCHEMES[schemeOf(st, d)]; if (sch) swP = Math.min(0.95, swP * sch.switchMult); }   // version 23: the scheme
+          if (!chance(st, swP)) return;
+        }
         nx.scr[B] = 1;
         var tmp = mx[sB] != null ? mx[sB] : sB;
         mx[sB] = mx[sS] != null ? mx[sS] : sS; mx[sS] = tmp;
         var sw = { t: 'switch', tm: t, p1: key(d, dS), p2: key(t, B), k: '' };
         var sn = M.assess(offM(st, t, B), defM(st, d, dS), 'iso');
         if (sn && sn.kind !== 'elite') sw.mm = sn.kind;
+        if (e.hx && z.hunt.scram) {                                // version 33: scrammed back before the offense can use it
+          push(sw); nx.scr[B] = 0;
+          var sc = { t: 'scram', tm: t, p1: key(d, dB), p2: key(t, B), p3: key(t, S), k: '' };
+          mx[sB] = z.hunt.pre[sB] != null ? z.hunt.pre[sB] : sB; mx[sS] = z.hunt.pre[sS] != null ? z.hunt.pre[sS] : sS;
+          push(sc); return;
+        }
         // after the "comes off the screen" line, if there is one
         if (chain[j + 1] && chain[j + 1].t === 'use') { pendingSwitch = sw; return; }
         push(sw);
@@ -1656,6 +1676,20 @@
     for (var o = 0; o < 5; o++) if (o !== ss && (mx[o] != null ? mx[o] : o) === cs) mx[o] = old;
     mx[ss] = cs; st.ctx.mx = mx;
   }
+  // version 33: the switched matchups in force that are mismatches -> [{ i, kind: 'post' | 'perim' }] | null
+  function mismatches(st, t) {
+    var mx = st.ctx.mx, out = [];
+    if (!mx) return null;
+    for (var s = 0; s < 5; s++) {
+      if (mx[s] == null || mx[s] === s) continue;
+      var i = st.on[t][s], di = st.on[1 - t][mx[s]];
+      var k = MMH().kindOf(Match().assess, offM(st, t, i), defM(st, 1 - t, di));
+      if (k) out.push({ i: i, kind: k });
+    }
+    return out.length ? out : null;
+  }
+  // version 33: swap the defenders of offensive players a and b (a switch, or a scram back)
+  function swapMx(mx, sa, sb) { var x = mx[sa] != null ? mx[sa] : sa; mx[sa] = mx[sb] != null ? mx[sb] : sb; mx[sb] = x; }
   // the defense's scheme on this trip: its coach's man scheme, or 'zone' on a version 30 zone trip
   function schemeOf(st, d) { return st.v >= 30 && st.ctx.zone ? 'zone' : (st.teams[d].coach || {}).dsys; }
   function defensePass(st, z, chain, mxAt, o, brk) {
@@ -2133,6 +2167,34 @@
       }
       if (pr29.length) st.pz.press = pr29;
     }
+    // version 33: hunting the mismatch (scripts/mismatch-hunt.js) — a fresh half-court trip against man-to-man
+    if (st.v >= 33 && MMH() && Match() && !fc31 && !st.ctx.transition && !early && resume == null && !front && !st.ctx.second && !st.ctx.zone &&
+        st.shotClock >= 20 && st.clock > 40 && st.pz) {
+      var sH = st.on[t].indexOf(handler), mx33 = st.ctx.mx || {}, dOf = function (sl) { return st.on[d][mx33[sl] != null ? mx33[sl] : sl]; };
+      if (sH !== -1) {
+        var dH = dOf(sH), pairs33 = [], sch33 = SQ() ? SQ().SCHEMES[schemeOf(st, d)] : null;
+        st.on[t].forEach(function (i, sl) {
+          if (sl === sH) return;
+          var swp = Match().switchChance(defM(st, d, dH), defM(st, d, dOf(sl)));     // the usual odds (matchupPass)
+          if (sch33) swp = Math.min(0.95, swp * sch33.switchMult);
+          pairs33.push({ s: i, offH: offM(st, t, handler), offS: offM(st, t, i), defH: defM(st, d, dH), defS: defM(st, d, dOf(sl)), useH: usage(st, t, handler), useS: usage(st, t, i), sw: swp });
+        });
+        var cand33 = MMH().candidates(Match().assess, pairs33);
+        var best33 = cand33.reduce(function (a, c) { return Math.max(a, c.sw); }, 0);
+        if (cand33.length && chance(st, MMH().want({ oatt: offTeam.coach.oatt, iq: ment(plr(st, t, handler), 'iq'), sw: best33 }))) {
+          var c33 = cand33[pickWeighted(st, cand33.map(function (x, k) { return k; }), function (k) { return cand33[k].value; })];
+          var sS = st.on[t].indexOf(c33.s), dS33 = dOf(sS);
+          var h33 = { s: c33.s, b: handler, sw: chance(st, c33.sw), scram: false, pre: Object.assign({}, mx33) };
+          dur += between(st, MMH().CONFIG.SECS[0], MMH().CONFIG.SECS[1]);
+          if (h33.sw) {
+            var dc = st.teams[d].coach || {};
+            h33.scram = chance(st, MMH().scram({ datt: dc.datt, aware: (ment(plr(st, d, dH), 'iq') + ment(plr(st, d, dS33), 'iq')) / 2 }));
+            if (!h33.scram) { var nm = Object.assign({}, mx33); swapMx(nm, sH, sS); st.ctx.mx = nm; }
+          }
+          st.pz.hunt = h33;
+        }
+      }
+    }
     if (dur >= st.shotClock - 1) { dur = st.shotClock - between(st, 0.3, 1.8); lateClock = true; }
     if (TF) {
       // version 27: the end-of-period clock (scripts/two-for-one.js)
@@ -2487,6 +2549,13 @@
     if (st.v >= 30 && st.ctx.zone && !ctx.transition && ZoneD()) ZoneD().plays(w);   // version 30: against a zone
     var b1p = st.v >= 32 && st.ctx.b1 && !ctx.transition ? st.ctx.b1 : null;        // version 32: the box-and-one
     if (b1p) w.three *= B1().CONFIG.sq.three;
+    var mm33 = st.v >= 33 && MMH() && !ctx.transition && !st.ctx.zone ? mismatches(st, t) : null;   // version 33: attack the mismatch
+    if (mm33) mm33 = mm33.filter(function (m) { return m.i !== exclude; });
+    if (mm33 && mm33.length) {
+      var m33 = mm33[pickWeighted(st, mm33.map(function (x, k) { return k; }), function (k) { return usage(st, t, mm33[k].i); })];
+      if (chance(st, MMH().attack(ment(plr(st, t, m33.i), 'iq'))))
+        return { play: m33.kind === 'post' ? 'post' : chance(st, MMH().CONFIG.DRIVE) ? 'rim' : 'mid', target: m33.i, mm: m33.kind };
+    }
     if (st.tz) { w.__base3 = w.three / (w.three + w.rim + w.post + w.mid); shapeShots(st, w, ['rim', 'post'], ['mid']); }   // league shot selection
     var play = pickWeighted(st, PLAYS, function (k) { return w[k]; });
     var slots = [0, 1, 2, 3, 4].filter(function (sl) { return st.on[t][sl] !== exclude; });
@@ -2688,6 +2757,13 @@
     if (st.v >= 32 && st.ctx.b1 && !ctx.transition && !ctx.putback) {                 // version 32: the box-and-one
       if (shIdx === st.ctx.b1.s) { def.scheme = cd.dsys && M.SCHEMES[cd.dsys] ? cd.dsys : 'balanced'; look.dx = (look.dx || 0) + B1().CONFIG.sq.chase; }   // the star: chased, in man
       else look.dx = (look.dx || 0) + B1().thin(st.ctx.b1.sp);                         // the four: a zone one short, worse against shooters
+    }
+    if (st.v >= 33 && MMH() && defIdx != null && !ctx.transition && !ctx.putback && !st.ctx.zone) {   // version 33: attacking a switched mismatch
+      var sl33 = st.on[t].indexOf(shIdx), mxq = st.ctx.mx || {};
+      if (sl33 !== -1 && mxq[sl33] != null && mxq[sl33] !== sl33) {
+        var k33 = MMH().kindOf(Match().assess, offM(st, t, shIdx), defM(st, d, defIdx));
+        if (k33 && (k33 === 'post' ? look.post : drive || look.self)) look.dx = (look.dx || 0) + MMH().CONFIG.EDGE[k33];
+      }
     }
     var r = M.assess(look, off, def), brkP = r.brk;
     if (dv) {

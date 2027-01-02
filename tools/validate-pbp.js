@@ -59,7 +59,11 @@ games.forEach(function (g) {
     if (pushed && e.t === 'tov' && /shot clock/.test(e.k)) prob(g.id, e, 'shot-clock violation after a transition push');
     if (e.t === 'steal' || (e.t === 'reb' && e.k === 'defensive') || (e.t === 'pass' && /outlet|ahead/.test(e.k)) || (e.t === 'prb' && /^(safety|outlet|ahead|push|hold|ft)$/.test(e.k))) live = true;
     else if (e.t !== 'sub' && e.t !== 'adv' && !(e.t === 'pass' && live)) live = false;
-    if (e.t === 'sub') { var a = e.p1.split(':'), b = e.p2.split(':'); on[a[0]][on[a[0]].indexOf(+b[1])] = +a[1]; return; }
+    if (e.t === 'sub') {
+      var a = e.p1.split(':'), b = e.p2.split(':'); on[a[0]][on[a[0]].indexOf(+b[1])] = +a[1];
+      if (boxed[a[0]] && boxed[a[0]].c === e.p2) boxed[a[0]].c = e.p1;   // version 32: the sub who takes the chaser's slot is the chaser now
+      return;
+    }
     if (st.v >= 8) {
       if (e.t === 'timeout' || e.t === 'periodStart' || e.t === 'otStart') { mx = {}; offT = null; }
       if ((NAR[e.t] || /^(shot|shotFouled|ft|tov|reb)$/.test(e.t)) && e.tm !== offT && e.tm >= 0) { if (offT !== null) mx = {}; offT = e.tm; }
@@ -72,6 +76,11 @@ games.forEach(function (g) {
       if (pendBox && e.t !== 'bx1' && e.tm === pendBox.off && offT === pendBox.off) {
         var P = pendBox, old = mx[P.ss] != null ? mx[P.ss] : P.ss; pendBox = null;
         if (old !== P.cs) { for (var o = 0; o < 5; o++) if (o !== P.ss && (mx[o] != null ? mx[o] : o) === P.cs) mx[o] = old; mx[P.ss] = P.cs; }
+      }
+      if (e.t === 'scram') {                                      // version 33: the hunted switch undone — the two defenders swap back
+        if (!lastScreen || lastScreen.k !== 'hunt' || lastScreen.p2 !== e.p2 || lastScreen.p1 !== e.p3) prob(g.id, e, 'scram without its hunting screen for ' + e.p2);
+        else { var qa = slotOf(e.p2), qb = slotOf(e.p3), qt = mx[qa] != null ? mx[qa] : qa; mx[qa] = mx[qb] != null ? mx[qb] : qb; mx[qb] = qt; }
+        if (guardOf(e.p2) !== e.p1) prob(g.id, e, 'scram names ' + e.p1 + ' but ' + guardOf(e.p2) + ' takes ' + e.p2);
       }
       if (e.t === 'switch') {
         c.switches = (c.switches || 0) + 1;
