@@ -392,13 +392,17 @@
   //    may scram back. The play call then reads the switched matchups in force (any switch this possession) and may go
   //    straight at one: a post-up, a drive or a pull-up for the player who has it; that shot is contested a little less
   //    (the offense cleared out for it), the rest comes from the real defender's ratings. Versions 1–32 replay unchanged.
-  // 34: the late-clock scramble (scripts/late-clock.js). A half-court set that dies on the shot clock no longer ends in
+  // 34: the halftime reset (startPeriod). The starters open the 3rd quarter and overtime back in their own opening
+  //    spots, so the defense lines up with the 1st quarter's matchups (a replacement for a starter who is out takes
+  //    that starter's spot), and the break counts as rest: every stint on the floor restarts, so the starters get a
+  //    real run instead of coming out at the first dead ball. No new random draws. Versions 1–33 replay unchanged.
+  // 35: the late-clock scramble (scripts/late-clock.js). A half-court set that dies on the shot clock no longer ends in
   //    an ordinary play call: the ball handler keeps it or makes one quick swing to the best late-clock creator on the
   //    floor, and that player gets a shot up (a drive, a floater, a pull-up, or a bailout deep three), the make chance a
-  //    little lower the poorer the creator — or doesn't, a shot-clock violation (from version 34 they come only from
+  //    little lower the poorer the creator — or doesn't, a shot-clock violation (from version 35 they come only from
   //    here, no longer as a flat rate). Rows: clock k 'late' (p1 the handler), pass k 'late' for the swing. Versions
-  //    1–33 replay unchanged.
-  var VERSION = 34;
+  //    1–34 replay unchanged.
+  var VERSION = 35;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -1435,7 +1439,7 @@
       if (rs.clash && st.v >= 8) chain.push({ t: '_clash', i: rs.i });   // version 8: maybe "forced to give it up" (matchups pass)
     });
 
-    // version 34: the set died on the shot clock — back to the handler, the scramble, maybe one quick swing
+    // version 35: the set died on the shot clock — back to the handler, the scramble, maybe one quick swing
     var late34 = z.late && !brk && (o.end === 'shot' && !o.heave || o.end === 'violation') && inOn(z.late.b) && inOn(z.late.s) && (o.end !== 'shot' || o.shooter === z.late.s) ? z.late : null;
     if (late34) {
       if (!chain.some(function (e) { return e.t === 'pass'; })) { var w34 = mate([hold]); if (w34 != null) pass(w34); }   // the set going nowhere (when nothing showed it)
@@ -1497,7 +1501,7 @@
         if (o.kind === 'lost ball' && !(z.fcp && z.fcp.k === 'trap') && nr() < 0.5) add('drive', o.who, null, '');   // v31: trapped, not driving
       }
     } else if (o.end === 'violation' && late34) {
-      if (nr() < 0.5) add('drive', hold, null, '');                          // version 34: the scramble came up empty
+      if (nr() < 0.5) add('drive', hold, null, '');                          // version 35: the scramble came up empty
     } else if (o.end === 'violation') {
       for (var n = 0; n < 2; n++) { var m2 = mate([hold]); if (m2 != null) pass(m2); }
       add('reset', hold);
@@ -1979,7 +1983,8 @@
     }
     st.status = 'live';
     if (st.period === 1) emit(st, { t: 'gameStart', tm: -1 });
-    emit(st, { t: ot ? 'otStart' : 'periodStart', tm: -1 });
+    var ps = { t: ot ? 'otStart' : 'periodStart', tm: -1 };
+    emit(st, ps);
     // breaks restore energy; starters open the 1st and 3rd quarters and OT
     for (var t = 0; t < 2; t++) {
       var boost = st.period === 3 ? 30 : 14;
@@ -1992,7 +1997,21 @@
         var starters = avail.filter(function (i) { return st.teams[t].players[i].starter; });
         var fill = avail.filter(function (i) { return starters.indexOf(i) === -1; }).sort(function (a, b) { return st.teams[t].players[b].ovr - st.teams[t].players[a].ovr; });
         var five = starters.concat(fill).slice(0, 5);
-        if (st.period !== 1) {
+        if (st.period !== 1 && st.v >= 34) {
+          // version 34: each starter back in his opening spot (the matchups of the 1st quarter), a
+          // replacement in the spot of the starter he replaces; the break is rest, so every stint restarts
+          var want = [], f = 0;
+          for (var s = 0; s < 5; s++) want.push(!st.out[t][s] ? s : fill[f++]);
+          want = want.filter(function (i) { return i != null; });
+          var leaving = st.on[t].filter(function (i) { return want.indexOf(i) === -1; });
+          want.filter(function (i) { return st.on[t].indexOf(i) === -1; }).forEach(function (inc, k) {
+            st.played[t][inc] = true;
+            if (leaving[k] != null) emit(st, { t: 'sub', tm: t, p1: key(t, inc), p2: key(t, leaving[k]), k: 'period' });
+          });
+          if (want.length === 5) st.on[t] = want;
+          (ps.lu = ps.lu || [null, null])[t] = st.on[t].slice();   // the spots after the period's subs, for tools that track them
+          st.on[t].forEach(function (i) { st.stint[t][i] = st.stats[t][i].sec; });
+        } else if (st.period !== 1) {
           st.on[t].forEach(function (i, slot) { if (five.indexOf(i) === -1) { var inc = five.filter(function (x) { return st.on[t].indexOf(x) === -1; })[0]; if (inc != null) { st.on[t][slot] = inc; st.played[t][inc] = true; st.stint[t][inc] = st.stats[t][inc].sec; emit(st, { t: 'sub', tm: t, p1: key(t, inc), p2: key(t, i), k: 'period' }); } } });
         }
       }
@@ -2213,7 +2232,7 @@
         }
       }
     }
-    var cap34 = false, milk34 = false;                                               // version 34: the set died on the shot clock
+    var cap34 = false, milk34 = false;                                               // version 35: the set died on the shot clock
     if (dur >= st.shotClock - 1) { dur = st.shotClock - between(st, 0.3, 1.8); lateClock = true; cap34 = true; }
     if (TF) {
       // version 27: the end-of-period clock (scripts/two-for-one.js)
@@ -2267,9 +2286,9 @@
       run(st, Math.min(dur * between(st, 0.3, 0.9), st.clock));
       return turnover(st, t, handler);
     }
-    // version 34: the late-clock scramble (scripts/late-clock.js) — the set died on the shot clock
+    // version 35: the late-clock scramble (scripts/late-clock.js) — the set died on the shot clock
     var lc34 = null;
-    if (st.v >= 34 && LateC() && cap34 && !milk34 && !heave && !buzz && !hunt && !st.ctx.transition && st.clock > st.shotClock + 1 && st.on[t].indexOf(handler) !== -1) {   // the shot clock, not the period's, is running out
+    if (st.v >= 35 && LateC() && cap34 && !milk34 && !heave && !buzz && !hunt && !st.ctx.transition && st.clock > st.shotClock + 1 && st.on[t].indexOf(handler) !== -1) {   // the shot clock, not the period's, is running out
       var LC = LateC(), lcv = function (i) { var p = plr(st, t, i); return LC.rating({ bh: eff(st, t, i, 'ballHandling'), mid: eff(st, t, i, 'midRange'), three: eff(st, t, i, 'threePoint'),
         speed: eff(st, t, i, 'speed'), clutch: ment(p, 'clutch'), iq: ment(p, 'iq') }); };
       var rH = lcv(handler), best34 = null, rB = -1;
@@ -2289,8 +2308,8 @@
       var lk = LC.looks({ rating: lcR, speed: eff(st, t, lcS, 'speed'), layups: eff(st, t, lcS, 'layups'), mid: eff(st, t, lcS, 'midRange'), three: eff(st, t, lcS, 'threePoint'), left: sw34 ? left34 : null, t3: tz(st, 't3') });   // the swing can eat the time
       lc34.look = pickWeighted(st, Object.keys(lk), function (k) { return lk[k]; });
     }
-    // shot clock violation (rare; version 34: only the late-clock scramble's, above)
-    if (st.v < 34 && !heave && !buzz && st.clock > st.shotClock && chance(st, P.shotClockViolation * tz(st, 'tov'))) {
+    // shot clock violation (rare; version 35: only the late-clock scramble's, above)
+    if (st.v < 35 && !heave && !buzz && st.clock > st.shotClock && chance(st, P.shotClockViolation * tz(st, 'tov'))) {
       run(st, st.shotClock);
       narrate(st, { end: 'violation' });
       st.stats[t][handler].tov++;
@@ -2833,7 +2852,7 @@
       early: st.v >= 25 && !!st.ctx.early, strip: st.v >= 25 && !!st.ctx.strip };   // version 25: early offense; a strip's shot at the rim
     if (st.v >= 27) { ctx.buzz = opts.buzz || null; ctx.hunt = !!opts.hunt; if (ctx.buzz) ctx.transition = false; }
     if (st.v >= 28 && opts.up3 != null) ctx.up3 = opts.up3;
-    var lc34 = st.v >= 34 && opts.late && opts.late.look && st.on[t].indexOf(opts.late.s) !== -1 ? opts.late : null;   // version 34: the late-clock scramble's shot
+    var lc34 = st.v >= 35 && opts.late && opts.late.look && st.on[t].indexOf(opts.late.s) !== -1 ? opts.late : null;   // version 35: the late-clock scramble's shot
     if (lc34) ctx.late = lc34;                          // version 28: fouled rising into the three (the fouler)   // version 27: the last trip's look; the 2-for-1's early shot
     st.ctx.strip = false;
     var leakFrom = st.v >= 26 && st.ctx.leak != null ? st.ctx.leak : null;           // version 26: the breakaway off the foul game's long outlet

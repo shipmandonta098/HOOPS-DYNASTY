@@ -1,5 +1,5 @@
 /* ==========================================================================
-   HOOPS DYNASTY — the late-clock scramble (rules; engine version 34)
+   HOOPS DYNASTY — the late-clock scramble (rules; engine version 35)
    Pure functions, no engine state, no DOM. When a half-court set dies on the
    shot clock, the play call is over: someone has to get a shot up before the
    24-second violation.
@@ -20,7 +20,7 @@
      violation()   the scramble fails to get a shot off in time: less the better
                    the player with the ball, more against on-ball pressure (the
                    defender's Perimeter Defense) and when the swing ate the time.
-                   From version 34 shot-clock violations come only from here.
+                   From version 35 shot-clock violations come only from here.
      look()        the shot it gets: a drive (Speed, Layups), a floater, a pull-up
                    three or a pull-up jumper (by the shooter's Three Point and
                    Mid-Range), or a bailout deep three (more for a poor creator,

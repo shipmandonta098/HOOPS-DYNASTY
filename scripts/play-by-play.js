@@ -33,7 +33,7 @@
    trap's steal is STEAL.trap.
    Version 32 (the box-and-one): bx1 k 'on' | 'off' reads from BX1 ({team} the defense, {d} the chaser,
    {o} the star); a defense line (side).
-   Version 34 (the late-clock scramble): clock k 'late' reads from CLOCK ({a} the ball handler, {team}
+   Version 35 (the late-clock scramble): clock k 'late' reads from CLOCK ({a} the ball handler, {team}
    the offense) when the set dies on the shot clock; pass k 'late' is the one quick swing to a creator.
    Version 33 (hunting the mismatch): screen k 'hunt' is the screen called to force a switch; scram
    ({team} the defense, {d} the defender who takes {o} back) the switch undone; a defense line (side).
@@ -302,7 +302,7 @@
     catch: ['{team} inbounds in the frontcourt, looking for {a} on the catch-and-shoot…', 'One quick look for {team}: get it to {a} and let it fly…'],
     tip: ['Not enough time to catch and shoot: {team} lobs it toward the rim for {a}…', 'Only time for a tip: {team} throws it up for {a}…'],
     expire: ['{team} inbounds in the backcourt with no time for a shot, and the clock runs out.', 'Too little time left for {team} to get a shot off from the backcourt.'],
-    // version 34: the set died on the shot clock ({a} the ball handler)
+    // version 35: the set died on the shot clock ({a} the ball handler)
     late: ['The set goes nowhere, and the shot clock is winding down on {team}…', '{team} can’t find anything; {a} has the ball with the shot clock running out…',
       'Nothing there for {team}: the shot clock is under five, and {a} has it…']
   };

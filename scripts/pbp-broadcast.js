@@ -166,7 +166,7 @@
     entry: ['{a} feeds {b} in the post.', '{a} dumps it inside to {b}.'], find: ['{a} finds {b}.', '{a} spots {b}.'],
     roll: ['{a} finds {b} rolling to the basket.', '{a} hits the roll man, {b}.'], cut: ['{a} finds {b} cutting to the basket.', '{a} hits {b} on the cut.'],
     lob: ['{a} throws the lob to {b}.', '{a} lobs it up for {b}.'],
-    late: ['{a} gets it to {b} to beat the shot clock.', '{a} swings it to {b} with the clock running down: make something happen.'],   // version 34: the late-clock swing
+    late: ['{a} gets it to {b} to beat the shot clock.', '{a} swings it to {b} with the clock running down: make something happen.'],   // version 35: the late-clock swing
     double: ['{a} passes out of the double-team to {b}.', '{a} beats the double-team with a pass to {b}.'],
     trapClean: ['{a} splits the trap with a pass to {b}.', '{a} passes out of the trap to {b}.', '{a} stays calm and finds {b} out of the trap.'],
     trap: ['{a} just gets it out of the trap to {b}.', '{a} throws it out of the trap to {b}.']

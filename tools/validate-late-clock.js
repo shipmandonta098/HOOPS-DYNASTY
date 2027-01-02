@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Dev tool: the late-clock scramble (engine version 34, scripts/late-clock.js).
+/* Dev tool: the late-clock scramble (engine version 35, scripts/late-clock.js).
      A  the rules: the late-clock rating; the one quick swing (only to a clearly better creator, more the
         smarter the handler, bounded); violations (fewer for a better creator, more against pressure and
         after the swing, bounded); the looks (a bailout when the time is gone, more for a poor creator,
@@ -10,9 +10,9 @@
         from a scramble; every line reads as text, classic and broadcast
      C  what it does: the better the creator, the better the trip, and the fewer violations; a scramble trip
         is worse than an ordinary half-court one; the swing goes to a better creator
-     D  replay: version 33 games have no scramble (and still their flat-rate violations); instant and
-        step-by-step agree at version 34
-     E  league totals: the same games (twice as many) at version 33 and 34
+     D  replay: version 34 games have no scramble (and still their flat-rate violations); instant and
+        step-by-step agree at version 35
+     E  league totals: the same games (twice as many) at version 34 and 35
      node tools/validate-late-clock.js [games=300]   (~90 s) */
 'use strict';
 var F = require('../data/franchises.js');
@@ -71,7 +71,7 @@ var TYPES = {}; Object.keys(LC.TYPE).forEach(function (k) { TYPES[LC.TYPE[k]] = 
 var b = { g: 0, sc: 0, where: 0, order: 0, shot: 0, viol: 0, violOut: 0, text: [], swings: 0, swWorse: 0, half: [0, 0], lateP: [0, 0], band: {}, vBand: {} };
 function band(r) { return r < 62 ? 'a <62' : r < 70 ? 'b 62–70' : r < 78 ? 'c 70–78' : 'd 78+'; }
 games.forEach(function (g) {
-  var st = play(g, 34); b.g++;
+  var st = play(g, 35); b.g++;
   var rA = rAt, sA = swAt;
   trips(st).forEach(function (T) {
     var ev = T.ev, li = -1;
@@ -124,11 +124,11 @@ ok(b.swings > 0 && b.swWorse === 0, 'the swing only goes to a clearly better cre
 
 /* --- D ------------------------------------------------------------------------------------- */
 console.log('D) replay');
-var s33 = 0, v33 = 0; games.slice(0, 150).forEach(function (g) { var st = play(g, 33); st.events.forEach(function (e) { if ((e.t === 'clock' && e.k === 'late') || (e.t === 'pass' && e.k === 'late')) s33++; if (e.t === 'tov' && e.k === 'shot clock violation') v33++; }); });
-ok(s33 === 0 && v33 > 0, 'version 33 games have no scramble (' + s33 + ') and still their flat-rate violations (' + v33 + ' in 150 games)');
-var gi = games.findIndex(function (g) { return play(g, 34).events.some(function (e) { return e.t === 'pass' && e.k === 'late'; }); });
-var sa = play(games[gi], 34), sb = E.create(save, games[gi]); sb.v = 34; while (!sb.done) { E.step(sb); sb = JSON.parse(JSON.stringify(sb)); }
-ok(JSON.stringify(sa.events) === JSON.stringify(sb.events) && sa.score.join() === sb.score.join(), 'instant and step-by-step (save/restore every step) agree at version 34, in a game with a swing');
+var s33 = 0, v33 = 0; games.slice(0, 150).forEach(function (g) { var st = play(g, 34); st.events.forEach(function (e) { if ((e.t === 'clock' && e.k === 'late') || (e.t === 'pass' && e.k === 'late')) s33++; if (e.t === 'tov' && e.k === 'shot clock violation') v33++; }); });
+ok(s33 === 0 && v33 > 0, 'version 34 games have no scramble (' + s33 + ') and still their flat-rate violations (' + v33 + ' in 150 games)');
+var gi = games.findIndex(function (g) { return play(g, 35).events.some(function (e) { return e.t === 'pass' && e.k === 'late'; }); });
+var sa = play(games[gi], 35), sb = E.create(save, games[gi]); sb.v = 35; while (!sb.done) { E.step(sb); sb = JSON.parse(JSON.stringify(sb)); }
+ok(JSON.stringify(sa.events) === JSON.stringify(sb.events) && sa.score.join() === sb.score.join(), 'instant and step-by-step (save/restore every step) agree at version 35, in a game with a swing');
 LC.violation = oV; LC.swing = oS;
 
 /* --- E ------------------------------------------------------------------------------------- */
@@ -139,10 +139,10 @@ function tot(v) {
   games2.forEach(function (g) { var st = play(g, v); a.pts += st.score[0] + st.score[1]; st.events.forEach(function (e) { if (e.t === 'shot') { a.fga++; if (/three/.test(e.st || '')) a.p3++; } else if (e.t === 'tov') a.tov++; }); });
   Object.keys(a).forEach(function (k) { a[k] /= games2.length; }); return a;
 }
-var T0 = tot(33), T1 = tot(34);
+var T0 = tot(34), T1 = tot(35);
 // the scramble makes the dying-clock trips worse on purpose: points may drop a little (not rise), the rest barely moves
 ok(T1.pts - T0.pts < 1 && T0.pts - T1.pts < 3.5 && Math.abs(T1.fga - T0.fga) < 1.5 && Math.abs(T1.tov - T0.tov) < 0.6 && Math.abs(T1.p3 - T0.p3) < 2,
-  'per game v33 → v34: points ' + T0.pts.toFixed(1) + ' → ' + T1.pts.toFixed(1) + ', FGA ' + T0.fga.toFixed(1) + ' → ' + T1.fga.toFixed(1) + ', 3PA ' + T0.p3.toFixed(1) + ' → ' + T1.p3.toFixed(1) + ', turnovers ' + T0.tov.toFixed(1) + ' → ' + T1.tov.toFixed(1));
+  'per game v34 → v35: points ' + T0.pts.toFixed(1) + ' → ' + T1.pts.toFixed(1) + ', FGA ' + T0.fga.toFixed(1) + ' → ' + T1.fga.toFixed(1) + ', 3PA ' + T0.p3.toFixed(1) + ' → ' + T1.p3.toFixed(1) + ', turnovers ' + T0.tov.toFixed(1) + ' → ' + T1.tov.toFixed(1));
 
 console.log(fails ? fails + ' of ' + total + ' late-clock checks FAILED (' + ((Date.now() - t0) / 1000).toFixed(1) + 's)' : 'All ' + total + ' late-clock checks passed (' + ((Date.now() - t0) / 1000).toFixed(1) + 's)');
 process.exit(fails ? 1 : 0);
