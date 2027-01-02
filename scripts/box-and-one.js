@@ -21,8 +21,11 @@
                 a defense already in it tends to stay in it (STAY: it comes in
                 stretches of a few trips), one out of it enters with the chance that
                 keeps the long-run share at the wanted one (as the zone, v30).
-                Only fresh half-court trips: not transition or early offense, not a
-                second chance, not a resumed play; the star has to be on the floor.
+                Decided only on fresh half-court trips: not transition or early
+                offense, not a second chance, not a resumed play; the star has to be
+                on the floor. A box trip that resumes (a dead ball, a timeout) or
+                gets a second chance stays boxed while the star and the chaser (or
+                the sub in that slot) are on the floor.
      chaser()   who chases: the defense's best on-ball stopper on the floor
                 (Perimeter Defense, Speed, Agility), by weight; the chaser stays on
                 the star for the whole stretch, until subbed out.
