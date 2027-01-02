@@ -688,6 +688,12 @@
         <p class="settings-status" data-settings-status role="status" aria-live="polite"></p>
         <button class="hd-btn" type="button" data-settings-reset>Reset to Defaults</button>
       </div>
+
+      <!-- Presets: move saved presets between devices (scripts/preset-ui.js HDPresetUI.transfer) -->
+      <section class="settings-category hd-panel" aria-labelledby="preset-transfer-title" data-preset-transfer>
+        <h2 class="settings-category-title" id="preset-transfer-title">Presets</h2>
+        <p class="prt-desc">Your saved league, franchise and tendency presets are stored on this device only. Export them all to one file to move them to another device or keep a backup, then use Import Presets on the other device. Import also takes a single exported preset.</p>
+      </section>
     </div>
   </section>
 
@@ -1695,6 +1701,7 @@
     });
 
     window.HDSettings.init({ root: SCREENS.settings.root, onBack: closeScreen });
+    if (window.HDPresetUI && window.HDPresetUI.transfer) window.HDPresetUI.transfer({ mount: SCREENS.settings.root.querySelector('[data-preset-transfer]') });
 
     welcome = window.HDOwnerWelcome.init({
       root: SCREENS['owner-welcome'].root,

@@ -21,6 +21,21 @@
    }
    Presets are creation templates only: no rosters, stats, contracts,
    records, transactions or progress ever go in one.
+
+   Moving presets between devices (Settings › Presets, scripts/preset-ui.js):
+     exportAllText(presets)  one file ("hoops-dynasty-presets" bundle) with
+                             every saved preset, every category
+     parseAny(text)          a bundle or a single-preset file -> { presets,
+                             skipped: [{ name, reason }], bundle } (each
+                             preset migrated and validated on its own; a bad
+                             one is skipped, not the whole file)
+     planImport(incoming, existing) -> [{ preset, status: 'new' | 'same' |
+                             'conflict', existing }] ('same': already here
+                             unchanged; 'conflict': same ID, different contents)
+     resolveImport(plan, mode, existing) -> presets to store; mode for the
+                             conflicts: 'replace' (the file wins) or 'keep'
+                             (kept as a separate preset, a new ID); a name
+                             already used in that category gets "(Imported)"
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -37,6 +52,7 @@
 
   var FORMAT_VERSION = 1;
   var EXPORT_FORMAT = 'hoops-dynasty-preset';
+  var BUNDLE_FORMAT = 'hoops-dynasty-presets', BUNDLE_VERSION = 1;
   var CATEGORIES = { league: 'League Preset', franchises: 'Franchise Preset', tendencies: 'Tendency Preset' };
   function TZ() { return typeof module === 'object' && module.exports ? require('./sim-tendencies.js') : self.HDSimTendencies; }
   var SETUP_FIELDS = ['leagueName', 'gmName', 'inauguralYear'];
@@ -279,29 +295,115 @@
   function ImportError(message, details) { this.name = 'ImportError'; this.message = message; this.details = details || []; }
   ImportError.prototype = Object.create(Error.prototype);
 
+  function readJson(text) {
+    if (typeof text !== 'string' || !text.trim()) throw new ImportError('The file is empty.');
+    try { return JSON.parse(text.replace(/^﻿/, '')); } catch (e) { throw new ImportError('This file isn’t valid JSON.'); }
+  }
+  /** One exported preset object -> migrated, validated copy (throws ImportError). */
+  function checkOne(p) {
+    if (!p || typeof p !== 'object') throw new ImportError('This isn’t a preset.');
+    if (!Number.isInteger(p.formatVersion) || p.formatVersion > FORMAT_VERSION || p.formatVersion < 1) {
+      throw new ImportError('This preset was made with an unsupported version of Hoops Dynasty.');
+    }
+    if (!CATEGORIES[p.category]) throw new ImportError('This file has an invalid preset category.');
+    var m = migrate(p);
+    var v = validate(m);
+    if (!v.valid) throw new ImportError('This preset is invalid: ' + v.errors[0], v.errors);
+    return m;
+  }
+
   /**
    * Parse and verify an exported preset (JSON.parse only — never executed).
    * expectedCategory guards against importing into the wrong list.
    */
   function parseImport(text, expectedCategory) {
-    if (typeof text !== 'string' || !text.trim()) throw new ImportError('The file is empty.');
-    var data;
-    try { data = JSON.parse(text.replace(/^﻿/, '')); } catch (e) { throw new ImportError('This file isn’t valid JSON.'); }
+    var data = readJson(text);
+    if (data && typeof data === 'object' && data.format === BUNDLE_FORMAT) {
+      throw new ImportError('This file holds several presets. Import it from Settings › Presets on the main menu.');
+    }
     if (!data || typeof data !== 'object' || data.format !== EXPORT_FORMAT || !data.preset || typeof data.preset !== 'object') {
       throw new ImportError('This file isn’t a Hoops Dynasty preset.');
     }
     var p = data.preset;
-    if (!Number.isInteger(p.formatVersion) || p.formatVersion > FORMAT_VERSION || p.formatVersion < 1) {
-      throw new ImportError('This preset was made with an unsupported version of Hoops Dynasty.');
-    }
-    if (!CATEGORIES[p.category] || data.category !== p.category) throw new ImportError('This file has an invalid preset category.');
-    if (expectedCategory && p.category !== expectedCategory) {
+    if (CATEGORIES[p.category] && data.category !== p.category) throw new ImportError('This file has an invalid preset category.');
+    if (CATEGORIES[p.category] && expectedCategory && p.category !== expectedCategory) {
       throw new ImportError('This is a ' + CATEGORIES[p.category] + ', not a ' + CATEGORIES[expectedCategory] + '.');
     }
-    var m = migrate(p);
-    var v = validate(m);
-    if (!v.valid) throw new ImportError('This preset is invalid: ' + v.errors[0], v.errors);
-    return m;
+    return checkOne(p);
+  }
+
+  /* --- every preset at once (moving them to another device) ------------------------ */
+
+  function counts(presets) {
+    var c = {}; Object.keys(CATEGORIES).forEach(function (k) { c[k] = 0; });
+    (presets || []).forEach(function (p) { if (c[p.category] !== undefined) c[p.category]++; });
+    return c;
+  }
+  function bundleFilename(now) { return 'hoops-dynasty-presets-' + nowIso(now).slice(0, 10) + '.json'; }
+  function exportAllText(presets, now) {
+    var list = (presets || []).map(clone).sort(function (a, b) { return a.category.localeCompare(b.category) || a.name.localeCompare(b.name); });
+    return JSON.stringify({ format: BUNDLE_FORMAT, formatVersion: BUNDLE_VERSION, exportedAt: nowIso(now), counts: counts(list), presets: list }, null, 2);
+  }
+
+  /** A bundle or a single-preset file -> { presets, skipped: [{ name, reason }], bundle }. Throws when nothing in it can be used. */
+  function parseAny(text) {
+    var data = readJson(text);
+    if (!data || typeof data !== 'object' || data.format !== BUNDLE_FORMAT) return { presets: [parseImport(text)], skipped: [], bundle: false };
+    if (!Number.isInteger(data.formatVersion) || data.formatVersion < 1 || data.formatVersion > BUNDLE_VERSION) {
+      throw new ImportError('These presets were exported by a newer version of Hoops Dynasty. Update the game on this device and try again.');
+    }
+    if (!Array.isArray(data.presets)) throw new ImportError('This file isn’t a Hoops Dynasty preset file.');
+    if (!data.presets.length) throw new ImportError('This file has no presets in it.');
+    var out = [], skipped = [], seen = {};
+    data.presets.forEach(function (p, i) {
+      var name = p && typeof p.name === 'string' && p.name.trim() ? p.name.trim() : 'Preset ' + (i + 1);
+      try {
+        var m = checkOne(p);
+        if (seen[m.id]) { skipped.push({ name: name, reason: 'It appears twice in the file.' }); return; }
+        seen[m.id] = true; out.push(m);
+      } catch (err) { skipped.push({ name: name, reason: err.message }); }
+    });
+    if (!out.length) throw new ImportError('None of the presets in this file could be imported.', skipped.map(function (x) { return x.name + ': ' + x.reason; }));
+    return { presets: out, skipped: skipped, bundle: true };
+  }
+
+  function sameStored(a, b) {
+    return a.category === b.category && a.name === b.name && a.description === b.description && JSON.stringify(a.config) === JSON.stringify(b.config);
+  }
+  /** Sort each incoming preset against what's on this device. */
+  function planImport(incoming, existing) {
+    var byId = {}; (existing || []).forEach(function (p) { byId[p.id] = p; });
+    return incoming.map(function (p) {
+      var ex = byId[p.id] || null;
+      return { preset: p, existing: ex, status: !ex ? 'new' : sameStored(ex, p) ? 'same' : 'conflict' };
+    });
+  }
+  /** -> the presets to store. mode: 'replace' | 'keep' (for the conflicts). */
+  function resolveImport(plan, mode, existing, now) {
+    var t = nowIso(now), taken = {};
+    function key(cat, name) { return cat + '\u0000' + name.toLowerCase(); }
+    var replaced = {};
+    plan.forEach(function (x) { if (x.status === 'conflict' && mode === 'replace') replaced[x.preset.id] = true; });
+    (existing || []).forEach(function (p) { if (!replaced[p.id]) taken[key(p.category, p.name)] = true; });
+    function unique(p) {
+      if (!taken[key(p.category, p.name)]) return p.name;
+      for (var n = 1; n < 100; n++) {
+        var suffix = n === 1 ? ' (Imported)' : ' (Imported ' + n + ')';
+        var name = p.name.slice(0, NAME_MAX - suffix.length) + suffix;
+        if (!taken[key(p.category, name)]) return name;
+      }
+      return p.name;
+    }
+    var out = [];
+    plan.forEach(function (x) {
+      if (x.status === 'same') return;
+      var p = clone(x.preset);
+      if (x.status === 'conflict' && mode !== 'replace') { p.id = newId(); p.createdAt = t; p.modifiedAt = t; p.lastUsedAt = null; }
+      p.name = unique(p);
+      taken[key(p.category, p.name)] = true;
+      out.push(p);
+    });
+    return out;
   }
 
   return {
@@ -310,6 +412,7 @@
     leagueConfig: leagueConfig, franchiseConfig: franchiseConfig, tendencyConfig: tendencyConfig, defaults: defaults,
     validate: validate, validateConfig: validateConfig, create: create, migrate: migrate, workingCopy: workingCopy,
     sameConfig: sameConfig, summary: summary, newId: newId,
-    exportFilename: exportFilename, exportText: exportText, parseImport: parseImport, ImportError: ImportError
+    exportFilename: exportFilename, exportText: exportText, parseImport: parseImport, ImportError: ImportError,
+    counts: counts, bundleFilename: bundleFilename, exportAllText: exportAllText, parseAny: parseAny, planImport: planImport, resolveImport: resolveImport
   };
 });
