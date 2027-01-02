@@ -15,6 +15,11 @@
                                           Export All Presets (one file) and Import
                                           Presets (that file or a single-preset
                                           file), to move them between devices
+     HDPresetUI.manageList({ mount })     the Presets screen: every saved preset,
+                                          filtered by kind and sorted, with Rename,
+                                          Edit Description, Duplicate, Export and
+                                          Delete (loading / updating a preset needs
+                                          a setup, so those stay in New Dynasty)
 
    Selecting / saving / updating never creates a dynasty or changes steps.
    Loading never touches the stored preset (a working copy is applied).
@@ -520,5 +525,117 @@
     return { refresh: reload };
   }
 
-  window.HDPresetUI = { bar: bar, confirm: confirm, transfer: transfer };
+  /* --- the Presets screen: Manage Presets (every kind, no setup to load into) ---- */
+
+  var LIST_SORTS = {
+    name: function (a, b) { return a.name.localeCompare(b.name); },
+    created: function (a, b) { return b.createdAt.localeCompare(a.createdAt); },
+    modified: function (a, b) { return b.modifiedAt.localeCompare(a.modifiedAt); },
+    used: function (a, b) { return (b.lastUsedAt || '').localeCompare(a.lastUsedAt || ''); }
+  };
+
+  function manageList(opts) {
+    var root = opts.mount;
+    if (!root || !P() || !S()) return null;
+    var kindSel = el('select', { class: 'hd-select', id: 'pm-kind', 'data-pm-kind': '' }, [el('option', { value: '', text: 'All presets' })].concat(
+      Object.keys(P().CATEGORIES).map(function (k) { return el('option', { value: k, text: P().CATEGORIES[k] + 's' }); })));
+    var sortSel = el('select', { class: 'hd-select', id: 'pm-sort', 'data-pm-sort': '' }, [['name', 'Name'], ['created', 'Date created'], ['modified', 'Last modified'], ['used', 'Last used']].map(function (x) {
+      return el('option', { value: x[0], text: x[1] });
+    }));
+    var count = el('p', { class: 'pr-count', 'data-pm-count': '', role: 'status' });
+    var status = el('p', { class: 'prt-status', 'data-pm-status': '', role: 'status', 'aria-live': 'polite' });
+    var listBox = el('div', { class: 'pr-list', 'data-pm-list': '' });
+    root.appendChild(el('div', { class: 'pm-body' }, [
+      el('div', { class: 'pm-tools' }, [
+        el('div', { class: 'pr-sort' }, [el('label', { class: 'hd-label', for: 'pm-kind', text: 'Show' }), el('div', { class: 'hd-select-wrap' }, [kindSel])]),
+        el('div', { class: 'pr-sort' }, [el('label', { class: 'hd-label', for: 'pm-sort', text: 'Sort by' }), el('div', { class: 'hd-select-wrap' }, [sortSel])])
+      ]),
+      count, status, listBox
+    ]));
+
+    var presets = [], timer = null;
+    function say(text, isError) {
+      clearTimeout(timer);
+      status.textContent = text; status.classList.toggle('is-error', !!isError);
+      if (!isError) timer = setTimeout(function () { status.textContent = ''; }, 5000);
+    }
+    function draw() {
+      listBox.textContent = '';
+      var kind = kindSel.value;
+      var rows = presets.filter(function (p) { return !kind || p.category === kind; }).sort(LIST_SORTS[sortSel.value]);
+      count.textContent = rows.length === presets.length
+        ? plural(rows.length, 'saved preset', 'saved presets')
+        : plural(rows.length, 'preset', 'presets') + ' shown of ' + presets.length;
+      if (!rows.length) {
+        listBox.appendChild(el('p', { class: 'pr-empty', text: presets.length
+          ? 'No saved ' + P().CATEGORIES[kind].toLowerCase() + 's on this device.'
+          : 'No presets saved on this device yet. Save one in New Dynasty, or import a preset file above.' }));
+        return;
+      }
+      rows.forEach(function (p) {
+        var summary = '';
+        try { summary = P().summary(p); } catch (e) { summary = ''; }
+        listBox.appendChild(el('article', { class: 'pr-item', 'data-pm-id': p.id }, [
+          el('div', { class: 'pr-item-head' }, [
+            el('h3', { class: 'pr-item-name', text: p.name }),
+            el('span', { class: 'pr-item-cat', text: P().CATEGORIES[p.category] })
+          ]),
+          p.description ? el('p', { class: 'pr-item-desc', text: p.description }) : null,
+          summary ? el('p', { class: 'pr-item-summary', text: summary }) : null,
+          el('p', { class: 'pr-item-dates', text: 'Created ' + when(p.createdAt) + ' · Modified ' + when(p.modifiedAt) + ' · Last used ' + when(p.lastUsedAt) }),
+          el('div', { class: 'pr-item-actions' }, [['rename', 'Rename'], ['describe', 'Edit Description'], ['duplicate', 'Duplicate'], ['export', 'Export'], ['delete', 'Delete']].map(function (a) {
+            return el('button', { class: 'hd-btn is-quiet pr-act' + (a[0] === 'delete' ? ' is-danger' : ''), type: 'button', 'data-pm-act': a[0], 'aria-label': a[1] + ' ' + p.name, text: a[1] });
+          }))
+        ]));
+      });
+    }
+    function reload() {
+      return S().list().then(function (list) { presets = list; }, function () { presets = []; }).then(draw);
+    }
+    kindSel.addEventListener('change', draw);
+    sortSel.addEventListener('change', draw);
+
+    listBox.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-pm-act]');
+      if (!btn) return;
+      var id = btn.closest('[data-pm-id]').getAttribute('data-pm-id'), act = btn.getAttribute('data-pm-act');
+      var p = presets.filter(function (x) { return x.id === id; })[0];
+      if (!p) return;
+      if (act === 'rename' || act === 'describe') {
+        textForm(act === 'rename' ? { title: 'Rename Preset', name: p.name, okLabel: 'Rename' } : { title: 'Edit Description', description: p.description, okLabel: 'Save' }).then(function (v) {
+          if (!v) return;
+          return S().get(id).then(function (cur) {
+            if (!cur) throw new Error('That preset is no longer on this device.');
+            if (act === 'rename') cur.name = v.name; else cur.description = v.description;
+            cur.modifiedAt = new Date().toISOString();
+            return S().put(cur);
+          }).then(function (saved) { say(act === 'rename' ? 'Renamed to “' + saved.name + '”.' : 'Description saved for “' + saved.name + '”.'); })
+            .catch(function (err) { say(err && err.message ? err.message : 'The preset couldn’t be saved.', true); });
+        });
+      } else if (act === 'duplicate') {
+        S().get(id).then(function (cur) {
+          var t = new Date().toISOString();
+          cur.id = P().newId(); cur.name = (cur.name + ' (Copy)').slice(0, P().NAME_MAX); cur.createdAt = t; cur.modifiedAt = t; cur.lastUsedAt = null;
+          return S().put(cur);
+        }).then(function (saved) { say('Duplicated as “' + saved.name + '”.'); })
+          .catch(function (err) { say(err && err.message ? err.message : 'The preset couldn’t be duplicated.', true); });
+      } else if (act === 'export') {
+        S().get(id).then(function (cur) { return saveTextFile(P().exportFilename(cur), P().exportText(cur)); })
+          .then(function (r) { if (r !== 'cancelled') say('Exported “' + p.name + '”.'); })
+          .catch(function () { say('The preset couldn’t be exported.', true); });
+      } else if (act === 'delete') {
+        confirm({ title: 'Delete Preset?', subject: p.name, text: 'Are you sure you want to delete this preset? Existing dynasties created using this preset will not be affected.',
+          actions: [{ value: 'delete', label: 'Delete Preset', danger: true }] }).then(function (v) {
+          if (v !== 'delete') return;
+          return S().remove(id).then(function () { say('Deleted “' + p.name + '”.'); });
+        }).catch(function () { say('The preset couldn’t be deleted.', true); });
+      }
+    });
+
+    S().subscribe(function () { reload(); });
+    reload();
+    return { refresh: reload };
+  }
+
+  window.HDPresetUI = { bar: bar, confirm: confirm, transfer: transfer, manageList: manageList };
 })();

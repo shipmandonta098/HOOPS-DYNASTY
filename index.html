@@ -715,7 +715,11 @@
       <section class="settings-category hd-panel" aria-labelledby="preset-transfer-title" data-preset-transfer>
         <h2 class="settings-category-title" id="preset-transfer-title">Move Presets Between Devices</h2>
       </section>
-      <p class="prt-where">Create, load and manage presets in New Dynasty (League Setup, Select Franchise and the Tendencies rules). Tendency presets can also be saved from a dynasty’s Settings › Tendencies.</p>
+
+      <section class="settings-category hd-panel" aria-labelledby="preset-manage-title" data-preset-manage>
+        <h2 class="settings-category-title" id="preset-manage-title">Manage Presets</h2>
+        <p class="prt-where">Rename, describe, duplicate, export or delete any saved preset. Create and load presets in New Dynasty (League Setup, Select Franchise and the Tendencies rules); tendency presets can also be saved from a dynasty’s Settings › Tendencies.</p>
+      </section>
     </div>
   </section>
 
@@ -1726,6 +1730,7 @@
 
     window.HDSettings.init({ root: SCREENS.settings.root, onBack: closeScreen });
     if (window.HDPresetUI && window.HDPresetUI.transfer) window.HDPresetUI.transfer({ mount: SCREENS.presets.root.querySelector('[data-preset-transfer]') });
+    if (window.HDPresetUI && window.HDPresetUI.manageList) window.HDPresetUI.manageList({ mount: SCREENS.presets.root.querySelector('[data-preset-manage]') });
     SCREENS.presets.root.querySelector('[data-presets-back]').addEventListener('click', closeScreen);
     SCREENS.presets.root.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closeScreen(); } });
 
