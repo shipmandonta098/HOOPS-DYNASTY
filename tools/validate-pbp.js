@@ -39,7 +39,7 @@ function prob(g, e, m) { if (problems.length < 30) problems.push(g + ' #' + e.s 
 
 games.forEach(function (g) {
   var st = E.create(save, g); E.run(st, 'end'); c.games++;
-  var on = [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]], hold = null, lastPasser = null, lastAct = null, pos = null, live = false, pushed = false;
+  var on = [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]], pendLu = null, hold = null, lastPasser = null, lastAct = null, pos = null, live = false, pushed = false;
   var defl = null, deflCount = [0, 0];
   var mx = {}, offT = null, lastScreen = null, pendingReact = null, lastFoul = null;
   var pendBox = null;
@@ -59,6 +59,9 @@ games.forEach(function (g) {
     if (pushed && e.t === 'tov' && /shot clock/.test(e.k)) prob(g.id, e, 'shot-clock violation after a transition push');
     if (e.t === 'steal' || (e.t === 'reb' && e.k === 'defensive') || (e.t === 'pass' && /outlet|ahead/.test(e.k)) || (e.t === 'prb' && /^(safety|outlet|ahead|push|hold|ft)$/.test(e.k))) live = true;
     else if (e.t !== 'sub' && e.t !== 'adv' && !(e.t === 'pass' && live)) live = false;
+    // version 34: the period start's spots (starters back in their opening spots), in force after the period's subs
+    if ((e.t === 'periodStart' || e.t === 'otStart') && e.lu) pendLu = e.lu;
+    else if (pendLu && e.t !== 'sub') { [0, 1].forEach(function (t) { if (pendLu[t]) on[t] = pendLu[t].slice(); }); pendLu = null; }
     if (e.t === 'sub') {
       var a = e.p1.split(':'), b = e.p2.split(':'); on[a[0]][on[a[0]].indexOf(+b[1])] = +a[1];
       if (boxed[a[0]] && boxed[a[0]].c === e.p2) boxed[a[0]].c = e.p1;   // version 32: the sub who takes the chaser's slot is the chaser now
