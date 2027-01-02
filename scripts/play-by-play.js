@@ -31,6 +31,8 @@
    Version 31 (the full-court press): fcp k 'trap' | 'eight' | 'beat' | 'slow' reads from FCP ({team} the
    defense, {d} the defender on the ball or the trapper, {o} the handler); a defense line (side). A
    trap's steal is STEAL.trap.
+   Version 32 (the box-and-one): bx1 k 'on' | 'off' reads from BX1 ({team} the defense, {d} the chaser,
+   {o} the star); a defense line (side).
    Version 29 (defense that spends the clock): press k 'bleed' | 'reset' reads from PRESS ({d} the
    handler's defender, {o} the handler); a defense line (side).
    Version 28 (fouling up 3): a foul with u3 (the foul came too late, on a shooter rising into the three);
@@ -235,6 +237,11 @@
     slow: ['{team} picks up full court; {o} gets it across, but the press ate the clock.', '{d} and the {team} press make {o} work just to get over half court.',
       '{team} presses; {o} finally gets it across with the shot clock running.']
   };
+  var BX1 = {   // version 32: {team} = the defense, {d} = the chaser, {o} = the star
+    on: ['{team} goes to a box-and-one, with {d} face-guarding {o}.', '{team} shows a box-and-one: {d} chases {o} everywhere, four in a box behind.',
+      'Junk defense from {team}: {d} stays attached to {o}, the other four in a zone.', '{d} is told to take {o} out of the game; {team} goes box-and-one.'],
+    off: ['{team} drops the box-and-one.', '{team} gets out of the box-and-one.', 'No more box-and-one from {team}.']
+  };
   var PRESS = {   // version 29
     bleed: ['{d} picks up {o} early and makes every dribble a fight.', '{d} hounds {o} up the floor, eating the clock.',
       '{d} turns {o} twice in the backcourt.', '{o} needs time to get it across against {d}.'],
@@ -291,6 +298,10 @@
   };
   function fcpLine(e, n, team) {   // version 31
     var list = FCP[e.k] || FCP.slow;
+    return list[mix(e) % list.length].replace(/\{team\}/g, team(1 - e.tm)).replace(/\{d\}/g, n(e.p1)).replace(/\{o\}/g, n(e.p2));
+  }
+  function boxLine(e, n, team) {   // version 32
+    var list = e.k === 'off' ? BX1.off : BX1.on;
     return list[mix(e) % list.length].replace(/\{team\}/g, team(1 - e.tm)).replace(/\{d\}/g, n(e.p1)).replace(/\{o\}/g, n(e.p2));
   }
   function zoneLine(e, team) {   // version 30
@@ -434,6 +445,7 @@
       case 'clock': text = clockLine(e, n, team); break;                 // version 27
       case 'zdef': text = zoneLine(e, team); break;                      // version 30
       case 'fcp': text = fcpLine(e, n, team); break;                     // version 31
+      case 'bx1': text = boxLine(e, n, team); break;                     // version 32
       case 'defl': text = deflection(e, n); break;
       case 'brk': text = breakdown(e, n); break;
       case 'react': text = pick(REACT[e.k] || REACT.contest, e).replace('{a}', n(e.p1)).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)); break;
@@ -469,7 +481,7 @@
     return { text: text, scoring: isScoring(e), team: side(e) };
   }
 
-  var DEF_TYPES = { cover: 1, duel: 1, help: 1, rot: 1, deny: 1, tdef: 1, press: 1, zdef: 1, fcp: 1 };
+  var DEF_TYPES = { cover: 1, duel: 1, help: 1, rot: 1, deny: 1, tdef: 1, press: 1, zdef: 1, fcp: 1, bx1: 1 };
   /** The team a line is about (its badge and team filter): the possession team, except a
       switch or a defensive reaction (version 8), which is the defender's team. */
   function side(e) {

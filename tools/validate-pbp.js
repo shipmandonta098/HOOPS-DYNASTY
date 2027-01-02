@@ -42,6 +42,9 @@ games.forEach(function (g) {
   var on = [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]], hold = null, lastPasser = null, lastAct = null, pos = null, live = false, pushed = false;
   var defl = null, deflCount = [0, 0];
   var mx = {}, offT = null, lastScreen = null, pendingReact = null, lastFoul = null;
+  var pendBox = null;
+  function boxSlots(O) { var B = boxed[1 - O]; if (!B) return null; var ss = slotOf(B.s), cs = on[1 - O].indexOf(+B.c.split(':')[1]); return ss === -1 || cs === -1 ? null : { off: O, ss: ss, cs: cs }; }
+  var boxed = [null, null];   // version 32: the box-and-one each defense is in ({ s star, c chaser }), from its bx1 rows
   function slotOf(k) { var a = k.split(':'); return on[a[0]].indexOf(+a[1]); }
   function guardOf(k) { var t = +k.split(':')[0], s0 = slotOf(k); return (1 - t) + ':' + on[1 - t][mx[s0] != null ? mx[s0] : s0]; }
   function onCourt(k) { var a = k.split(':'); return on[a[0]].indexOf(+a[1]) !== -1; }
@@ -61,6 +64,15 @@ games.forEach(function (g) {
       if (e.t === 'timeout' || e.t === 'periodStart' || e.t === 'otStart') { mx = {}; offT = null; }
       if ((NAR[e.t] || /^(shot|shotFouled|ft|tov|reb)$/.test(e.t)) && e.tm !== offT && e.tm >= 0) { if (offT !== null) mx = {}; offT = e.tm; }
       if (e.t === 'screen') lastScreen = e;
+      // version 32: a box-and-one trip (the bx1 on row, the trip's first row and its df rows carry bx) swaps the matchup at
+      // its start: the chaser takes the star, the chaser's old man gets the star's old defender. By slots (a sub takes the
+      // slot), applied once that offense's matchups are live (a defl row is the defense's), and only once
+      if (e.t === 'bx1') { boxed[1 - e.tm] = e.k === 'on' ? { s: e.p2, c: e.p1 } : null; if (e.k === 'on') pendBox = boxSlots(e.tm); }
+      else if (e.bx && !pendBox) pendBox = boxSlots(e.t === 'defl' ? 1 - e.tm : e.tm);
+      if (pendBox && e.t !== 'bx1' && e.tm === pendBox.off && offT === pendBox.off) {
+        var P = pendBox, old = mx[P.ss] != null ? mx[P.ss] : P.ss; pendBox = null;
+        if (old !== P.cs) { for (var o = 0; o < 5; o++) if (o !== P.ss && (mx[o] != null ? mx[o] : o) === P.cs) mx[o] = old; mx[P.ss] = P.cs; }
+      }
       if (e.t === 'switch') {
         c.switches = (c.switches || 0) + 1;
         if (!lastScreen || lastScreen.p2 !== e.p2) prob(g.id, e, 'switch without a screen for ' + e.p2);
