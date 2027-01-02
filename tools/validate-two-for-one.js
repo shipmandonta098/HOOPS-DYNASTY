@@ -55,7 +55,7 @@ ok(fl >= 0.6 && fl <= 1.6 && TF.flight(41, seq([0.5])) == null, 'a make in the l
 
 /* --- B ------------------------------------------------------------------------------------- */
 console.log('B) in games');
-var save = D.createDynasty({ leagueName: 'Clock League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-001' }, F);
+var save = D.createDynasty({ leagueName: 'Clock League', gmName: 'Dev GM', inauguralYear: '2026', franchiseId: 'fr-001', seed: process.env.TF_SEED || 'clock' }, F);   // seeded (TF_SEED to try others)
 var games = save.schedule.seasons[save.calendar.seasonYear].games.filter(function (g) { return g.phase === 'regular'; }).slice(0, N);
 var bad = {}, c = { k: {}, huntShots: 0, back: [], got: 0, gotOrb: 0, orb: 0, flight: 0, tip: 0 };
 function flag(k, m) { bad[k] = bad[k] || []; if (bad[k].length < 3) bad[k].push(m); else bad[k].n = (bad[k].n || 3) + 1; }

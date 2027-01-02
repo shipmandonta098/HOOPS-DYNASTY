@@ -78,7 +78,7 @@ games.forEach(function (g) {
     var nextPlay = rest.filter(function (x) { return x.t !== 'sub'; })[0] || {};
     if (e.fg === 0) {
       c.straight++;
-      var endP = rest.findIndex(function (x) { return x.t === 'shot' || x.t === 'shotFouled' || x.t === 'tov' || x.t === 'periodEnd' || x.t === 'timeout' || x.t === 'inbound' || x.t === 'injury' || (x.t === 'foul' && !/^take/.test(x.k)); });
+      var endP = rest.findIndex(function (x) { return x.t === 'shot' || x.t === 'shotFouled' || x.t === 'tov' || x.t === 'periodEnd' || x.t === 'timeout' || x.t === 'inbound' || x.t === 'injury' || x.t === 'loose' || (x.t === 'foul' && !/^take/.test(x.k)); });   // a loose ball: the defense decides again
       if (rest.slice(0, endP < 0 ? rest.length : endP).some(function (x) { return x.t === 'foul' && /^take/.test(x.k); })) flag('a take foul after they chose to play it straight up', g.id + ' #' + e.s + ' ' + rest.slice(0, 8).map(function (x) { return x.t + ':' + (x.k || ''); }).join(' '));
       return;
     }
