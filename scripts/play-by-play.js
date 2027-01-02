@@ -33,6 +33,8 @@
    trap's steal is STEAL.trap.
    Version 32 (the box-and-one): bx1 k 'on' | 'off' reads from BX1 ({team} the defense, {d} the chaser,
    {o} the star); a defense line (side).
+   Version 33 (hunting the mismatch): screen k 'hunt' is the screen called to force a switch; scram
+   ({team} the defense, {d} the defender who takes {o} back) the switch undone; a defense line (side).
    Version 29 (defense that spends the clock): press k 'bleed' | 'reset' reads from PRESS ({d} the
    handler's defender, {o} the handler); a defense line (side).
    Version 28 (fouling up 3): a foul with u3 (the foul came too late, on a shooter rising into the three);
@@ -76,7 +78,8 @@
       lob: ['{a} throws the lob to {b}.'] },
     drive: { '': ['{a} drives toward the basket.', '{a} drives into the lane.', '{a} attacks the basket.'], baseline: ['{a} drives baseline.'],
       transition: ['{a} races to the basket.'] },
-    screen: { '': ['{a} sets a screen for {b}.'], drag: ['{a} sets a drag screen for {b}.', '{a} runs up to set a drag screen for {b}.'] },
+    screen: { '': ['{a} sets a screen for {b}.'], drag: ['{a} sets a drag screen for {b}.', '{a} runs up to set a drag screen for {b}.'],
+      hunt: ['{b} calls {a} up for a screen, hunting the switch.', '{a} comes up to screen for {b} — they want the switch.', '{b} waves {a} over: looking for a mismatch.'] },
     use: ['{a} comes off the screen.', '{a} uses the screen.'],
     post: ['{a} posts up.', '{a} sets up in the post.'],
     iso: ['{a} isolates.', '{a} goes one-on-one.'],
@@ -173,6 +176,7 @@
     double: ['{a} draws a double team.']
   };
   // the switch: {team} = the defense, {d} = the defender who picks up {o}
+  var SCRAM = ['{team} scrams out of it: {d} takes {o} back.', '{team} won\u2019t live with it — {d} scrams back onto {o}.', 'Quick scram by {team}: {d} is back on {o}.'];   // version 33
   var SWITCH = { '': ['{team} switches the screen: {d} picks up {o}.', 'The defense switches — {d} now guards {o}.'],
     mm: ['{team} switches the screen, leaving {d} on {o} — a mismatch.', '{team} switches: {d} is stuck on {o}.'] };
 
@@ -446,6 +450,7 @@
       case 'zdef': text = zoneLine(e, team); break;                      // version 30
       case 'fcp': text = fcpLine(e, n, team); break;                     // version 31
       case 'bx1': text = boxLine(e, n, team); break;                     // version 32
+      case 'scram': text = pick(SCRAM, e).replace('{team}', team(1 - e.tm)).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)); break;   // version 33
       case 'defl': text = deflection(e, n); break;
       case 'brk': text = breakdown(e, n); break;
       case 'react': text = pick(REACT[e.k] || REACT.contest, e).replace('{a}', n(e.p1)).replace('{d}', n(e.p1)).replace('{o}', n(e.p2)); break;
@@ -481,7 +486,7 @@
     return { text: text, scoring: isScoring(e), team: side(e) };
   }
 
-  var DEF_TYPES = { cover: 1, duel: 1, help: 1, rot: 1, deny: 1, tdef: 1, press: 1, zdef: 1, fcp: 1, bx1: 1 };
+  var DEF_TYPES = { cover: 1, duel: 1, help: 1, rot: 1, deny: 1, tdef: 1, press: 1, zdef: 1, fcp: 1, bx1: 1, scram: 1 };
   /** The team a line is about (its badge and team filter): the possession team, except a
       switch or a defensive reaction (version 8), which is the defender's team. */
   function side(e) {

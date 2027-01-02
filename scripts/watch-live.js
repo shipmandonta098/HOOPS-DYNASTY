@@ -54,7 +54,7 @@
     prb: 1,     // version 25: what the rebounder does with it
     clock: 1,   // version 27: the end-of-period clock (2-for-1, holding for the last shot)
     press: 1,   // version 29: the defense spends the clock (ball pressure, a forced reset)
-    zdef: 1, fcp: 1, bx1: 1 };  // version 30: into a zone / back to man; version 31: the full-court press; version 32: the box-and-one
+    zdef: 1, fcp: 1, bx1: 1, scram: 1 };  // version 30: into a zone / back to man; version 31: the full-court press; version 32: the box-and-one; version 33: the scram
   var TABS = [['pregame', 'Pregame'], ['summary', 'Summary'], ['pbp', 'Play-by-Play'], ['box', 'Box Score'], ['team', 'Team Stats']];
   var prefs = { speed: 1 };
   try { prefs.speed = parseSpeed(localStorage.getItem('hoopsDynasty.liveSpeed')); } catch (e) { /* storage blocked */ }
