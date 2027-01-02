@@ -10,6 +10,12 @@
        canSave() -> error message | null  current setup must be valid to save
      }) -> { refresh(), reset() }
 
+     HDPresetUI.transfer({ mount })       Settings › Presets (main menu): how many
+                                          presets of each kind are on this device,
+                                          Export All Presets (one file) and Import
+                                          Presets (that file or a single-preset
+                                          file), to move them between devices
+
    Selecting / saving / updating never creates a dynasty or changes steps.
    Loading never touches the stored preset (a working copy is applied).
    Data: scripts/presets.js (model) + scripts/preset-store.js (storage).
@@ -419,5 +425,100 @@
     };
   }
 
-  window.HDPresetUI = { bar: bar, confirm: confirm };
+  /* --- Settings › Presets: every preset, to or from another device ------------- */
+
+  var MAX_IMPORT_BYTES = 25 * 1024 * 1024;
+  var KIND = { league: ['league preset', 'league presets'], franchises: ['franchise preset', 'franchise presets'], tendencies: ['tendency preset', 'tendency presets'] };
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+
+  function transfer(opts) {
+    var root = opts.mount;
+    if (!root || !P() || !S()) return null;
+    var countLine = el('p', { class: 'prt-counts', 'data-prt-counts': '', role: 'status' });
+    var exportBtn = el('button', { class: 'hd-btn', type: 'button', 'data-prt-export': '', text: 'Export All Presets' });
+    var importBtn = el('button', { class: 'hd-btn', type: 'button', 'data-prt-import': '', text: 'Import Presets' });
+    var fileInput = el('input', { type: 'file', accept: 'application/json,.json', class: 'hd-visually-hidden', 'data-prt-file': '', tabindex: '-1', 'aria-hidden': 'true' });
+    var status = el('p', { class: 'prt-status', 'data-prt-status': '', role: 'status', 'aria-live': 'polite' });
+    var details = el('ul', { class: 'prt-details', 'data-prt-details': '', hidden: true });
+    root.appendChild(el('div', { class: 'prt-body' }, [countLine, el('div', { class: 'prt-actions' }, [exportBtn, importBtn, fileInput]), status, details]));
+
+    var presets = [], busy = false;
+    function say(text, isError, lines) {
+      status.textContent = text;
+      status.classList.toggle('is-error', !!isError);
+      details.textContent = '';
+      (lines || []).forEach(function (t) { details.appendChild(el('li', { text: t })); });
+      details.hidden = !(lines && lines.length);
+    }
+    function reload() {
+      return S().list().then(function (list) { presets = list; }, function () { presets = []; }).then(function () {
+        var c = P().counts(presets);
+        countLine.textContent = presets.length
+          ? Object.keys(KIND).map(function (k) { return plural(c[k], KIND[k][0], KIND[k][1]); }).join(' · ')
+          : 'No presets saved on this device yet.';
+        exportBtn.disabled = busy || !presets.length;
+        importBtn.disabled = busy;
+      });
+    }
+    function setBusy(b) { busy = b; exportBtn.disabled = b || !presets.length; importBtn.disabled = b; }
+
+    exportBtn.addEventListener('click', function () {
+      setBusy(true);
+      S().list().then(function (list) {
+        if (!list.length) { say('There are no presets to export.', true); return; }
+        return saveTextFile(P().bundleFilename(), P().exportAllText(list)).then(function (r) {
+          if (r !== 'cancelled') say('Exported ' + plural(list.length, 'preset', 'presets') + '. Open the file on your other device with Import Presets.');
+        });
+      }).catch(function () { say('The presets couldn’t be exported.', true); }).then(function () { setBusy(false); });
+    });
+
+    importBtn.addEventListener('click', function () { fileInput.value = ''; fileInput.click(); });
+    fileInput.addEventListener('change', function () {
+      var file = fileInput.files && fileInput.files[0];
+      fileInput.value = '';                              // the same file can be picked again
+      if (!file) return;
+      if (file.size > MAX_IMPORT_BYTES) { say('That file is too large to be a preset file.', true); return; }
+      setBusy(true);
+      readFileText(file).then(function (text) {
+        var got;
+        try { got = P().parseAny(text); } catch (err) { say(err.message, true, err.details); return; }
+        return S().list().then(function (existing) {
+          var plan = P().planImport(got.presets, existing);
+          var conflicts = plan.filter(function (x) { return x.status === 'conflict'; });
+          var go = conflicts.length
+            ? confirm({ title: conflicts.length === 1 ? 'Preset Already Saved' : 'Presets Already Saved',
+                subject: conflicts.length === 1 ? conflicts[0].existing.name : plural(conflicts.length, 'preset', 'presets'),
+                text: (conflicts.length === 1 ? 'A preset in this file is' : conflicts.length + ' presets in this file are') +
+                  ' already on this device with different settings. ' + (conflicts.length === 1 ? 'Replace it with the file’s version, or keep both (the file’s becomes a separate preset).' : 'Replace them with the file’s versions, or keep both (the file’s become separate presets).'),
+                actions: [{ value: 'keep', label: 'Keep Both' }, { value: 'replace', label: 'Replace Existing', danger: true }] })
+            : Promise.resolve('keep');
+          return go.then(function (mode) {
+            if (mode === 'cancel') { say('Import cancelled. Your presets were not changed.'); return; }
+            var toPut = P().resolveImport(plan, mode, existing);
+            var same = plan.length - toPut.length;
+            var failed = [];
+            return toPut.reduce(function (chain, p) {
+              return chain.then(function () { return S().put(p).catch(function (err) { failed.push(p.name + ': ' + (err && err.message ? err.message : 'It couldn’t be saved.')); }); });
+            }, Promise.resolve()).then(function () {
+              var done = toPut.length - failed.length;
+              var parts = [];
+              if (done) parts.push('Imported ' + plural(done, 'preset', 'presets') + '.');
+              if (same) parts.push(plural(same, 'preset was', 'presets were') + ' already on this device.');
+              var skipped = got.skipped.map(function (x) { return x.name + ': ' + x.reason; }).concat(failed);
+              if (skipped.length) parts.push(plural(skipped.length, 'preset', 'presets') + ' couldn’t be imported:');
+              if (!done && !skipped.length) parts = ['Everything in this file is already on this device.'];
+              say(parts.join(' '), !done && skipped.length > 0, skipped);
+            });
+          });
+        });
+      }).catch(function (err) { say(err && err.message ? err.message : 'That file couldn’t be read.', true); })
+        .then(function () { setBusy(false); return reload(); });
+    });
+
+    S().subscribe(function () { reload(); });
+    reload();
+    return { refresh: reload };
+  }
+
+  window.HDPresetUI = { bar: bar, confirm: confirm, transfer: transfer };
 })();
