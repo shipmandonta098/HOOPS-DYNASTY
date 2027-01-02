@@ -391,7 +391,11 @@
   //    may scram back. The play call then reads the switched matchups in force (any switch this possession) and may go
   //    straight at one: a post-up, a drive or a pull-up for the player who has it; that shot is contested a little less
   //    (the offense cleared out for it), the rest comes from the real defender's ratings. Versions 1–32 replay unchanged.
-  var VERSION = 33;
+  // 34: the halftime reset (startPeriod). The starters open the 3rd quarter and overtime back in their own opening
+  //    spots, so the defense lines up with the 1st quarter's matchups (a replacement for a starter who is out takes
+  //    that starter's spot), and the break counts as rest: every stint on the floor restarts, so the starters get a
+  //    real run instead of coming out at the first dead ball. No new random draws. Versions 1–33 replay unchanged.
+  var VERSION = 34;
 
   /* Tuning parameters (centralized; balanced with tools/validate-sim.js) */
   var P = {
@@ -1961,7 +1965,8 @@
     }
     st.status = 'live';
     if (st.period === 1) emit(st, { t: 'gameStart', tm: -1 });
-    emit(st, { t: ot ? 'otStart' : 'periodStart', tm: -1 });
+    var ps = { t: ot ? 'otStart' : 'periodStart', tm: -1 };
+    emit(st, ps);
     // breaks restore energy; starters open the 1st and 3rd quarters and OT
     for (var t = 0; t < 2; t++) {
       var boost = st.period === 3 ? 30 : 14;
@@ -1974,7 +1979,21 @@
         var starters = avail.filter(function (i) { return st.teams[t].players[i].starter; });
         var fill = avail.filter(function (i) { return starters.indexOf(i) === -1; }).sort(function (a, b) { return st.teams[t].players[b].ovr - st.teams[t].players[a].ovr; });
         var five = starters.concat(fill).slice(0, 5);
-        if (st.period !== 1) {
+        if (st.period !== 1 && st.v >= 34) {
+          // version 34: each starter back in his opening spot (the matchups of the 1st quarter), a
+          // replacement in the spot of the starter he replaces; the break is rest, so every stint restarts
+          var want = [], f = 0;
+          for (var s = 0; s < 5; s++) want.push(!st.out[t][s] ? s : fill[f++]);
+          want = want.filter(function (i) { return i != null; });
+          var leaving = st.on[t].filter(function (i) { return want.indexOf(i) === -1; });
+          want.filter(function (i) { return st.on[t].indexOf(i) === -1; }).forEach(function (inc, k) {
+            st.played[t][inc] = true;
+            if (leaving[k] != null) emit(st, { t: 'sub', tm: t, p1: key(t, inc), p2: key(t, leaving[k]), k: 'period' });
+          });
+          if (want.length === 5) st.on[t] = want;
+          (ps.lu = ps.lu || [null, null])[t] = st.on[t].slice();   // the spots after the period's subs, for tools that track them
+          st.on[t].forEach(function (i) { st.stint[t][i] = st.stats[t][i].sec; });
+        } else if (st.period !== 1) {
           st.on[t].forEach(function (i, slot) { if (five.indexOf(i) === -1) { var inc = five.filter(function (x) { return st.on[t].indexOf(x) === -1; })[0]; if (inc != null) { st.on[t][slot] = inc; st.played[t][inc] = true; st.stint[t][inc] = st.stats[t][inc].sec; emit(st, { t: 'sub', tm: t, p1: key(t, inc), p2: key(t, i), k: 'period' }); } } });
         }
       }
